@@ -6,6 +6,8 @@ The exchanges in typical scenes. This is not every scene: the ones chosen show s
 
 ## Startup
 
+This diagram shows 0.8.x Tauri. The 0.9.0 CPUI beta starts the core directly through `native/ui/src/core_link.rs` with the watchdog disabled. It skips the 20-second loop and has no 60-second watchdog timeout.
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -243,6 +245,8 @@ Starting and stopping classic transcription and the volume meter, Auto selection
 代表的な場面のやり取り。すべての場面ではなく、起動、よく使う操作、外部とのやり取り、エラーの経路が分かるものを選んでいる。メッセージの形は[IPCプロトコル](ipc-protocol.md)、エンドポイントは[一覧](reference/ipc-endpoints.md)にある。
 
 ## 起動
+
+この図は0.8.xのTauri版を示す。0.9.0ベータのCPUI版は監視を無効にして`native/ui/src/core_link.rs`から中核を直接起動する。20秒ごとの通知は送らず、60秒間通知がなくても中核は停止しない。
 
 ```mermaid
 sequenceDiagram

@@ -2,7 +2,7 @@
 
 [日本語版](#全体像日本語版)
 
-ASTAROT's components, its relations with outside systems, and how its screens are organized. The product's purpose and users are in `PRODUCT.md`, and the rules for its look and operation are in `DESIGN.md`.
+ASTAROT's components, its relations with outside systems, and how its screens are organized. The product's purpose and users are in `PRODUCT.md`, and the rules for its look and operation are in `DESIGN.md`. Both frontends run the core in the same process. The diagram shows alternative entry points. The React screen descriptions below apply to 0.8.x Tauri.
 
 ## System context
 
@@ -10,7 +10,8 @@ ASTAROT's components, its relations with outside systems, and how its screens ar
 flowchart LR
   user(["User"])
   subgraph app["ASTAROT"]
-    ui["UI (Tauri + React)<br/>main / quick_chat / vr_panel"]
+    ui["UI (0.8.x Tauri + React)<br/>main / quick_chat / vr_panel"]
+    cpui["0.9.0 beta CPUI"]
     side["Core (Rust, inside the app process)"]
     speech["Bundled speech servers<br/>speech.cpp, RVC worker, VOICEVOX worker"]
   end
@@ -22,6 +23,8 @@ flowchart LR
   audio["Audio devices<br/>(PipeWire, WASAPI)"]
 
   user --> ui
+  user --> cpui
+  cpui <--> side
   ui <--> side
   side <--> speech
   side -- "OSC /chatbox/input" --> vrc
@@ -38,8 +41,9 @@ flowchart LR
 
 | Component | Location | Role |
 |---|---|---|
-| UI | `src-ui/` | Screens, settings, hotkeys, and the front end for the VR panel and Quick Chat. It receives its state from the core |
-| Tauri | `src-tauri/` | Windows, starting the core and passing requests and notifications to and from it (`src/backend_host.rs`), Quick Chat, registering hotkeys, window sharing (Linux), app updates, permissions |
+| 0.9.0 beta CPUI | `native/app/`, `native/ui/` | Starts the core directly through `native/ui/src/core_link.rs` |
+| 0.8.x React | `src-ui/` | Screens, settings, hotkeys, and the front end for the VR panel and Quick Chat. It receives its state from the core |
+| 0.8.x Tauri | `src-tauri/` | Windows, starting the core and passing requests and notifications to and from it (`src/backend_host.rs`), Quick Chat, registering hotkeys, window sharing (Linux), app updates, permissions |
 | Core | `native/core/` | Saving settings, translation, speech recognition, OCR, OSC, WebSocket, OBS, the overlay, and control of TTS and RVC. From 0.5.0 it is the only backend, and it runs in the same process as the app |
 | Intake and dispatch | `native/core/src/dispatch.rs`, `controller/routes.rs` | The table that maps endpoints to their handlers, the notification names (`controller::RUN_MAPPING`), queues and locks |
 | Feature code | `native/core/src/controller/` and the other crates in `native/` | Each feature (translation in `translation` and `translate-onnx`, the translation LLM server in `llama-server`, speech recognition in `transcription`, TTS in `tts`, in-app VOICEVOX in `voicevox`, voice conversion in `voice-conversion`, Talk AI in `talk-ai`, the audio route in `audio-routing`, OCR in `ocr-runtime`, the overlay in `vr-overlay`, OSC and others in `adapters`, the bundled servers in `speech-server`, model downloads and telemetry in `ops`) |
@@ -100,7 +104,7 @@ A VR settings list with 50 or more entries, such as the font list, draws only th
 
 # 全体像（日本語版）
 
-ASTAROTの構成要素と、外のシステムとの関係、画面の構成。製品の目的と利用者は`PRODUCT.md`、見た目と操作の決まりは`DESIGN.md`にある。
+ASTAROTの構成要素と、外のシステムとの関係、画面の構成。製品の目的と利用者は`PRODUCT.md`、見た目と操作の決まりは`DESIGN.md`にある。どちらの版も同じプロセス内で中核を動かす。図には版ごとの入口を示す。以下のReactの画面構成は0.8.xのTauri版に当てはまる。
 
 ## システムの文脈
 
@@ -108,7 +112,8 @@ ASTAROTの構成要素と、外のシステムとの関係、画面の構成。�
 flowchart LR
   user(["利用者"])
   subgraph app["ASTAROT"]
-    ui["UI（Tauri＋React）<br/>main / quick_chat / vr_panel"]
+    ui["UI（0.8.x Tauri＋React）<br/>main / quick_chat / vr_panel"]
+    cpui["0.9.0ベータ CPUI"]
     side["中核（Rust、アプリのプロセスの中）"]
     speech["同梱の音声サーバー<br/>speech.cpp・RVCワーカー・VOICEVOXワーカー"]
   end
@@ -120,6 +125,8 @@ flowchart LR
   audio["音声デバイス<br/>（PipeWire・WASAPI）"]
 
   user --> ui
+  user --> cpui
+  cpui <--> side
   ui <--> side
   side <--> speech
   side -- "OSC /chatbox/input" --> vrc
@@ -136,8 +143,9 @@ flowchart LR
 
 | 要素 | 場所 | 役割 |
 |---|---|---|
-| UI | `src-ui/` | 画面、設定、ホットキー、VRパネルとQuick Chatの窓口。状態は中核から受け取る |
-| Tauri | `src-tauri/` | ウィンドウ、中核の起動と要求・通知の受け渡し（`src/backend_host.rs`）、Quick Chat、ホットキーの登録、ウィンドウの共有（Linux）、アプリの更新、権限 |
+| 0.9.0ベータ CPUI | `native/app/`, `native/ui/` | `native/ui/src/core_link.rs`から中核を直接起動する |
+| 0.8.x React | `src-ui/` | 画面、設定、ホットキー、VRパネルとQuick Chatの窓口。状態は中核から受け取る |
+| 0.8.x Tauri | `src-tauri/` | ウィンドウ、中核の起動と要求・通知の受け渡し（`src/backend_host.rs`）、Quick Chat、ホットキーの登録、ウィンドウの共有（Linux）、アプリの更新、権限 |
 | 中核 | `native/core/` | 設定の保存、翻訳、音声認識、OCR、OSC、WebSocket、OBS、オーバーレイ、読み上げとRVCの制御。0.5.0からアプリと同じプロセスで動く、ただ一つのバックエンド |
 | 受付と振り分け | `native/core/src/dispatch.rs`、`controller/routes.rs` | エンドポイントと処理の対応表、通知の名前（`controller::RUN_MAPPING`）、キューとロック |
 | 処理の本体 | `native/core/src/controller/`と、`native/`のほかのクレート | 各機能（翻訳は`translation`と`translate-onnx`、翻訳LLMのサーバーは`llama-server`、音声認識は`transcription`、読み上げは`tts`、アプリ内のVOICEVOXは`voicevox`、声質変換は`voice-conversion`、おしゃべりAIは`talk-ai`、音声経路は`audio-routing`、OCRは`ocr-runtime`、オーバーレイは`vr-overlay`、OSCなどは`adapters`、同梱サーバーは`speech-server`、モデル取得とテレメトリは`ops`） |

@@ -96,13 +96,13 @@ The limits are set by constants in `native/adapters/src/websocket.rs`. Conversat
 
 | Target | Limit and behavior |
 |---|---|
-| One message | 256 KiB in UTF-8 (`_MAX_OUTGOING_MESSAGE_SIZE`). A larger send is refused at intake with `BufferError` |
-| All pending sends | 128 messages (`_MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`_MAX_PENDING_BYTES`). This includes callbacks waiting to run on the loop, the send queue and the one message being delivered. `send()` and `broadcast()` share the same budget. When it is full, `BufferError` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
-| Send buffer per connection | 1 MiB (`_MAX_CLIENT_BUFFER_BYTES`). A connection that would go over the limit with the next message plus a 14-byte allowance for the frame header has its transport aborted before the write, which disconnects it. Compression is off. A client that keeps reading normally receives every accepted message, in order |
-| Keepalive | A ping every 20 seconds (`_PING_INTERVAL`). 20 seconds from the start of sending the ping until the pong arrives (`_PING_TIMEOUT`), including the time spent waiting for the send buffer to drain; on timeout, the transport is aborted. The app does not wait for a close frame to finish sending |
+| One message | 256 KiB in UTF-8 (`MAX_OUTGOING_MESSAGE_SIZE`). A larger send is refused at intake with `SendError::TooLarge` |
+| All pending sends | 128 messages (`MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`MAX_PENDING_BYTES`). This includes queued messages and the one message being delivered. `send()` and `broadcast()` share the same budget. When it is full, `SendError::QueueFull` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
+| Send buffer per connection | 1 MiB (`MAX_CLIENT_BUFFER_BYTES`). A connection that would go over the limit with the next message plus a 14-byte allowance for the frame header has its transport aborted before the write, which disconnects it. Compression is off. A client that keeps reading normally receives every accepted message, in order |
+| Keepalive | A ping every 20 seconds (`PING_INTERVAL`). 20 seconds from the start of sending the ping until the pong arrives (`PING_TIMEOUT`), including the time spent waiting for the send buffer to drain; on timeout, the transport is aborted. The app does not wait for a close frame to finish sending |
 | Number of connections | Up to 32 connections that are still opening, before the TLS and WebSocket opening steps and the token check (`MAX_OPENING_CONNECTIONS`). A connection beyond that is accepted and closed at once. Up to 64 connected clients (`MAX_CLIENTS`). A client beyond that is closed with 1013 (try again later) |
 
-Delivery yields control back to the loop every 32 connections and after each message. Other connections never wait for a slow connection to drain. The limits above are on the application's buffers and intake, not on the OS socket buffers.
+For each message, `fan_out` handles all connections before the sender calls `yield_now`. Other connections never wait for a slow connection to drain. The limits above are on the application's buffers and intake, not on the OS socket buffers.
 
 ## OBS browser source
 
@@ -153,7 +153,7 @@ Delivery yields control back to the loop every 32 connections and after each mes
 
 - Conformance with each cloud speech recognition service's specification is checked against that service's official documentation.
 - Google's web speech recognition from the Python version (which sent FLAC audio to an unofficial endpoint with the generic key of `speech_recognition`) is not used. The core has neither that endpoint nor that key.
-- For OpenAI-compatible speech recognition, connecting and waiting for the connection pool time out after 10 seconds, and reading and writing the upload time out after 60 seconds. These limit how long communication can go without progress; they are not a deadline for the whole request across retries (up to 0.4, the Python SDK's retries).
+- For OpenAI-compatible speech recognition, the connection timeout is 10 seconds. Reads and writes each time out after 60 seconds. Each request closes its connection, so there is no pool wait. These limit how long communication can go without progress; they are not a deadline for the whole request across retries (up to 0.4, the Python SDK's retries).
 - For automatic detection results from OpenAI-compatible services and Deepgram, the returned language name or code is matched against the selected languages and countries. Differences in letter case and between `_` and `-` are evened out, and candidates that match down to the region and script are preferred. If only the base language is known, the first candidate matching that language is used. If no language was detected, or it matches none of the selected candidates, the text is kept and `language` in the internal recognition result is set to `None`. In the conventional microphone and speaker recognition, the settings snapshot at delivery also keeps this unknown value, and the first candidate language is not attached as a guess. If the request specifies a language explicitly, that language is used.
 - Even for a successful Deepgram response, unless it has the expected result structure, a string transcript and a finite confidence from 0 to 1, it is treated as `TRANSCRIPTION_API_SERVER_ERROR` and passed to the existing error path of the audio pipeline. An empty transcript in a correct structure is treated as an ordinary "no recognition result". Response bodies and secrets are not kept in the diagnostic log.
 - No connection check is sent at startup (up to 0.4, a HEAD request went to `https://huggingface.co/` only when an automatic download at startup was planned; automatic downloading was retired in 0.5.0). The core sends `null` (not checked) on `/run/connected_network`. A boolean value is the result of a check against the download host. The UI shows a connection error only for `false`. This value alone does not make cloud engines and the like unavailable; that is decided by whether each request succeeds.
@@ -491,6 +491,7 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 - There are 17 actions: open the small window, minimize and restore ASTAROT, turn translation, the microphone and the speaker on or off, stop speech, mute and resume audio, turn TTS and RVC on or off, and send each of the 8 saved phrases (#445). None is assigned by default.
 - A saved phrase's key sends the slot's phrase as text typed in the main window is sent ([UC-21](use-cases.md#uc-21-send-a-saved-phrase-with-one-key)); a slot with audio plays it instead of reading the phrase aloud, and a slot with only audio plays it (#1746). The saved phrases are the experimental feature `saved_phrases`: their keys are bound only while it is on. Its key is set beside the phrase on the Saved phrases page, not on the Hotkeys page, which leads there. On Wayland the desktop's confirmation dialog names the action "Send saved phrase 1" to "Send saved phrase 8".
 - The hotkeys for stopping speech, muting, TTS and RVC go through the same code as pressing the same buttons and switches on the main screen. They act on the state at the moment of the press, and show the same confirmations and notices. While audio is muted, if the route is not ready, it does not resume.
+- The 0.9.0 CPUI beta disables global hotkeys in Wayland sessions, even with XWayland. The following registration rules apply to 0.8.x Tauri.
 - On X11 and XWayland they are registered with Tauri's global shortcuts, and on native Wayland with the XDG GlobalShortcuts portal. On KDE, the configured keys are also applied on the desktop side, and a notice is shown if that fails.
 - When registering with the portal fails (declined on the confirmation dialog, timed out or a portal failure), the keys registered before are registered again in a new session. The previous session was closed before the new registration, so otherwise all the keys would be gone (#423). The desktop shows the confirmation dialog only for a registration that includes actions it has not seen yet. Registering again uses the actions of the previous successful registration, so the confirmation dialog does not appear again (checked on KDE Plasma 6.8 and GNOME 51, #561). Registering in a new session before closing the old one is not used, because on KDE, closing either of two sessions that have the same actions makes the keys for those actions stop working. If registering again also fails, the app says so (`portal-shortcuts-not-restored`).
 - Hotkeys are disabled while the settings window shows the Hotkeys page (in a browser, while the settings page is open) and until the core is ready (#1236).
@@ -611,13 +612,13 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 
 | 対象 | 上限・動作 |
 |---|---|
-| 1メッセージ | UTF-8で256 KiB（`_MAX_OUTGOING_MESSAGE_SIZE`）。超える送信は受付時に`BufferError`で拒否する |
-| 送信受付全体 | 128件（`_MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`_MAX_PENDING_BYTES`）。ループで実行を待つコールバック、送信キュー、配信中の1件を含む。`send()`と`broadcast()`は同じ枠を使う。満杯なら待たずに`BufferError`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
-| 接続ごとの送信バッファ | 1 MiB（`_MAX_CLIENT_BUFFER_BYTES`）。次のメッセージとフレームヘッダーの余裕14バイトを加えて上限を超える接続は、書き込む前にtransportをabortして切断する。圧縮は無効。正常に読み続けるクライアントには、受け付けたメッセージを順番にすべて送る |
-| 生存確認 | 20秒ごとにping（`_PING_INTERVAL`）。ping送信開始からpong受信まで20秒（`_PING_TIMEOUT`）。送信バッファが空くのを待つ時間も含め、時間切れならtransportをabortする。closeフレームの送信完了は待たない |
+| 1メッセージ | UTF-8で256 KiB（`MAX_OUTGOING_MESSAGE_SIZE`）。超える送信は受付時に`SendError::TooLarge`で拒否する |
+| 送信受付全体 | 128件（`MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`MAX_PENDING_BYTES`）。送信キュー内のメッセージ、配信中の1件を含む。`send()`と`broadcast()`は同じ枠を使う。満杯なら待たずに`SendError::QueueFull`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
+| 接続ごとの送信バッファ | 1 MiB（`MAX_CLIENT_BUFFER_BYTES`）。次のメッセージとフレームヘッダーの余裕14バイトを加えて上限を超える接続は、書き込む前にtransportをabortして切断する。圧縮は無効。正常に読み続けるクライアントには、受け付けたメッセージを順番にすべて送る |
+| 生存確認 | 20秒ごとにping（`PING_INTERVAL`）。ping送信開始からpong受信まで20秒（`PING_TIMEOUT`）。送信バッファが空くのを待つ時間も含め、時間切れならtransportをabortする。closeフレームの送信完了は待たない |
 | 接続の数 | 開いている途中（TLSとWebSocketの開始の手順、トークンの確認の前）の接続は32まで（`MAX_OPENING_CONNECTIONS`）。超えた接続は受け付けてすぐ閉じる。接続済みのクライアントは64まで（`MAX_CLIENTS`）。超えたクライアントは1013（try again later）で閉じる |
 
-配信は32接続ごと、および1メッセージごとにループへ制御を返す。遅い接続のdrainを他の接続が待つことはない。上記はアプリケーションのバッファと受付の上限で、OSのソケットバッファの上限ではない。
+メッセージごとに`fan_out`が全接続を処理してから送信側が`yield_now`を呼ぶ。遅い接続のdrainを他の接続が待つことはない。上記はアプリケーションのバッファと受付の上限で、OSのソケットバッファの上限ではない。
 
 ## OBSブラウザソース
 
@@ -668,7 +669,7 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 
 - クラウドの音声認識の仕様への準拠は各サービスの公式文書で確かめる。
 - Python 版にあった Google の Web 音声認識（非公式の窓口に`speech_recognition`の汎用のキーで FLAC 音声を送るもの）は使わない。中核にはその窓口もキーもない。
-- OpenAI互換の音声認識では、接続と接続プールの待機を10秒、読み取りとアップロードの書き込みを60秒でタイムアウトさせる。通信が進まない時間の上限であり、再試行をまたぐ要求全体の期限ではない（0.4まではPython SDKの再試行）。
+- OpenAI互換の音声認識では、接続の期限は10秒、読み取りと書き込みは各60秒である。要求ごとに接続を閉じるためプール待ちはない。通信が進まない時間の上限であり、再試行をまたぐ要求全体の期限ではない（0.4まではPython SDKの再試行）。
 - OpenAI互換、Deepgramの自動検出結果は、返された言語名・コードを選択済みの言語と国に照合する。大文字小文字や`_`と`-`の違いを揃え、地域・文字体系まで一致する候補を優先する。ベース言語しか分からない場合は、その言語に一致する最初の候補を使う。検出言語がない、または選択候補に一致しない場合は、本文を保持し、内部の認識結果の`language`を`None`とする。従来のマイク・スピーカー認識では、配送時の設定スナップショットでもこの不明な値を保ち、先頭の候補言語を推測で付けない。要求で言語を明示した場合は、その指定を使う。
 - Deepgramの成功応答でも、結果の構造、文字列の本文、0〜1の有限な数値の信頼度が揃わなければ`TRANSCRIPTION_API_SERVER_ERROR`として扱い、既存の音声パイプラインのエラー経路に渡す。構造が正しい空の本文は、通常の「認識結果なし」として扱う。応答本文や秘密情報は診断ログに残さない。
 - 起動時に接続の確認を送らない（0.4までは、起動時の自動取得を予定しているときだけ`https://huggingface.co/`へHEADを送っていた。自動取得は0.5.0で引退した）。中核は`/run/connected_network`に`null`（未確認）を送る。真偽値なら取得ホストへの確認結果を表す。UIは`false`のときだけ接続エラーを表示する。この値だけでクラウドのエンジンなどを使えない状態にはせず、各要求の成否で判定する。
@@ -1006,6 +1007,7 @@ VRパネルで会話ログを閉じている間も、状態の受信とログの
 - 動作は17: 小窓を開く、ASTAROTの最小化と再表示、翻訳・マイク・スピーカーのオンオフ、読み上げの停止、音声のミュートと再開、TTSとRVCのオンオフ、8つの定型文をそれぞれ送る（#445）。既定ではどれも割り当てない。
 - 定型文のキーは、その枠の文をメイン画面の入力と同じように送る（[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）。音声のある枠は読み上げの代わりにそれを流し、音声だけの枠はそれだけを流す（#1746）。定型文は実験的機能`saved_phrases`で、そのキーはオンの間だけ登録する。キーはホットキーのページではなく、定型文のページで文のそばに設定する。ホットキーのページからはそこへ案内する。Waylandでは、デスクトップの確認画面が動作を「Send saved phrase 1」〜「Send saved phrase 8」と出す。
 - 読み上げの停止、ミュート、TTS、RVCのホットキーは、メイン画面の同じボタンとスイッチを押したのと同じ処理を通る。押した時点の状態で判断し、同じ確認とお知らせが出る。ミュート中に経路の準備ができていなければ、再開はしない。
+- 0.9.0ベータのCPUI版はWaylandセッションではXWaylandがあってもグローバルホットキーを無効にする。以下の登録方法は0.8.xのTauri版に限る。
 - X11とXWaylandではTauriのグローバルショートカット、ネイティブのWaylandではXDG GlobalShortcuts portalで登録する。KDEでは設定したキーをデスクトップ側にも反映し、反映できなかったときはお知らせを出す。
 - ポータルでの登録が失敗したとき（確認画面で断った、時間切れ、ポータルの失敗）は、前に登録していたキーを新しいセッションで登録し直す。前のセッションは新しい登録の前に閉じているので、そのままではすべてのキーが消えるためである（#423）。デスクトップが確認画面を出すのは、まだ見ていない動作を含む登録のときだけである。登録し直すのは前に成功した登録の動作なので、確認画面はもう一度出ない（KDE Plasma 6.8 と GNOME 51 で確かめた。#561）。新しいセッションで登録してから古いセッションを閉じる方法は使わない。KDEでは、同じ動作を持つ2つのセッションのどちらかを閉じると、その動作のキーが効かなくなる。登録し直しも失敗したときは、そのことを知らせる（`portal-shortcuts-not-restored`）。
 - 設定のウィンドウがホットキーのページを出している間（ブラウザーでは設定のページを開いている間）と、中核の準備ができるまでは無効にする（#1236）。
