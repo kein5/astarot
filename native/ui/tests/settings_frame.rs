@@ -625,6 +625,8 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
     assert_eq!(stage.labels(Role::Link).len(), 16);
     assert!(stage.find(Role::CheckBox, "Translation").is_none(), "the lists are closed at first");
+    assert!(stage.find(Role::Button, uses).is_none(), "the name must not promise to filter the panel");
+    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
     let others = |config: &Config| -> Vec<(String, Value)> {
         config.values().into_iter().filter(|(key, _)| key != "USAGE_PRESETS" && key != "USAGE_ENVIRONMENT").collect()
     };
@@ -641,8 +643,9 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     // "Everything" is the only use picked: it cannot be unpicked.
     assert!(stage.node(Role::CheckBox, "Everything").is_disabled());
 
-    // A specific use takes the place of "Everything".
-    stage.click(Role::CheckBox, "Voice changer (RVC)");
+    // Press the words beside the checkbox. A specific use replaces "Everything".
+    let check = stage.rect(Role::CheckBox, "Voice changer (RVC)");
+    stage.press_at(check.x + check.w + 18.0, check.y + check.h / 2.0);
     assert_eq!(config.read(keys::USAGE_PRESETS), ["voice_changer"]);
     let pages = |stage: &Stage| -> Vec<String> { stage.labels(Role::Link) };
     let expected = |ids: &[PageId]| -> Vec<String> { ids.iter().copied().map(label).collect() };
@@ -679,7 +682,7 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     stage.click(Role::RadioButton, "Desktop");
     assert_eq!(config.read(keys::USAGE_ENVIRONMENT), "desktop");
     assert_eq!(pages(&stage), shown);
-    assert!(stage.find(Role::Button, "Used for: Desktop · Translation, Voice changer (RVC). Choose the features the main page and this menu show").is_some());
+    assert!(stage.find(Role::Button, "Used for: Desktop · Translation, Voice changer (RVC). Choose which settings to show").is_some());
 
     // "Everything" clears the specific uses and shows every page again.
     stage.click(Role::CheckBox, "Everything");
@@ -809,7 +812,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         round.push(at);
     }
     let names: Vec<&str> = round.iter().map(|(_, name)| name.as_str()).collect();
-    let uses = "Used for: VR and desktop · Voice changer (RVC). Choose the features the main page and this menu show";
+    let uses = "Used for: VR and desktop · Voice changer (RVC). Choose which settings to show";
     assert_eq!(
         names,
         [
@@ -1297,14 +1300,14 @@ fn narrow_short_window_can_still_open_and_change_the_uses() {
     // Narrow AND inside the host's unified scroll area (400×300), so the rail stays compact.
     let mut stage = Stage::with(theme, 400.0, 300.0, true);
     assert!(stage.frame().layout().compact);
-    let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
+    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
     stage.click(Role::Button, uses);
     assert!(stage.find(Role::RadioGroup, "Where").is_some(), "uses radio group opens in compact+scroll mode");
     assert!(stage.find(Role::Group, "What for").is_some(), "uses purpose group opens in compact+scroll mode");
     stage.click(Role::RadioButton, "Desktop");
     assert_eq!(stage.app.config.read(keys::USAGE_ENVIRONMENT), "desktop");
     // Clicking the uses button again closes the panel (its label now names Desktop).
-    stage.click(Role::Button, "Used for: Desktop · Everything. Choose the features the main page and this menu show");
+    stage.click(Role::Button, "Used for: Desktop · Everything. Choose which settings to show");
     assert!(stage.find(Role::RadioGroup, "Where").is_none());
 }
 
@@ -1393,7 +1396,7 @@ fn changing_usage_environment_refreshes_the_developer_settings_list() {
             let _ = ctx.frame(target, app);
         }
     };
-    let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
+    let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
     click(&mut ctx, &mut target, &mut app, Role::Button, uses);
     click(&mut ctx, &mut target, &mut app, Role::RadioButton, "Desktop");
     assert_eq!(config.read(keys::USAGE_ENVIRONMENT), "desktop");

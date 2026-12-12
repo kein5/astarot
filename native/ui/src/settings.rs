@@ -373,8 +373,6 @@ const NOTICE_STAYS: Duration = Duration::from_secs(5);
 const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 
-/// The control panel's title, as the shipping app's panel has it. Not translated there either.
-const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
 pub const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 520.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
@@ -2585,7 +2583,7 @@ impl SettingsApp {
     /// known; elsewhere the system places it.
     pub fn control_panel_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
-        options.title = CONTROL_PANEL_TITLE.to_owned();
+        options.title = astarot_i18n::keys::cpui::PANEL_WINDOW.to_string();
         options.size = CONTROL_PANEL_SIZE;
         options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
         options.max_size = None;
@@ -2602,7 +2600,7 @@ impl SettingsApp {
     /// where that is known.
     fn quick_chat_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
-        options.title = crate::quick_chat::TITLE.to_owned();
+        options.title = astarot_i18n::keys::cpui::CHAT_WINDOW.to_string();
         options.size = crate::quick_chat::SIZE;
         options.min_size = Some(crate::quick_chat::MIN_SIZE);
         options.max_size = None;
@@ -3160,6 +3158,7 @@ impl SettingsApp {
                                     );
                                 let start_resp = ui
                                     .button(tr!(text::voice_route::START))
+                                    .primary()
                                     .disabled(!can_start)
                                     .aria_description(desc)
                                     .response();
@@ -3170,11 +3169,12 @@ impl SettingsApp {
                                 // A request still on its way counts as something to stop,
                                 // whatever the phase says: only "stop" takes a start back.
                                 let can_stop = stop_is_offered(snap);
-                                let stop_resp = ui
+                                let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
                                     .button(tr!(text::voice_route::STOP))
+                                    .outline()
                                     .disabled(!can_stop)
                                     .aria_description(desc)
-                                    .response();
+                                    .response());
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
@@ -3705,7 +3705,12 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            self.tts_page.show_main(ui, theme, page, &self.config, link.as_deref());
+            if let Some(link) = link.as_deref()
+                && let Some(wait) = self.languages.poll(link, now)
+            {
+                ui.request_repaint_after(wait);
+            }
+            self.tts_page.show_with_languages(ui, theme, page, &self.config, link.as_deref(), self.languages.view().as_ref());
             // The virtual microphone: its row is shown only where a virtual cable is needed
             // (Windows). The row reads the cables; nothing plays before the guide's own button is
             // pressed.
@@ -3911,7 +3916,8 @@ impl SettingsApp {
                     .items_center()
                     .bg(bg)
                     .children(|ui| {
-                        if ui.button(tr!(text::developer::SELECT)).small().clicked() {
+                        let name = tr!(astarot_i18n::keys::cpui::SELECT_NAMED, name = &self.config_rows[i].key).to_string();
+                        if ui.button(tr!(text::developer::SELECT)).small().aria_label(&name).clicked() {
                             *clicked_row = Some(i);
                         }
                         ui.text(&self.config_rows[i].display)

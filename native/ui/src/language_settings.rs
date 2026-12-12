@@ -551,6 +551,10 @@ mod tests {
         assert_eq!(view.pair(), ("Japanese (Japan)".to_owned(), "English (United States)".to_owned()));
         let used: Vec<bool> = view.targets.iter().map(|(_, used)| *used).collect();
         assert_eq!(used, [true, false, false], "only the first target is in use");
+        let slots = crate::tts_page::translation_slots(Some(&view));
+        assert_eq!(slots[0], ("1".into(), "1 · English (United States)".into()));
+        assert_eq!(slots[1], ("2".into(), "2 · Not set".into()));
+        assert_eq!(slots[2], ("3".into(), "3 · Not set".into()));
         assert!(view.can_add_target() && !view.can_remove_target());
         // A saved language the list does not hold is still among the choices.
         assert!(view.languages.iter().any(|(_, label)| label == "French (France)"));

@@ -320,6 +320,10 @@ impl TtsPage {
     /// Draws what is read aloud, where it plays and the engine that reads Japanese: the rows the
     /// virtual microphone's row follows.
     pub fn show_main(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
+        self.show_with_languages(ui, theme, page, config, link, None);
+    }
+
+    pub(crate) fn show_with_languages(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, languages: Option<&crate::language_settings::LanguageView>) {
         let voice = config.get("VOICE_SETTINGS");
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let ready = link.is_some_and(CoreLink::is_ready);
@@ -327,7 +331,7 @@ impl TtsPage {
         let mut change: Option<Value> = None;
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
-            setting_group(ui, theme, &tr!(page_text::tts_settings::LABEL).to_string(), |ui| {
+            setting_group(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), |ui| {
                 describe(ui, theme, &own_text::DESCRIPTION.to_string());
                 let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = of("mode");
@@ -336,7 +340,7 @@ impl TtsPage {
                 }
                 // The slot matters only while something translated is read.
                 let translated = of("mode") == "translated" || of("mic_mode") == "translated";
-                let slots: Vec<(String, String)> = ["1", "2", "3"].iter().map(|slot| (slot.to_string(), slot.to_string())).collect();
+                let slots = translation_slots(languages);
                 let slot = of("target_slot");
                 if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
                     change = Some(json!({ "target_slot": chosen }));
@@ -962,6 +966,21 @@ fn voice_code_words(code: &str) -> String {
         Some(key) => key.to_string(),
         None => code.to_owned(),
     }
+}
+
+/// Keep the saved slot numbers stable when the current preset changes.
+pub(crate) fn translation_slots(languages: Option<&crate::language_settings::LanguageView>) -> Vec<(String, String)> {
+    (0..3).map(|i| {
+        let slot = (i + 1).to_string();
+        let label = languages.map_or_else(|| slot.clone(), |view| {
+            let name = match view.targets.get(i) {
+                Some((key, true)) => view.label_of(key),
+                _ => astarot_i18n::keys::cpui::SLOT_UNSET.to_string(),
+            };
+            format!("{slot} · {name}")
+        });
+        (slot, label)
+    }).collect()
 }
 
 /// A line under a group's heading that says what the group is for.

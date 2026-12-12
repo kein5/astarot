@@ -141,7 +141,7 @@ voice:
     off: "オフ（無音を送る）"
     original: "原文"
     translated: "翻訳文"
-    target_slot: "読み上げる翻訳先の番号"
+    target_slot: "読み上げる翻訳先"
     output_device: "出力デバイス"
     select_output: "出力先を選択"
     disconnected: "未接続"
@@ -2600,6 +2600,9 @@ voice_setup_errors:
     managed_setup_manual_config_legacy: "以前の版のために置いたPipeWireの設定（90-vrct-managed.conf）が、仮想マイクを古い名前で作っています。この版の90-astarot-managed.confに置き換えてください。削除すると、ASTAROTが仮想マイクを準備します。"
 
 vc_runtime:
+    loading_list: "実行環境の一覧を読み込んでいます…"
+    catalog_error: "実行環境の一覧を読み込めませんでした。"
+    catalog_empty: "利用できる実行環境はありません。"
     title: "{{name}}の実行環境"
     # Where it is one of a pair of builds for different GPUs (#945): whether it fits the user's GPU.
     fit_fits: "お使いのGPU向け"
@@ -2691,6 +2694,9 @@ vc_runtime:
     phase_verifying_voicevox: "読み込めるかを確かめています"
 
 model_downloads:
+    catalog_error: "モデルの一覧を読み込めませんでした。"
+    catalog_empty: "利用できるモデルはありません。"
+    catalog_retry: "再試行"
     hardware_title: "GPUとメモリ"
     exact_bytes: "{{bytes}} バイト"
     title: "既定モデルのダウンロード"
@@ -3646,7 +3652,7 @@ first_run_setup:
     # Set up on their own pages (#1572): the voice changer and chat reading.
     rvc:
         heading: "ボイスチェンジャー（RVC）"
-        what: "ボイスチェンジャーには、実行環境と声のモデルが要ります。そのページで準備してください。ここでは何もダウンロードしません。"
+        what: "「高度な設定」で実行環境と声のモデルを取得し、「ボイスチェンジャー」で選びます。"
         action: "準備"
     ocr:
         heading: "チャット読み取り"
@@ -4371,6 +4377,19 @@ resource_forecast:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    usage_help: "用途に合わせて設定項目を表示します。パネルには6個のスイッチが残ります。非表示の項目も検索できます。"
+    usage_button: "用途：{{names}}。表示する設定項目を選びます"
+    rvc_group: "声の変換と出力"
+    phrase_details: "定型文の送信と再生について"
+    tts_group: "読み上げる内容"
+    ocr_group: "吹き出しの文字"
+    update_group: "現在のバージョンと更新"
+    open_page: "{{page}}を開く"
+    more_models: "他のモデルを表示"
+    panel_window: "ASTAROT コントロールパネル"
+    chat_window: "ASTAROT チャット入力の小窓"
+    slot_unset: "未設定"
+    select_named: "{{name}}を選択"
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"
@@ -4403,7 +4422,7 @@ cpui:
         # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
         # are fetched.
         rvc:
-            setup_pointer: "ランタイムと声のモデルは「高度な設定」のページで、ライセンスとサイズを確かめてから取得します。"
+            setup_pointer: "「高度な設定」で実行環境と声のモデルを取得し、ここで選びます。"
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "アドレスをコピー"
@@ -4508,8 +4527,8 @@ cpui:
             outputs: "出力・連携スイッチ"
             outputs_description: "翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え"
             translation: "翻訳を有効化"
-            chatbox: "Chatbox 送信 (OSC)"
-            caption_overlay: "字幕オーバーレイ (Caption)"
+            chatbox: "チャットボックスに送信（OSC）"
+            caption_overlay: "字幕を重ねて表示"
         translation:
             title: "翻訳"
             instructions_description: "LLM で翻訳するときに添える指示"
@@ -4616,7 +4635,7 @@ cpui:
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
         prepare_heading: "準備するもの"
-        prepare_lead: "モデルは、各機能のページでライセンスとサイズを確かめてから取得します。そのページでボタンを押すまで、何も始まりません。"
+        prepare_lead: "モデルを取得する前にライセンスとサイズを確認してください。ボイスチェンジャーのモデルは「高度な設定」で取得します。"
         language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"
     # 入力の小窓（native/ui/src/quick_chat.rs）。

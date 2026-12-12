@@ -294,3 +294,22 @@ fn the_probe_is_measured_again_only_on_its_button() {
     // Without a core the button cannot be pressed, and nothing else measures.
     assert!(stage.node(Role::Button, &text::HARDWARE_REFRESH.to_string()).is_disabled());
 }
+#[test]
+fn a_long_catalog_expands_without_hiding_an_active_download_or_starting_a_review() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    stage.target = Offscreen::new(640.0, 2600.0, 1.0).expect("offscreen");
+    let models: Vec<_> = (1..=14).map(|i| json!({"id": i.to_string(), "name": format!("Voice {i}")})).collect();
+    let state = json!({"jobs": {"14": {"job_id": "j1", "action": "download", "phase": "downloading"}}});
+    stage.app.downloads.set_for_test(&json!({"models": models}), &state);
+    stage.frames(3);
+    let cancel = tr!(text::CANCEL_NAMED, name = "Voice 14").to_string();
+    assert!(stage.says("Voice 12"));
+    assert!(!stage.says("Voice 13"));
+    assert_eq!(stage.named(Role::Button, &cancel).len(), 1);
+    stage.click(Role::Button, "Show more models");
+    assert!(stage.says("Voice 13"));
+    assert_eq!(stage.named(Role::Button, &cancel).len(), 1);
+    assert!(!stage.says("Show more models"));
+    assert!(stage.app.downloads.reviewed().is_none());
+}

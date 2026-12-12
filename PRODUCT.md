@@ -8,6 +8,8 @@ adaptive
 ## Product purpose
 A desktop communication application with a Rust backend (up to 0.4.x the backend was a bundled Python program). It combines chat translation, transcription, text-to-speech and optional voice conversion for VRChat. Stable 0.8.x releases use React 19 in Tauri's desktop WebView. Starting with the 0.9.0 beta, beta packages contain only the native CPUI app. The desktop and VR UI is moving to native Rust on CPUI ([ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)).
 
+In the CPUI beta, users type messages in the control panel or Quick Chat. Choosing what to use filters Settings and leaves all six panel switches in place. Users can stop speech and mute output from the panel.
+
 ## Users and operating context
 The maintainer tests on Linux and Steam Frame. Users communicate in Japanese and use the application alongside VRChat. Fast access to text input, TTS/RVC enable state, audio routes and a reliable stop/mute action matters during a conversation. Windows builds carry the same voice features through a user-installed virtual cable, and can fetch the RVC runtime after consent (Seed-VC is no longer offered from 0.5.0); physical use with VRChat on Windows remains a separate validation target.
 
@@ -32,6 +34,8 @@ adaptive
 
 ## 製品の目的
 Rustのバックエンドを持つ、デスクトップで会話に使うアプリです（0.4.xまでは、同梱したPythonのプログラムがバックエンドでした）。VRChat向けに、チャットの翻訳、音声認識、テキスト読み上げ、任意で使う声質変換をまとめています。安定版の0.8.xでは、TauriのWebViewでReact 19の画面を表示します。0.9.0のベータから、ベータ版のパッケージにはCPUIのアプリだけが入ります。デスクトップとVRのUIは、CPUIによるRustネイティブへ移している途中です（[ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)）。
+
+CPUIのベータ版では、パネルかチャット入力の小窓でメッセージを入力します。用途に合わせて設定項目を絞っても、パネルには6個のスイッチが残ります。パネルから読み上げを止めたり音声出力をミュートしたりできます。
 
 ## 利用者と使う状況
 保守担当者はLinuxとSteam Frameで試します。利用者は日本語で会話し、VRChatと一緒にこのアプリを使います。会話の最中は、文字の入力、TTSとRVCのオンとオフの状態、音声の経路、確実に動く停止とミュートの操作に、すぐ手が届くことが大切です。Windowsのビルドは、利用者が入れた仮想ケーブルを通して同じ音声の機能を持ち、同意を得たあとでRVCの実行環境を取得できます（Seed-VCは0.5.0から提供していません）。WindowsでVRChatと一緒に実機で使うことは、別の検証の対象のままです。

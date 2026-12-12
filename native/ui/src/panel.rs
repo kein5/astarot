@@ -316,7 +316,12 @@ impl ControlPanel {
             let mute_scope = voice.mute_scope().to_string();
             let mut pressed = voice.muted();
             let words = if voice.muted() { voice_ui::TOPBAR_MUTED } else { voice_ui::MUTE_SHORT };
-            let mute = ui
+            let mut colors = ui.theme();
+            if pressed {
+                colors.foreground = theme.palette.state_warning;
+                colors.secondary = theme.palette.surface;
+            }
+            let mute = ui.with_theme(colors, |ui| ui
                 .toggle(&mut pressed, words)
                 .small()
                 .outline()
@@ -324,7 +329,7 @@ impl ControlPanel {
                 .disabled(!cx.ready || voice.resume_blocked())
                 .aria_label(&name)
                 .tooltip(&mute_scope)
-                .response();
+                .response());
             if cx.ready && !voice.resume_blocked() {
                 self.stops.add(&mute);
             }
@@ -669,20 +674,21 @@ impl ControlPanel {
                     actions.push(PanelAction::MessageLeft);
                 }
                 self.message_focused = focused;
+                let can_send = cx.ready && !message.sending && !draft.trim().is_empty();
                 if message.rules.show_button {
-                    let button = ui
+                    let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
                         .button(tr!(studio::SEND_MESSAGE))
                         .small()
                         .primary()
                         .when(narrow, |button| button.w_fill())
-                        .disabled(!cx.ready || message.sending)
-                        .response();
-                    if cx.ready && !message.sending {
+                        .disabled(!can_send)
+                        .response());
+                    if can_send {
                         self.stops.add(&button);
                     }
                     send |= button.clicked();
                 }
-                if send && cx.ready && !message.sending {
+                if send && can_send {
                     actions.push(PanelAction::SendMessage);
                 }
             });

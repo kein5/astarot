@@ -28,8 +28,6 @@ use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
 use crate::message_box::{CHATBOX_MAX_LENGTH, chatbox_length, is_too_long};
 
-/// The window's title, as the shipping app's. Not translated there either.
-pub const TITLE: &str = "ASTAROT Quick Chat";
 /// The window's size when it opens and the smallest it gets, in logical px.
 pub const SIZE: (f32, f32) = (480.0, 160.0);
 pub const MIN_SIZE: (f32, f32) = (320.0, 120.0);
@@ -189,7 +187,9 @@ impl QuickChat {
                     }
                 });
                 let blank = draft.trim().is_empty();
-                let button = ui.button(text::SEND.to_string()).small().primary().disabled(!cx.can_send() || blank).response();
+                let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| {
+                    ui.button(text::SEND.to_string()).small().primary().disabled(!cx.can_send() || blank).response()
+                });
                 send |= button.clicked();
             });
             if send && cx.can_send() && !draft.trim().is_empty() {

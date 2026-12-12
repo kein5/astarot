@@ -762,6 +762,12 @@ fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
         let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
         stage.app.switches = six();
         stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+        for empty in ["", "  "] {
+            stage.app.draft = empty.into();
+            stage.frames(3);
+            assert!(stage.node(Role::Button, &send_name()).is_disabled());
+        }
+        stage.app.draft = "hello".into();
         stage.frames(3);
         for (role, name) in [(Role::TextInput, field_name()), (Role::Button, send_name())] {
             stage.tab_to(role, &name);

@@ -716,7 +716,7 @@ impl SettingsFrame {
             }
             None => tr!(astarot_i18n::keys::common::LOADING).to_string(),
         };
-        let name = tr!(usage_presets::BUTTON_LABEL, names = &summary).to_string();
+        let name = tr!(astarot_i18n::keys::cpui::USAGE_BUTTON, names = &summary).to_string();
         if compact {
             // A floating icon rail closes its inline lists once collapsed back to icons.
             // When the rail cannot widen (`!floats`, narrow + short window), keep `usage_open`
@@ -734,7 +734,7 @@ impl SettingsFrame {
         // A row of the rail, which names the uses picked on one line and keeps to the rail's
         // width; what the uses do is its tooltip.
         let entry = SidebarEntry { label: &summary, name: &name, icon: Some(IconName::Filter), compact };
-        let help = tr!(usage_presets::HELP).to_string();
+        let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
         let (response, pressed) = sidebar_action(ui, theme, entry, &help);
         stops.push(response);
         if pressed && usage.purposes.is_some() {
@@ -768,14 +768,20 @@ impl SettingsFrame {
             for choice in Environment::ALL {
                 let words = choice.label().to_string();
                 // The words stand beside the button, where they wrap inside the rail.
-                ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
                     let button = ui.radio(&mut environment, choice, "").aria_label(&words);
-                    let resp = button.tooltip(choice.description()).response();
+                    let response = button.tooltip(choice.description()).response();
                     if let Some(stops) = stops.as_deref_mut() {
-                        stops.push(resp);
+                        stops.push(response);
                     }
                     ui.text(&words).w_fill();
+                    response
                 });
+                if row.clicked() && !response.clicked() {
+                    environment = choice;
+                    ui.focus(&response);
+                    ui.request_repaint();
+                }
             }
         });
         if environment != usage.environment {
@@ -795,7 +801,7 @@ impl SettingsFrame {
                 // The last use picked stays: something is always picked.
                 let last = checked && picked.len() == 1;
                 let words = purpose.label().to_string();
-                ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
                     let response = ui
                         .checkbox(&mut checked, "")
                         .aria_label(&words)
@@ -810,7 +816,13 @@ impl SettingsFrame {
                     }
                     let color = if last { theme.palette.description_text } else { theme.palette.text };
                     ui.text(&words).w_fill().text_color(color);
+                    response
                 });
+                if !last && row.clicked() && !response.clicked() {
+                    toggled = Some(purpose);
+                    ui.focus(&response);
+                    ui.request_repaint();
+                }
             }
         });
         if let Some(purpose) = toggled {

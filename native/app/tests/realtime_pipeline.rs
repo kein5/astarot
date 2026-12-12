@@ -984,7 +984,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
             .map(|(_, _, disabled)| *disabled)
     };
     let running = controls(&mut ctx);
-    for output in ["翻訳を有効化", "Chatbox 送信 (OSC)", "字幕オーバーレイ (Caption)", "テキスト読み上げ（TTS）"] {
+    for output in ["翻訳を有効化", "チャットボックスに送信（OSC）", "字幕を重ねて表示", "テキスト読み上げ（TTS）"] {
         assert!(
             running.iter().any(|(role, label, _)| *role == cpui::accesskit::Role::Switch && label == output),
             "{output} is a switch: {running:?}"
@@ -1163,8 +1163,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "マイクデバイス",
         "出力・連携スイッチ",
         "翻訳を有効化",
-        "Chatbox 送信 (OSC)",
-        "字幕オーバーレイ (Caption)",
+        "チャットボックスに送信（OSC）",
+        "字幕を重ねて表示",
         "テキスト読み上げ（TTS）",
     ];
     let english = [

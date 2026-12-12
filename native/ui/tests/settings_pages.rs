@@ -358,7 +358,7 @@ fn the_vrchat_page_leads_to_the_pages_that_set_the_rest() {
     stage.open_more();
     // No way is shown before its page has what it leads to.
     assert!(!stage.says("Set on other pages"));
-    assert!(stage.find(Role::Button, "Chat reading (OCR)").is_none());
+    assert!(stage.find(Role::Button, "Open Chat reading (OCR)").is_none());
     stage.app.vrchat.offer_way_to(PageId::Tts, true);
     stage.frames(3);
     assert!(stage.find(Role::Button, "Speech output: Choose the output").is_some());
@@ -370,7 +370,7 @@ fn the_vrchat_page_leads_to_the_pages_that_set_the_rest() {
     // Each button says where it leads; its row says what is set there.
     stage.click(Role::Button, "OSC destination: Change the destination");
     stage.click(Role::Button, "Speech output: Choose the output");
-    stage.click(Role::Button, "Chat reading (OCR)");
+    stage.click(Role::Button, "Open Chat reading (OCR)");
     assert_eq!(stage.app.opened, [PageId::AdvancedSettings, PageId::Tts, PageId::Ocr]);
 }
 
@@ -478,7 +478,7 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
         // The way to chat reading at the foot of the page. Tab brings it into view, in the low
         // window by scrolling the whole frame; it is pressed where it is then.
         let button = |ctx: &Context| {
-            let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Chat reading (OCR)"))?.1;
+            let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Open Chat reading (OCR)"))?.1;
             let b = node.bounds()?;
             (b.y0 >= 0.0 && b.y1 <= f64::from(height)).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
         };
@@ -1684,7 +1684,7 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     // core.
     assert_eq!(stage.node(Role::ComboBox, "Chat voice").value(), Some("Off / silent send"));
     assert!(stage.node(Role::ComboBox, "Chat voice").is_disabled(), "no core: nothing can be changed");
-    assert!(stage.node(Role::ComboBox, "Translation slot").is_disabled());
+    assert!(stage.node(Role::ComboBox, "Translation to read aloud").is_disabled());
     assert!(stage.node(Role::ComboBox, "Output device").is_disabled(), "no device was listed");
     assert!(!stage.says("Choose an output device to read aloud."), "nothing is read aloud");
 

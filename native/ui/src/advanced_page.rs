@@ -160,6 +160,7 @@ pub struct AdvancedPage {
     texts: Texts,
     /// The change of the folder of the message logs: its refusal has words of its own.
     log_write: RequestSlot,
+    folder_check: Option<std::sync::mpsc::Receiver<Result<String, &'static str>>>,
     /// Why the folder was not taken, in words.
     log_problem: Option<String>,
     /// The row whose folder the file manager was opened with.
@@ -199,11 +200,18 @@ impl AdvancedPage {
     pub fn poll_away(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         // "Open" pressed with a change of the log folder opens it once the change is taken,
         // whichever page is shown then.
+        self.take_folder_check(link);
         if self.open_when_saved {
             self.take_log_answer(link);
             self.writes.poll(link);
         }
-        self.gpu.waits_for_core().then(|| self.gpu.poll(link, now)).flatten()
+        let gpu = self.gpu.waits_for_core().then(|| self.gpu.poll(link, now)).flatten();
+        self.next_poll(gpu)
+    }
+
+    fn next_poll(&self, gpu: Option<Duration>) -> Option<Duration> {
+        let folder = self.folder_check.as_ref().map(|_| Duration::from_millis(50));
+        gpu.into_iter().chain(folder).min()
     }
 
     /// The GPU report, for a test that gives it a state.
@@ -214,7 +222,7 @@ impl AdvancedPage {
 
     /// Whether the change of the folder of the message logs waits for the core's answer.
     pub fn log_folder_is_pending(&self) -> bool {
-        self.log_write.is_pending()
+        self.folder_check.is_some() || self.log_write.is_pending()
     }
 
     /// Once a frame while the page is shown: takes the answers and what a picker chose, and
@@ -236,6 +244,7 @@ impl AdvancedPage {
                 self.opened = Some(row);
             }
         }
+        self.take_folder_check(link);
         self.take_log_answer(link);
         match dialogs.take_outcome(&DialogKey::new(LOG_FOLDER_PICKER)) {
             Some(DialogOutcome::Picked(paths)) => {
@@ -251,7 +260,25 @@ impl AdvancedPage {
             Some(DialogOutcome::Unavailable) => self.log_problem = Some(log_folder_words("folder_picker_unavailable")),
             Some(DialogOutcome::Cancelled) | None => {}
         }
-        wait
+        self.next_poll(wait)
+    }
+
+    fn take_folder_check(&mut self, link: &CoreLink) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(check) = &self.folder_check else { return };
+        let result = match check.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("log_directory_missing"),
+            Ok(result) => result,
+        };
+        self.folder_check = None;
+        match result {
+            Ok(path) if link.is_ready() => self.save_log_folder(Some(link), Some(path)),
+            result => {
+                self.open_when_saved = false;
+                self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(result.err().unwrap_or("log_directory_missing"))));
+            }
+        }
     }
 
     /// Takes the answer to a change of the folder of the message logs. "Open" that was pressed
@@ -295,8 +322,9 @@ impl AdvancedPage {
         let until = Instant::now() + wait;
         loop {
             self.writes.poll(link);
+            self.take_folder_check(link);
             self.log_write.poll(link);
-            let waits = self.writes.has_pending() || self.log_write.is_pending() || self.servers.waits(link);
+            let waits = self.writes.has_pending() || self.log_folder_is_pending() || self.servers.waits(link);
             if !waits || Instant::now() >= until {
                 return;
             }
@@ -343,15 +371,25 @@ impl AdvancedPage {
                 self.texts.set_problem(rows::LOG_FOLDER, None);
                 return FolderCommit::Same;
             }
-            Ok(path) => match std::fs::metadata(&path) {
-                Ok(found) if found.is_dir() => {
-                    self.texts.set_problem(rows::LOG_FOLDER, None);
-                    self.save_log_folder(link, Some(path));
-                    return if self.log_write.is_pending() { FolderCommit::Sent } else { FolderCommit::NotSent };
+            Ok(path) => {
+                if self.log_folder_is_pending() || link.is_none_or(|link| !link.is_ready()) {
+                    return FolderCommit::NotSent;
                 }
-                Ok(_) => "log_directory_not_directory",
-                Err(_) => "log_directory_missing",
-            },
+                let (tx, rx) = std::sync::mpsc::channel();
+                if std::thread::Builder::new().spawn(move || {
+                    let result = match std::fs::metadata(&path) {
+                        Ok(found) if found.is_dir() => Ok(path),
+                        Ok(_) => Err("log_directory_not_directory"),
+                        Err(_) => Err("log_directory_missing"),
+                    };
+                    let _ = tx.send(result);
+                }).is_ok() {
+                    self.texts.set_problem(rows::LOG_FOLDER, None);
+                    self.folder_check = Some(rx);
+                    return FolderCommit::Sent;
+                }
+                "log_directory_missing"
+            }
         };
         // Said under the field until it is typed over or Escape puts the saved folder back.
         self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(problem)));
@@ -375,7 +413,7 @@ impl AdvancedPage {
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved_folder = log_folder_in_use(config);
         self.folder_in_use = saved_folder.clone();
-        let log_pending = self.log_write.is_pending();
+        let log_pending = self.log_folder_is_pending();
         let (mut choose, mut reset, mut open_logs, mut open_config) = (false, false, false, false);
         let mut folder_to_save = None;
         let opened = self.opened;
@@ -662,6 +700,15 @@ impl AdvancedPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_folder_does_not_block_gpu_updates() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let page = AdvancedPage { folder_check: Some(rx), ..AdvancedPage::default() };
+        assert!(page.log_folder_is_pending());
+        assert_eq!(page.next_poll(None), Some(Duration::from_millis(50)));
+        assert_eq!(page.next_poll(Some(Duration::ZERO)), Some(Duration::ZERO));
+    }
 
     #[test]
     fn a_folder_is_a_whole_path_before_it_is_sent() {

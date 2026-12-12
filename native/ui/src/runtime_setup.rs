@@ -335,7 +335,7 @@ impl RuntimeSetup {
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
         if self.runtimes.is_empty() {
-            ui.text(tr!(model_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING_LIST, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
         }
         if let Some(refusal) = self.refusal() {
