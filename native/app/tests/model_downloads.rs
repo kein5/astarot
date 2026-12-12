@@ -691,7 +691,7 @@ fn check_voice_again(run: &Run) -> ModelDownloads {
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     eventually("the first apply finishes", || {
         downloads.poll_with(&run.link, Some(config), Instant::now());
-        downloads.job(id).is_some_and(|job| job.phase == "applied")
+        !downloads.is_applying(id) && !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
     });
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     downloads
@@ -851,7 +851,12 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
         let reopened = Run::open(run.dir, speech_services(), Hooks::default());
         let saved = reopened.link.backend().core().config();
         assert_eq!(saved.get("SPEECH_SERVER_SETTINGS"), expected);
-        let catalog = read_catalog(&reopened);
+        let mut catalog = read_catalog(&reopened);
+        eventually("the reopened core reports the downloaded ASR path", || {
+            catalog.poll(&reopened.link, Instant::now());
+            catalog.is_downloaded("test-asr")
+        });
+        assert_eq!(catalog.downloaded_path("test-asr", "model"), Some(path));
         let model = catalog.models().iter().find(|m| m.id == "test-asr").unwrap();
         assert_eq!(catalog.status_of(model, Some(saved)), status);
         assert!(reopened.link.shutdown(TIMEOUT));
