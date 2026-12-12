@@ -666,6 +666,9 @@ impl ModelDownloads {
         }
         match &self.refusal {
             Some(Refusal::Code(code)) => messages.push(error_words(code)),
+            Some(Refusal::Unconfirmed(id)) if self.applying.iter().any(|apply| apply.request_id == *id) => {
+                messages.push(error_words("model_apply_unconfirmed"));
+            }
             Some(Refusal::Unconfirmed(id)) if !self.late_starts.iter().any(|late| late.request == *id) => {
                 messages.push(error_words(fetch_flow::UNCONFIRMED));
             }
@@ -733,7 +736,7 @@ impl ModelDownloads {
     }
 
     pub(crate) fn reset_for_link(&mut self) {
-        let interrupted = self.interrupted || self.has_workflow();
+        let interrupted = self.interrupted || self.has_workflow() || self.review.is_some();
         *self = Self { interrupted, ..Self::default() };
     }
 
@@ -745,7 +748,6 @@ impl ModelDownloads {
 
     /// Polls catalog/state/hardware and advances any user-initiated apply or companion VAD step.
     pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
-        let interrupted = self.interrupted || (!link.is_ready() && self.has_workflow());
         if let Some(id) = self.fetch.expire_model_command(now, |id| link.is_pending(id)) {
             // Even when the mic already has a path, the review may still
             // authorize a companion VAD after this specific ASR job.
@@ -757,7 +759,13 @@ impl ModelDownloads {
             } else {
                 self.start_error = Some(fetch_flow::UNCONFIRMED.into());
             }
-            self.refusal = Some(Refusal::Unconfirmed(id));
+            // Only a local check can still have an apply waiting here.
+            // Its late reply updates the list but cannot authorize a save.
+            self.refusal = Some(if self.pending_apply.is_some() {
+                Refusal::Code("model_check_timeout".into())
+            } else {
+                Refusal::Unconfirmed(id)
+            });
         }
         let cancel_expired = self.cancellation.expire_model_command(now, |id| link.is_pending(id));
         let wait = fetch_flow::poll_while(self, link, now, |list| {
@@ -766,12 +774,12 @@ impl ModelDownloads {
                 list.abandon_stalled_progress();
             }
             list.is_busy() || list.jobs.values().any(Job::is_active)
-        });
+        }, Self::reset_for_link);
         if !link.is_ready() {
-            self.interrupted = interrupted;
+            fetch_flow::sync_ready(self, false, Self::reset_for_link);
             return wait;
         }
-        if interrupted {
+        if self.interrupted {
             self.interrupted = false;
             self.refusal = Some(Refusal::Code("model_selection_interrupted".into()));
         }
@@ -1307,8 +1315,12 @@ impl ModelDownloads {
 
     /// The start, check, apply or cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
-        self.start_error = Some(code.clone());
-        self.refusal = Some(Refusal::Code(code));
+        // The companion workflow retries busy starts and reports the final
+        // failure on the model row. Do not overwrite another request's notice.
+        if code != "download_busy" || self.starting_companion.is_none() {
+            self.refusal = Some(Refusal::Code(code.clone()));
+        }
+        self.start_error = Some(code);
     }
 
     /// Starting a request already cleared its previous error. Keep unrelated notices.
@@ -1989,6 +2001,10 @@ mod tests {
         assert!(downloads.is_busy());
         assert!(!downloads.applying[0].expire(now + REQUEST_WAIT - Duration::from_millis(1)));
         assert!(downloads.applying[0].expire(now + REQUEST_WAIT));
+        downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(1)));
+        let warning = error_words("model_apply_unconfirmed");
+        assert_ne!(warning, "model_apply_unconfirmed");
+        assert_eq!(downloads.refusal(), Some(warning));
         assert!(!downloads.is_busy());
         assert!(downloads.has_workflow());
         assert!(downloads.companion_vad.is_none());
@@ -2080,6 +2096,13 @@ mod tests {
         assert!(downloads.interrupted);
         assert!(!downloads.has_workflow());
         assert_ne!(error_words("model_selection_interrupted"), "model_selection_interrupted");
+        let mut reviewing = ModelDownloads::default();
+        fetch_flow::sync_ready(&mut reviewing, true, ModelDownloads::reset_for_link);
+        reviewing.review_for_test("asr", None);
+        fetch_flow::sync_ready(&mut reviewing, false, ModelDownloads::reset_for_link);
+        fetch_flow::sync_ready(&mut reviewing, true, ModelDownloads::reset_for_link);
+        assert!(reviewing.interrupted);
+        assert!(reviewing.reviewed().is_none());
     }
 
     #[test]
@@ -2355,5 +2378,32 @@ mod tests {
         assert_eq!(pending.job_id.as_deref(), Some("first"));
         assert_eq!(pending.expected, json!({"model":"  "}));
         assert!(!pending.retry_vad);
+    }
+
+    #[test]
+    fn retrying_a_busy_vad_start_only_reports_the_final_failure() {
+        let now = Instant::now();
+        for attempts in 1..=3 {
+            let mut downloads = ModelDownloads::default();
+            downloads.starting_companion = Some(CompanionVad {
+                after_model: "asr".into(), asr_settled: true, asr_retried: false, expected_mic: String::new(),
+                vad_id: "vad".into(), check_only: false, attempts,
+                catalog_version: "v1".into(), job_id: Some("original".into()),
+            });
+            let other = RequestId::for_test(7);
+            if attempts == 2 {
+                downloads.refusal = Some(Refusal::Unconfirmed(other));
+            }
+            downloads.refused("download_busy".into());
+            assert_eq!(downloads.needs_retry_read(now), attempts < 3);
+            if attempts == 1 {
+                downloads.accepted();
+                assert!(downloads.refusal().is_none());
+            } else if attempts == 2 {
+                assert!(matches!(downloads.refusal, Some(Refusal::Unconfirmed(id)) if id == other));
+            } else {
+                assert_eq!(downloads.companion_error, Some(("asr".into(), "download_busy".into())));
+            }
+        }
     }
 }

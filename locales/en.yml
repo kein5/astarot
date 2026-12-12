@@ -2876,6 +2876,8 @@ model_downloads:
         engine_selection_failed: "The model was saved. Select an engine in Speech recognition (ASR) to finish setup."
         download_apply_failed: "The model path could not be saved. Check file access and retry."
         backend_unavailable: "Can't reach the ASTAROT engine. No download has been confirmed."
+        model_apply_unconfirmed: "The model may still be applied. Choosing another model does not cancel this request. Check which model is in use before choosing again."
+        model_check_timeout: "The file check did not respond in time. The model was not applied. Select it again once the check finishes."
         model_selection_interrupted: "The connection was lost. Check which models are in use and select any missing ones again."
         request_unconfirmed: "This is taking longer than expected. Wait for it to finish, or cancel if the model is still being verified."
 
