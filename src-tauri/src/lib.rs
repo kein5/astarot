@@ -513,15 +513,8 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
 use font_kit::{source::SystemSource};
 use std::collections::HashSet;
 
-fn font_list_allowed(label: &str) -> bool {
-    label == "main"
-}
-
 #[tauri::command]
-async fn get_font_list(window: tauri::WebviewWindow) -> Result<Vec<String>, Code> {
-    if !font_list_allowed(window.label()) {
-        return Err(Code::MainWindowForbidden);
-    }
+async fn get_font_list() -> Vec<String> {
     let source = SystemSource::new();
     let mut font_families = HashSet::new();
 
@@ -533,7 +526,7 @@ async fn get_font_list(window: tauri::WebviewWindow) -> Result<Vec<String>, Code
         }
     }
 
-    Ok(font_families.into_iter().collect())
+    font_families.into_iter().collect()
 }
 
 
@@ -544,14 +537,6 @@ mod tests {
     };
     use std::io::Write;
     use std::path::Path;
-
-    #[test]
-    fn only_the_main_window_can_list_system_fonts() {
-        assert!(super::font_list_allowed("main"));
-        for label in [crate::settings_window::LABEL, "vr_panel", "quick_chat", "caption_overlay", "avatar_overlay", "companion_panel", ""] {
-            assert!(!super::font_list_allowed(label), "{label}");
-        }
-    }
 
     #[test]
     fn only_the_windows_that_show_the_settings_restart_the_app() {
