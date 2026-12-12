@@ -143,7 +143,7 @@ fn services() -> Services {
 /// A core started through a link, with its settings in a folder of its own.
 pub struct Run {
     pub link: Arc<CoreLink>,
-    _dir: tempfile::TempDir,
+    dir: Option<tempfile::TempDir>,
 }
 
 impl Run {
@@ -165,6 +165,10 @@ impl Run {
         let mut services = services();
         change(&mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+        Self::open(dir, services)
+    }
+
+    fn open(dir: tempfile::TempDir, services: Services) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
@@ -178,7 +182,16 @@ impl Run {
         options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, Hooks::default());
-        Self { link, _dir: dir }
+        Self { link, dir: Some(dir) }
+    }
+
+    pub fn restart(mut self) -> Self {
+        assert!(self.link.shutdown(TIMEOUT));
+        let dir = self.dir.take().unwrap();
+        drop(self);
+        let reopened = Self::open(dir, services());
+        reopened.ready();
+        reopened
     }
 
     pub fn ready(&self) {

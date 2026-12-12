@@ -318,7 +318,10 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     assert!(!words.is_empty() && !words.contains("VRC_MIC_MUTE_SYNC_OSC_DISABLED"), "in words, not by its code: {words}");
     // Another row's refusal is not this one's.
     assert_eq!(page.writes_mut().refusal(row), None);
-    assert!(link.shutdown(TIMEOUT));
+    let restarted = run.restart();
+    let saved = restarted.link.backend().core().config();
+    assert!(saved.read(keys::SEND_ONLY_TRANSLATED_MESSAGES));
+    assert!(!saved.read(keys::VRC_MIC_MUTE_SYNC));
 }
 
 #[test]
@@ -1933,7 +1936,13 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
     assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
-    assert!(run.link.shutdown(TIMEOUT));
+    drop(stage);
+    let restarted = run.restart();
+    let saved = restarted.link.backend().core().config().transcription();
+    assert_eq!(saved.mic_word_filter, ["ham"]);
+    assert_eq!((saved.mic_record_timeout, saved.mic_phrase_timeout), (4, 4));
+    assert_eq!(saved.custom_url, "http://127.0.0.1:8000/v1");
+    assert_eq!(saved.engine.as_deref(), Some("Deepgram"));
 }
 // ------------------------------------------------------------------------- the TTS page
 

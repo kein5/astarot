@@ -110,6 +110,10 @@ impl Run {
         let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
         if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+        Self::open(dir, services)
+    }
+
+    fn open(dir: tempfile::TempDir, services: Services) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
@@ -382,6 +386,10 @@ fn a_model_of_ones_own_is_registered_used_and_removed_and_its_file_stays() {
 }
 /// The real download manager verifies a 64-byte fixture. No model or network is needed.
 fn speech_run() -> Run {
+    Run::with_services(speech_services(), true)
+}
+
+fn speech_services() -> Services {
     use astarot_ops::downloads::catalog::{Artifact, Model};
     use astarot_ops::downloads::transport::{Body, Transport};
     use astarot_ops::downloads::{Downloads, Options};
@@ -411,7 +419,7 @@ fn speech_run() -> Run {
         });
         Downloads::with(root, entries.to_vec(), transport, Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) })
     });
-    Run::with_services(services, true)
+    services
 }
 
 #[test]
@@ -666,4 +674,79 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
         run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
     });
     assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+}
+
+#[test]
+fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
+    use astarot_ui::model_downloads::ModelStatus;
+    use astarot_ui::transcription_page::TranscriptionPage;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for speaker in [false, true] {
+        let idle = Arc::new(AtomicBool::new(false));
+        let mut services = speech_services();
+        let available = idle.clone();
+        services.ops.model_target_idle = Arc::new(move |target| target != "asr" || available.load(Ordering::SeqCst));
+        let run = Run::with_services(services, true);
+        let config = run.link.backend().core().config();
+        let mut catalog = read_catalog(&run);
+        catalog.review_for_test("test-asr", None);
+        catalog.tick_for_test(true, &[]);
+        assert!(catalog.start_reviewed(&run.link, Instant::now()));
+        eventually("the fake download is ready", || {
+            catalog.poll(&run.link, Instant::now());
+            catalog.job("test-asr").is_some_and(|job| job.phase == "ready")
+        });
+
+        let mut page = TranscriptionPage::new();
+        let poll = |page: &mut TranscriptionPage| {
+            page.poll(&run.link, config, Instant::now());
+            !page.downloads_mut().has_workflow()
+        };
+        eventually("the recognition page finds the download", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
+        let before = config.get("SPEECH_SERVER_SETTINGS");
+        assert!(page.downloads_mut().use_model(&run.link, "test-asr", speaker, config, Instant::now()));
+        eventually("the busy target refuses the choice", || poll(&mut page) && page.downloads_mut().refusal().is_some());
+        assert_eq!(page.downloads_mut().refusal(), Some(astarot_ui::model_downloads::error_words("model_target_busy")));
+        assert_eq!(config.get("SPEECH_SERVER_SETTINGS"), before);
+        idle.store(true, Ordering::SeqCst);
+
+        let (field, other, status) = if speaker {
+            ("listening_model", "model", ModelStatus::InUseSpeaker)
+        } else {
+            ("model", "listening_model", ModelStatus::InUseMic)
+        };
+        // A fresh page must check the file first. Edit before it polls the reply.
+        let mut page = TranscriptionPage::new();
+        eventually("the catalog is refreshed", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
+        assert!(page.downloads_mut().use_model(&run.link, "test-asr", speaker, config, Instant::now()));
+        config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"][field] = json!("edited.gguf");
+            next["profiles"]["asr"][other] = json!("untouched.gguf");
+            next
+        });
+        let edited = config.get("SPEECH_SERVER_SETTINGS");
+        eventually("the stale choice is refused", || poll(&mut page) && page.downloads_mut().refusal().is_some());
+        assert_eq!(page.downloads_mut().refusal(), Some(astarot_ui::model_downloads::error_words("settings_changed")));
+        assert_eq!(config.get("SPEECH_SERVER_SETTINGS"), edited);
+        assert!(page.downloads_mut().use_model(&run.link, "test-asr", speaker, config, Instant::now()));
+        eventually("the new choice is applied", || poll(&mut page));
+        let applied = config.get("SPEECH_SERVER_SETTINGS");
+        let path = applied["profiles"]["asr"][field].as_str().unwrap();
+        assert!(path.ends_with("asr.gguf") && std::path::Path::new(path).is_file(), "{path}");
+        let mut expected = edited;
+        expected["profiles"]["asr"][field] = json!(path);
+        assert_eq!(applied, expected);
+        assert!(run.link.shutdown(TIMEOUT));
+        drop(run.link);
+
+        let reopened = Run::open(run.dir, speech_services());
+        let saved = reopened.link.backend().core().config();
+        assert_eq!(saved.get("SPEECH_SERVER_SETTINGS"), expected);
+        let catalog = read_catalog(&reopened);
+        let model = catalog.models().iter().find(|m| m.id == "test-asr").unwrap();
+        assert_eq!(catalog.status_of(model, Some(saved)), status);
+        assert!(reopened.link.shutdown(TIMEOUT));
+    }
 }

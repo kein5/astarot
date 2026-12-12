@@ -1881,14 +1881,25 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
 
 #[test]
 fn warning_text_uses_the_failed_state_color() {
-    for source in [
-        include_str!("../src/setting_rows.rs"),
-        include_str!("../src/settings.rs"),
-        include_str!("../src/transcription_page.rs"),
-        include_str!("../src/translation_page.rs"),
-    ] {
-        assert!(!source.contains("theme.palette.danger"));
-    }
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vrchat);
+    stage.open_more();
+    let warning = "The core refused this setting.";
+    stage.app.vrchat.writes_mut().refuse_for_test("vrchat.notification_vrc_sfx", warning);
+    stage.frames(3);
+    let bounds = stage.nodes().into_iter().find_map(|(_, node)| {
+        (node.label() == Some(warning) || node.value() == Some(warning)).then(|| node.bounds()).flatten()
+    }).expect("the refusal has visible text");
+    let color = stage.app.theme.palette.state_failed;
+    let rgb = [color.r, color.g, color.b].map(|v| (v * 255.0).round() as u32);
+    let shot = stage.target.snapshot();
+    let ink = (bounds.y0 as usize..bounds.y1 as usize).any(|y| {
+        (bounds.x0 as usize..bounds.x1 as usize).any(|x| {
+            let pixel = shot.pixels[y * shot.width as usize + x];
+            [16, 8, 0].into_iter().zip(rgb).all(|(shift, expected)| ((pixel >> shift) & 255u32).abs_diff(expected) <= 4)
+        })
+    });
+    assert!(ink, "no failed-state text in {bounds:?}");
 }
 
 #[test]
