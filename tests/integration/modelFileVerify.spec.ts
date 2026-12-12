@@ -43,9 +43,9 @@ test("a model file damaged without its size changing is found by its card's chec
     await expect(onPc.getByText("The files did not pass the check.", { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(onPc.getByRole("alert")).toHaveText(
         "This model's files on your PC do not match the catalog. They may be damaged. Review the download to get them again.");
-    // The file stays on disk, but the failed checksum makes it unusable in this session.
+    // A standalone verification reports damage but leaves the file and its downloaded status intact.
     expect(readFileSync(model).equals(damaged)).toBe(true);
-    await expect(onPc).toHaveAttribute("data-status", "unreadable");
+    await expect(onPc).toHaveAttribute("data-status", "downloaded");
 
     // Getting it again is the download's review, with the consent: Back starts nothing.
     await onPc.getByRole("button", { name: `Review download (${name})`, exact: true }).click();

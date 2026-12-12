@@ -115,6 +115,17 @@ impl Drop for Ops {
 }
 
 impl Core {
+    /// Whether a bundled server is using the model's settings. The apply
+    /// handler checks again under the settings lock before saving.
+    pub fn model_target_busy(&self, target: &str) -> bool {
+        let Some((profile, field)) = catalog::speech_field(target) else { return false };
+        if profile == "asr" {
+            return self.recognition_models_busy();
+        }
+        astarot_speech_server::settings::Profile::from_name(profile)
+            .is_ok_and(|p| self.speech_servers().file_in_use(p, field))
+    }
+
     /// Made on first use, so that a run that never asks touches nothing.
     pub(crate) fn ops(&self) -> &Ops {
         self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))

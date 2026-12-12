@@ -853,7 +853,9 @@ impl Inner {
                 Ok(()) => {}
                 Err(Stop::Failed(error)) if is_damage(&error) => {
                     // A failed check excludes the model even if we cannot replace the files.
-                    self.state.lock().unwrap().damaged.insert(entry.id.clone());
+                    if action != Action::Verify {
+                        self.state.lock().unwrap().damaged.insert(entry.id.clone());
+                    }
                     if !fetch {
                         return Err(Error::Code("model_files_changed").into());
                     }

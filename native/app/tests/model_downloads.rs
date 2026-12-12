@@ -1150,3 +1150,96 @@ fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 3);
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn a_ready_voice_waits_for_an_unrelated_cancel_reply_before_applying() {
+    let (run, held, release) = hold_reply("/run/cancel_model_download", 1);
+    let mut downloads = check_voice_again(&run, Duration::ZERO);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    // A different job was still active when the user pressed Cancel.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{"test-asr":{"job_id":"other","phase":"downloading"}}
+    }));
+    assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll(&run.link, Instant::now());
+    let id = "test-japanese";
+    let job = downloads.job(id).unwrap().job_id.clone();
+    // Progress reaches ready before the cancellation has answered.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{(id):{"job_id":job,"phase":"ready"}}
+    }));
+    downloads.poll(&run.link, Instant::now());
+    assert!(!downloads.is_applying(id));
+    release.send(()).unwrap();
+    eventually("the checked voice is applied after the cancel reply", || {
+        downloads.poll(&run.link, Instant::now());
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+}
+
+#[test]
+fn a_late_download_without_an_apply_clears_its_own_notice() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("prior.gguf");
+        next["profiles"]["asr"]["vad_model"] = json!("prior-vad.gguf");
+        next
+    });
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    let now = Instant::now() + Duration::from_secs(11);
+    downloads.poll_with(&run.link, Some(config), now);
+    assert!(downloads.refusal().is_some());
+    release.send(()).unwrap();
+    eventually("the late reply clears the warning without applying", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.refusal().is_none() && downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
+    });
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
+}
+
+#[test]
+fn a_reviewed_diarization_model_applies_only_if_its_setting_is_unchanged() {
+    for changed in [false, true] {
+        let run = speech_run();
+        let config = run.link.backend().core().config();
+        let mut downloads = read_catalog(&run);
+        let id = "test-diarization";
+        assert!(downloads.prepare_review(id, Some(config)));
+        downloads.tick_for_test(true, &[]);
+        let set_path = |path: &str| config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["diarization_model"] = json!(path);
+            next
+        });
+        if changed { set_path("other.gguf"); }
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        eventually("the diarization apply settles", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+        let saved = config.get("SPEECH_SERVER_SETTINGS");
+        let field = &saved["profiles"]["asr"]["diarization_model"];
+        if changed {
+            assert_eq!(field, "other.gguf");
+            assert_eq!(downloads.refusal(), Some(astarot_ui::model_downloads::error_words("settings_changed")));
+            continue;
+        }
+        assert_eq!(downloads.job(id).unwrap().phase, "applied");
+        let path = std::path::Path::new(downloads.downloaded_path(id, "model").unwrap());
+        assert_eq!(field, path.to_str().unwrap());
+        let alias = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join(path.file_name().unwrap());
+        let alias = alias.to_str().unwrap();
+        set_path(alias);
+        let model = downloads.find_by_path("diarization", alias).unwrap();
+        assert_eq!(model.id, id);
+        assert!(downloads.status_of(model, Some(config)).is_in_use());
+        assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["diarization_model"], alias);
+    }
+}
