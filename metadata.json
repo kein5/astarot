@@ -1,8 +1,8 @@
 {
-  "updated_at": "2026-12-13T08:04:37Z",
-  "commit": "e1472dae7e1762e57e2e996380ec935979738c03",
-  "workflow_run_id": 49083803462,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/49083803462",
+  "updated_at": "2026-12-13T09:45:12Z",
+  "commit": "d1c475a043fcbf909d7ca96ccb16ce5caeb55613",
+  "workflow_run_id": 49092491795,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/49092491795",
   "ui": {
     "lines": {
       "covered": 20168,
@@ -11,8 +11,8 @@
     },
     "unit": {
       "passed": true,
-      "files": 224,
-      "tests": 2402,
+      "files": 225,
+      "tests": 2403,
       "failed": 0,
       "skipped": 0
     },
@@ -32,30 +32,30 @@
     }
   },
   "rust_coverage": {
-    "covered": 112422,
-    "count": 130757,
-    "pct": 85.98,
+    "covered": 112651,
+    "count": 131084,
+    "pct": 85.94,
     "measured_crates": 30,
     "target_crates": 30,
-    "tests_failed_crates": 1
+    "tests_failed_crates": 0
   },
   "status": {
     "jobs": {
-      "rust-coverage": "success",
-      "crates (ubuntu-latest)": "success",
       "headless (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success",
       "integration (ubuntu-latest)": "success",
       "headless (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
       "crates (windows-latest)": "success",
-      "integration (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success"
+      "rust-coverage": "success"
     },
-    "src_tauri_passed": true,
+    "src_tauri_passed": null,
     "reasons": [],
-    "unit_passed": true,
+    "unit_passed": null,
     "integration_passed": true,
-    "tauri_sha": "e1472dae7e1762e57e2e996380ec935979738c03",
-    "tauri_same_sha": true
+    "tauri_sha": "4558aa727cefc606cb0a86735453a8ed432cd9c4",
+    "tauri_same_sha": false
   }
 }
