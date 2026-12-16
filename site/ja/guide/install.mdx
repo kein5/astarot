@@ -79,7 +79,7 @@ tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
 | 設定とログ | <CopyText>\~/.config/astarot</CopyText> | <CopyText>\~/.config/vrct-vox</CopyText> |
 | データ | <CopyText>\~/.local/share/astarot</CopyText> | <CopyText>\~/.local/share/vrct-vox</CopyText> |
 
-`$XDG_CONFIG_HOME`や`$XDG_DATA_HOME`があれば、その下になります。deb、rpm、AppImage、tar.gzのどれで起動しても、同じ場所を使います。
+`$XDG_CONFIG_HOME`や`$XDG_DATA_HOME`に絶対パスを指定すると、その下の`astarot`フォルダーを使います。`ASTAROT_CONFIG_DIR`や`ASTAROT_DATA_DIR`でフォルダーを直接指定した場合は、そちらを優先します。deb、rpm、AppImage、tar.gzのどれで起動しても、同じ場所を使います。
 
 0.5.xから0.6.0にすると、最初の起動で`vrct-vox`のフォルダーを中身ごと`astarot`の名前に移します。古い名前は新しいフォルダーへのリンクとして残るので、古い場所を開いても同じファイルが見えます。ほかのASTAROTが動いているときなど、移せないときは古いフォルダーのまま使い、次の起動でまた移します。
 :::
@@ -125,7 +125,16 @@ ASTAROTは、ご自身が求めた場合を除き、ネットワーク上のほ�
 
 ## 更新
 
-「設定」→「アップデート」で更新を確認します。更新チャンネルを選べる場合はStable（既定）かBetaを選びます。「起動時に更新を確認する」をオンにすると自動で確認します。チャンネルを切り替えても前の版には戻りません。
+Stableに切り替えても、前の版やその設定には戻りません。
+
+::: warning LinuxのAppImageでBetaを選ぶ前に
+1. ASTAROTを終了し、今使っているAppImageをバックアップ用のフォルダーにコピーします。
+2. 設定用の`~/.config/astarot`とデータ用の`~/.local/share/astarot`は同じ名前なので、それぞれ別の場所にコピーします。取得したモデルは設定用フォルダーの`downloaded_models`にあります。環境変数で保存先を変えた場合は、実際に使っているフォルダーをコピーします。
+3. 前の版に戻すときはベータ版を終了し、ベータ版のAppImageと両フォルダーをそれぞれ別の場所に移します。バックアップから元の場所にAppImageと両フォルダーをコピーし、前の版のAppImageを起動します。
+
+:::
+
+「設定」→「アップデート」で更新を確認します。「アップデートのチャンネル」を選べる場合はStableかBetaを選びます。「起動時に更新を確認する」をオンにすると自動で確認します。
 
 | 入れ方 | 更新のしかた |
 |---|---|
