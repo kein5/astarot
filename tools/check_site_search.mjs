@@ -38,6 +38,7 @@ const WORDS = {
         ["GGUF", "/ja/features/tts"],
         ["仮想マイク", "/ja/guide/windows-audio"],
         ["ボイスチェンジャー", "/ja/features/voice-conversion"],
+        [".pth", "/ja/guide/custom-models"],
         ["自分のモデル", "/ja/guide/custom-models"],
         ["証明書", "/ja/features/integrations"],
     ],
@@ -46,6 +47,7 @@ const WORDS = {
         ["voice changer", "/en/features/voice-conversion"],
         ["GGUF", "/en/features/tts"],
         ["virtual microphone", "/en/guide/windows-audio"],
+        [".pth", "/en/guide/custom-models"],
         ["own model", "/en/guide/custom-models"],
     ],
 };
