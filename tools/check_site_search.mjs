@@ -48,6 +48,7 @@ const WORDS = {
         ["GGUF", "/en/features/tts"],
         ["virtual microphone", "/en/guide/windows-audio"],
         ["own model", "/en/guide/custom-models"],
+        ["certificate", "/en/features/integrations"],
         ["FUSE", "/en/guide/install"],
     ],
 };
