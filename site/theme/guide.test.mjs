@@ -24,13 +24,14 @@ for (const lang of ['en', 'ja']) {
       assert.ok(label, `Missing video label in ${video}`)
       assert.ok(!labels.has(label), `Duplicate video label: ${label}`)
       labels.add(label)
-      assert.match(video, /\bcontrols\b/)
+      const attributes = video.replace(/"[^"]*"|'[^']*'/g, '')
+      assert.match(attributes, /\scontrols(?=[\s=>])/i, video)
       for (const attribute of ['src', 'poster']) {
         const path = video.match(new RegExp(` ${attribute}="/astarot/(motion/[^"]+)"`))?.[1]
         assert.ok(path, video)
         assert.ok((await readFile(new URL(`../${path}`, root))).length, path)
       }
-      assert.doesNotMatch(video, /\bautoplay\b/i)
+      assert.doesNotMatch(attributes, /\sautoplay(?=[\s=>])/i, video)
     }
   })
 
