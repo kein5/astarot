@@ -38,7 +38,8 @@ let checked = 0;
 for (const [from, { html, ids }] of pages) {
     for (const [, href] of html.matchAll(/<a\s[^>]*href="([^"]*#[^"]+)"/g)) {
         if (/^[a-z]+:/i.test(href)) continue; // Another site.
-        const [path, fragment] = href.split("#");
+        const [url, fragment] = href.split("#");
+        const [path] = url.split("?");
         const target = path ? pageFor(from, path) : from;
         const page = path ? pages.get(target) : { ids };
         if (!page) continue; // A missing page fails the site build itself (dead link check).
