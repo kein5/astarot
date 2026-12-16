@@ -138,6 +138,7 @@ const CASES = [
             "latest.json": null,
         },
         windows: "VRCT-VOX_0.5.0_x64-setup.exe",
+        windowsArm: null,
         linux: "VRCT-VOX_0.5.0_amd64.AppImage",
         linuxArm: "VRCT-VOX_0.5.0_aarch64.AppImage",
         // The x64 files only; the source archive is not the Linux tar.gz.
@@ -197,6 +198,7 @@ const CASES = [
         release: release("v0.7.1", ["ASTAROT_setup.exe", "VRCT-VOX.zip", "VRCT-VOX.zip.sha256"]),
         expect: { "ASTAROT_setup.exe": "windows installer - -", "VRCT-VOX.zip": "windows zip - -" },
         windows: "ASTAROT_setup.exe",
+        windowsArm: "ASTAROT_setup.exe",
         skipped: 0,
     },
     {
@@ -255,6 +257,7 @@ for (const test of CASES) {
     }
     for (const [os, arch, key] of [
         ["windows", "x64", "windows"],
+        ["windows", "arm64", "windowsArm"],
         ["linux", "x64", "linux"],
         ["linux", "arm64", "linuxArm"],
     ]) {
