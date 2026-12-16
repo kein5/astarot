@@ -7,7 +7,7 @@
 // The manual was published at /manual/ and /manual/<chapter> from 0.5.0 to 0.6.x; its addresses
 // keep working (docs/design/site-redesign, 1.5).
 // Exits 1 and names what is missing.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -65,6 +65,15 @@ for (const { path, to } of MANUAL_REDIRECTS) {
     for (const locale of ["ja", "en"]) {
         if (!html.includes(`href="${BASE}${locale}${to}"`))
             failures.push(`${path}: the page does not link ${BASE}${locale}${to}`);
+    }
+}
+
+// Redirects have no guide content. Rspress puts language-neutral pages in a separate index.
+for (const file of readdirSync(join(dist, "static"))) {
+    if (!file.startsWith("search_index.") || !file.endsWith(".json")) continue;
+    const pages = JSON.parse(readFileSync(join(dist, "static", file), "utf8"));
+    for (const { routePath } of pages) {
+        if (routePath.startsWith("/manual/")) failures.push(`${file}: indexed manual redirect ${routePath}`);
     }
 }
 
