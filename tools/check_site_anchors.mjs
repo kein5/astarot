@@ -26,7 +26,8 @@ for (const file of walk(dist).filter((path) => path.endsWith(".html"))) {
     const html = readFileSync(file, "utf8");
     const page = relative(dist, file).split("\\").join("/");
     const ids = new Set();
-    for (const [, id] of html.matchAll(/\sid="([^"]+)"/g)) {
+    for (const [, doubleQuoted, singleQuoted] of html.matchAll(/\sid=(?:"([^"]+)"|'([^']+)')/g)) {
+        const id = doubleQuoted ?? singleQuoted;
         if (ids.has(id)) failures.push(`${page}: duplicate id "${id}"`);
         ids.add(id);
     }
