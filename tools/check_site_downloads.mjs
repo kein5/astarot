@@ -257,6 +257,11 @@ for (const test of CASES) {
         const got = describe(byName.get(name));
         if (got !== want) fail(test.title, `${name} reads as ${got ?? "not listed"}, expected ${want ?? "not listed"}`);
     }
+    for (const item of read.downloads) {
+        const source = test.release.assets.find((asset) => asset.name === item.name);
+        if (item.url !== source?.browser_download_url)
+            fail(test.title, `${item.name} links to ${item.url}, expected ${source?.browser_download_url}`);
+    }
     if (test.order) {
         const got = read.downloads.map((item) => item.name);
         if (got.join("\n") !== test.order.join("\n")) fail(test.title, `order is\n  ${got.join("\n  ")}`);
