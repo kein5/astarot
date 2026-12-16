@@ -237,6 +237,13 @@ const CASES = [
         skipped: 2,
     },
     {
+        title: "a ZIP marked for Linux",
+        release: release("v1.0.0", ["ASTAROT-linux-x64.zip"]),
+        expect: { "ASTAROT-linux-x64.zip": "linux zip - x64" },
+        windows: null,
+        skipped: 0,
+    },
+    {
         title: "a release without files",
         release: release("v9.9.9", []),
         expect: {},
