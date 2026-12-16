@@ -36,7 +36,7 @@ const pageFor = (from, path) => {
 const failures = [];
 let checked = 0;
 for (const [from, { html, ids }] of pages) {
-    for (const [, href] of html.matchAll(/<a\s[^>]*href="([^"]*#[^"]+)"/g)) {
+    for (const [, href] of html.matchAll(/<a(?=\s)[^>]*\shref="([^"]*#[^"]+)"/g)) {
         if (/^[a-z]+:/i.test(href)) continue; // Another site.
         const [path, fragment] = href.split("#");
         const target = path ? pageFor(from, path) : from;
