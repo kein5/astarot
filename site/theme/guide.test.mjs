@@ -41,7 +41,8 @@ for (const lang of ['en', 'ja']) {
       const html = await readFile(new URL(file, root), 'utf8')
       assert.equal(html.match(/<html\b[^>]*\slang="([^"]*)"/i)?.[1], lang, file)
       assert.doesNotMatch(html, /<a\b[^>]*hreflang="mul"/, file)
-      for (const [image] of html.matchAll(/<img\b[^>]*\ssrc="\/astarot\/screenshots\/[^>]*>/g)) {
+      for (const [image, path] of html.matchAll(/<img\b[^>]*\ssrc="\/astarot\/(screenshots\/[^"]+)"[^>]*>/g)) {
+        assert.ok((await readFile(new URL(`../${path}`, root))).length, `${file}: ${path}`)
         assert.ok(image.match(/\salt="([^"]*)"/)?.[1].trim(), `${file}: ${image}`)
       }
       const relative = file.replaceAll('\\', '/')
