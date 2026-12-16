@@ -62,9 +62,13 @@ for (const { path, to } of MANUAL_REDIRECTS) {
         failures.push(`${path}: the canonical link does not name ${SITE}ja${to}`);
     if (!head.includes(`url=${BASE}ja${to}`)) failures.push(`${path}: no refresh for readers without scripts`);
     // The page itself links both languages for browsers that do not follow the redirect.
+    const paragraphs = [...html.matchAll(/<p\b[^>]*?\slang="([^"]+)"[^>]*>(.*?)<\/p>/gs)];
     for (const locale of ["ja", "en"]) {
-        if (!html.includes(`href="${BASE}${locale}${to}"`))
-            failures.push(`${path}: the page does not link ${BASE}${locale}${to}`);
+        const target = `${BASE}${locale}${to}`;
+        const paragraph = paragraphs.find(([, lang]) => lang === locale)?.[2] ?? "";
+        const href = paragraph.match(/<a\b[^>]*?\shref="([^"]+)"/)?.[1];
+        if (href !== target)
+            failures.push(`${path}: the ${locale} link should open ${target}, got ${href ?? "no link"}`);
     }
 }
 
