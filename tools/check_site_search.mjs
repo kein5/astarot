@@ -59,6 +59,7 @@ const WORDS = {
         ["SHA-256", "/ja/guide/install"],
         ["config.json", "/ja/guide/privacy"],
         ["SteamVR", "/ja/features/vr"],
+        ["glibc", "/ja/guide/requirements"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -86,6 +87,7 @@ const WORDS = {
         ["SHA-256", "/en/guide/install"],
         ["config.json", "/en/guide/privacy"],
         ["SteamVR", "/en/features/vr"],
+        ["glibc", "/en/guide/requirements"],
         ["FUSE", "/en/guide/install"],
     ],
 };
