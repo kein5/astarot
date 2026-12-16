@@ -51,6 +51,7 @@ const WORDS = {
         ["証明書", "/ja/features/integrations"],
         ["OCR", "/ja/features/chat-reading"],
         ["ASTAROT/Speaking", "/ja/features/avatar-parameters"],
+        ["SmartScreen", "/ja/guide/install"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -71,6 +72,7 @@ const WORDS = {
         ["certificate", "/en/features/integrations"],
         ["OCR", "/en/features/chat-reading"],
         ["ASTAROT/Speaking", "/en/features/avatar-parameters"],
+        ["SmartScreen", "/en/guide/install"],
         ["FUSE", "/en/guide/install"],
     ],
 };
