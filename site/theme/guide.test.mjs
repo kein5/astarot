@@ -24,12 +24,15 @@ for (const lang of ['en', 'ja']) {
     }
   })
 
-  test(`${lang} pages link to published translations and identify their own URL`, async () => {
+  test(`${lang} pages identify their URL, link to translations and describe screenshots`, async () => {
     const other = lang === 'en' ? 'ja' : 'en'
     for (const file of await readdir(root, { recursive: true })) {
       if (!file.endsWith('.html')) continue
       const html = await readFile(new URL(file, root), 'utf8')
       assert.doesNotMatch(html, /<a\b[^>]*hreflang="mul"/, file)
+      for (const [image] of html.matchAll(/<img\b[^>]*\ssrc="\/astarot\/screenshots\/[^>]*>/g)) {
+        assert.ok(image.match(/\salt="([^"]*)"/)?.[1].trim(), `${file}: ${image}`)
+      }
       const relative = file.replaceAll('\\', '/')
       await access(new URL(`../${other}/${relative}`, root))
       const path = relative.replace(/index\.html$/, '').replace(/\.html$/, '')
