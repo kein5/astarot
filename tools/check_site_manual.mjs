@@ -60,7 +60,9 @@ for (const { path, to } of MANUAL_REDIRECTS) {
         failures.push(`${path}: no script in the head sends readers to ${to}`);
     if (!head.includes(`rel="canonical" href="${SITE}ja${to}"`))
         failures.push(`${path}: the canonical link does not name ${SITE}ja${to}`);
-    if (!head.includes(`url=${BASE}ja${to}`)) failures.push(`${path}: no refresh for readers without scripts`);
+    const fallback = `${BASE}ja${to}`;
+    if (!head.includes(`<noscript><meta http-equiv="refresh" content="0; url=${fallback}"></noscript>`))
+        failures.push(`${path}: no refresh to ${fallback} for readers without scripts`);
     // The page itself links both languages for browsers that do not follow the redirect.
     for (const locale of ["ja", "en"]) {
         if (!html.includes(`href="${BASE}${locale}${to}"`))
