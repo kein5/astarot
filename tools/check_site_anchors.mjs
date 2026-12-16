@@ -13,6 +13,7 @@ import { join, posix, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
+const ORIGIN = "https://kein5.github.io";
 const BASE = "/astarot/";
 
 const walk = (dir) =>
@@ -42,10 +43,15 @@ const pageFor = (from, path) => {
 let checked = 0;
 for (const [from, { html, ids }] of pages) {
     for (const [, href] of html.matchAll(/<a(?=\s)[^>]*\shref="([^"]*#[^"]+)"/g)) {
-        if (/^[a-z]+:/i.test(href)) continue; // Another site.
         const hash = href.indexOf("#");
         const fragment = href.slice(hash + 1);
-        const [path] = href.slice(0, hash).split("?");
+        const url = href.slice(0, hash);
+        let [path] = url.split("?");
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) {
+            const link = URL.parse(url, ORIGIN);
+            if (link?.origin !== ORIGIN || !link.pathname.startsWith(BASE)) continue;
+            path = link.pathname;
+        }
         const target = path ? pageFor(from, path) : from;
         const page = path ? pages.get(target) : { ids };
         if (!page) continue; // A missing page fails the site build itself (dead link check).
