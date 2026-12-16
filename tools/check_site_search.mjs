@@ -33,6 +33,7 @@ const { LocalProvider } = await import(pathToFileURL(provider));
 // Each word, and a page it is only in the middle of a sentence of.
 const WORDS = {
     ja: [
+        ["VB-CABLE", "/ja/guide/windows-audio"],
         ["mDNS", "/ja/guide/troubleshooting"],
         ["読み上げ", "/ja/features/tts"],
         ["仮想マイク", "/ja/guide/windows-audio"],
@@ -41,6 +42,7 @@ const WORDS = {
         ["証明書", "/ja/features/integrations"],
     ],
     en: [
+        ["VB-CABLE", "/en/guide/windows-audio"],
         ["mDNS", "/en/guide/troubleshooting"],
         ["voice changer", "/en/features/voice-conversion"],
         ["virtual microphone", "/en/guide/windows-audio"],
