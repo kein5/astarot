@@ -226,6 +226,7 @@ const CASES = [
         },
         windows: "ASTAROT_setup.exe",
         linux: "ASTAROT-0.8.0-linux-x64-release.AppImage",
+        linuxArm: null,
         skipped: 0,
     },
     {
