@@ -62,7 +62,7 @@ chmod +x ASTAROT-<version>-linux-x64-release.AppImage
 ./ASTAROT-<version>-linux-x64-release.AppImage
 ```
 
-Without <Term tip="Lets a Linux app provide a file system without changing the kernel. An AppImage uses it to start.">FUSE</Term>, start it with <CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>. This needs extra free disk space while the app is unpacked (about 1.7 GB for the version we tested).
+The AppImage normally uses <Term tip="Lets a Linux app provide a file system without changing the kernel. An AppImage uses it to start.">FUSE</Term> to start. If FUSE is not available on your system, start the AppImage with <CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>. This needs extra free disk space while the app is unpacked (about 1.7 GB for the version we tested).
 
 ### tar.gz
 
