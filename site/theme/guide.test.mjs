@@ -26,6 +26,7 @@ for (const lang of ['en', 'ja']) {
       const path = file.replaceAll('\\', '/').replace(/index\.html$/, '').replace(/\.html$/, '')
       const url = `https://kein5.github.io/astarot/${lang}/${path}`
       assert.ok(html.includes(`rel="canonical" href="${url}"`), file)
+      assert.equal(html.match(/<link\b[^>]*\srel="canonical"/g)?.length, 1, url)
       assert.match(html, /<meta name="description" content="[^"]+"/, file)
     }
   })
