@@ -22,26 +22,25 @@ const htmlFor = (path) => (path.endsWith("/") ? `${path}index.html` : `${path}.h
 const built = (path) => existsSync(join(dist, path));
 
 // Keep the published URLs independent of the table that generates the redirects.
-const manualPaths = [
-    "/manual/",
-    "/manual/introduction",
-    "/manual/install",
-    "/manual/screens",
-    "/manual/translation",
-    "/manual/speech",
-    "/manual/voice",
-    "/manual/chat-reading",
-    "/manual/audio-and-vr",
-    "/manual/models",
-    "/manual/help",
-];
-if (MANUAL_REDIRECTS.length !== manualPaths.length)
-    failures.push(`${MANUAL_REDIRECTS.length} manual pages, the manual had ${manualPaths.length}`);
-for (const path of manualPaths) {
-    if (!MANUAL_REDIRECTS.some((redirect) => redirect.path === path)) failures.push(`${path} has no redirect`);
-}
-
-for (const { path, to } of MANUAL_REDIRECTS) {
+const destinations = new Map([
+    ["/manual/", "/"],
+    ["/manual/introduction", "/guide/introduction"],
+    ["/manual/install", "/guide/install"],
+    ["/manual/screens", "/guide/how-it-works"],
+    ["/manual/translation", "/features/translation"],
+    ["/manual/speech", "/features/transcription"],
+    ["/manual/voice", "/features/tts"],
+    ["/manual/chat-reading", "/features/chat-reading"],
+    ["/manual/audio-and-vr", "/features/io-flow"],
+    ["/manual/models", "/guide/models"],
+    ["/manual/help", "/guide/troubleshooting"],
+]);
+if (MANUAL_REDIRECTS.length !== destinations.size)
+    failures.push(`${MANUAL_REDIRECTS.length} manual pages, the manual had ${destinations.size}`);
+for (const [path, to] of destinations) {
+    const redirect = MANUAL_REDIRECTS.find((entry) => entry.path === path);
+    if (!redirect) failures.push(`${path} has no redirect`);
+    else if (redirect.to !== to) failures.push(`${path} redirects to ${redirect.to}, expected ${to}`);
     const file = htmlFor(path);
     if (!built(file)) {
         failures.push(`${file} is not built`);
