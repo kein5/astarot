@@ -47,6 +47,7 @@ const WORDS = {
         ["2232", "/ja/features/integrations"],
         ["証明書", "/ja/features/integrations"],
         ["FUSE", "/ja/guide/install"],
+        ["Whisper", "/ja/features/transcription"],
     ],
     en: [
         ["VB-CABLE", "/en/guide/windows-audio"],
@@ -61,6 +62,7 @@ const WORDS = {
         [".pth", "/en/guide/custom-models"],
         ["own model", "/en/guide/custom-models"],
         ["FUSE", "/en/guide/install"],
+        ["Whisper", "/en/features/transcription"],
     ],
 };
 
