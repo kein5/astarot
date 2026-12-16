@@ -97,6 +97,31 @@ class PluginLab(unittest.IsolatedAsyncioTestCase):
             shown = branch.preview()
             branch.approve(shown)
 
+    async def test_identity_round_trip_at_input_limit(self):
+        branch = self.branch(replace(self.target, mode="identity"))
+        branch.approve(branch.preview())
+        await branch.start()
+        empty = {"type": "input", "run": branch.run, "seq": 1, "text": ""}
+        text = "x" * (LIMIT - len(json.dumps(empty).encode()))
+        self.assertEqual(await branch.transform(text), text)
+        self.assertEqual(await branch.transform("next"), "next")
+        with self.assertRaisesRegex(ValueError, "input too large"):
+            await branch.transform(text + "x")
+
+    async def test_stop_before_start_revokes_approval_and_preview(self):
+        branch = self.branch()
+        shown = branch.preview()
+        branch.approve(shown)
+        await branch.stop()
+        self.assertIsNone(branch.grant)
+        self.assertNotEqual(branch.preview(), shown)
+        with self.assertRaisesRegex(ValueError, "approval required"):
+            await branch.start()
+        with self.assertRaisesRegex(ValueError, "review the current target"):
+            branch.approve(shown)
+        branch.approve(branch.preview())
+        await branch.start()
+
     async def test_order_empty_result_and_stop(self):
         branch = self.branch()
         branch.approve(branch.preview())

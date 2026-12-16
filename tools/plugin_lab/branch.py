@@ -11,6 +11,8 @@ from pathlib import Path
 from .registry import LIMIT, Registration, decode, digest, require, snapshot
 
 FIXTURE = Path(__file__).resolve().with_name("plugin.json")
+# The bundled child echoes or shortens the text. Only the type name grows.
+RESULT_LIMIT = LIMIT + len(b"result") - len(b"input")
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,8 @@ class Branch:
         proc.stdin.write(len(data).to_bytes(4, "big") + data)
         await proc.stdin.drain()
         size = int.from_bytes(await proc.stdout.readexactly(4), "big")
-        require(0 < size <= LIMIT, "bad frame length")
+        reply_limit = RESULT_LIMIT if expected == "result" else LIMIT
+        require(0 < size <= reply_limit, "bad frame length")
         reply = decode(await proc.stdout.readexactly(size))
         require(
             isinstance(reply, dict)
@@ -172,6 +175,7 @@ class Branch:
 
     async def _stop(self):
         if self.process is None:
+            self.revoke()
             return
         try:
             if self.grant:
