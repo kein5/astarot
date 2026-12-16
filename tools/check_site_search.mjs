@@ -55,6 +55,12 @@ for (const [locale, words] of Object.entries(WORDS)) {
         continue;
     }
     const pages = JSON.parse(readFileSync(join(dist, "static", file), "utf8"));
+    const indexed = new Set(pages.map((page) => page.routePath));
+    for (const name of readdirSync(join(dist, locale), { recursive: true })) {
+        if (!name.endsWith(".html") || name === "index.html") continue;
+        const route = `/${locale}/${name.replaceAll("\\", "/").replace(/\.html$/, "")}`;
+        if (!indexed.has(route)) failures.push(`${file}: missing ${route}`);
+    }
     const search = new LocalProvider();
     search.fetchSearchIndex = async () => pages;
     await search.init({ currentLang: locale, currentVersion: "", versioned: false });
