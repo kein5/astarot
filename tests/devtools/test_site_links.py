@@ -12,8 +12,8 @@ SITE = ROOT / "site"
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 CODE_SPAN = re.compile(r"`[^`]+`")
 DEVELOP_URL = re.compile(
-    r"https://(?:github\.com/kein5/astarot/(?:blob|tree)/develop(?:/|\b)|"
-    r"raw\.githubusercontent\.com/kein5/astarot/develop/)"
+    r"https://(?:github\.com/kein5/astarot/(?:blob|tree)/(?:refs/heads/)?develop(?:/|(?=$|[\s?#)>\]\"']))|"
+    r"raw\.githubusercontent\.com/kein5/astarot/(?:refs/heads/)?develop/)"
 )
 
 
