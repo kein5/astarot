@@ -20,11 +20,17 @@ const walk = (dir) =>
         const path = join(dir, name);
         return statSync(path).isDirectory() ? walk(path) : [path];
     });
+const failures = [];
 const pages = new Map();
 for (const file of walk(dist).filter((path) => path.endsWith(".html"))) {
     const html = readFileSync(file, "utf8");
-    const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
-    pages.set(relative(dist, file).split("\\").join("/"), { html, ids });
+    const page = relative(dist, file).split("\\").join("/");
+    const ids = new Set();
+    for (const [, id] of html.matchAll(/\sid="([^"]+)"/g)) {
+        if (ids.has(id)) failures.push(`${page}: duplicate id "${id}"`);
+        ids.add(id);
+    }
+    pages.set(page, { html, ids });
 }
 
 const pageFor = (from, path) => {
@@ -33,7 +39,6 @@ const pageFor = (from, path) => {
     return target.endsWith(".html") ? target : `${target}.html`;
 };
 
-const failures = [];
 let checked = 0;
 for (const [from, { html, ids }] of pages) {
     for (const [, href] of html.matchAll(/<a\s[^>]*href="([^"]*#[^"]+)"/g)) {
