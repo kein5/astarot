@@ -229,6 +229,14 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "only source archives",
+        release: release("v1.0.0", ["ASTAROT-source.zip", "ASTAROT-linux-src.tar.gz"]),
+        expect: { "ASTAROT-source.zip": null, "ASTAROT-linux-src.tar.gz": null },
+        windows: null,
+        linux: null,
+        skipped: 2,
+    },
+    {
         title: "a release without files",
         release: release("v9.9.9", []),
         expect: {},
