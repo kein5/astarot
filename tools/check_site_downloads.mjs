@@ -192,6 +192,18 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "Linux archives for both CPUs, rpm for x64 only",
+        release: release("v1.0.0", ["ASTAROT-linux-x64.tar.gz", "ASTAROT-linux-arm64.tar.gz", "ASTAROT-x64.rpm"]),
+        expect: {
+            "ASTAROT-linux-x64.tar.gz": "linux tar - x64",
+            "ASTAROT-linux-arm64.tar.gz": "linux tar - arm64",
+            "ASTAROT-x64.rpm": "linux rpm - x64",
+        },
+        linux: "ASTAROT-x64.rpm",
+        linuxArm: "ASTAROT-linux-arm64.tar.gz",
+        skipped: 0,
+    },
+    {
         // A file named VRCT-VOX without its ASTAROT counterpart is a file of its own.
         title: "a VRCT-VOX file alone is listed",
         release: release("v0.7.1", ["ASTAROT_setup.exe", "VRCT-VOX.zip", "VRCT-VOX.zip.sha256"]),
