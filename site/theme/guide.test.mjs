@@ -39,6 +39,7 @@ for (const lang of ['en', 'ja']) {
     for (const file of await readdir(root, { recursive: true })) {
       if (!file.endsWith('.html')) continue
       const html = await readFile(new URL(file, root), 'utf8')
+      assert.equal(html.match(/<html\b[^>]*\slang="([^"]*)"/i)?.[1], lang, file)
       assert.doesNotMatch(html, /<a\b[^>]*hreflang="mul"/, file)
       const relative = file.replaceAll('\\', '/')
       await access(new URL(`../${other}/${relative}`, root))
