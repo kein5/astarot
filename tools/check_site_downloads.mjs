@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-const { classify, detectPlatform, readRelease, recommend, LATEST_API, REPO_URL } = await import(
+const { classify, detectPlatform, formatSize, readRelease, recommend, LATEST_API, REPO_URL } = await import(
     pathToFileURL(resolve(root, "site/theme/lib/releases.mjs"))
 );
 
@@ -268,6 +268,19 @@ for (const test of CASES) {
     if (read.page !== test.release.html_url)
         fail(test.title, `release page is ${read.page}, expected ${test.release.html_url}`);
     if (read.tag !== test.release.tag_name) fail(test.title, `version reads as ${read.tag}`);
+}
+
+for (const [bytes, expected] of [
+    [0, ""],
+    [1023, "1023 B"],
+    [1024, "1.0 KB"],
+    [3_092_225, "2.9 MB"],
+    [100 * 1024 ** 2, "100 MB"],
+    [1024 ** 3, "1.0 GB"],
+]) {
+    const item = classify(asset("v0.8.0", "ASTAROT.zip", bytes));
+    const label = item && formatSize(item.size);
+    if (label !== expected) fail("ASTAROT.zip", `${bytes} bytes displayed as "${label}", expected "${expected}"`);
 }
 
 // Files outside this repository's releases never become links.
