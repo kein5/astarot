@@ -49,6 +49,7 @@ const WORDS = {
         ["2231", "/ja/features/integrations"],
         ["2232", "/ja/features/integrations"],
         ["証明書", "/ja/features/integrations"],
+        ["OCR", "/ja/features/chat-reading"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -67,6 +68,7 @@ const WORDS = {
         ["127.0.0.1:9000", "/en/guide/first-setup"],
         ["own model", "/en/guide/custom-models"],
         ["certificate", "/en/features/integrations"],
+        ["OCR", "/en/features/chat-reading"],
         ["FUSE", "/en/guide/install"],
     ],
 };
