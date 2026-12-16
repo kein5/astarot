@@ -43,6 +43,7 @@ for (const lang of ['en', 'ja']) {
       assert.doesNotMatch(html, /<a\b[^>]*hreflang="mul"/, file)
       for (const [image] of html.matchAll(/<img\b[^>]*\ssrc="\/astarot\/screenshots\/[^>]*>/g)) {
         assert.ok(image.match(/\salt="([^"]*)"/)?.[1].trim(), `${file}: ${image}`)
+        assert.equal(image.match(/\ssrc="\/astarot\/screenshots\/([^/"]+)\//)?.[1], lang, `${file}: ${image}`)
       }
       const relative = file.replaceAll('\\', '/')
       await access(new URL(`../${other}/${relative}`, root))
