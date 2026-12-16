@@ -55,7 +55,10 @@ for (const lang of ['en', 'ja']) {
     for (const file of await readdir(root, { recursive: true })) {
       if (!file.endsWith('.html')) continue
       const html = await readFile(new URL(file, root), 'utf8')
-      const title = html.match(/<title>([^<]*)<\/title>/)?.[1].trim()
+      const head = html.split('</head>', 1)[0]
+      const matches = [...head.matchAll(/<title(?:\s[^>]*)?>([^<]*)<\/title>/gi)]
+      assert.equal(matches.length, 1, file)
+      const title = matches[0][1].trim()
       assert.ok(title, `${file} has no title`)
       assert.ok(!titles.has(title), `${file} and ${titles.get(title)} share the title "${title}"`)
       titles.set(title, file)
