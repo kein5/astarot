@@ -2360,6 +2360,7 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     for enabled in [false, true] {
         stage.click(Role::Switch, &proxy);
         stage.frames_until("the core saves the proxy switch", |stage| features(stage)["talk_ai_proxy"] == enabled);
+        stage.frames_until("the proxy switch takes a press again", |stage| !stage.node(Role::Switch, &proxy).is_disabled());
     }
     stage.click(Role::Switch, &talk);
     stage.frames_until("Talk AI disappears", |s| s.find(Role::Link, &talk).is_none() && s.find(Role::Switch, &proxy).is_none());
