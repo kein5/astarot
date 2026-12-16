@@ -315,6 +315,7 @@ const PLATFORMS = [
         { userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" },
         "other x64",
     ],
+    [{ userAgent: "Mozilla/5.0" }, "other x64"],
     [{ userAgent: "Mozilla/5.0", userAgentData: { platform: "Windows", mobile: false } }, "windows x64"],
     [{ userAgent: "Mozilla/5.0 (X11; Linux)", platform: "Linux aarch64" }, "linux arm64"],
 ];
