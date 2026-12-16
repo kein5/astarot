@@ -140,6 +140,8 @@ const CASES = [
         windows: "VRCT-VOX_0.5.0_x64-setup.exe",
         linux: "VRCT-VOX_0.5.0_amd64.AppImage",
         linuxArm: "VRCT-VOX_0.5.0_aarch64.AppImage",
+        macos: null,
+        macosArm: "VRCT-VOX_0.5.0_aarch64.dmg",
         // The x64 files only; the source archive is not the Linux tar.gz.
         skipped: 3,
     },
@@ -257,6 +259,8 @@ for (const test of CASES) {
         ["windows", "x64", "windows"],
         ["linux", "x64", "linux"],
         ["linux", "arm64", "linuxArm"],
+        ["macos", "x64", "macos"],
+        ["macos", "arm64", "macosArm"],
     ]) {
         if (!(key in test)) continue;
         const got = recommend(read.downloads, os, arch)?.name ?? null;
