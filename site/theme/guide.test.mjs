@@ -20,6 +20,7 @@ for (const lang of ['en', 'ja']) {
     assert.ok(videos?.length)
     const labels = new Set()
     for (const video of videos) {
+      assert.match(video, /\spreload="none"/, video)
       const label = video.match(/\saria-label="([^"]*)"/)?.[1].trim()
       assert.ok(label, `Missing video label in ${video}`)
       assert.ok(!labels.has(label), `Duplicate video label: ${label}`)
