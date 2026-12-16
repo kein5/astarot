@@ -296,6 +296,10 @@ const PLATFORMS = [
         "macos x64",
     ],
     [
+        { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", userAgentData: { platform: "Android", mobile: false } },
+        "other x64",
+    ],
+    [
         { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36" },
         "other x64",
     ],
