@@ -45,6 +45,7 @@ for (const lang of ['en', 'ja']) {
       const path = relative.replace(/index\.html$/, '').replace(/\.html$/, '')
       const url = `${site}${lang}/${path}`
       const alternate = `${site}${other}/${path}`
+      assert.ok(html.includes(`rel="alternate" hreflang="x-default" href="${site}"`), file)
       assert.ok(
         html.includes(`rel="alternate" hreflang="${other}" href="${alternate}"`),
         `${url} should link to ${alternate}`,
