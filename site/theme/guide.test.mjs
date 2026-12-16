@@ -11,7 +11,12 @@ for (const lang of ['en', 'ja']) {
     assert.match(html, /<main>[\s\S]*<h1\b[^>]*>.*ASTAROT.*<\/h1>/)
     const videos = html.match(/<video\b[^>]*>/g)
     assert.ok(videos?.length)
+    const labels = new Set()
     for (const video of videos) {
+      const label = video.match(/\saria-label="([^"]*)"/)?.[1].trim()
+      assert.ok(label, `Missing video label in ${video}`)
+      assert.ok(!labels.has(label), `Duplicate video label: ${label}`)
+      labels.add(label)
       assert.match(video, /\bcontrols\b/)
       assert.match(video, /\bposter=/)
       assert.doesNotMatch(video, /\bautoplay\b/i)
