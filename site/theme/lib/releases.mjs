@@ -120,7 +120,10 @@ export function readRelease(release) {
       a.name.localeCompare(b.name),
   )
   const tag = typeof release?.tag_name === 'string' ? release.tag_name : ''
-  const page = typeof release?.html_url === 'string' && release.html_url.startsWith(RELEASES_URL) ? release.html_url : RELEASES_URL
+  const url = release?.html_url
+  const page = typeof url === 'string' && url.startsWith(REPO_URL + '/') && new URL(url).href.startsWith(RELEASES_URL + '/')
+    ? url
+    : RELEASES_URL
   const groups = OS_ORDER.map((os) => ({ os, items: downloads.filter((item) => item.os === os) })).filter(
     (group) => group.items.length,
   )
