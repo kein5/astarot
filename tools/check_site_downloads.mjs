@@ -144,6 +144,18 @@ const CASES = [
         skipped: 3,
     },
     {
+        title: "Linux AppImage for ARM64 only, deb and rpm for x64",
+        release: release("v1.0.0", ["ASTAROT-arm64.AppImage", "ASTAROT-x64.deb", "ASTAROT-x64.rpm"]),
+        expect: {
+            "ASTAROT-arm64.AppImage": "linux appimage - arm64",
+            "ASTAROT-x64.deb": "linux deb - x64",
+            "ASTAROT-x64.rpm": "linux rpm - x64",
+        },
+        linux: "ASTAROT-x64.deb",
+        linuxArm: "ASTAROT-arm64.AppImage",
+        skipped: 0,
+    },
+    {
         // ADR-014, 2.10: the files are named ASTAROT from 0.7.0, and 0.7.x carries each one again
         // under its name up to 0.6.x for older links. A copy is not listed twice. Only Windows ZIP
         // packages carry individual .sha256 sidecars; all files are listed in SHA256SUMS-*.
