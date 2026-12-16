@@ -34,6 +34,7 @@ for (const lang of ['en', 'ja']) {
           assert.ok(!sources.has(path), `Duplicate video source: ${path}`)
           sources.add(path)
         }
+        assert.ok(path.startsWith(`motion/${lang}/`), `${lang} home: ${attribute}=${path}`)
         assert.ok((await readFile(new URL(`../${path}`, root))).length, path)
       }
       assert.doesNotMatch(attributes, /\sautoplay(?=[\s=>])/i, video)
