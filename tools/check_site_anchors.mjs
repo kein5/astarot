@@ -28,7 +28,8 @@ for (const file of walk(dist).filter((path) => path.endsWith(".html"))) {
 }
 
 const pageFor = (from, path) => {
-    let target = path.startsWith(BASE) ? path.slice(BASE.length) : posix.join(posix.dirname(from), path);
+    const resolved = path.startsWith("/") ? posix.normalize(path) : posix.join(posix.dirname(from), path);
+    let target = resolved.startsWith(BASE) ? resolved.slice(BASE.length) : resolved;
     if (target === "" || target.endsWith("/")) target += "index";
     return target.endsWith(".html") ? target : `${target}.html`;
 };
