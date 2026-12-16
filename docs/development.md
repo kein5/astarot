@@ -78,7 +78,7 @@ Install mise with [the official instructions](https://mise.jdx.dev/getting-start
 | cargo-mutants | 27.1.0 | Runs mutation testing on the Rust crates. `mise.toml` names it `cargo:cargo-mutants`, and cargo builds it from source. Run by hand and not part of `check` |
 | gitleaks | 8.30.1 | Checks the history and the files for keys and tokens |
 | osv-scanner | 2.7.1 | Checks the dependencies in the lock files for known vulnerabilities |
-| lychee | 0.24.2 | Checks the links in the documents and the guide |
+| lychee | 0.24.2 | Checks links in Markdown files outside `site/` |
 | hk | 2.14.0 | Runs the Git hooks |
 | ast-grep | 0.51.3 | Searches and rewrites by syntax. Used for migration work and not part of `check` |
 | syft | 1.57.2 | Creates the software bill of materials (SBOM) for a release. Not part of `check` |
@@ -243,7 +243,7 @@ Apart from the tests of the product code, some scopes check the repository itsel
 - For gitleaks, the 56 findings from the scan of the whole history (4,806 commits) on 2026-11-21 are excluded, split into rules (hashes in measurement results, WebSocket values in tests and encrypted keys) and a list of fingerprints of past commits. None of them were secrets. In CI, gitleaks reads only the commits that the pull request, push or merge queue added.
 - osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835; for pull requests, see the next item). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date. As of 2026-11-21 there were 9 exceptions, and an update within the same major version fixes none of them (unmaintained crates, and `glib` 0.18 for GTK 3).
 - Where the `vulns` step fails was decided on 2026-12-02. Pushes to main, the daily run and a run by hand check every lock file and fail on an advisory. A pull request fails only if it changes a lock file, a dependency manifest (`Cargo.toml`, `package.json` or `pyproject.toml`, wherever it is) or `osv-scanner.toml` since its base. On other pull requests an advisory shows as a warning and the step passes, because the pull request did not bring it in. CI passes the pull request's base with `--base`, and `check --scope vulns --base origin/main` decides the same way locally. When main or the daily run fails on an advisory, an agent or a maintainer opens a pull request that fixes it ([the ci-triage skill](../skills/ci-triage/SKILL.md)).
-- lychee does not read `site/`. The guide's pages link to each other by route (such as `requirements`), not by file, and the check after the site build (`tools/check_site_anchors.mjs`) covers those links. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
+- lychee does not read `site/`. Guide pages link to each other by route (such as `requirements`). The site build checks for missing pages. After the build, run `node tools/check_site_anchors.mjs site/dist` to check links to headings. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
 - In CI, only `crates` runs in a separate workflow, `rust-crates.yml`. It needs every dependency fetched, so it runs only for pull requests that change `Cargo.toml`, `Cargo.lock`, `deny.toml` or similar files, and for pushes to main.
 
 ## GitHub Actions workflows
@@ -622,7 +622,7 @@ miseを[公式の手順](https://mise.jdx.dev/getting-started.html)で入れ、�
 | cargo-mutants | 27.1.0 | Rustのクレートのミューテーションテストを回す。`mise.toml` では `cargo:cargo-mutants` と書き、cargo がソースから組む。手で回し、`check` には入れない |
 | gitleaks | 8.30.1 | 履歴とファイルに鍵やトークンが入っていないかを確かめる |
 | osv-scanner | 2.7.1 | ロックファイルの依存に既知の脆弱性がないかを確かめる |
-| lychee | 0.24.2 | 文書とガイドのリンクを確かめる |
+| lychee | 0.24.2 | 検査対象は `site/` 以外のMarkdownファイル内のリンク |
 | hk | 2.14.0 | Gitのフックを動かす |
 | ast-grep | 0.51.3 | 構文で探して書き換える。移行の作業に使い、`check` には入れない |
 | syft | 1.57.2 | リリースの部品表（SBOM）を作る。`check` には入れない |
@@ -787,7 +787,7 @@ Linuxでプリセットの公開後に保存先が移動しても、終了コー
 - gitleaksは、2026-11-21に履歴全体（4,806コミット）を調べたときの56件を、規則（計測結果のハッシュ、試験のWebSocketの値と暗号化した鍵）と、過去のコミットの指紋の一覧に分けて外しています。どれも秘密ではありませんでした。CIでは、PR、push、マージキューが足したコミットだけを見ます。
 - osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定。PRでの扱いは次の項目）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
 - `vulns` のステップがどこで失敗するかは、2026-12-02に決めました。mainへのpush、毎日の定期の実行、手動の実行では、すべてのロックファイルを見て、勧告があれば失敗します。PRでは、基点からロックファイル、依存のマニフェスト（場所を問わず `Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えたときだけ失敗します。ほかのPRでは、勧告は警告として出て、ステップは通ります。そのPRが持ち込んだものではないためです。CIはPRの基点を `--base` で渡します。手元でも `check --scope vulns --base origin/main` で同じように判定します。mainか定期の実行が勧告で落ちたら、エージェントか保守担当者が、勧告を直すPRを出します（[ci-triageスキル](../skills/ci-triage/SKILL.md)）。
-- lycheeは `site/` を読みません。ガイドのページはファイルではなく道筋（`requirements` など）でつながっているためで、そのリンクはサイトのビルドのあとの検査（`tools/check_site_anchors.mjs`）が確かめます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
+- lycheeは `site/` を読みません。ガイドのページ同士は `requirements` などのパスでつながっており、サイトのビルド時にリンク先のページがあるかを確かめます。ビルド後に `node tools/check_site_anchors.mjs site/dist` を実行すると、見出しへのリンクも検査できます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
 - CIでは `crates` だけを別のワークフロー `rust-crates.yml` で実行します。すべての依存の取得が要るので、`Cargo.toml`、`Cargo.lock`、`deny.toml` などを変えたPRと、mainへのpushだけで動きます。
 
 ## GitHub Actionsのワークフロー
