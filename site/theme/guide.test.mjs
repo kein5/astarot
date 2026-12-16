@@ -27,13 +27,13 @@ for (const lang of ['en', 'ja']) {
       labels.add(label)
       const attributes = video.replace(/"[^"]*"|'[^']*'/g, '')
       assert.match(attributes, /\scontrols(?=[\s=>])/i, video)
-      for (const attribute of ['src', 'poster']) {
-        const path = video.match(new RegExp(` ${attribute}="/astarot/(motion/[^"]+)"`))?.[1]
-        assert.ok(path, video)
-        if (attribute === 'src') {
-          assert.ok(!sources.has(path), `Duplicate video source: ${path}`)
-          sources.add(path)
-        }
+      const source = video.match(/\ssrc="\/astarot\/(motion\/[^"]+\.mp4)"/)?.[1]
+      const poster = video.match(/\sposter="\/astarot\/([^"]+)"/)?.[1]
+      assert.ok(source, video)
+      assert.equal(poster, source.replace(/\.mp4$/, '.webp'), video)
+      assert.ok(!sources.has(source), `Duplicate video source: ${source}`)
+      sources.add(source)
+      for (const [attribute, path] of [['src', source], ['poster', poster]]) {
         assert.ok(path.startsWith(`motion/${lang}/`), `${lang} home: ${attribute}=${path}`)
         assert.ok((await readFile(new URL(`../${path}`, root))).length, path)
       }
