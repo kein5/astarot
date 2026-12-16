@@ -80,6 +80,7 @@ export function classify(asset) {
   const rule = FORMATS.find((entry) => entry.test.test(name))
   if (!rule) return null
   const list = words(name)
+  if ((rule.format === 'zip' || rule.format === 'tar') && (list.includes('source') || list.includes('src'))) return null
   // A tar archive is the Linux build only when its name says so; a bare one may be the source.
   const os = rule.os ?? osOf(list, rule.format === 'zip' ? 'windows' : null)
   if (!os) return null
