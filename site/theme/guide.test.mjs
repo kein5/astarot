@@ -29,4 +29,16 @@ for (const lang of ['en', 'ja']) {
       assert.match(html, /<meta name="description" content="[^"]+"/, file)
     }
   })
+
+  test(`${lang} pages have distinct titles`, async () => {
+    const titles = new Map()
+    for (const file of await readdir(root, { recursive: true })) {
+      if (!file.endsWith('.html')) continue
+      const html = await readFile(new URL(file, root), 'utf8')
+      const title = html.match(/<title>([^<]*)<\/title>/)?.[1].trim()
+      assert.ok(title, `${file} has no title`)
+      assert.ok(!titles.has(title), `${file} and ${titles.get(title)} share the title "${title}"`)
+      titles.set(title, file)
+    }
+  })
 }
