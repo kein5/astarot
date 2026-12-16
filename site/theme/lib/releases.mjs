@@ -41,7 +41,6 @@ const FORMATS = [
   { test: /\.deb$/i, format: 'deb', os: 'linux' },
   { test: /\.rpm$/i, format: 'rpm', os: 'linux' },
   { test: /\.dmg$/i, format: 'dmg', os: 'macos' },
-  // Archives name their OS; one that does not is Windows', as VRCT-VOX.zip has always been.
   { test: /\.zip$/i, format: 'zip', os: null },
   { test: /\.(tar\.gz|tgz|tar\.xz|tar\.zst)$/i, format: 'tar', os: null },
 ]
