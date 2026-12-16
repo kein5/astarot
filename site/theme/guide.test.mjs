@@ -94,6 +94,10 @@ test('the anchor checker checks full heading IDs after a query string', (t) => {
   writeFileSync(join(dist, 'query.html'), `
     <h2 id="example#part">Example</h2>
     <a href="?from=help#example#part">Example</a>
+    <h2 id='local-heading'>Local heading</h2>
+    <a href="#local-heading">Jump to heading</a>
+    <h2 id="repeated">First</h2>
+    <h2 id='repeated'>Second</h2>
     <a href="?from=help#missing-local">Local</a>
     <a href="/astarot/ja/guide/custom-models?from=help#missing-model">Model</a>
     <a href="/astarot/en/guide/custom-models?from=help#tts">Speech</a>
@@ -102,6 +106,8 @@ test('the anchor checker checks full heading IDs after a query string', (t) => {
   const checker = fileURLToPath(new URL('../../tools/check_site_anchors.mjs', import.meta.url))
   const result = spawnSync(process.execPath, [checker, dist], { encoding: 'utf8' })
   assert.equal(result.status, 1, result.stdout)
+  assert.doesNotMatch(result.stderr, /#local-heading/)
+  assert.match(result.stderr, /query\.html: duplicate id "repeated"/)
   assert.match(result.stderr, /#missing-local .*query\.html/)
   assert.match(result.stderr, /#missing-model .*ja\/guide\/custom-models\.html/)
   assert.match(result.stderr, /#tts#missing .*en\/guide\/custom-models\.html/)
