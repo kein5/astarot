@@ -35,6 +35,7 @@ const WORDS = {
     ja: [
         ["mDNS", "/ja/guide/troubleshooting"],
         ["読み上げ", "/ja/features/tts"],
+        ["GGUF", "/ja/features/tts"],
         ["仮想マイク", "/ja/guide/windows-audio"],
         ["ボイスチェンジャー", "/ja/features/voice-conversion"],
         ["自分のモデル", "/ja/guide/custom-models"],
@@ -43,6 +44,7 @@ const WORDS = {
     en: [
         ["mDNS", "/en/guide/troubleshooting"],
         ["voice changer", "/en/features/voice-conversion"],
+        ["GGUF", "/en/features/tts"],
         ["virtual microphone", "/en/guide/windows-audio"],
         ["own model", "/en/guide/custom-models"],
     ],
