@@ -78,6 +78,12 @@ class SiteLinksTests(unittest.TestCase):
     def test_detector_flags_develop_links_outside_code_and_ignores_fences(self):
         sample = (
             "See [LICENSE](https://github.com/kein5/astarot/blob/develop/LICENSE).\n"
+            "https://github.com/kein5/astarot/tree/refs/heads/develop/site\n"
+            "https://raw.githubusercontent.com/kein5/astarot/refs/heads/develop/LICENSE\n"
+            "https://github.com/kein5/astarot/blob/refs/heads/main/LICENSE\n"
+            "[branch](https://github.com/kein5/astarot/tree/develop)\n"
+            "https://github.com/kein5/astarot/tree/refs/heads/develop-next/site\n"
+            "https://raw.githubusercontent.com/kein5/astarot/refs/heads/develop\n"
             "```md\n"
             "https://github.com/kein5/astarot/blob/develop/IGNORED.md\n"
             "```\n"
@@ -88,7 +94,15 @@ class SiteLinksTests(unittest.TestCase):
             for line_no, line in prose_lines(sample)
             for match in DEVELOP_URL.finditer(line)
         ]
-        self.assertEqual(hits, [(1, "https://github.com/kein5/astarot/blob/develop/")])
+        self.assertEqual(
+            hits,
+            [
+                (1, "https://github.com/kein5/astarot/blob/develop/"),
+                (2, "https://github.com/kein5/astarot/tree/refs/heads/develop/"),
+                (3, "https://raw.githubusercontent.com/kein5/astarot/refs/heads/develop/"),
+                (5, "https://github.com/kein5/astarot/tree/develop"),
+            ],
+        )
 
 
 if __name__ == "__main__":
