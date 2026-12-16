@@ -38,11 +38,13 @@ const WORDS = {
         ["ボイスチェンジャー", "/ja/features/voice-conversion"],
         ["自分のモデル", "/ja/guide/custom-models"],
         ["証明書", "/ja/features/integrations"],
+        ["FUSE", "/ja/guide/install"],
     ],
     en: [
         ["voice changer", "/en/features/voice-conversion"],
         ["virtual microphone", "/en/guide/windows-audio"],
         ["own model", "/en/guide/custom-models"],
+        ["FUSE", "/en/guide/install"],
     ],
 };
 
