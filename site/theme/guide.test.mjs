@@ -45,6 +45,7 @@ for (const lang of ['en', 'ja']) {
         `${url} should link to ${alternate}`,
       )
       assert.ok(html.includes(`rel="canonical" href="${url}"`), file)
+      assert.equal(html.match(/<link\b[^>]*\srel="canonical"/g)?.length, 1, url)
       assert.match(html, /<meta name="description" content="[^"]+"/, file)
     }
   })
