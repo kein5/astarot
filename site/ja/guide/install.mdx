@@ -62,7 +62,7 @@ chmod +x ASTAROT-<バージョン>-linux-x64-release.AppImage
 ./ASTAROT-<バージョン>-linux-x64-release.AppImage
 ```
 
-<Term tip="アプリがカーネルを変えずにファイルシステムを用意できる、Linuxの仕組みです。AppImageは起動するときに使います。">FUSE</Term>を使えない環境では、<CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>を付けて起動します。このときは、展開のための一時的な空き容量が別に必要です（確かめたバージョンでは約1.7 GB）。
+AppImageの起動には通常<Term tip="アプリがカーネルを変えずにファイルシステムを用意できる、Linuxの仕組みです。AppImageは起動するときに使います。">FUSE</Term>を使います。FUSEを使えない環境では、<CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>を付けて起動します。このときは、展開のための一時的な空き容量が別に必要です（確かめたバージョンでは約1.7 GB）。
 
 ### tar.gz
 

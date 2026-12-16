@@ -40,6 +40,7 @@ const WORDS = {
         ["ボイスチェンジャー", "/ja/features/voice-conversion"],
         ["自分のモデル", "/ja/guide/custom-models"],
         ["証明書", "/ja/features/integrations"],
+        ["FUSE", "/ja/guide/install"],
     ],
     en: [
         ["mDNS", "/en/guide/troubleshooting"],
@@ -47,6 +48,7 @@ const WORDS = {
         ["GGUF", "/en/features/tts"],
         ["virtual microphone", "/en/guide/windows-audio"],
         ["own model", "/en/guide/custom-models"],
+        ["FUSE", "/en/guide/install"],
     ],
 };
 
