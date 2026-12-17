@@ -41,7 +41,7 @@ const pageFor = (from, path) => {
 
 let checked = 0;
 for (const [from, { html, ids }] of pages) {
-    for (const [, href] of html.matchAll(/<a\s[^>]*href="([^"]*#[^"]+)"/g)) {
+    for (const [, href] of html.matchAll(/<a(?=\s)[^>]*\shref="([^"]*#[^"]+)"/g)) {
         if (/^[a-z]+:/i.test(href)) continue; // Another site.
         const hash = href.indexOf("#");
         const fragment = href.slice(hash + 1);
