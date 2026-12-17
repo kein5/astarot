@@ -56,6 +56,7 @@ for (const lang of ['en', 'ja']) {
       assert.ok(html.includes(`rel="canonical" href="${url}"`), file)
       assert.equal(html.match(/<link\b[^>]*\srel="canonical"/g)?.length, 1, url)
       assert.match(html, /<meta name="description" content="[^"]+"/, file)
+      assert.equal(html.match(/<h1(?=[\s>])/gi)?.length ?? 0, 1, `${lang}/${file} must have one h1`)
     }
   })
 
