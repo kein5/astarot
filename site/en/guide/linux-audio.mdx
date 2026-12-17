@@ -10,11 +10,11 @@ For VRChat to hear speech or converted voice, ASTAROT's audio has to reach VRCha
 
 ## Using the managed virtual microphone
 
+You do not need administrator rights. Automatic setup uses PipeWire and systemd user services. Before setup, run `command -v pw-loopback` and `command -v systemctl` in a terminal. If either command prints no path, check that you have the PipeWire tools and systemd user support.
+
 1. Under Settings → "Device" → "More settings" → "Audio route", choose "Managed virtual microphone (Linux)" and save. Setup starts automatically. You can also start it with "Prepare and use virtual microphone" on the "Voice changer (RVC)" page.
 2. When it is ready, press "Unmute". The virtual microphone is created muted.
 3. In VRChat, choose "ASTAROT Managed Virtual Microphone" as your microphone.
-
-You do not need administrator rights. You need PipeWire and systemd user services.
 
 ### What the app does
 
