@@ -494,7 +494,11 @@ fn attempt(shared: &Arc<Shared>, managed: bool, pending: bool, direct_identity: 
     state.ready = true;
     state.pending = false;
     state.error = None;
-    shared.set_muted(if state.closed { true } else { local.desired });
+    // Replaying a resume on every gate poll would discard monitor audio captured since the last poll.
+    let muted = state.closed || local.desired;
+    if muted || persist {
+        shared.set_muted(muted);
+    }
     shared.changed.notify_all();
     Ok(if state.closed { Step::Return } else { Step::Continue })
 }
