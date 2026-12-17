@@ -317,6 +317,7 @@ if (readRelease(null).downloads.length !== 0 || readRelease({ assets: "x" }).dow
 }
 
 const PLATFORMS = [
+    [{ userAgent: "Mozilla/5.0 (Windows NT 10.0; ARM64)" }, "windows arm64"],
     [
         { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" },
         "windows x64",
