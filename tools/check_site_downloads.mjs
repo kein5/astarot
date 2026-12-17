@@ -56,6 +56,17 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "Windows ZIP files without an installer",
+        release: release("v0.2.0", ["VRCT-VOX_cuda.zip", "VRCT-VOX.zip"]),
+        expect: {
+            "VRCT-VOX.zip": "windows zip cpu -",
+            "VRCT-VOX_cuda.zip": "windows zip cuda -",
+        },
+        windows: "VRCT-VOX.zip",
+        linux: null,
+        skipped: 0,
+    },
+    {
         title: "0.3.0 with deb and rpm",
         release: release("v0.3.0", [
             "candidate-linux.json",
