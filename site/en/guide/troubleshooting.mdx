@@ -55,6 +55,10 @@ Only one copy of ASTAROT runs. If you start it while it is running, the running 
 - While the monitor is asleep, the desktop does not draw windows, so the app looks frozen. Wake the monitor and check again.
 - On NVIDIA GPUs, the AppImage applies a setting that avoids a display problem. Window transparency is unavailable then.
 
+### Cannot type Japanese in the AppImage (Linux)
+
+If you use Mozc, make sure your usual input method framework (Fcitx or IBus) is running, then restart ASTAROT. When `XMODIFIERS` is empty or unset, the AppImage launcher uses `pgrep` at startup to look for `fcitx5`, `fcitx` or `ibus-daemon`.
+
 ## Features and models
 
 ### It says models are missing
