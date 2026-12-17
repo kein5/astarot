@@ -104,12 +104,13 @@ export function readRelease(release) {
   const names = new Set(all.map((asset) => asset?.name).filter((name) => typeof name === 'string'))
   const assets = all.filter((asset) => !(typeof asset?.name === 'string' && isLegacyCopy(asset.name, names)))
   const downloads = assets.map(classify).filter(Boolean)
-  // A file with no engine word beside one with "cuda" is the CPU build (VRCT-VOX.zip next to
-  // VRCT-VOX_cuda.zip). Alone, it stays unnamed: then there is only one build to take.
+  // Infer a CPU build only when the same OS, format and architecture have a CUDA alternative.
   for (const item of downloads) {
     if (item.variant !== null) continue
-    const siblings = downloads.filter((other) => other !== item && other.os === item.os && other.format === item.format)
-    if (siblings.some((other) => other.variant === 'cuda')) item.variant = 'cpu'
+    const hasCuda = downloads.some(
+      (other) => other.variant === 'cuda' && other.os === item.os && other.format === item.format && other.arch === item.arch,
+    )
+    if (hasCuda) item.variant = 'cpu'
   }
   downloads.sort(
     (a, b) =>

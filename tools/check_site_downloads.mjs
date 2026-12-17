@@ -107,6 +107,18 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "only the x64 AppImage has a CUDA alternative",
+        release: release("v1.0.0", ["ASTAROT-x64.AppImage", "ASTAROT-x64-cuda.AppImage", "ASTAROT-arm64.AppImage"]),
+        expect: {
+            "ASTAROT-x64.AppImage": "linux appimage cpu x64",
+            "ASTAROT-x64-cuda.AppImage": "linux appimage cuda x64",
+            "ASTAROT-arm64.AppImage": "linux appimage - arm64",
+        },
+        linux: "ASTAROT-x64.AppImage",
+        linuxArm: "ASTAROT-arm64.AppImage",
+        skipped: 0,
+    },
+    {
         // Tauri's own bundle names, an arm64 build, a macOS disk image and files that are not
         // downloads at all.
         title: "Tauri bundle names and unknown files",
