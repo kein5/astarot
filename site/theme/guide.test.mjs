@@ -90,6 +90,15 @@ for (const lang of ['en', 'ja']) {
   })
 }
 
+test('the language picker links each language to its guide without JavaScript', async () => {
+  const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8')
+  const links = html.match(/<a\b[^>]*>/g) ?? []
+  for (const lang of ['en', 'ja']) {
+    const link = links.find(tag => tag.includes(` lang="${lang}"`))
+    assert.equal(link?.match(/\shref="([^"]*)"/)?.[1], `/astarot/${lang}/`, lang)
+  }
+})
+
 test('the anchor checker checks full heading IDs after a query string', (t) => {
   const dist = mkdtempSync(join(tmpdir(), 'guide-anchors-'))
   t.after(() => rmSync(dist, { recursive: true, force: true }))
