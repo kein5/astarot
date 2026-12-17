@@ -17,13 +17,13 @@ use crate::cause::{BUNDLE, BUNDLE_FOLDERS};
 use crate::Code;
 
 /// The release the bundle has to be.
-pub const VERSION: &str = "0.18.1";
+pub const VERSION: &str = "0.19.0";
 
 /// SHA-256 of each executable extracted from the pinned release archives.
 pub const HASHES: [(&str, &str); 3] = [
-    ("linux-x64-cpu", "b117e37b11697ce506ab2e392a81af5b27cb0d9f4e1b6d5f07c8bb3a7e3dfb9a"),
-    ("linux-x64-vulkan", "65076525c7fd7ebf6425fe1b53d97feab32fe383889d400b4363875deaa8eb41"),
-    ("windows-x64-vulkan", "ee706dccb4173dc5fb9f09cc8a52dde87f2f0a1b680aaf12bf82a4caaa6df620"),
+    ("linux-x64-cpu", "ffa13c5e9009790e5e52071e25fb6ee061aed9ada7319a4d762bd574dc15ccf2"),
+    ("linux-x64-vulkan", "9ce79cd5e71e2f2762318044eb2bdf9d488a9593368fcb5d980fa66272ae4f1e"),
+    ("windows-x64-vulkan", "48fd5f92e91ab8b67bb71881b5a85c96f9d770fde4911aa6bbb313c81653a44a"),
 ];
 
 pub const EXECUTABLE: &str = if cfg!(windows) { "speech.exe" } else { "speech" };
