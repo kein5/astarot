@@ -30,12 +30,13 @@ registerHooks({
 globalThis.__WEBPACK_PUBLIC_PATH__ = "/";
 const { LocalProvider } = await import(pathToFileURL(provider));
 
-// Each word, and a page it is only in the middle of a sentence of.
+// Each search term and a page the results must include.
 const WORDS = {
     ja: [
         ["VB-CABLE", "/ja/guide/windows-audio"],
         ["mDNS", "/ja/guide/troubleshooting"],
         ["読み上げ", "/ja/features/tts"],
+        ["利用状況", "/ja/guide/privacy"],
         ["GGUF", "/ja/features/tts"],
         ["仮想マイク", "/ja/guide/windows-audio"],
         ["ボイスチェンジャー", "/ja/features/voice-conversion"],
@@ -47,6 +48,7 @@ const WORDS = {
         ["VB-CABLE", "/en/guide/windows-audio"],
         ["mDNS", "/en/guide/troubleshooting"],
         ["voice changer", "/en/features/voice-conversion"],
+        ["usage data", "/en/guide/privacy"],
         ["GGUF", "/en/features/tts"],
         ["virtual microphone", "/en/guide/windows-audio"],
         ["own model", "/en/guide/custom-models"],
