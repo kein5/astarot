@@ -56,6 +56,7 @@ const WORDS = {
         ["VRChatが見つかりません", "/ja/guide/troubleshooting", "log"],
         ["vLLM-Omni", "/ja/features/talk-ai"],
         ["Silero VAD", "/ja/guide/models"],
+        ["SHA-256", "/ja/guide/install"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -80,6 +81,7 @@ const WORDS = {
         ["VRChat not found", "/en/guide/troubleshooting", "log"],
         ["vLLM-Omni", "/en/features/talk-ai"],
         ["Silero VAD", "/en/guide/models"],
+        ["SHA-256", "/en/guide/install"],
         ["FUSE", "/en/guide/install"],
     ],
 };
