@@ -5186,6 +5186,7 @@
         "multilingual_seed": "",
         "japanese_instructions": "",
         "multilingual_instructions": "",
+        "japanese_codec_decoder": "original",
         "japanese_voice_caption": "",
         "multilingual_voice_caption": "",
         "japanese_style_tag": "",

@@ -9,6 +9,7 @@
 
 use crate::config::SettingValue;
 use astarot_audio_routing::graph::Endpoint;
+pub use astarot_tts::settings::valid_voice_caption;
 use serde_json::{Map, Number, Value, json};
 
 /// The user's own terms (#2049, decided in decision set 249; 100 before). An older version that
@@ -608,8 +609,8 @@ const VOICE_ADDED_IN_0_6: [&str; 12] = [
 const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voicevox_core_speed", "voicevox_core_volume", "voicevox_core_pitch", "voicevox_core_intonation"];
 
 /// The fields Irodori-TTS v5's controls added to the speech settings (#1998): each role's voice
-/// caption and tag.
-const VOICE_ADDED_FOR_IRODORI_V5: [&str; 4] = ["japanese_voice_caption", "multilingual_voice_caption", "japanese_style_tag", "multilingual_style_tag"];
+/// caption and tag, and the Japanese codec decoder.
+const VOICE_ADDED_FOR_IRODORI_V5: [&str; 5] = ["japanese_codec_decoder", "japanese_voice_caption", "multilingual_voice_caption", "japanese_style_tag", "multilingual_style_tag"];
 
 /// The speech settings as `config.json` holds them: the fields added since 0.6 (the AudioQuery
 /// readings, in-app VOICEVOX, Irodori-TTS v5's controls) are left out while they hold their

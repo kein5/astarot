@@ -30,6 +30,7 @@ fn the_caption_the_instructions_and_a_tag_are_spoken_by_v5() {
         instructions: "穏やかに、ゆっくりと".into(),
         voice_caption: "落ち着いた低い声の中年男性".into(),
         style_tag: "calm, measured narration".into(),
+        ..SynthesisOptions::default()
     };
     // A tag typed in the message goes as it is, after the one of the settings.
     let frames = speak(&client, "明日の東京は晴れです。<whisper>ここだけの話ですが、</whisper>午後は少し暑くなりそうです。", &options).unwrap();
@@ -52,4 +53,22 @@ fn what_is_too_long_for_v5_is_refused_by_the_field() {
     // 2750 characters, within the app's 4000, but past the 1024 tokens of a text.
     let text = "明日の東京は晴れです。".repeat(250);
     assert_eq!(speak(&client, &text, &SynthesisOptions::default()).unwrap_err().code(), "tts_text_refused");
+}
+
+#[test]
+#[ignore = "set ASTAROT_SPEECHCPP_V5_URL to a PDD4 or PDD2 server"]
+fn the_same_saved_voice_uses_all_three_pdd_decoders() {
+    let client = client();
+    let mut outputs = Vec::new();
+    for decoder in ["original", "w384-48k", "w768-48k"] {
+        let settings = astarot_tts::VoiceSettings::from_value(&serde_json::json!({
+            "japanese_voice_caption": "穏やかな低い声", "japanese_seed": "42", "japanese_codec_decoder": decoder
+        })).unwrap();
+        let frames = speak(&client, "今日はいい天気ですね。", &settings.options_for_role("japanese").unwrap()).unwrap();
+        assert_eq!(frames[0].sample_rate(), 48000);
+        let pcm: Vec<_> = frames.iter().flat_map(|frame| frame.pcm().iter().copied()).collect();
+        assert!(pcm.len() > 24000 && pcm.iter().any(|byte| *byte != 0));
+        assert!(!outputs.contains(&pcm), "{decoder} repeated another decoder's audio");
+        outputs.push(pcm);
+    }
 }

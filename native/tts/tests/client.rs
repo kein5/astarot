@@ -544,3 +544,54 @@ fn model_options_are_read() {
     let v5 = SpeechCppTts::new(&server.url).unwrap().get_model_options(None).unwrap();
     assert_eq!((v5.instructions, v5.voice_caption, v5.tags), (true, true, true));
 }
+
+#[test]
+fn switching_between_pdd_and_mf_keeps_the_saved_voice_and_sends_only_supported_options() {
+    let settings = astarot_tts::VoiceSettings::from_value(&json!({
+        "japanese_codec_decoder":"w384-48k", "japanese_voice_caption":"低い声", "japanese_seed":"42"
+    })).unwrap();
+    let saved = settings.to_value();
+    for model in ["PDD-4step", "MF", "PDD-2step", "MF", "PDD-4step"] {
+        let mut card = v5_mf_card();
+        let id = format!("Irodori-TTS-v5-Small-{model}");
+        card["data"][0]["id"] = json!(id);
+        card["data"][0]["speech"]["finetune"] = json!(model);
+        let mut body = json!({"input":"本文","voice":"none","language":"ja","response_format":"pcm","seed":42});
+        if model != "MF" {
+            let options = card["data"][0]["speech"]["options"].as_array_mut().unwrap();
+            options.push(json!({"name":"voice_caption","type":"string"}));
+            options.push(json!({"name":"codec_decoder","type":"string","choices":["original","w768-48k","w384-48k"]}));
+            body["model"] = json!(id);
+            body["codec_decoder"] = json!("w384-48k");
+            body["voice_caption"] = json!("低い声");
+        }
+        let server = PcmServer::start(catalog(card).0);
+        let client = SpeechCppTts::new(&server.url).unwrap();
+        collect(&client, "本文", &CancelToken::new(), &settings.options_for_role("japanese").unwrap()).unwrap();
+        assert_eq!(server.posts()[0].1, body);
+        assert_eq!(settings.to_value(), saved);
+    }
+}
+
+#[test]
+fn saved_decoder_respects_the_running_servers_choices_and_scope() {
+    let mut card = v5_card();
+    card["data"][0]["speech"]["options"].as_array_mut().unwrap()
+        .push(json!({"name":"codec_decoder","type":"string","choices":["original","w768-48k"]}));
+    let server = PcmServer::start(catalog(card).0);
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    for (mode, decoder, expected) in [
+        ("bundled", "original", None),
+        ("bundled", "w384-48k", None),
+        ("bundled", "w768-48k", Some("w768-48k")),
+        ("external", "w768-48k", None),
+    ] {
+        let settings = astarot_tts::VoiceSettings::from_value(&json!({
+            "japanese_codec_decoder":decoder, "japanese_server":mode,
+        })).unwrap();
+        assert_eq!(settings.options_for_role("multilingual").unwrap().codec_decoder, None);
+        collect(&client, "本文", &CancelToken::new(), &settings.options_for_role("japanese").unwrap()).unwrap();
+        assert_eq!(server.posts().last().unwrap().1.get("codec_decoder").and_then(Value::as_str), expected);
+    }
+    assert!(astarot_tts::VoiceSettings::from_value(&json!({"japanese_codec_decoder":"other"})).is_err());
+}

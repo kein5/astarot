@@ -509,7 +509,7 @@ fn placeholder_or_older_version_never_overwrites_or_stamps_newest_saving_version
 fn a_newer_versions_speech_and_direct_voice_settings_are_written_back_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
     let mark = astarot_core::config::NEWEST_SAVING_VERSION;
-    let voice = json!({ "mode": "sing", "japanese_server": "bundled", "multilingual_server": "bundled" });
+    let voice = json!({ "mode": "sing", "steps": 40, "japanese_server": "bundled", "multilingual_server": "bundled" });
     let direct = json!({ "mode": "converted", "engine": "added_later" });
     let write = |saved: Value| std::fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
     let open = || Config::open_with(environment(dir.path()), MemoryStore::new());
@@ -573,4 +573,28 @@ fn the_usage_presets_carry_across_older_and_newer_versions() {
     config.save_now();
     assert_eq!(read(dir.path())["USAGE_ENVIRONMENT"], "vr");
     config.close();
+}
+
+#[test]
+fn saved_sampling_overrides_survive_a_decoder_change_without_entering_speech_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = json!({"japanese_server":"bundled", "japanese_seed":"71", "japanese_voice_caption":"低い声",
+        "steps":40, "japanese_cfg_scale_text":"3.0", "cfg_guidance_mode":"joint"});
+    std::fs::write(dir.path().join("config.json"), json!({"VOICE_SETTINGS":old}).to_string()).unwrap();
+    for decoder in ["original", "w384-48k", "original"] {
+        let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+        let mut voice = config.get("VOICE_SETTINGS");
+        assert_eq!(voice["japanese_codec_decoder"], decoder);
+        assert_eq!(voice["japanese_seed"], "71");
+        assert!(voice.get("steps").is_none() && voice.get("japanese_cfg_scale_text").is_none());
+        voice["japanese_codec_decoder"] = json!(if decoder == "original" { "w384-48k" } else { "original" });
+        config.set("VOICE_SETTINGS", voice).unwrap();
+        config.save_now();
+        config.close();
+        let saved = &read(dir.path())["VOICE_SETTINGS"];
+        for (key, value) in old.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{key}");
+        }
+        assert_eq!(saved.get("japanese_codec_decoder").is_none(), decoder != "original");
+    }
 }
