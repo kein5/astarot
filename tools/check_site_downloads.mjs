@@ -109,6 +109,13 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "a helper executable beside the Windows ZIP",
+        release: release("v1.0.0", ["ASTAROT_helper.exe", "ASTAROT.zip"]),
+        expect: { "ASTAROT_helper.exe": null, "ASTAROT.zip": "windows zip - -" },
+        windows: "ASTAROT.zip",
+        skipped: 1,
+    },
+    {
         // One Windows build once CPU and CUDA are one (#288), and a CPU-only Linux build.
         title: "one Windows build, CPU Linux build",
         release: release(
