@@ -57,6 +57,7 @@ const WORDS = {
         ["vLLM-Omni", "/ja/features/talk-ai"],
         ["Silero VAD", "/ja/guide/models"],
         ["SHA-256", "/ja/guide/install"],
+        ["config.json", "/ja/guide/privacy"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -82,6 +83,7 @@ const WORDS = {
         ["vLLM-Omni", "/en/features/talk-ai"],
         ["Silero VAD", "/en/guide/models"],
         ["SHA-256", "/en/guide/install"],
+        ["config.json", "/en/guide/privacy"],
         ["FUSE", "/en/guide/install"],
     ],
 };
