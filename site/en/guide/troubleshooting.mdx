@@ -69,7 +69,7 @@ For a file you point to yourself, the app checks only the minimum, such as its e
 
 - Start VRChat before turning on chat reading.
 - Check that "Window name" under Settings → "Chat reading (OCR)" matches your client's title. The default is `VRChat`.
-- On Linux, VRChat is found by its window name when it runs as an X11/XWayland window (Proton's default). When it runs as a native Wayland window, inside gamescope for example, share the window first (see [Chat reading](../features/chat-reading)).
+- On Linux, run VRChat as an X11 or XWayland window (the default with Proton) so ASTAROT can find it by name. Version 0.9.0 has no window picker for native Wayland windows. In 0.8.0, you can [share a native Wayland window](../features/chat-reading#share-a-native-wayland-window-linux).
 
 ### Voice typing mode does not paste (Linux)
 
