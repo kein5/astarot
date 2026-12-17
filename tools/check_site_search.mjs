@@ -58,6 +58,7 @@ const WORDS = {
         ["Silero VAD", "/ja/guide/models"],
         ["SHA-256", "/ja/guide/install"],
         ["config.json", "/ja/guide/privacy"],
+        ["SteamVR", "/ja/features/vr"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -84,6 +85,7 @@ const WORDS = {
         ["Silero VAD", "/en/guide/models"],
         ["SHA-256", "/en/guide/install"],
         ["config.json", "/en/guide/privacy"],
+        ["SteamVR", "/en/features/vr"],
         ["FUSE", "/en/guide/install"],
     ],
 };
