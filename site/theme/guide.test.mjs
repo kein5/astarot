@@ -48,6 +48,10 @@ for (const lang of ['en', 'ja']) {
       await access(new URL(`../${other}/${relative}`, root))
       const path = relative.replace(/index\.html$/, '').replace(/\.html$/, '')
       const url = `${site}${lang}/${path}`
+      assert.ok(
+        html.includes(`rel="alternate" hreflang="${lang}" href="${url}"`),
+        `${url} should link to itself for ${lang}`,
+      )
       const alternate = `${site}${other}/${path}`
       assert.ok(html.includes(`rel="alternate" hreflang="x-default" href="${site}"`), file)
       assert.ok(
