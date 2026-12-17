@@ -67,6 +67,8 @@ for (const lang of ['en', 'ja']) {
         html.includes(`rel="alternate" hreflang="${other}" href="${alternate}"`),
         `${url} should link to ${alternate}`,
       )
+      const translations = html.match(new RegExp(`<link rel="alternate" hreflang="${other}"`, 'g'))
+      assert.equal(translations?.length, 1, `${url} should have one ${other} translation link`)
       assert.ok(html.includes(`rel="canonical" href="${url}"`), file)
       assert.equal(html.match(/<link\b[^>]*\srel="canonical"/g)?.length, 1, url)
       assert.equal(html.match(/<meta\b[^>]*\sname="description"/gi)?.length, 1, url)
