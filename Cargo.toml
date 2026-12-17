@@ -57,7 +57,7 @@ license = "MIT"
 [workspace.dependencies]
 image = { version = "=0.25.10", default-features = false }
 base64 = "=0.23.1"
-cpui = "=0.3.0"
+cpui = "=0.4.0"
 segal-cpui = { path = "native/segal-cpui", version = "=0.0.0" }
 # Gzip: the RVC runtime's archives, and the tar.gz an update of the tar.gz copy unpacks.
 flate2 = "=1.1.11"

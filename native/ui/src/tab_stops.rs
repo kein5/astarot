@@ -1,13 +1,11 @@
 //! Keeps Tab going through the controls of a scroll area.
 //!
-//! CPUI's Tab goes only to what is in sight: a control scrolled out of view is passed over, and
-//! Tab leaves the scroll area for whatever comes after it. [`TabStops`] is the fallback on this
-//! side. A screen hands it the controls of its scroll area in Tab order, every frame, and it
-//! does two things:
+//! CPUI reveals existing controls on Tab. A page can also insert a new control
+//! while its neighbour has focus, before the new control has a measured rectangle.
+//! These pages record their controls in order on each pass.
 //!
 //! - When the keyboard reaches one of them, a nearby next stop is scrolled into view (the one before
-//!   it on the way back), so the Tab that follows finds it. The settings' menu has done the same
-//!   for its own rows; this is that rule for any list of controls.
+//!   it on the way back), so the Tab that follows finds it.
 //! - When Tab was pressed on one of them and CPUI still passed the next one over (it came after
 //!   the keyboard arrived, or the pointer scrolled it away), the keyboard is put on it.
 //!
@@ -35,8 +33,6 @@ pub struct TabStops {
     tab_taken: Option<Duration>,
     /// Whether every control of the area is a stop.
     closed: bool,
-    /// CPUI defers focus inside a dialog until after we have consumed Tab.
-    dialog_ring: Option<Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,29 +83,9 @@ impl TabStops {
     /// Use the last layout, as Response::rect does. The viewport excludes padding.
     pub fn end_in(&mut self, ui: &mut Ui<'_>, area: &Response) -> bool {
         let viewport = ui.scroll_metrics(area).map_or(0.0, |metrics| metrics.viewport);
-        self.finish(ui, viewport, false)
-    }
-
-    /// CPUI 0.3.0 keeps the dialog's scroll response private. Its panel_layer
-    /// reserves a 16 px margin, 1 px border and 2.5 spacings of padding per side.
-    pub fn end_dialog(&mut self, ui: &mut Ui<'_>) -> bool {
-        let viewport = ui.window_size().1 - 2.0 * (16.0 + 1.0 + 2.5 * ui.theme().spacing);
-        self.finish(ui, viewport, true)
-    }
-
-    fn finish(&mut self, ui: &mut Ui<'_>, viewport: f32, dialog: bool) -> bool {
         let count = self.stops.len();
         let mut at = self.stops.iter().position(Response::focused);
         let fresh_tab = ui.input().keys.contains(&Key::Tab) && self.tab_taken != Some(ui.elapsed());
-
-        if dialog {
-            let focused = at.map(|i| &self.stops[i]);
-            if fresh_tab || ui.input().pressed || focused.map(Response::id) != self.dialog_ring {
-                self.dialog_ring = None;
-            } else if let Some(stop) = focused {
-                paint_dialog_ring(ui, stop, viewport);
-            }
-        }
 
         // The Tab of an earlier pass: CPUI has moved the keyboard by now. Where it passed the
         // stop over that was to take it, the keyboard is put there.
@@ -141,7 +117,7 @@ impl TabStops {
             if !measured(from) || !measured(to) {
                 return true;
             }
-            // CPUI 0.3.0 Context::reveal_rect leaves 8 logical pixels at each edge.
+            // CPUI Context::reveal_plan leaves 8 logical pixels at each edge.
             const MARGIN: f32 = 8.0;
             (a.y + a.h).max(b.y + b.h) - a.y.min(b.y) + 2.0 * MARGIN > viewport
         };
@@ -160,7 +136,6 @@ impl TabStops {
                 // It also reveals the target. A second reveal would scroll twice.
                 ui.focus(&self.stops[to]);
                 ui.take_key(Key::Tab);
-                self.dialog_ring = dialog.then(|| self.stops[to].id());
                 ui.request_repaint();
                 self.expected = None;
                 return true;
@@ -200,22 +175,6 @@ impl TabStops {
         self.last = Some(Last { at, stop, back, neighbour: neighbour_id, awaiting_layout });
         true
     }
-}
-
-/// CPUI applies dialog focus after Tab has been consumed, so its built-in ring
-/// stays off. Draw the same ring only while the target remains in the dialog.
-/// The overlay has no hit area and its child is passive.
-fn paint_dialog_ring(ui: &mut Ui<'_>, stop: &Response, viewport: f32) {
-    let r = stop.rect();
-    let inset = (ui.window_size().1 - viewport) / 2.0;
-    if r.y < inset || r.y + r.h > inset + viewport {
-        return;
-    }
-    let theme = ui.theme();
-    let ring = cpui::Style::column().w(r.w).h(r.h).rounded(theme.radius).focus_ring(&theme, 1.0);
-    ui.overlay(cpui::Place::At(r.x, r.y)).w(0).h(0).children(|ui| {
-        ui.container(ring).children(|_| {});
-    });
 }
 
 /// The stop one step from `at` among `count` stops: the one after it, or the one before it going
@@ -373,7 +332,6 @@ mod tests {
                     ui.dialog("list").children(|ui| {
                         ui.column().w_fill().children(|ui| self.buttons(ui));
                     });
-                    self.stops.end_dialog(ui);
                 } else {
                     ui.column().fill().children(|ui| {
                         ui.column().h(100).children(|_| {});

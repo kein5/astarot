@@ -1810,8 +1810,7 @@ impl App for SettingsApp {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
-                // CPUI skips offscreen controls in Tab order. Keep the two voice actions
-                // in view while the heading, notice and settings scroll together.
+                // Keep both voice actions visible while the rest of the page scrolls.
                 ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
                 let (_, area) = ui.scroll()
                     .fill()

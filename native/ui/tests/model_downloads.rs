@@ -218,6 +218,27 @@ fn the_review_shows_the_file_its_license_and_size_and_cannot_start_before_the_co
 }
 
 #[test]
+fn opening_a_review_focuses_back_only_once_and_enter_cancels() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    stage.review(0);
+    let back = (Role::Button, text::BACK.to_string());
+    assert_eq!(stage.focused().as_ref(), Some(&back));
+    stage.ctx.input.shift = true;
+    stage.key(Key::Tab);
+    stage.ctx.input.shift = false;
+    assert_eq!(stage.focused(), Some((Role::CheckBox, text::CONSENT.to_string())));
+    stage.key(Key::Space);
+    assert!(!stage.node(Role::Button, &text::START.to_string()).is_disabled());
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some(back));
+    stage.key(Key::Enter);
+    assert_eq!(stage.app.downloads.reviewed(), None);
+    stage.review(0);
+    assert!(stage.node(Role::Button, &text::START.to_string()).is_disabled());
+}
+
+#[test]
 fn a_restricted_model_needs_its_restriction_ticked_as_well_as_the_consent() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::new(json!({}));
