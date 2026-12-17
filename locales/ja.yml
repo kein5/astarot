@@ -2932,9 +2932,13 @@ model_downloads:
     notice_voicevox: "VOICEVOXのGitHubのリリースにある、VOICEVOXの声のモデル（VVM）です。VOICEVOXの音声モデルの利用規約と、人物ごとの利用規約（下のリンク）の下にあります。声を使うには「VOICEVOX:ずんだもん」などのクレジットが要り、人物ごとの規約に従います。音声の利用をほかの人に認めるときは、その人にも同じ規約を守ってもらいます。逆コンパイルとリバースエンジニアリングは禁止です。"
     connection_notice_voicevox: "GitHubのダウンロードのサーバーに接続します。通信量がかかることがあります。"
 
-# アプリが勧める選択肢の印（#1514）。モデル、エンジン、サーバー、ファイルの種類を選ぶ場所に付ける。
-# 選択肢の名前はそのままで、勧める理由は印のヒントにする（どこから来た推奨かは logics/voice/recommendedModels.ts）。
 recommended:
+    language_match: "お使いの言語に合うモデルです。"
+    auto_language: "話している言語を自動で判別します。"
+    fewer_errors: "少ないメモリで高い認識精度を得られます。"
+    gpu_accuracy: "認識精度が高く、GPUのメモリに収まります。"
+    clearer_voice: "メモリ使用量を増やさずに読み誤りを減らせます。"
+    gpu_voice: "読み誤りが少なく、認識用と合わせてGPUメモリに収まります。"
     badge: "推奨"
     option: "{{name}}（推奨）"
     file: "推奨"

@@ -695,9 +695,14 @@ impl TranscriptionPage {
         let saved_listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
         let listening_path = saved_listening.to_owned();
         let vad_path = asr.get("vad_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
-        let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+        let picks = self.downloads.recommendations(Some(config));
+        let downloaded = self.downloads.model_options("asr", picks.mic);
+        let listening_pick = picks.listening.or(picks.mic);
+        let listening_models = self.downloads.model_options("asr", listening_pick);
         let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));
         let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
+        let effective = if listening_path.is_empty() { &mic_match } else { &listening_match };
+        let listening_reason = effective.as_ref().and_then(|(id, _)| listening_pick?.selected_reason(id));
         let applying = self.downloads.is_busy();
         let servers_busy = link.is_some_and(|link| link.backend().core().recognition_models_busy());
 
@@ -723,7 +728,11 @@ impl TranscriptionPage {
             disabled: mic_disabled,
             refusal: None,
         };
-        if let Some(chosen) = choice_row(ui, theme, page, mic_row)
+        let chosen = choice_row(ui, theme, page, mic_row);
+        if let Some(reason) = picks.mic.and_then(|pick| pick.selected_reason(&mic_value)) {
+            describe(ui, theme, &reason);
+        }
+        if let Some(chosen) = chosen
             && downloaded.iter().any(|(id, _)| *id == chosen)
             && let Some(link) = link
         {
@@ -733,7 +742,10 @@ impl TranscriptionPage {
 
         // Listening's model: same as Mic input, own file, and downloaded catalog models.
         let same_label = match &mic_match {
-            Some((_, name)) => tr!(realtime_text::LISTENING_SAME_NAMED, model = name).to_string(),
+            Some((id, name)) => {
+                let label = listening_models.iter().find(|(option, _)| option == id).map_or(name, |(_, label)| label);
+                tr!(realtime_text::LISTENING_SAME_NAMED, model = label).to_string()
+            }
             None => realtime_text::LISTENING_SAME.to_string(),
         };
         let listening_apart = !listening_path.is_empty();
@@ -750,7 +762,7 @@ impl TranscriptionPage {
             listening_options.push((listening_path.clone(), realtime_text::LISTENING_OWN_FILE.to_string()));
             listening_path.clone()
         };
-        for (id, name) in &downloaded {
+        for (id, name) in &listening_models {
             if mic_match.as_ref().is_none_or(|(mic_id, _)| mic_id != id) || listening_apart {
                 listening_options.push((id.clone(), name.clone()));
             }
@@ -777,7 +789,11 @@ impl TranscriptionPage {
             disabled: listening_disabled,
             refusal: listening_refusal.as_deref(),
         };
-        if let Some(chosen) = choice_row(ui, theme, page, listening_row)
+        let chosen = choice_row(ui, theme, page, listening_row);
+        if let Some(reason) = listening_reason {
+            describe(ui, theme, &reason);
+        }
+        if let Some(chosen) = chosen
             && let Some(link) = link
         {
             if chosen.is_empty() {
