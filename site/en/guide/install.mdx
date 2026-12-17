@@ -81,7 +81,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 | Settings and logs | <CopyText>\~/.config/astarot</CopyText> | <CopyText>\~/.config/vrct-vox</CopyText> |
 | Data | <CopyText>\~/.local/share/astarot</CopyText> | <CopyText>\~/.local/share/vrct-vox</CopyText> |
 
-If `$XDG_CONFIG_HOME` or `$XDG_DATA_HOME` is set, the folders are under it. The deb, rpm, AppImage and tar.gz all use the same locations.
+If you set `$XDG_CONFIG_HOME` or `$XDG_DATA_HOME` to an absolute path, ASTAROT normally uses the `astarot` folder under that path. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` override these locations and name the folders directly. The deb, rpm, AppImage and tar.gz all use the same locations.
 
 When you update from 0.5.x to 0.6.0, the first start moves each `vrct-vox` folder, with everything in it, to the name `astarot`. The old name stays as a link to the new folder, so opening the old location shows the same files. If the folder cannot be moved, for example because another ASTAROT is running, the app keeps using the old folder and tries again at the next start.
 :::
@@ -127,7 +127,18 @@ ASTAROT sends information to other networked systems only when you ask it to, wi
 
 ## Updates
 
-Open Settings → “Updater” to check for updates. Where available, choose Stable (the default) or Beta under “Update channel”. Turn on “Check for updates at start” to check automatically. Switching channels does not downgrade the app.
+Switching back to Stable does not restore the previous version or its settings.
+
+::: warning Before you choose Beta on Linux (AppImage)
+1. Before quitting ASTAROT, check which settings and data folders it uses (see “Where settings and data are stored” above). Check each location separately, even if you never set environment variables. For folders you did not set directly with `ASTAROT_CONFIG_DIR` or `ASTAROT_DATA_DIR`, check the old name too. If `vrct-vox` and `astarot` are separate folders and `astarot` has no `storage_migration.json`, the app keeps using `vrct-vox`.
+2. Quit ASTAROT. Back up the current AppImage and copy the two folders you identified to separate locations. Record their original paths. The settings folder includes downloaded models in `downloaded_models`.
+3. To go back, quit the Beta version and move its AppImage and both folders aside, keeping the folders separate. Copy the original files and folders back to their original locations, then start the old AppImage.
+
+Restoring these folders leaves API keys in the OS credential store unchanged. If you changed a key in Beta, the old version will use the new key. Enter the previous key again if needed.
+
+:::
+
+Open Settings → "Updater" to check for updates. Where available, choose Stable or Beta under "Update channel". Turn on "Check for updates at start" to check automatically.
 
 | Installed with | How to update |
 |---|---|
