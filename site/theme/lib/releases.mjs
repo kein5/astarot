@@ -26,7 +26,7 @@ const DOWNLOAD_PREFIX = `${REPO_URL}/releases/download/`
  * @property {number} size   bytes
  * @property {Os} os
  * @property {Format} format
- * @property {string | null} variant  'cuda', 'vulkan', 'cpu', or null when the name has none
+ * @property {string | null} variant  a word from VARIANTS, including 'cpu' inferred by readRelease, or null
  * @property {string | null} arch     'x64' or 'arm64', or null when the name has none
  */
 
