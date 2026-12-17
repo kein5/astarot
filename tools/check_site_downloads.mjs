@@ -309,6 +309,9 @@ for (const test of CASES) {
 if (classify({ name: "VRCT-VOX_setup.exe", browser_download_url: "https://example.com/VRCT-VOX_setup.exe" })) {
     failures.push("a file outside the repository's releases is listed");
 }
+if (classify({ name: "ASTAROT.zip", browser_download_url: `${REPO_URL}/releases/tag/v0.8.0` })) {
+    failures.push("a release page is listed as a ZIP download");
+}
 if (readRelease({ html_url: "https://example.com/releases/tag/v1" }).page !== `${REPO_URL}/releases`) {
     failures.push("an external release page did not fall back to the repository's releases");
 }
