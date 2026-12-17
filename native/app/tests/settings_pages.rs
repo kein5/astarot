@@ -15,7 +15,7 @@ use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
-use astarot_ui::experimental_page::ExperimentalPage;
+use astarot_ui::experimental_page::{ExperimentalPage, feature_row_id};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::saved_phrases_page::SavedPhrasesPage;
@@ -2357,10 +2357,15 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     stage.tab_to(Role::Switch, &talk);
     stage.key(Key::Space);
     stage.frames_until("Talk AI appears in the menu", |s| s.find(Role::Link, &talk).is_some());
+    // The saved value can change before the switch accepts another press.
+    let proxy_row = feature_row_id("talk_ai_proxy");
     for enabled in [false, true] {
+        let wanted = if enabled { "on" } else { "off" };
         stage.click(Role::Switch, &proxy);
-        stage.frames_until("the core saves the proxy switch", |stage| features(stage)["talk_ai_proxy"] == enabled);
-        stage.frames_until("the proxy switch takes a press again", |stage| !stage.node(Role::Switch, &proxy).is_disabled());
+        stage.frames_until(&format!("a reply to the request to turn the proxy {wanted}"), |stage| stage.app.experimental.writes_mut().take_ended(proxy_row));
+        assert_eq!(stage.app.experimental.writes_mut().refusal(proxy_row), None, "the core refused to turn the proxy {wanted}");
+        assert_eq!(features(&stage)["talk_ai_proxy"], serde_json::json!(enabled));
+        assert!(!stage.node(Role::Switch, &proxy).is_disabled(), "the proxy switch takes a press again");
     }
     stage.click(Role::Switch, &talk);
     stage.frames_until("Talk AI disappears", |s| s.find(Role::Link, &talk).is_none() && s.find(Role::Switch, &proxy).is_none());
