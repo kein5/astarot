@@ -68,9 +68,11 @@ for (const { path, to } of MANUAL_REDIRECTS) {
     for (const locale of ["ja", "en"]) {
         const target = `${BASE}${locale}${to}`;
         const paragraph = paragraphs.find(([, lang]) => lang === locale)?.[2] ?? "";
-        const href = paragraph.match(/<a\b[^>]*?\shref="([^"]+)"/)?.[1];
+        const link = paragraph.match(/<a\b[^>]*?\shref="([^"]+)"[^>]*>(.*?)<\/a>/s);
+        const href = link?.[1];
         if (href !== target)
             failures.push(`${path}: the ${locale} link should open ${target}, got ${href ?? "no link"}`);
+        else if (!link[2].trim()) failures.push(`${path}: the ${locale} link has no text`);
     }
 }
 
