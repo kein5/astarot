@@ -19,7 +19,9 @@ The PC's hardware means:
 
 ![The dialog that asks about usage data, as 0.8.x shows it](/screenshots/en/telemetry-notice.webp)
 
-You can read what is sent in the app itself. The notice shown before anything is sent (above) and Settings → "Advanced" both have "See what gets sent", which lists what your PC sends field by field and also shows the data itself. Under "Advanced" you can also read what has been sent so far. The new interface has the same notice, choices and setting in its own look.
+In the notice above, open "See what gets sent" to preview each field and the data itself. Version 0.9.0 offers the same preview and choices in a different layout.
+
+To check delivery, go to Settings → "Advanced" and open "See what gets sent". Under "What has been sent", each entry shows "Sent" or "Did not arrive", with the newest entry first.
 
 - The text and audio of conversations, the names of microphones and speakers, user names, the PC's name and file locations are never sent.
 - The receiver does not keep the sender's IP address or anything that tells one PC from another. The receiver runs on Cloudflare, though, and Cloudflare receives the sender's IP address as the other end of the connection.
