@@ -2938,7 +2938,7 @@ recommended:
     fewer_errors: "少ないメモリで高い認識精度を得られます。"
     gpu_accuracy: "認識精度が高く、GPUのメモリに収まります。"
     clearer_voice: "メモリ使用量を増やさずに読み誤りを減らせます。"
-    gpu_voice: "読み誤りが少なく、認識用と合わせてGPUメモリに収まります。"
+    gpu_voice: "読み誤りが少なく、音声認識と併用してもGPUに収まります。"
     badge: "推奨"
     option: "{{name}}（推奨）"
     file: "推奨"
