@@ -35,6 +35,11 @@ for (const file of walk(dist).filter((path) => path.endsWith(".html"))) {
 }
 
 const pageFor = (from, path) => {
+    try {
+        path = decodeURI(path);
+    } catch {
+        // A malformed escape can be part of a literal file name.
+    }
     let target = path.startsWith(BASE) ? path.slice(BASE.length) : posix.join(posix.dirname(from), path);
     if (target === "" || target.endsWith("/")) target += "index";
     return target.endsWith(".html") ? target : `${target}.html`;
