@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Each pull request has one group, so a new push to it cancels the run of the commit before it.
-# Every other run has a group of its own: the merge queue's runs and pushes to main run
-# side by side and to the end, as publish-badges.yml and pipeline-latency.yml take every commit's
-# results. (One group per branch would hold a push back while another runs, and drop it when a
-# third push comes.)
+# A pull request keeps only its newest run. Main keeps the run in progress and the newest one
+# waiting: pushes used to queue a run for every merge, and on 2026-12-17 twelve of them were
+# waiting while pull requests starved. The newest run still refreshes the Rust caches and the
+# Bencher history, though the history no longer has a point for every commit. The merge queue
+# builds each commit on a temporary branch of its own, so its runs never share a group.
 concurrency:
-  group: voice-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The toolchains come from mise.toml and mise.lock (jdx/mise-action). uv takes the Python mise
 # installed and never fetches one of its own.
 env:
