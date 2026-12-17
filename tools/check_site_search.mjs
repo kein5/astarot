@@ -30,7 +30,8 @@ registerHooks({
 globalThis.__WEBPACK_PUBLIC_PATH__ = "/";
 const { LocalProvider } = await import(pathToFileURL(provider));
 
-// Each search term and a page the results must include.
+// Each query and its expected page. For log messages, also check the full text
+// because the search provider can match individual words elsewhere on the page.
 const WORDS = {
     ja: [
         ["VB-CABLE", "/ja/guide/windows-audio"],
@@ -53,6 +54,7 @@ const WORDS = {
         ["OCR", "/ja/features/chat-reading"],
         ["ASTAROT/Speaking", "/ja/features/avatar-parameters"],
         ["SmartScreen", "/ja/guide/install"],
+        ["VRChatが見つかりません", "/ja/guide/troubleshooting", "log"],
         ["FUSE", "/ja/guide/install"],
         ["Whisper", "/ja/features/transcription"],
     ],
@@ -76,6 +78,7 @@ const WORDS = {
         ["OCR", "/en/features/chat-reading"],
         ["ASTAROT/Speaking", "/en/features/avatar-parameters"],
         ["SmartScreen", "/en/guide/install"],
+        ["VRChat not found", "/en/guide/troubleshooting", "log"],
         ["FUSE", "/en/guide/install"],
         ["Whisper", "/en/features/transcription"],
     ],
@@ -108,12 +111,14 @@ for (const [locale, words] of Object.entries(WORDS)) {
         if (!routePath.startsWith(`/${locale}/`) || !existsSync(join(dist, `${routePath}.html`)))
             failures.push(`${file}: no ${locale} article at ${routePath}`);
     }
-    for (const [word, page] of words) {
+    for (const [word, page, kind] of words) {
         const [{ hits }] = await search.search({ keyword: word, limit: 50 });
         const found = hits.map((hit) => hit.routePath);
         if (!found.length) failures.push(`${locale}: nothing found for "${word}"`);
         else if (!found.includes(page))
             failures.push(`${locale}: "${word}" did not find ${page} (found ${found.slice(0, 5).join(", ")})`);
+        else if (kind === "log" && !hits.some((hit) => hit.routePath === page && hit.content.includes(word)))
+            failures.push(`${locale}: ${page} is missing the log message "${word}"`);
         else console.log(`${locale}: "${word}" → ${found.length} (${found.slice(0, 3).join(", ")})`);
     }
 }
