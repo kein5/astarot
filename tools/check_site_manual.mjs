@@ -54,7 +54,7 @@ for (const { path, to } of MANUAL_REDIRECTS) {
     const html = readFileSync(join(dist, file), "utf8");
     // In the head, before anything is drawn: the script that picks the language, the canonical
     // address and, without scripts, the Japanese page.
-    const head = html.slice(0, html.indexOf("</head>"));
+    const [head] = html.split(/<\/head>|<body\b/i, 1);
     const target = JSON.stringify(to);
     if (!head.includes("location.replace(") || !head.includes(target))
         failures.push(`${path}: no script in the head sends readers to ${to}`);
