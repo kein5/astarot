@@ -274,6 +274,16 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "a valid download after incomplete release assets",
+        release: {
+            ...release("v1.0.0", []),
+            assets: [null, { name: "missing-url.zip" }, asset("v1.0.0", "ASTAROT.zip")],
+        },
+        expect: { "missing-url.zip": null, "ASTAROT.zip": "windows zip - -" },
+        windows: "ASTAROT.zip",
+        skipped: 1,
+    },
+    {
         title: "a release without files",
         release: release("v9.9.9", []),
         expect: {},
@@ -295,7 +305,7 @@ for (const test of CASES) {
         if (got !== want) fail(test.title, `${name} reads as ${got ?? "not listed"}, expected ${want ?? "not listed"}`);
     }
     for (const item of read.downloads) {
-        const source = test.release.assets.find((asset) => asset.name === item.name);
+        const source = test.release.assets.find((asset) => asset?.name === item.name);
         if (item.url !== source?.browser_download_url)
             fail(test.title, `${item.name} links to ${item.url}, expected ${source?.browser_download_url}`);
     }
