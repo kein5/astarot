@@ -35,6 +35,7 @@ const WORDS = {
     ja: [
         ["VB-CABLE", "/ja/guide/windows-audio"],
         ["mDNS", "/ja/guide/troubleshooting"],
+        ["PipeWire", "/ja/guide/linux-audio"],
         ["読み上げ", "/ja/features/tts"],
         ["利用状況", "/ja/guide/privacy"],
         ["GGUF", "/ja/features/tts"],
@@ -47,6 +48,7 @@ const WORDS = {
     en: [
         ["VB-CABLE", "/en/guide/windows-audio"],
         ["mDNS", "/en/guide/troubleshooting"],
+        ["PipeWire", "/en/guide/linux-audio"],
         ["voice changer", "/en/features/voice-conversion"],
         ["usage data", "/en/guide/privacy"],
         ["GGUF", "/en/features/tts"],
