@@ -852,7 +852,12 @@ pub const SETTINGS: &[SettingEntry] = &[
         sections::TTS_ENGINE,
         text::tts::JAPANESE_MODEL,
         Some(text::tts::MODEL_DESC),
-        &[speech_servers::JAPANESE, config_page::tts::local_section::LABEL],
+        // These controls depend on the downloaded model. Land on its selector even before the catalog loads.
+        &[
+            speech_servers::JAPANESE, config_page::tts::local_section::LABEL,
+            text::tts::CODEC_DECODER, text::tts::CODEC_DECODER_DESC, text::tts::DECODER_W384, text::tts::DECODER_W768,
+            text::tts::VOICE_CAPTION, voice_ui::VOICE_CAPTION,
+        ],
     ),
     entry(
         "tts.multilingual_model",
@@ -1774,6 +1779,9 @@ mod tests {
         assert_eq!(found("フォント", "ja"), ["display.font", "advanced.obs_browser_source_font_size", "advanced.obs_browser_source_font_color"]);
         // By its description, and by the words of its choices.
         assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
+        for term in ["Codec Decoder", "w384-48k", "Voice Caption", "声の説明", "デコーダー"] {
+            assert_eq!(found(term, "ja"), ["tts.japanese_model"]);
+        }
         assert_eq!(found("チャットボックスに送信", "ja"), ["voice_route.outputs"]);
         // Full-width letters find half-width ones, whatever their case.
         assert_eq!(found("ｕｉ", "ja"), found("UI", "ja"));

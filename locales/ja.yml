@@ -2383,7 +2383,7 @@ voice_ui:
     # The voice chosen from the voices the model lists (#1266), and what a reading needs (TT-1).
     voice_none: "参照の録音なし"
     voice_not_listed: "{{name}}（このモデルにない声）"
-    voice_list_hint: "サーバーが動いていると、モデルが持つ声を一覧から選べます。「テキスト読み上げ（TTS）」をオンにするとサーバーが起動します。"
+    voice_list_hint: "モデルが対応する声名を入力します。参照する録音がなければ空欄にします。"
     output_required: "読み上げるには出力デバイスを選んでください。"
     stop_actions: "停止"
     tts_description: "チャット入力とマイク音声の確定した翻訳を読み上げます。メイン画面で「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。モデルのカードの「試聴する」もサーバーを起動し、TTSがオフなら試聴のあとで止めます。"
@@ -2447,7 +2447,7 @@ voice_ui:
         tts_engine_synthesis_failed: "エンジンが声を作れませんでした。エンジンを起動し直してから、もう一度送ってください。"
         tts_engine_url_invalid: "エンジンのURLは http://127.0.0.1:ポート番号 の形で入れてください。"
         # #1998: Irodori-TTS v5 のために入れた声の説明かタグを、受け付けないモデルで使ったとき。
-        tts_voice_caption_unsupported: "この読み上げのモデルは声の説明を受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「声の説明」を空にするか、Irodori-TTS v5 Small（MFではないもの）を使ってください。"
+        tts_voice_caption_unsupported: "このモデルでは声の説明を使えません。Irodori-TTS v5 Small、PDD4、PDD2など、Voice Captionに対応するモデルを選んでください。"
         tts_tags_unsupported: "この読み上げのモデルはタグを読めず、タグをそのまま読み上げてしまいます。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「文の前に付けるタグ」を空にするか、Irodori-TTS v5を使ってください。"
         # speech.cpp のために入れたシードか話し方の指示を、受け付けないモデルか範囲の外の値で使ったとき。
         tts_seed_unsupported: "この読み上げのモデルはシードを受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「シードの指定」を「ランダム／サーバー既定」にしてください。"
@@ -2455,7 +2455,7 @@ voice_ui:
         tts_instructions_unsupported: "この読み上げのモデルは話し方の指示を受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「話し方の指示」を空にしてください。"
         # #1998: speech.cpp が声の説明、話し方の指示、読み上げる文を、モデルが受け付ける長さより長いとして断ったとき。
         # Irodori-TTS v5 はトークンで数え、漢字の多い文はトークンが多い。
-        tts_voice_caption_refused: "声の説明が長すぎて、読み上げのモデルが受け付けませんでした。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「声の説明」を短くしてください。漢字が多いと、500文字より短くても長すぎることがあります。"
+        tts_voice_caption_refused: "声の説明が長すぎます。設定の「テキスト読み上げ（TTS）」で「Voice Caption」を短くしてください。500文字以内でも長すぎることがあります。"
         tts_instructions_refused: "話し方の指示が長すぎて、読み上げのモデルが受け付けませんでした。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「話し方の指示」を短くしてください。"
         tts_text_refused: "読み上げる文が長すぎて、読み上げのモデルが一度に読めませんでした。短く分けて送ってください。"
         VOICE_SETTINGS_INVALID: "読み上げの設定を保存できませんでした。出力先と使うサーバーを選んでください。"
@@ -2772,6 +2772,7 @@ model_downloads:
     notice_irodori_large: "speech.cpp 0.10.0以降用の大型の日本語TTSです。文章を読むエンコーダーがGoogleのGemmaに由来するので、Gemmaの利用規約と禁止用途のポリシーに従います。codecはMITで、その基盤はApache-2.0です。提供元は無断の声の模倣やなりすまし、誤解を招く合成音声の生成を禁止しています。GPUメモリを4 GiB前後使い、最初の音が出るまで数秒かかります。モデルカードと利用規約を確認してください。"
     notice_irodori_v5: "speech.cpp 0.15.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v4.1 MFより読み誤りが少ない一方で（speech.cppによる測定ではCER 2.2%と6.1%）、声が出るまでに時間がかかり、読み上げ中はGPUメモリを4 GiB近く使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_irodori_v5_mf: "speech.cpp 0.16.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v5 Smallを4ステップで読めるようにしたモデルで、v4.1 MFと同じくらい早く声が出て、タグも読めますが、声の説明は受け付けません。v5 Smallより少し読み誤りが多く（speech.cppによる測定ではCER 2.9〜3.7%と2.2%）、読み上げ中はGPUメモリを3 GiBほど使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
+    notice_irodori_v5_pdd: "モデル、codec、蒸留デコーダー2種類のライセンスはMIT、codecの基盤はApache-2.0です。本人の同意なく声をまねたり、合成音声で人を欺いたりしないでください。作った声が実在の人に似る場合があります。取得前にモデルカードを確認してください。"
     notice_qwen: "speech.cpp 0.9.0用、9種類の話者を持つ多言語TTSです。Apache-2.0です。モデルと生成音声を適切に利用し、第三者の権利を尊重してください。"
     notice_rvc: "モデルカードでは作者本人の声で学習したRVC v2音声変換モデルと説明されています。CC BY 4.0の帰属表示が必要です：Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. 公開コンテンツやプロジェクトの説明にクレジットとライセンスへのリンクを記載し、変更した場合は明示してください。この実行環境での変換品質はまだ検証していません。"
     notice_ppocr: "チャット読み取り用の文字検出・認識モデルです。PaddleOCR（PaddlePaddle）提供、Apache-2.0です。お使いのPCのCPUで動き、画面の内容を送信することはありません。"
@@ -2824,6 +2825,8 @@ model_downloads:
         irodori_large: "日本語を読み上げる大型のモデルです。GPUのメモリを多く使い、声が出るまで数秒かかります。Gemmaの利用規約に従います。"
         irodori_v5: "新しい版のIrodoriです。日本語をより正確に読み上げますが、MFより声が出るまで待ち、GPUのメモリも多く使います。GPUが必要です。"
         irodori_v5_mf: "新しい版のIrodoriを4ステップで読むモデルです。MFと同じくらい早く声が出て、タグも読めますが、声の説明は受け付けません。GPUが必要です。"
+        irodori_v5_pdd4: "日本語を4ステップで読み上げます。声の特徴を言葉で指定できます。"
+        irodori_v5_pdd2: "日本語を2ステップで読み上げます。短い発言に向いています。"
         qwen3_tts_06b: "英語や中国語など10言語を、用意された9人の声で読み上げます。このアプリでは日本語以外の文と、翻訳した文の読み上げに使います。GPUが必要です。"
         qwen3_tts_17b: "0.6Bと同じ言語と声で読み上げる、大きめのモデルです。GPUのメモリを多く使います。"
     asr_model: "認識モデル"
@@ -2922,6 +2925,7 @@ model_downloads:
     scope_tts_http_vulkan: "Linux（speech.cpp 0.9.0、Vulkan）で、短い文の読み上げ、途中で止めること、サーバーの再起動を確かめました。音を出す先までの流れと、ほかのGPUはまだ確かめていません。"
     scope_tts_speechcpp_0150_vulkan: "Linux（speech.cpp 0.15.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
     scope_tts_speechcpp_0160_vulkan: "Linux（speech.cpp 0.16.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
+    scope_tts_speechcpp_0190_vulkan: "Linuxで3種類のデコーダーを使って音声を作れることを確認しました（speech.cpp 0.19.0、Vulkan）。Windows、ほかのGPU、音質は未確認です。"
     scope_rvc_runtime: "Linux（AppImage）で、声を変換して流せることと、ミュート中は音を出さないことを確かめました。音質、Windows、ほかのGPUはまだ確かめていません。"
     gpu_unverified: "現在のGPUは検証したGPUと異なります。この推奨はメモリ容量に基づくものです。"
     tier_translation: "ローカル翻訳：GPUを選ばなければCPUで動きます"
@@ -4787,6 +4791,15 @@ cpui:
         tts:
             # The model chosen for a bundled speech.cpp TTS profile.
             japanese_model: "日本語のモデル"
+            codec_decoder: "Codec Decoder"
+            codec_decoder_desc: "音声の生成に使うデコーダーを選びます。蒸留版はチャンネル数が少なく、w384-48kでは声がやや不自然に聞こえることがあります。"
+            decoder_original: "オリジナル（既定）"
+            decoder_w384: "w384-48k（蒸留版）"
+            decoder_w768: "w768-48k（蒸留版）"
+            voice_caption: "Voice Caption"
+            voice_caption_desc: "「落ち着いた低い声」など、声の特徴を入力します。空欄にするとモデルの声で読み上げます。"
+            voice_caption_invalid: "500文字以内で入力し、制御文字は取り除いてください。"
+            reference_hint: "保存した声の名前を入力します。Voice Captionを使うときは空欄にしてください。"
             multilingual_model: "日本語以外のモデル"
             model_desc: "下の「お使いのPCで動かす（speech.cpp）」で取得したモデルから選びます。"
             model_none: "取得済みのモデルがありません。下の「お使いのPCで動かす（speech.cpp）」から取得してください。"

@@ -51,6 +51,9 @@ pub fn model_guidance(id: &str) -> Json {
         "qwen3-06b-q5" => guidance("compact", Some(990_000_000), validation("passed", Some("tts_native_vulkan"), Some(RTX_4080_SUPER), Some(1_048_576_000))),
         // speech.cpp 0.10.0 model cards (RTX 2080, Vulkan); not yet checked here.
         "irodori-v41-small-f16" => guidance("standard", Some(2_200_000_000), validation("pending", None, None, None)),
+        // Both PDD files include both distilled decoders. Reference: 1.98 GiB on Vulkan
+        // (speech.cpp 0.19.0). Sampled after synthesis, as in resource_budget::TTS_LOADS.
+        "irodori-v5-pdd4-q8" | "irodori-v5-pdd2-q8" => guidance("standard", Some(2_126_008_812), validation("passed", Some("tts_speechcpp_0190_vulkan"), Some(RTX_4080_SUPER), Some(2_340_421_632))),
         "irodori-v4-large-q8" => guidance("large", Some(4_445_291_151), validation("pending", None, None, None)),
         // The reference: speech.cpp 0.15.0's model docs (RTX 2080, Vulkan, 1.95 GiB). The peak: the
         // whole card's increase while the bundled speech.cpp 0.15.0 read 20 Japanese sentences on

@@ -83,8 +83,16 @@ const ASR_LOADS: [(&str, Load); 2] = [("qwen3-asr-06b-q8", Load::mib(1007, 168))
 /// short sentences, 2,888 MiB after long ones without it; MF 1,984 MiB, and 3,019 MiB after long
 /// sentences once the standby had failed. The RAM is the speech process's alone, without the
 /// rest of the app (about 8 MiB less than the whole app's increase on 2026-12-06).
-const TTS_LOADS: [(&str, Load); 3] =
-    [("irodori-v41-f16", Load::mib(3055, 190)), ("irodori-v5-q8", Load::mib(2888, 219)), ("irodori-v5-mf-q8", Load::mib(3019, 204))];
+/// For PDD, the largest per-process Vulkan allocation and resident RAM after
+/// synthesis on Linux with speech.cpp 0.19.0 (2026-12-18), up to 21 sentences,
+/// alternating the original and both distilled decoders in the same server.
+const TTS_LOADS: [(&str, Load); 5] = [
+    ("irodori-v5-pdd4-q8", Load::mib(2232, 385)),
+    ("irodori-v5-pdd2-q8", Load::mib(2232, 344)),
+    ("irodori-v41-f16", Load::mib(3055, 190)),
+    ("irodori-v5-q8", Load::mib(2888, 219)),
+    ("irodori-v5-mf-q8", Load::mib(3019, 204)),
+];
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.
@@ -1067,6 +1075,8 @@ mod tests {
         assert_eq!(loads(&settings, true), [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, RVC_CUDA]);
         // Irodori-TTS v5 Small and v5 Small MF are measured too (2026-12-11).
         for (id, file, load) in [
+            ("irodori-v5-pdd4-q8", "Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf", Load::mib(2232, 385)),
+            ("irodori-v5-pdd2-q8", "Irodori-TTS-1.3B-PDD-2step-v5-Q8_0.gguf", Load::mib(2232, 344)),
             ("irodori-v5-q8", "Irodori-TTS-1.3B-v5-Q8_0.gguf", Load::mib(2888, 219)),
             ("irodori-v5-mf-q8", "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf", Load::mib(3019, 204)),
         ] {

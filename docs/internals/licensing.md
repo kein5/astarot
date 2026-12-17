@@ -661,6 +661,8 @@ Each Cohere model has five entries, one per type of speech.cpp's catalog, with t
 
 ## speech.cpp 0.19.0 (2026-12-18)
 
+DeNA's Irodori-TTS v5 Small PDD4 and PDD2, their codec and both distilled decoders use MIT. The codec base uses Apache-2.0. Only Q8_0 of the [reviewed GGUF revisions](../../licenses/speechcpp-models/NOTICE.md) is offered, without login and by download only. The providers prohibit impersonation without permission and misleading synthetic speech.
+
 The decision on 2026-12-18 waived the 14-day wait for speech.cpp 0.19.0 (commit `c659394d7bcd912fd7e0c8721c42e3c39e428670`). The SHA-256 hashes of the three ZIPs matched the release checksums. The MIT license, vendored libraries, GGML revision and all twelve Windows DLLs are unchanged from 0.18.1.
 
 ## speech.cpp 0.18.1 (2026-12-15)
@@ -1619,6 +1621,8 @@ speech.cpp 0.15.0への更新にあわせて、そのカタログに増えたモ
 Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き、大きさとSHA-256はspeech.cpp 0.15.0の示す値である。Irodori-TTS v5は、ほかのIrodoriの項目が1〜2種類であるのに合わせて、名前が取得するQ8_0のファイル（1,658,369,632バイト、SHA-256は`b7e32a22…`）だけを置き、v4.1の項目は残す。Aratakoがv5を公開しているのはv5-Smallだけで、Hugging Faceに`Aratako/Irodori-TTS-v5`はないので、大きいv5は審査の対象がなかった。3つとも既定にはせず、ほかのモデルの代わりにも勧めない。それはこの更新のプルリクエストで判断を待つ。`haru-122b-preview`は、ADR-018にあるとおり審査していない。
 
 ## speech.cpp 0.19.0（2026-12-18）
+
+DeNAのIrodori-TTS v5 Small PDD4とPDD2、codec、同梱の蒸留デコーダー2種類はMIT、codecの基盤はApache-2.0。取得するのは[確認した版のGGUF](../../licenses/speechcpp-models/NOTICE.md)のQ8_0だけで、アプリには同梱しない。どちらもログインは不要。本人の許可を得ない声の模倣と人を欺く音声の生成を提供者が禁じている。
 
 2026-12-18の決定により、speech.cpp 0.19.0（コミット`c659394d7bcd912fd7e0c8721c42e3c39e428670`）は例外として公開から14日を待たずに採用した。3種類のZIPのSHA-256は公式のチェックサムと一致した。MITライセンス、ソースに含まれるライブラリ、GGMLのリビジョン、Windows用のDLL全12個は0.18.1から変わっていない。
 

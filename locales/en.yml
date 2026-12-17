@@ -2387,7 +2387,7 @@ voice_ui:
     # The voice chosen from the voices the model lists (#1266), and what a reading needs (TT-1).
     voice_none: "No reference recording"
     voice_not_listed: "{{name}} (not a voice of this model)"
-    voice_list_hint: "While the server runs, the voices of its model are listed to choose from. Turning on Text to speech (TTS) starts it."
+    voice_list_hint: "Enter a voice name supported by the model. Leave blank to use no reference recording."
     output_required: "Choose an output device to read aloud."
     stop_actions: "Stop"
     tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. Play sample on the model's card starts the server too, and stops it after the sample unless TTS is on."
@@ -2451,7 +2451,7 @@ voice_ui:
         tts_engine_synthesis_failed: "The engine could not make the voice. Restart the engine and send again."
         tts_engine_url_invalid: "Enter the engine URL in the form http://127.0.0.1:PORT."
         # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
-        tts_voice_caption_unsupported: "The TTS model does not take a voice description. Clear \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5 Small, not v5 Small MF."
+        tts_voice_caption_unsupported: "This model does not accept voice descriptions. Use a model that accepts Voice Caption, such as Irodori-TTS v5 Small, PDD4 or PDD2."
         tts_tags_unsupported: "The TTS model does not read tags, and would read the tag aloud. Clear \"Tag before each text\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
         # A seed or instructions set for speech.cpp, with a model that does not take it or this seed.
         tts_seed_unsupported: "The TTS model does not take a seed. Set \"Seed mode\" to \"Random / server default\" under Settings → \"Text to speech (TTS)\" → More settings."
@@ -2459,7 +2459,7 @@ voice_ui:
         tts_instructions_unsupported: "The TTS model does not take instructions. Clear \"Instruction\" under Settings → \"Text to speech (TTS)\" → More settings."
         # #1998: speech.cpp refused the voice description, the instructions or the text, as longer than the
         # model takes. Irodori-TTS v5 counts tokens, and a text with many kanji has more of them.
-        tts_voice_caption_refused: "The voice description is too long for the TTS model. Shorten \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings. With many kanji, a description under 500 characters can still be too long."
+        tts_voice_caption_refused: "The voice description is too long. Shorten \"Voice Caption\" under Settings → \"Text to speech (TTS)\". Even a description under 500 characters can be too long."
         tts_instructions_refused: "The instruction is too long for the TTS model. Shorten \"Instruction\" under Settings → \"Text to speech (TTS)\" → More settings."
         tts_text_refused: "The text is too long for the TTS model to read at once. Send it in shorter parts."
         VOICE_SETTINGS_INVALID: "The speech settings could not be saved. Choose an output and the server to use."
@@ -2779,6 +2779,7 @@ model_downloads:
     notice_irodori_large: "Large Japanese TTS for speech.cpp 0.10.0 or later. Its text encoder comes from Google's Gemma, so the Gemma Terms of Use and the Gemma Prohibited Use Policy apply. The codec is MIT, with an Apache-2.0 base. The provider prohibits impersonation without consent and misleading synthetic speech. It uses about 4 GiB of GPU memory and takes a few seconds to its first audio. Review the model card and the terms."
     notice_irodori_v5: "Japanese TTS for speech.cpp 0.15.0 or later. MIT model and codec, with an Apache-2.0 codec base. It misreads less than v4.1 MF (CER 2.2% against 6.1% in speech.cpp's measurement), but its voice starts later and it uses close to 4 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_v5_mf: "Japanese TTS for speech.cpp 0.16.0 or later. MIT model and codec, with an Apache-2.0 codec base. It is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 MF's, and it reads tags, but it does not take a voice description. It misreads a little more than v5 Small (CER 2.9–3.7% against 2.2% in speech.cpp's measurement) and uses about 3 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
+    notice_irodori_v5_pdd: "The model, codec and both distilled decoders use the MIT license. The codec base uses Apache-2.0. Do not imitate someone without consent or mislead people with synthetic speech. A generated voice may resemble a real person. Review the model card before downloading."
     notice_qwen: "Multilingual TTS with nine preset speakers for speech.cpp 0.9.0. Apache-2.0. Use the model and generated speech responsibly and respect the rights of others."
     notice_rvc: "RVC v2 voice conversion, trained on the author's own voice according to the model card. CC BY 4.0 requires attribution: Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. Include credit in public content and project documentation, link the license, and indicate changes. Voice quality in this runtime has not yet been verified."
     notice_ppocr: "Text detection and recognition for Chat reading from PaddleOCR (PaddlePaddle), Apache-2.0. Runs on your PC's CPU; screen contents are never uploaded."
@@ -2831,6 +2832,8 @@ model_downloads:
         irodori_large: "A large model that reads Japanese. It uses more GPU memory and takes a few seconds before the voice starts. The Gemma Terms of Use apply."
         irodori_v5: "The newer Irodori. It reads Japanese with fewer mistakes, but the voice starts later than MF and it uses more GPU memory. Needs a GPU."
         irodori_v5_mf: "The newer Irodori in 4 steps. Its voice starts about as soon as MF's and it reads tags, but it takes no voice description. Needs a GPU."
+        irodori_v5_pdd4: "Japanese speech in four steps. You can describe the voice in words."
+        irodori_v5_pdd2: "Japanese speech in two steps. Best for short messages."
         qwen3_tts_06b: "Reads 10 languages, such as English and Chinese, in nine preset voices. The app uses it for text other than Japanese and for translations. Needs a GPU."
         qwen3_tts_17b: "A bigger model with the same languages and voices as 0.6B. It uses more GPU memory."
     asr_model: "Recognition model"
@@ -2929,6 +2932,7 @@ model_downloads:
     scope_tts_http_vulkan: "Checked on Linux (speech.cpp 0.9.0, Vulkan): reading a short sentence, stopping midway and restarting the server. The path to your audio output and other GPUs are not checked yet."
     scope_tts_speechcpp_0150_vulkan: "Checked on Linux (speech.cpp 0.15.0, Vulkan): it reads 20 Japanese sentences aloud through the bundled server. Other GPUs, Windows and sound quality are not checked yet."
     scope_tts_speechcpp_0160_vulkan: "Checked on Linux (speech.cpp 0.16.0, Vulkan): it reads 20 Japanese sentences aloud through the bundled server. Other GPUs, Windows and sound quality are not checked yet."
+    scope_tts_speechcpp_0190_vulkan: "Tested on Linux with speech.cpp 0.19.0 and Vulkan using all three decoders. Windows, other GPUs and sound quality remain untested."
     scope_rvc_runtime: "Checked on Linux (AppImage): converting a voice and passing it on, and staying silent while muted. Sound quality, Windows and other GPUs are not checked yet."
     gpu_unverified: "This GPU differs from the tested GPU. The recommendation describes memory only."
     tier_translation: "Local translation: runs on the CPU unless you choose a GPU"
@@ -4801,6 +4805,15 @@ cpui:
         tts:
             # The model chosen for a bundled speech.cpp TTS profile.
             japanese_model: "Japanese model"
+            codec_decoder: "Codec Decoder"
+            codec_decoder_desc: "Choose how to turn speech into audio. The distilled decoders use fewer channels. The voice may sound less natural with w384-48k."
+            decoder_original: "Original (default)"
+            decoder_w384: "w384-48k (distilled)"
+            decoder_w768: "w768-48k (distilled)"
+            voice_caption: "Voice Caption"
+            voice_caption_desc: "Describe the voice, for example \"calm and low\". Leave blank for the model's own voice."
+            voice_caption_invalid: "Use up to 500 characters. Remove any control characters."
+            reference_hint: "Enter a saved voice name or leave it blank to use Voice Caption."
             multilingual_model: "Multilingual model"
             model_desc: "Choose from models downloaded under \"On your PC (speech.cpp)\" below."
             model_none: "No downloaded models yet. Download one under \"On your PC (speech.cpp)\" below."
