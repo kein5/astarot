@@ -11,7 +11,7 @@
 //! of a scale, so a screen names what a color is for and never mixes a color of its own. The
 //! colors that carry a meaning in every theme (warning, failed, the destructive fill, the
 //! speakers) are the only roles outside the two scales. [`SegalTheme::to_cpui_theme`] then gives
-//! each color of CPUI's theme one of these roles.
+//! each color of CPUI's theme one of these roles, except for the fixed white off switch knob.
 
 use cpui::{Color, Theme};
 
@@ -481,8 +481,7 @@ impl SegalTheme {
     /// (`TextInput`, `Switch`, `Slider`, `Select`, `Button`, `Dialog`, `Tooltip`, `List`)
     /// match the theme.
     ///
-    /// Every color of CPUI's theme takes a role of the palette, so it is a step of one of the
-    /// two scales or a color that keeps its meaning in every theme; nothing is mixed here.
+    /// The off switch knob stays white. Other colors come from the palette without mixing.
     /// `docs/design/components/segal-theme.md` lists where CPUI draws each one and what it
     /// stands on, and the tests below check those contrasts in every preset and in the sweep of
     /// the user's own colors. Where one color of CPUI's theme does several jobs, the role is the
@@ -510,10 +509,11 @@ impl SegalTheme {
             // CPUI draws the edge of the outline buttons, of a checkbox or radio while it is off,
             // a field's edge under the pointer and the track of a switch while it is off with this
             // one color. The field border is the edge `DESIGN.md` gives every outlined control,
-            // and the white knob of a switch that is off (`paint.rs`) still reaches 3:1 on it. A
+            // and the white knob of a switch that is off still reaches 3:1 on it. A
             // lighter step would leave the knob below 3:1, so a field's edge does not change
             // under the pointer.
             border_strong: p.field_border,
+            switch_thumb_off: Color::hex(0xffffff),
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,

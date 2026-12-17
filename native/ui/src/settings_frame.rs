@@ -195,8 +195,6 @@ pub struct SettingsFrame {
     rail_hovered: bool,
     rail_keyboard: bool,
     last_key: Option<Duration>,
-    /// Which of the menu's controls had the keyboard in the last frame, by its place among them.
-    menu_stop: Option<usize>,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
     /// The page whose row the menu last brought into view.
@@ -695,19 +693,7 @@ impl SettingsFrame {
             self.menu_page = Some(current);
             ui.request_repaint();
         }
-        // CPUI's Tab goes only to what is in sight. When the keyboard moves on in the menu, the
-        // stop after the one it reached comes into view (the one before it on the way back), so
-        // Tab goes through every page of a menu that scrolls.
-        let at = stops.iter().position(|stop| stop.focused());
-        if let Some(at) = at.filter(|at| self.menu_stop != Some(*at)) {
-            let back = self.menu_stop.is_some_and(|before| before > at);
-            let neighbour = if back { at.checked_sub(1) } else { Some(at + 1).filter(|next| *next < stops.len()) };
-            if let Some(neighbour) = neighbour {
-                ui.scroll_into_view(&stops[neighbour]);
-            }
-        }
-        self.menu_stop = at;
-        at.is_some()
+        stops.iter().any(Response::focused)
     }
 
     /// The button that names the uses picked and, under it while open, the two lists: where the

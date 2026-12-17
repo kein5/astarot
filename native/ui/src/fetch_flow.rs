@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use astarot_platform::UrlOpener;
 use cpui::Ui;
-use segal_cpui::{SegalTheme, focus_when_shown};
+use segal_cpui::SegalTheme;
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
@@ -509,7 +509,7 @@ pub(crate) fn review_buttons(ui: &mut Ui<'_>, gap: f32, back: &str, start: &str,
     let mut pressed = (false, false);
     ui.row().w_fill().gap(gap).justify_end().children(|ui| {
         let back_button = ui.button(back).outline().response();
-        focus_when_shown(ui, &back_button);
+        ui.focus_on_open(&back_button);
         pressed.0 = back_button.clicked();
         pressed.1 = ui.button(start).primary().disabled(!agreed || busy).clicked() && agreed;
     });

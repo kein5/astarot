@@ -116,8 +116,10 @@ impl App for VrPage {
                         .text_color(palette.text);
                 });
             });
+        // Place::At flips near a window edge. The overlay samples fixed atlas
+        // coordinates for both the wrist launcher and the toolbar.
         let (x, y, w, h) = self.layout.launcher;
-        ui.overlay(Place::At(x as f32, y as f32))
+        ui.column().absolute().left(x as f32).top(y as f32)
             .w(w as f32)
             .h(h as f32)
             .bg(palette.rail)
@@ -149,7 +151,7 @@ impl App for VrPage {
                     });
             });
         let (x, y, w, h) = self.layout.toolbar;
-        ui.overlay(Place::At(x as f32, y as f32))
+        ui.column().absolute().left(x as f32).top(y as f32)
             .w(w as f32)
             .h(h as f32)
             .bg(palette.rail)
@@ -186,6 +188,25 @@ mod tests {
             assert_eq!(page.file_progress, progress);
             assert_eq!(page.file_warning, gap);
             assert!(!page.update_notices(stop.clone(), progress, gap.clone()));
+        }
+    }
+
+    #[test]
+    fn launcher_and_toolbar_receive_clicks_in_their_atlas_regions() {
+        let layout = VrLayout::default_layout();
+        let theme = SegalTheme::dark_studio();
+        let page = VrPage::new(layout, theme, String::new(), "en");
+        let surface = Arc::new(PageHandoff::default());
+        let mut host =
+            VrPanelHost::attach(surface.clone(), page, theme, &Default::default(), layout.atlas.0, layout.atlas.1).unwrap();
+        let id = host.instance_id();
+        for (left, top, _, height) in [layout.launcher, layout.toolbar] {
+            let (x, y) = (i64::from(left + 120), i64::from(top + height / 2));
+            surface.pointer(id, PointerInput::Down { x, y });
+            surface.pointer(id, PointerInput::Up { x, y });
+            host.pump_and_render().unwrap();
+            assert!(host.app().open);
+            assert_eq!(host.app().recall, left == layout.toolbar.0);
         }
     }
 
