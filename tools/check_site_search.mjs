@@ -55,6 +55,7 @@ const WORDS = {
         ["SmartScreen", "/ja/guide/install"],
         ["VRChatが見つかりません", "/ja/guide/troubleshooting", "log"],
         ["vLLM-Omni", "/ja/features/talk-ai"],
+        ["Silero VAD", "/ja/guide/models"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -78,6 +79,7 @@ const WORDS = {
         ["SmartScreen", "/en/guide/install"],
         ["VRChat not found", "/en/guide/troubleshooting", "log"],
         ["vLLM-Omni", "/en/features/talk-ai"],
+        ["Silero VAD", "/en/guide/models"],
         ["FUSE", "/en/guide/install"],
     ],
 };
