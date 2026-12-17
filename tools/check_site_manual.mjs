@@ -57,7 +57,9 @@ for (const [path, to] of destinations) {
     const target = JSON.stringify(to);
     if (!head.includes("location.replace(") || !head.includes(target))
         failures.push(`${path}: no script in the head sends readers to ${to}`);
-    if (!head.includes(`rel="canonical" href="${SITE}ja${to}"`))
+    const canonical = head.match(/<link\b[^>]*\srel=["']canonical["'][^>]*>/gi) ?? [];
+    if (canonical.length !== 1) failures.push(`${path}: expected one canonical link, found ${canonical.length}`);
+    else if (canonical[0].match(/\shref=["']([^"']*)["']/i)?.[1] !== `${SITE}ja${to}`)
         failures.push(`${path}: the canonical link does not name ${SITE}ja${to}`);
     const fallback = `${BASE}ja${to}`;
     if (!head.includes(`<noscript><meta http-equiv="refresh" content="0; url=${fallback}"></noscript>`))
