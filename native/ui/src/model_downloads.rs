@@ -1941,6 +1941,9 @@ impl ModelDownloads {
                 }
                 let facts = [model.license.clone(), file_size(model.total_bytes)].join(" · ");
                 ui.text(facts).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                if model.id == "irodori-v5-pdd2-q8" {
+                    ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
+                }
                 if let Some(warning) = &warning {
                     show_warning(ui, theme, warning);
                 }

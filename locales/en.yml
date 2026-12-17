@@ -2833,7 +2833,7 @@ model_downloads:
         irodori_v5: "The newer Irodori. It reads Japanese with fewer mistakes, but the voice starts later than MF and it uses more GPU memory. Needs a GPU."
         irodori_v5_mf: "The newer Irodori in 4 steps. Its voice starts about as soon as MF's and it reads tags, but it takes no voice description. Needs a GPU."
         irodori_v5_pdd4: "Japanese speech in four steps. You can describe the voice in words."
-        irodori_v5_pdd2: "Japanese speech in two steps. Best for short messages."
+        irodori_v5_pdd2: "Japanese speech in two steps. Best for short messages. PDD2 may skip sentences in longer passages. Use PDD4 for longer text."
         qwen3_tts_06b: "Reads 10 languages, such as English and Chinese, in nine preset voices. The app uses it for text other than Japanese and for translations. Needs a GPU."
         qwen3_tts_17b: "A bigger model with the same languages and voices as 0.6B. It uses more GPU memory."
     asr_model: "Recognition model"
