@@ -78,21 +78,25 @@ for (const lang of ['en', 'ja']) {
   })
 }
 
-test('the anchor checker reports missing headings after a query string', (t) => {
+test('the anchor checker checks full heading IDs after a query string', (t) => {
   const dist = mkdtempSync(join(tmpdir(), 'guide-anchors-'))
   t.after(() => rmSync(dist, { recursive: true, force: true }))
   for (const lang of ['en', 'ja']) {
     cpSync(new URL(`../dist/${lang}/`, import.meta.url), join(dist, lang), { recursive: true })
   }
   writeFileSync(join(dist, 'query.html'), `
+    <h2 id="example#part">Example</h2>
+    <a href="?from=help#example#part">Example</a>
     <a href="?from=help#missing-local">Local</a>
     <a href="/astarot/ja/guide/custom-models?from=help#missing-model">Model</a>
     <a href="/astarot/en/guide/custom-models?from=help#tts">Speech</a>
+    <a href="/astarot/en/guide/custom-models?from=help#tts#missing">Missing</a>
   `)
   const checker = fileURLToPath(new URL('../../tools/check_site_anchors.mjs', import.meta.url))
   const result = spawnSync(process.execPath, [checker, dist], { encoding: 'utf8' })
   assert.equal(result.status, 1, result.stdout)
   assert.match(result.stderr, /#missing-local .*query\.html/)
   assert.match(result.stderr, /#missing-model .*ja\/guide\/custom-models\.html/)
-  assert.doesNotMatch(result.stderr, /#tts/)
+  assert.match(result.stderr, /#tts#missing .*en\/guide\/custom-models\.html/)
+  assert.doesNotMatch(result.stderr, /#tts |#example/)
 })
