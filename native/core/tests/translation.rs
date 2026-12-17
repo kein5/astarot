@@ -1370,15 +1370,26 @@ fn safe_mode_counts_the_local_model_from_its_load() {
     let tts = |result: &Value| result["tts"].clone();
     assert_ne!(tts(&ui.ok("/get/data/feature_readiness", None))["reason"], "resource_budget", "304 MiB fits");
     // The local model (M2M100 418M, 674 MiB on the CPU) loads as translation turns on.
+    // Safe mode reserves memory as soon as translation starts. Hold FakeLocal::load at
+    // its error check so the budget notification always precedes load completion.
+    let hold_load = local.fails_with.lock().unwrap();
     let mark = ui.send("/set/enable/translation", None);
     let held = ui.wait_from(mark, "text to speech held by safe mode", |line| {
         line["endpoint"] == "/get/data/feature_readiness" && line["result"]["tts"]["reason"] == "resource_budget"
     });
+    drop(hold_load);
+    let enabled = ui.wait_endpoint(mark, "/set/enable/translation");
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(enabled["result"], true, "{enabled}");
     assert_eq!(
         held["result"]["tts"]["budget"],
         json!({ "resource": "ram", "predicted_bytes": (674 + 304) * MIB, "limit_bytes": 900 * MIB })
     );
     assert_eq!(local.loaded().unwrap().weight, "m2m100_418M-ct2-int8");
+    // Once enabled, the same budget must come from the recorded load.
+    let active = tts(&ui.backend.core().feature_readiness());
+    assert_eq!(active["reason"], "resource_budget");
+    assert_eq!(active["budget"], held["result"]["tts"]["budget"]);
     let after_stop = || ui.backend.core().resource_outlook().unwrap().after_stop.ram;
     assert_eq!(after_stop(), 674 * MIB);
     assert_eq!(ui.ok("/set/disable/translation", None), false);
