@@ -60,6 +60,7 @@ const WORDS = {
         ["virtual microphone", "/en/guide/windows-audio"],
         [".pth", "/en/guide/custom-models"],
         ["own model", "/en/guide/custom-models"],
+        ["certificate", "/en/features/integrations"],
         ["FUSE", "/en/guide/install"],
     ],
 };
