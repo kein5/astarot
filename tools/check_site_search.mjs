@@ -63,6 +63,11 @@ for (const [locale, words] of Object.entries(WORDS)) {
     const pages = JSON.parse(readFileSync(join(dist, "static", file), "utf8"));
     const search = new LocalProvider();
     search.fetchSearchIndex = async () => pages;
+    const routes = new Set();
+    for (const { routePath } of pages) {
+        if (routes.has(routePath)) failures.push(`${file}: duplicate search entry for ${routePath}`);
+        routes.add(routePath);
+    }
     await search.init({ currentLang: locale, currentVersion: "", versioned: false });
     for (const [word, page] of words) {
         const [{ hits }] = await search.search({ keyword: word, limit: 50 });
