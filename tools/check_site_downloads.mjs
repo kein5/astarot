@@ -435,6 +435,10 @@ if (classify({ name: "ASTAROT.zip", browser_download_url: `${REPO_URL}/releases/
 if (readRelease({ html_url: "https://example.com/releases/tag/v1" }).page !== `${REPO_URL}/releases`) {
     failures.push("an external release page did not fall back to the repository's releases");
 }
+for (const path of ["releases-old/tag/v1", "releases/../issues"]) {
+    if (readRelease({ html_url: `${REPO_URL}/${path}` }).page !== `${REPO_URL}/releases`)
+        failures.push(`${path} did not fall back to the repository's releases`);
+}
 if (readRelease(null).downloads.length !== 0 || readRelease({ assets: "x" }).downloads.length !== 0) {
     failures.push("a broken API answer is not read as an empty release");
 }
