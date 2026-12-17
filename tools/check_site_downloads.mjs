@@ -327,6 +327,15 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "only a Darwin ZIP",
+        release: release("v1.0.0", ["ASTAROT-darwin-x64.zip"]),
+        expect: { "ASTAROT-darwin-x64.zip": "macos zip - x64" },
+        windows: null,
+        linux: null,
+        macos: "ASTAROT-darwin-x64.zip",
+        skipped: 0,
+    },
+    {
         title: "only source archives",
         release: release("v1.0.0", ["ASTAROT-source.zip", "ASTAROT-linux-src.tar.gz"]),
         expect: { "ASTAROT-source.zip": null, "ASTAROT-linux-src.tar.gz": null },
