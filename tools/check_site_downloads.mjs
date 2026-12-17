@@ -326,6 +326,9 @@ for (const test of CASES) {
         const got = read.downloads.map((item) => item.name);
         if (got.join("\n") !== test.order.join("\n")) fail(test.title, `order is\n  ${got.join("\n  ")}`);
     }
+    const menu = read.groups.flatMap((group) => group.items.map((item) => `${group.os} ${item.name}`));
+    const expected = read.downloads.map((item) => `${item.os} ${item.name}`);
+    if (menu.join("\n") !== expected.join("\n")) fail(test.title, `download menu lists\n  ${menu.join("\n  ")}`);
     for (const [os, arch, key] of [
         ["windows", "x64", "windows"],
         ["linux", "x64", "linux"],
