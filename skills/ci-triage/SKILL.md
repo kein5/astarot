@@ -24,7 +24,7 @@ When you judge a failure unrelated, do not stop at "I did not change it". Always
 
 Not every red mark or status other than completed is a CI failure.
 
-- **`cancelled` is not a failure**: it comes from the automatic cancellation by concurrency control when you push to the pull request again, or from a manual cancellation. Check the result of the run on the latest commit (HEAD).
+- **`cancelled` is not a failure**: it comes from the automatic cancellation by concurrency control, or from a manual cancellation. On a pull request, a new push cancels the run of the commit before it. On a branch such as `main`, the run in progress always finishes and only a waiting run for an older commit is dropped, so a cancelled `main` run means a newer push took its place rather than that `main` went unchecked. Check the result of the run on the latest commit (HEAD).
 - **Dependabot statuses are separate from whether CI passed**: do not confuse the state of Dependabot's dependency alerts or automatic update pull requests with whether the tests and builds passed. On the other hand, the `dependency-review` job is a required check on `main`. If it fails, check its log and job summary for newly introduced vulnerabilities.
 
 ## 3. What the Bencher Report is and how to read its warnings

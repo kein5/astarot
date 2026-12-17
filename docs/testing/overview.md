@@ -8,12 +8,14 @@ This document is the authoritative description of the shields in `README.md` and
 
 ASTAROT counts its tests in three kinds: unit tests, integration tests and E2E tests. The Python tests that check the developer tools and the packaging contracts are not in these three. They are listed as a separate group.
 
+Where the table says pushes to `main`, it means the pushes that run. Concurrency keeps the run in progress and the newest one waiting on a branch ([Development](../development.md#github-actions-workflows)), so while merges keep landing an intermediate commit is dropped from the queue and updates no shield. The newest commit's run is the one that stays.
+
 | Kind | Tests | What they check | Where they run | When they update |
 |---|---|---|---|---|
 | Unit tests | `native/*/src` | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`, `build-linux.yml`) | Voice tests on pushes to main. Linux candidates on pull requests after scope checks. Linux builds also run manually |
-| Integration tests | `native/*/tests` | Several parts together: modules, the real core, fake services, PipeWire and UI components | CI (`voice-tests.yml`) | Each push to `main` |
+| Integration tests | `native/*/tests` | Several parts together: modules, the real core, fake services, PipeWire and UI components | CI (`voice-tests.yml`) | Pushes to `main` that run |
 | E2E tests | `tests/installer/`, `tests/platform/` | A whole sequence in the real app, the real installer and a real headset | CI (`build-linux.yml`, `installer-update-tests.yml`) and real hardware | Installer tests on matching pull requests and manual runs. The acceptance tests on the real app and SERGULATH run at milestones, such as after a beta is published and before a stable release (they do not update on each push) |
-| Developer tools and packaging contracts (separate group) | `tests/devtools/`, `tests/voice/`, `tools/text-gates/src/tests.rs`, `tools/text-gates/tests/cli.rs` | The developer CLI, the catalogs, the packaging policy, the licenses, and the gates for documents and UI text | CI (`voice-tests.yml`) | Each push to `main` |
+| Developer tools and packaging contracts (separate group) | `tests/devtools/`, `tests/voice/`, `tools/text-gates/src/tests.rs`, `tools/text-gates/tests/cli.rs` | The developer CLI, the catalogs, the packaging policy, the licenses, and the gates for documents and UI text | CI (`voice-tests.yml`) | Pushes to `main` that run |
 
 ## Counts by kind (as of 2026-11-24, `develop`)
 
@@ -85,12 +87,14 @@ Each badge requires successful headless, core-integration and crates jobs on bot
 
 ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種類に分けて集計します。開発ツールや配布契約を確かめるPythonテストは、この3種類には入れず別区分として一覧に載せます。
 
+表でmainへのpushと書いたところは実行されるpushのことです。ブランチでは実行中の1件と待機中の最新の1件しか残らないため（[開発の文書](../development.md#github-actionsのワークフロー)）、マージが続く間は途中のコミットが順番待ちから落ちてシールドも更新されません。最新のコミットの実行は残ります。
+
 | 区分 | 対象 | 確認する範囲 | 実行の場所 | 更新のタイミング |
 |---|---|---|---|---|
-| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`、`build-linux.yml`） | 音声試験はmainへのpushごと。Linux候補は範囲を確認したPRで実行。Linux候補は手動実行も可能 |
-| 結合テスト | `native/*/tests` | 複数モジュール・実コア・偽サービス・PipeWire・画面部品の組み合わせ | CI（`voice-tests.yml`） | `main`へのpushごと |
+| 単体テスト | `native/*/src` | 関数・状態機械・設定パース・ルーティング計算などの単体振る舞い | CI（`voice-tests.yml`、`build-linux.yml`） | 音声試験は実行されるmainへのpushで動きます。Linux候補は範囲を確認したPRで実行。Linux候補は手動実行も可能 |
+| 結合テスト | `native/*/tests` | 複数モジュール・実コア・偽サービス・PipeWire・画面部品の組み合わせ | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 | E2Eテスト | `tests/installer/`, `tests/platform/` | 実アプリ・実インストーラー・実ヘッドセットでの一連の動作 | CI（`build-linux.yml`、`installer-update-tests.yml`）および実機 | インストーラーは対象のパスを変えたPRと手動実行のみ。実アプリ受け入れとSERGULATHはベータ公開後・安定版前などの節目で実行（pushごとには更新されません） |
-| 開発ツール・配布契約（別区分） | `tests/devtools/`、`tests/voice/`、`tools/text-gates/src/tests.rs`、`tools/text-gates/tests/cli.rs` | 開発CLI、カタログ、配布物ポリシー、ライセンス、文章・文言ゲート | CI（`voice-tests.yml`） | `main`へのpushごと |
+| 開発ツール・配布契約（別区分） | `tests/devtools/`、`tests/voice/`、`tools/text-gates/src/tests.rs`、`tools/text-gates/tests/cli.rs` | 開発CLI、カタログ、配布物ポリシー、ライセンス、文章・文言ゲート | CI（`voice-tests.yml`） | 実行される`main`へのpush |
 
 ## 件数の内訳（2026-11-24時点、`develop`）
 

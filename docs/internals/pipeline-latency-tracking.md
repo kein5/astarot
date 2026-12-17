@@ -64,7 +64,7 @@ This workflow runs on `workflow_run`, so the version on the default branch (`mai
 
 | Trigger | How it sends |
 |---|---|
-| Push to `main` | Appends measurements to the existing history of `main`. Each push reapplies the thresholds (`--thresholds-reset`). |
+| Push to `main` | Appends measurements to the existing history of `main`. Each completed run reapplies the thresholds (`--thresholds-reset`). Concurrency keeps only the run in progress and the newest one waiting on `main`, so while merges keep landing the history has no point for an intermediate commit, and a cancelled run sends nothing. |
 | Pull request from a branch in the same repository | Sends to the pull request's branch. The start point is the target branch and its commit, and the start point's thresholds are copied. The results and alerts appear in a comment on the pull request. |
 | Pull request from a fork, push to any other branch, merge queue | Does not send. |
 
@@ -78,7 +78,7 @@ The default branch keeps its history. In Bencher v0.6.17, `--thresholds-reset` r
 
 Pushes can finish out of order. Each completed measurement triggers the publisher from the current default branch. The reset key does not filter out results from older commits.
 
-1. Before merging the measurement change and the reset together, pause other pushes to `main`. In Actions, check that all earlier `main` push runs of “CI: tests and checks” and their “Publish: pipeline latency on Bencher” runs have finished, including both OS jobs. Match each publisher to its triggering run. If a publisher is missing or queued, wait for it. Do not rerun measurements or publishers from before the change against the new history.
+1. Before merging the measurement change and the reset together, pause other pushes to `main`. In Actions, check that all earlier `main` push runs of “CI: tests and checks” and their “Publish: pipeline latency on Bencher” runs have finished, including both OS jobs. Match each publisher to its triggering run. If a publisher is missing or queued, wait for it. A run that concurrency cancelled while it waited has no publisher and never gets one, so do not wait for those. Do not rerun measurements or publishers from before the change against the new history.
 2. To start an empty history, add `--start-point-reset --start-point-idempotency-key <new-key>` to the default-branch `bencher run` in `pipeline-latency.yml` for the reset. Replace `<new-key>` with a unique value for this change and reuse it on retries. Omit `--start-point` for an empty history. To seed the new head from another branch, include `--start-point <branch>`. Update `tests/devtools/test_bencher_thresholds.py` for the temporary change.
 3. Record the merge SHA. In Bencher, check that the new head contains a report for that SHA on both `ubuntu-latest` and `windows-latest` and no reports from the old method. The send step tolerates errors, so check the reports even if Actions is green. If old results appear, drain the outstanding runs and repeat the reset with a fresh key. After verification, remove the reset options, restore the test and resume normal pushes. Leave the pull request step alone. See [Bencher v0.6.17](https://github.com/bencherdev/bencher/releases/tag/v0.6.17) and `bencher run --help`.
 
@@ -283,7 +283,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 
 | きっかけ | 送り方 |
 |---|---|
-| `main`へのpush | `main`の履歴に測定値を追加します。毎回しきい値を設定し直します（`--thresholds-reset`）。 |
+| `main`へのpush | `main`の履歴に測定値を追加します。完走した実行のたびにしきい値を設定し直します（`--thresholds-reset`）。`main`では実行中の1件と待機中の最新の1件しか残らないため、マージが続く間は途中のコミットの点が履歴に入りません。取り消された実行は何も送りません。 |
 | 同じリポジトリのブランチからのプルリクエスト | プルリクエストのブランチに送ります。基点はマージ先のブランチとそのコミットで、基点のしきい値を写します。結果とアラートはプルリクエストのコメントに出ます。 |
 | フォークからのプルリクエスト、ほかのブランチへのpush、マージキュー | 送りません。 |
 
@@ -297,7 +297,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 
 pushの順番と測定が終わる順番は異なることがあります。測定が終わるたびに、その時点の既定ブランチのワークフローが結果を送ります。初期化用のキーでは以前のコミットの結果を除外できません。
 
-1. 測定方法の変更と初期化を一緒にマージする前に、`main`へのほかのpushを一時停止します。Actionsで、変更前の`main`へのpushで動いた「CI: tests and checks」と、各実行に対応する「Publish: pipeline latency on Bencher」の両OSのジョブがすべて終了したことを確認します。送信元の実行と照合し、送信がまだ始まっていない場合や待機中の場合は完了を待ちます。新しい履歴に対して変更前の測定や送信を再実行しません。
+1. 測定方法の変更と初期化を一緒にマージする前に、`main`へのほかのpushを一時停止します。Actionsで、変更前の`main`へのpushで動いた「CI: tests and checks」と、各実行に対応する「Publish: pipeline latency on Bencher」の両OSのジョブがすべて終了したことを確認します。送信元の実行と照合し、送信がまだ始まっていない場合や待機中の場合は完了を待ちます。待機中に取り消された実行には送信が無く後から付くこともないので、それは待ちません。新しい履歴に対して変更前の測定や送信を再実行しません。
 2. 履歴を空から始める場合は、`pipeline-latency.yml`で既定ブランチの`bencher run`に一時的に`--start-point-reset --start-point-idempotency-key <new-key>`を付けます。`<new-key>`は今回専用の値に置き換え、再試行でも同じ値を使います。空から始める場合は`--start-point`を省きます。別のブランチを基点にする場合は`--start-point <branch>`を加えます。`tests/devtools/test_bencher_thresholds.py`も一時的に合わせます。
 3. マージコミットのSHAを控えます。Bencherの新しい履歴に、そのSHAの結果が`ubuntu-latest`と`windows-latest`の両方で届き、旧方式の結果が混ざっていないことを確認します。送信が失敗してもActionsは成功することがあるため、必ず結果を確認します。旧方式の結果が混ざったら、残る実行の完了を待ち、別の新しいキーで初期化をやり直します。確認後、初期化用のオプションを外し、試験を元に戻して通常のpushを再開します。プルリクエストの送信手順は変えません。[Bencher v0.6.17](https://github.com/bencherdev/bencher/releases/tag/v0.6.17)と`bencher run --help`を参照してください。
 
