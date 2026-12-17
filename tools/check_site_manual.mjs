@@ -63,6 +63,9 @@ for (const { path, to } of MANUAL_REDIRECTS) {
     const fallback = `${BASE}ja${to}`;
     if (!head.includes(`<noscript><meta http-equiv="refresh" content="0; url=${fallback}"></noscript>`))
         failures.push(`${path}: no refresh to ${fallback} for readers without scripts`);
+    const refreshes = head.match(/<meta\b[^>]*\shttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh(?=[\s>]))/gi) ?? [];
+    if (refreshes.length > 1)
+        failures.push(`${path}: expected only the noscript refresh, found ${refreshes.length} refresh tags`);
     // The page itself links both languages for browsers that do not follow the redirect.
     const paragraphs = [...html.matchAll(/<p\b[^>]*?\slang="([^"]+)"[^>]*>(.*?)<\/p>/gs)];
     for (const locale of ["ja", "en"]) {
