@@ -75,7 +75,10 @@ for (const { path, to } of MANUAL_REDIRECTS) {
 }
 
 // The manual's icon stays where tools/astarot_favicon_small.py writes it.
-if (!built("manual/brand/favicon.ico")) failures.push("manual/brand/favicon.ico is missing");
+const icon = "manual/brand/favicon.ico";
+if (!built(icon)) failures.push(`${icon} is missing`);
+else if (!readFileSync(join(dist, icon)).equals(readFileSync(join(root, "site/public", icon))))
+    failures.push(`${icon} differs from site/public/${icon}`);
 
 if (failures.length) {
     console.error(failures.join("\n"));
