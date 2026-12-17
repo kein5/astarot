@@ -200,6 +200,16 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "Windows MSI and ZIP without a setup executable",
+        release: release("v0.5.0", ["VRCT-VOX.zip", "VRCT-VOX_0.5.0_x64_en-US.msi"]),
+        expect: {
+            "VRCT-VOX.zip": "windows zip - -",
+            "VRCT-VOX_0.5.0_x64_en-US.msi": "windows msi - x64",
+        },
+        windows: "VRCT-VOX_0.5.0_x64_en-US.msi",
+        skipped: 0,
+    },
+    {
         // From 0.8.0: no VRCT-VOX legacy copies, and only ASTAROT.zip carries a .sha256 sidecar.
         title: "0.8.0 with ASTAROT files and SHA256SUMS only (except Windows ZIP sidecar)",
         release: release("v0.8.0", [
