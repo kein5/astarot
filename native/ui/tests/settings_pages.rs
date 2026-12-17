@@ -1635,6 +1635,41 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
 // ------------------------------------------------------------------------- the Speech recognition page
 
 #[test]
+fn the_recognition_choices_mark_only_the_recommendation_for_each_input() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::on(PageId::Transcription);
+    stage.app.transcription.downloads_mut().set_for_test(
+        &json!({"models":[
+            {"id":"detect","name":"Detect","target":"asr","speech":{"detects":true},"profile":{"recommended_for":["en","fr"]}},
+            {"id":"local","name":"Local","target":"asr","profile":{"recommended_for":["ja"]}}
+        ]}),
+        &json!({"downloaded":{"local":{"model":"local.gguf"},"detect":{"model":"detect.gguf"}}}),
+    );
+    for (mic, listening, mic_label, listening_label) in [
+        ("local.gguf", "detect.gguf", "Local（推奨）", "Detect（推奨）"),
+        ("detect.gguf", "local.gguf", "Detect", "Local"),
+        ("custom.gguf", "", "自分のファイル", "マイク入力と同じ"),
+        ("", "", "未設定", "マイク入力と同じ"),
+    ] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["model"] = json!(mic);
+            next["profiles"]["asr"]["listening_model"] = json!(listening);
+            next
+        });
+        let saved = stage.app.config.get("SPEECH_SERVER_SETTINGS");
+        stage.frames(2);
+        assert_eq!(stage.node(Role::ComboBox, "マイク入力のモデル").value(), Some(mic_label));
+        assert_eq!(stage.node(Role::ComboBox, "聞き取りのモデル").value(), Some(listening_label));
+        if listening == "detect.gguf" {
+            assert!(stage.says("話している言語を自動で判別します。"));
+        }
+        assert_eq!(stage.app.config.get("SPEECH_SERVER_SETTINGS"), saved);
+    }
+}
+
+#[test]
 fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Transcription);
@@ -1696,6 +1731,42 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert!(stage.node(Role::Switch, "Check recognized lines before sending").is_disabled());
 }
 // ------------------------------------------------------------------------- the TTS page
+
+#[test]
+fn a_recommended_voice_moves_first_without_replacing_the_saved_path() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::on(PageId::Tts);
+    stage.app.config.write(keys::CATALOG_LAYOUT, "list".to_owned()).unwrap();
+    let catalog = json!({"models":[
+        {"id":"old","name":"Old","target":"japanese"},
+        {"id":"new","name":"New","target":"japanese","profile":{"recommended_for":["ja"]}}
+    ]});
+    for (path, label) in [("old.gguf", "Old"), ("", "未設定"), ("custom.gguf", "自分のファイル"), ("new.gguf", "New（推奨）")] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["japanese"]["model"] = json!(path);
+            next
+        });
+        let saved = stage.app.config.get("SPEECH_SERVER_SETTINGS");
+        let mut state = json!({"downloaded":{"old":{"model":"old.gguf"}}});
+        stage.app.tts.downloads_mut().set_for_test(&catalog, &state);
+        stage.frames(2);
+        let before = if path == "new.gguf" { "自分のファイル" } else { label };
+        assert_eq!(stage.node(Role::ComboBox, "日本語のモデル").value(), Some(before));
+        assert_eq!(stage.app.config.get("SPEECH_SERVER_SETTINGS"), saved);
+
+        state["downloaded"]["new"] = json!({"model":"new.gguf"});
+        stage.app.tts.downloads_mut().set_for_test(&catalog, &state);
+        stage.frames(2);
+        assert_eq!(stage.node(Role::ComboBox, "日本語のモデル").value(), Some(label));
+        assert_eq!(stage.app.config.get("SPEECH_SERVER_SETTINGS"), saved);
+        if path.is_empty() {
+            let top = |name| stage.node(Role::Button, name).bounds().unwrap().y0;
+            assert!(top("このモデルを使う（New）") < top("このモデルを使う（Old）"));
+        }
+    }
+}
 
 #[test]
 fn tts_model_choices_preserve_spaces_in_saved_paths() {

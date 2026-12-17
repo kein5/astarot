@@ -2939,10 +2939,13 @@ model_downloads:
     notice_voicevox: "A VOICEVOX voice model (VVM) from VOICEVOX's GitHub release, under the VOICEVOX voice model terms and each character's own terms (links below). Using the voice needs a credit (for example \"VOICEVOX:ずんだもん\") and follows each character's terms, and anyone you let use the audio is held to the same terms. Decompiling and reverse engineering are forbidden."
     connection_notice_voicevox: "This connects to GitHub's download servers. It may cost data."
 
-# The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
-# file type is chosen. The names of the options stay as they are; why it is recommended is the
-# mark's hint (logics/voice/recommendedModels.ts says where each recommendation comes from).
 recommended:
+    language_match: "Suggested for your language"
+    auto_language: "Detects the spoken language"
+    fewer_errors: "Fewer recognition errors at no extra memory cost"
+    gpu_accuracy: "Higher recognition accuracy within your GPU memory budget"
+    clearer_voice: "Fewer reading errors at no extra memory cost"
+    gpu_voice: "Fewer reading errors and room on your GPU for speech recognition"
     badge: "Recommended"
     # An option of a list, which cannot hold the badge: its name, then the mark.
     option: "{{name}} (recommended)"

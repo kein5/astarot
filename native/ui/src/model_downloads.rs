@@ -27,6 +27,8 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod recommendations;
+
 use astarot_i18n::keys::{model_catalog, model_downloads as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
@@ -109,6 +111,11 @@ pub struct Voice {
 pub struct CatalogModel {
     pub id: String,
     pub name: String,
+    recommended_for: Vec<String>,
+    stronger: Vec<String>,
+    speech_name: String,
+    default_file: bool,
+    detects: bool,
     pub talk_ai_languages: Vec<String>,
     pub target: String,
     pub total_bytes: u64,
@@ -181,6 +188,11 @@ impl CatalogModel {
             .unwrap_or_default();
         Some(Self {
             name: text_of(value, "name"),
+            recommended_for: texts_of(&value["profile"], "recommended_for"),
+            stronger: texts_of(&value["profile"], "stronger"),
+            speech_name: value["speech"]["name"].as_str().unwrap_or_else(|| value["profile"]["name"].as_str().unwrap_or_default()).to_owned(),
+            default_file: value["speech"]["default"] != false,
+            detects: value["speech"]["detects"] == true,
             talk_ai_languages: if value["speech"]["default"] == false {
                 Vec::new()
             } else {
@@ -1893,9 +1905,17 @@ impl ModelDownloads {
         // Limit the full Advanced list. Always keep an active job and its Cancel button visible.
         const PAGE: usize = 12;
         let limit = if only.is_none() { PAGE * (1 + self.more_pages) } else { self.models.len() };
-        let visible = self.models.iter().take(limit).filter(|model| only.is_none_or(|ids| ids.contains(&model.id)));
+        let picks = self.recommendations(config);
+        let mut ordered: Vec<_> = self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))).collect();
+        ordered.sort_by_cached_key(|model| {
+            if picks.for_model(model).is_some() { return 0; }
+            if !matches!(model.target.as_str(), "asr" | "japanese" | "multilingual") { return 3; }
+            let status = self.status_of(model, config);
+            if status.is_in_use() { 1 } else if status.is_obtained() { 2 } else { 3 }
+        });
+        let visible = ordered.iter().copied().take(limit);
         let active = self.jobs.iter().filter(|(_, job)| job.is_active())
-            .filter_map(|(id, _)| self.models.iter().skip(limit).find(|model| &model.id == id));
+            .filter_map(|(id, _)| ordered.iter().copied().skip(limit).find(|model| &model.id == id));
         // Keep every loaded control in the page's TabStops, including those below the viewport.
         // CPUI reflows the same keyed children when the available width changes.
         let list = config.is_some_and(|config| config.read(keys::CATALOG_LAYOUT) == "list");
@@ -1929,7 +1949,12 @@ impl ModelDownloads {
                 style.p(theme.spacing.medium).border(1.0, theme.palette.border).rounded(theme.radii.group).bg(theme.palette.surface)
             };
             ui.container(style).children(|ui| {
-                ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                if let Some(pick) = picks.for_model(model) {
+                    ui.text(pick.label()).w_fill().font_weight(FontWeight::SEMIBOLD);
+                    ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                } else {
+                    ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                }
                 if self.companion_error.as_ref().is_some_and(|(id, _)| id == &model.id)
                     && let Some(error) = self.companion_error()
                 {

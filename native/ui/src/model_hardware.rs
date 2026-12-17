@@ -236,7 +236,19 @@ pub fn warning(needs: &Needs, hardware: &Hardware, device_mode: &str) -> Option<
         .then_some(Warning { reason: Reason::LowMemory, required: Some(required), available: Some(total), reserve: Some(GPU_RESERVE), on_cpu: false })
 }
 
-/// A model's memory with the 25% allowance.
+/// Include VRChat once and the allowance for each concurrent model.
+pub(crate) fn gpu_has_room<'a>(hardware: &Hardware, mode: &str, needs: impl Iterator<Item = &'a Needs>) -> bool {
+    if !hardware.is_ready() { return false; }
+    let Some(total) = engine_gpu(hardware, mode).filter(|gpu| gpu.kind == "gpu")
+        .and_then(|gpu| gpu.memory_total).filter(|total| positive(*total)) else { return false };
+    let mut required = GPU_RESERVE as f64;
+    for model in needs {
+        let Some(bytes) = model.required_memory() else { return false };
+        required += heavier(bytes);
+    }
+    required <= total as f64
+}
+
 fn heavier(required: u64) -> f64 {
     required as f64 * 1.25
 }

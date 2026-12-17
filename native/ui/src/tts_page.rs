@@ -667,7 +667,8 @@ impl TtsPage {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let downloaded: Vec<(String, String)> = self.downloads.downloaded_models(target).into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+        let pick = self.downloads.recommendations(Some(config)).voice.filter(|pick| pick.model.target == target);
+        let downloaded = self.downloads.model_options(target, pick);
         let matched = self.downloads.find_by_path(target, &saved_path).map(|model| model.id.clone());
         let mut options: Vec<(String, String)> = Vec::new();
         let value = if let Some(id) = matched {
@@ -694,7 +695,11 @@ impl TtsPage {
             disabled,
             refusal: busy_message.as_deref(),
         };
-        if let Some(chosen) = choice_row(ui, theme, page, row)
+        let chosen = choice_row(ui, theme, page, row);
+        if let Some(reason) = pick.and_then(|pick| pick.selected_reason(&value)) {
+            describe(ui, theme, &reason);
+        }
+        if let Some(chosen) = chosen
             && downloaded.iter().any(|(id, _)| *id == chosen)
             && let Some(link) = link
         {

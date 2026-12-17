@@ -547,3 +547,35 @@ fn switching_layout_keeps_progress_and_cancel_at_double_size() {
     }
     stage.app.config.take().unwrap().close();
 }
+
+#[test]
+fn recommendation_cards_explain_the_order_and_review_only_the_clicked_model() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(json!({}));
+    let mut rows = catalog();
+    rows["models"][0]["target"] = json!("japanese");
+    rows["models"][0]["profile"] = json!({"recommended_for":["ja"], "stronger":["next"], "memory_bytes":100});
+    rows["models"].as_array_mut().unwrap().extend([
+        json!({"id":"asr","target":"asr","name":"Recognizer","profile":{"recommended_for":["ja"],"memory_bytes":100}}),
+        json!({"id":"next","target":"japanese","name":"Voice","profile":{"name":"next","memory_bytes":200}}),
+    ]);
+    stage.app.downloads.set_for_test(&rows, &json!({}));
+    stage.frames(3);
+    assert!(stage.says("Free Voice（推奨）"));
+    stage.app.downloads.set_hardware_for_test(&json!({
+        "phase":"ready","devices":[{"name":"Vulkan0","kind":"gpu","memory_total":8589934592u64}]
+    }));
+    stage.frames(4);
+    assert!(stage.says("Recognizer（推奨）") && stage.says("Voice（推奨）"));
+    assert!(stage.says("お使いの言語に合うモデルです。") && stage.says("読み誤りが少なく"));
+    assert!(!stage.says("Free Voice（推奨）"));
+    let review = |name: &str| tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
+    let top = |name| stage.node(Role::Button, &review(name)).bounds().unwrap().y0;
+    assert!(top("Voice") < top("Free Voice") && top("Recognizer") < top("Free Voice"));
+    assert_eq!(stage.app.downloads.reviewed(), None);
+    stage.click(Role::Button, &review("Voice"));
+    assert_eq!(stage.app.downloads.reviewed(), Some("next"));
+    assert!(stage.node(Role::Button, &text::START.to_string()).is_disabled());
+    stage.key(Key::Enter);
+    assert_eq!(stage.app.downloads.reviewed(), None);
+}
