@@ -1987,8 +1987,9 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     // A key the core refuses by its form: the reason is said, nothing is saved, and the field
     // does not keep what was typed.
     let key = "Gemini API key";
-    stage.frames_until("the field takes typing", |stage| !stage.node(Role::PasswordInput, key).is_disabled());
-    stage.click(Role::PasswordInput, key);
+    // The model catalog can move the fields between aiming the pointer and pressing.
+    assert!(stage.app.frame.open_setting("translation.gemini_auth_key"));
+    stage.frames_until("the keyboard is on the key field", |stage| stage.focused() == Some((Role::PasswordInput, key.to_owned())));
     stage.type_text("too-short");
     stage.key(Key::Enter);
     stage.frames_until("the core refuses the key", |stage| stage.says("The Gemini API key is too short."));
@@ -2001,7 +2002,8 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     // An address without http:// is not sent, and Escape puts the saved one back.
     let url = "LM Studio URL";
     let saved_url = stage.app.config().translation().lmstudio_url;
-    stage.click(Role::TextInput, url);
+    assert!(stage.app.frame.open_setting("translation.lmstudio_url"));
+    stage.frames_until("the keyboard is on the URL", |stage| stage.focused() == Some((Role::TextInput, url.to_owned())));
     clear_field(&mut stage, url);
     stage.type_text("localhost:1234");
     stage.key(Key::Enter);
