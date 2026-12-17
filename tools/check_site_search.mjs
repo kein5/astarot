@@ -7,7 +7,7 @@
 // The provider imports the browser runtime only for the index's file name; a module hook gives it
 // an empty stand-in, and the index is handed to it from the built site.
 // Exits 1 and names the word when a search finds nothing, or the page it should have found.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -82,6 +82,10 @@ for (const [locale, words] of Object.entries(WORDS)) {
         routes.add(routePath);
     }
     await search.init({ currentLang: locale, currentVersion: "", versioned: false });
+    for (const { routePath } of pages) {
+        if (!routePath.startsWith(`/${locale}/`) || !existsSync(join(dist, `${routePath}.html`)))
+            failures.push(`${file}: no ${locale} article at ${routePath}`);
+    }
     for (const [word, page] of words) {
         const [{ hits }] = await search.search({ keyword: word, limit: 50 });
         const found = hits.map((hit) => hit.routePath);
