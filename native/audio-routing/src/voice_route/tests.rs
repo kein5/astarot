@@ -569,6 +569,23 @@ fn monitor_calls() -> (Arc<Mutex<Vec<bool>>>, RouteOptions) {
     (seen, RouteOptions { poll_interval: Duration::from_millis(10), on_muted: Some(Arc::new(move |m| lock(&record).push(m))), ..RouteOptions::default() })
 }
 
+// CT-23 (docs/spec/contracts.md): a gate poll must not discard audio from after the resume.
+#[test]
+fn polling_an_open_gate_does_not_restart_the_monitor() {
+    let (seen, options) = monitor_calls();
+    let control = VoiceRoute::new(Arc::new(Bus::default()), FakeGate::new(), Store::new(true), options);
+    control.configure(true, LONG, false).unwrap();
+    ready(&control);
+    control.resume().unwrap();
+    ready(&control);
+    assert_eq!(lock(&seen).last(), Some(&false));
+
+    // A conversion block can span a whole poll. Another resume would discard that block.
+    round(&control.shared);
+    assert_eq!(lock(&seen).iter().filter(|&&muted| !muted).count(), 1);
+    assert!(control.close(LONG));
+}
+
 // CT-23 (docs/spec/contracts.md): the monitor opens only once the resume is saved.
 #[test]
 fn a_resume_opens_the_monitor_only_once_its_mute_state_is_saved() {
