@@ -259,6 +259,16 @@ const CASES = [
         skipped: 1,
     },
     {
+        title: "compressed Linux tar archives",
+        release: release("v1.0.0", ["ASTAROT-linux-x64.tgz", "ASTAROT-linux-x64.tar.xz", "ASTAROT-linux-x64.tar.zst"]),
+        expect: {
+            "ASTAROT-linux-x64.tgz": "linux tar - x64",
+            "ASTAROT-linux-x64.tar.xz": "linux tar - x64",
+            "ASTAROT-linux-x64.tar.zst": "linux tar - x64",
+        },
+        skipped: 0,
+    },
+    {
         title: "only source archives",
         release: release("v1.0.0", ["ASTAROT-source.zip", "ASTAROT-linux-src.tar.gz"]),
         expect: { "ASTAROT-source.zip": null, "ASTAROT-linux-src.tar.gz": null },
