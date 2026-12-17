@@ -3,6 +3,7 @@ mod common;
 use astarot_adapters::osc::{OscArg, PARAMETER_MUTE_SELF, decode_packet};
 use astarot_core::controller::talk_ai::{BgrImage, ReviewView, ScreenReader};
 use astarot_transcription::capture::Source;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use common::{
     Setup, Ui,
     fake_capture::{FakeCapture, speech},
@@ -12,15 +13,22 @@ use common::{
 use serde_json::{Value, json};
 use std::{
     net::{TcpListener, UdpSocket},
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
     thread,
+    time::{Duration, Instant},
 };
 use tungstenite::Message;
 
-struct Window;
+// A newer capture supersedes a queued JPEG. Offer one frame per utterance so a slow
+// encoder cannot lose every frame before the socket writes it.
+struct Window(mpsc::Receiver<()>);
 impl ScreenReader for Window {
     fn frame(&mut self) -> Result<Option<BgrImage>, &'static str> {
-        Ok(Some(BgrImage::filled(1000, 500, 128)))
+        Ok(self
+            .0
+            .recv_timeout(common::TIMEOUT)
+            .ok()
+            .map(|()| BgrImage::filled(1000, 500, 128)))
     }
 }
 
@@ -46,6 +54,8 @@ fn run(scenario: &str) {
     let port = receiver.local_addr().unwrap().port();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("ws://{}/live", listener.local_addr().unwrap());
+    const INTERVAL: Duration = Duration::from_secs(1);
+    let (offer_frame, frames) = mpsc::channel();
     let server = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         stream.set_read_timeout(Some(common::TIMEOUT)).unwrap();
@@ -54,13 +64,28 @@ fn run(scenario: &str) {
         assert_eq!(setup["setup"]["outputAudioTranscription"], json!({}));
         assert_eq!(setup["setup"]["contextWindowCompression"]["slidingWindow"], json!({}));
         socket.send(Message::text(r#"{"setupComplete":{}}"#)).unwrap();
+        let mut offered = false;
+        let mut last_image: Option<Instant> = None;
         while let Ok(message) = socket.read() {
             if message.is_close() {
                 break;
             }
             let value: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if let Some(audio) = value["realtimeInput"]["audio"]["data"].as_str() {
+                let voiced = STANDARD
+                    .decode(audio)
+                    .unwrap()
+                    .iter()
+                    .any(|&byte| byte != 0);
+                if !voiced {
+                    offered = false;
+                } else if !offered && last_image.is_none_or(|sent| sent.elapsed() >= INTERVAL) {
+                    offer_frame.send(()).unwrap();
+                    offered = true;
+                }
+            }
             if let Some(image) = value["realtimeInput"]["video"]["data"].as_str() {
-                use base64::{Engine as _, engine::general_purpose::STANDARD};
+                last_image = Some(Instant::now());
                 let frame = image::load_from_memory(&STANDARD.decode(image).unwrap()).unwrap();
                 assert_eq!((frame.width(), frame.height()), (768, 384));
                 for content in [
@@ -84,16 +109,23 @@ fn run(scenario: &str) {
     capture.set_format(Source::Mic, 24000, 1);
     let mut setup = Setup {
         saved: Some(
-            json!({"OSC_PORT":port,"OSC_IP_ADDRESS":"127.0.0.1","SEND_MESSAGE_TO_VRC":true,"NOTIFICATION_VRC_SFX":true}),
+            json!({
+                "TALK_AI_SCREEN_INTERVAL_MS": INTERVAL.as_millis(),
+                "OSC_PORT": port,
+                "OSC_IP_ADDRESS": "127.0.0.1",
+                "SEND_MESSAGE_TO_VRC": true,
+                "NOTIFICATION_VRC_SFX": true
+            }),
         ),
         ..Setup::default()
     };
     let (factory, opened) = common::fake_osc::factory(false);
     setup.services.adapters.osc = factory;
     setup.services.talk_ai.gemini_url = Box::leak(url.clone().into_boxed_str());
-    setup.services.talk_ai.screen = Arc::new(|source, _| {
+    let window = Mutex::new(Some(Window(frames)));
+    setup.services.talk_ai.screen = Arc::new(move |source, _| {
         assert_eq!(source, "window");
-        Ok(Box::new(Window))
+        Ok(Box::new(window.lock().unwrap().take().unwrap()))
     });
     setup.services.transcription.capture = capture.factory();
     setup.services.voice = FakeVoice::new().platform();
