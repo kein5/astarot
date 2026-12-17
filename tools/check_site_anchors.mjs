@@ -48,8 +48,14 @@ for (const [from, { html, ids }] of pages) {
         const target = path ? pageFor(from, path) : from;
         const page = path ? pages.get(target) : { ids };
         if (!page) continue; // A missing page fails the site build itself (dead link check).
-        const id = decodeURIComponent(fragment);
         checked++;
+        if (page.ids.has(fragment)) continue;
+        let id;
+        try {
+            id = decodeURIComponent(fragment);
+        } catch {
+            id = fragment;
+        }
         if (!page.ids.has(id)) failures.push(`${from}: #${id} is not a heading in ${target}`);
     }
 }
