@@ -207,6 +207,9 @@ const CASES = [
             "ASTAROT-0.7.0-linux-x64-release.tar.gz",
             "ASTAROT-0.7.0-linux-x64-release.deb",
             "ASTAROT-0.7.0-linux-x64-release.rpm",
+            // The old ZIP name can appear before its ASTAROT counterpart.
+            "VRCT-VOX.zip",
+            "VRCT-VOX.zip.sha256",
             "ASTAROT.zip",
             "ASTAROT.zip.sha256",
             "ASTAROT_setup.exe",
@@ -214,8 +217,6 @@ const CASES = [
             "VRCT-VOX-0.7.0-linux-x64-release.tar.gz",
             "VRCT-VOX-0.7.0-linux-x64-release.deb",
             "VRCT-VOX-0.7.0-linux-x64-release.rpm",
-            "VRCT-VOX.zip",
-            "VRCT-VOX.zip.sha256",
             "VRCT-VOX_setup.exe",
         ]),
         expect: {
