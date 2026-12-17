@@ -251,6 +251,14 @@ const CASES = [
         skipped: 0,
     },
     {
+        title: "a tar archive without an OS name",
+        release: release("v1.0.0", ["ASTAROT-1.0.0.tar.gz"]),
+        expect: { "ASTAROT-1.0.0.tar.gz": null },
+        windows: null,
+        linux: null,
+        skipped: 1,
+    },
+    {
         title: "only source archives",
         release: release("v1.0.0", ["ASTAROT-source.zip", "ASTAROT-linux-src.tar.gz"]),
         expect: { "ASTAROT-source.zip": null, "ASTAROT-linux-src.tar.gz": null },
