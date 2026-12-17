@@ -193,6 +193,12 @@ class LedgerStaleTests(Tree):
         self.edit("pub fn free", "/// Sums.\npub fn free")
         self.assertEqual(self.stale(given), [(1, 'the lines moved: the same text is now at lines = "27"')])
 
+    def test_repeated_closing_braces_do_not_suggest_one_move(self):
+        given = entry_text(lines="27", fingerprint=self.fingerprint([(27, 27)]))
+        self.edit("pub fn free", "/// Sums.\npub fn free")
+        self.assertEqual(self.stale(given), [(1, "the same text matches multiple locations: "
+                                                "check which lines the reason applies to")])
+
     def test_lines_whose_text_changed_give_the_new_fingerprint(self):
         given = entry_text(fingerprint=self.fingerprint([(26, 26)]))
         self.edit("return 0;", "return 1;")
