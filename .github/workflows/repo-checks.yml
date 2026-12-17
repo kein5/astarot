@@ -17,12 +17,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Each pull request has one group, so a new push to it cancels the run of the commit before it.
-# Every other run has a group of its own: each push to main, and each commit the merge
-# queue builds, checks the commits it added, so none may cancel another.
+# A pull request keeps only its newest run. Main keeps the run in progress and the newest one
+# waiting, because a run for every merge only queues work the newest run repeats. The merge
+# queue builds each commit on a temporary branch of its own, so its runs never share a group.
 concurrency:
-  group: repo-checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     if: github.event_name != 'schedule' || github.repository == 'kein5/astarot'

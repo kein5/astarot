@@ -168,8 +168,10 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         # Restrictions"), so these pin them: no env or defaults, read-only at the top, id-token in
         # the one job, a runner label from the API's list, and only its four actions, no run step.
         # The API also takes the default branch only, and the job runs nowhere else.
-        assert set(document["on"]) == {"branch_protection_rule", "push", "schedule", "workflow_dispatch"}
-        assert document["on"]["push"] == {"branches": ["main"]}
+        # No push trigger: the score runs daily instead, as pushes queued fourteen of these
+        # on 2026-12-17 and the score does not change with each commit.
+        assert set(document["on"]) == {"branch_protection_rule", "schedule", "workflow_dispatch"}
+        assert document["on"]["schedule"] == [{"cron": "41 2 * * *"}]
         assert document["permissions"] == {"contents": "read"}
         assert "env" not in document and "defaults" not in document
         assert set(document["jobs"]) == {"analysis"}

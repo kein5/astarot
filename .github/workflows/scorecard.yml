@@ -13,11 +13,11 @@ name: "Publish: OpenSSF Scorecard"
 on:
   # For the Branch-Protection check: runs again when a branch protection rule changes.
   branch_protection_rule:
-  push:
-    branches: [main]
-  # For the Maintained check, which needs a run now and then.
+  # Daily, rather than on every push: the score describes how the repository is run, and it does
+  # not change with each commit. Pushes queued fourteen of these on 2026-12-17. The badge can be
+  # a day old.
   schedule:
-    - cron: "41 2 * * 3"
+    - cron: "41 2 * * *"
   workflow_dispatch:
 permissions:
   contents: read
