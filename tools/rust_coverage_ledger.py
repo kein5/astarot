@@ -7,8 +7,8 @@ Three parts:
   the entry's own fields are wrong, whatever the sources say.
 - Checking it against the sources (`stale`). Each entry names a function and lines, with the
   fingerprint of those lines' text. An entry whose file, function or text no longer matches is
-  stale: its lines are not left out, and the problem says which entry and, when the same text is
-  found a few lines away, the lines to write instead.
+  stale: its lines count again. The warning names the entry and suggests new line numbers only
+  when the same text matches exactly one location in the named functions.
 - Counting its lines the way llvm-cov counts lines (`count_lines`). llvm-cov's line figure for a
   file is the sum of its functions' line counts (a generic function's instantiations count once,
   with the most lines and the most covered), so a line with a closure on it counts once for each.
@@ -412,12 +412,16 @@ def mismatch(entry: Entry, lines: list[str], spans: dict) -> str | None:
     # the size of those functions, not of the file.
     first = entry.ranges[0][0]
     named = [span for name in entry.functions for span in spans[name]]
-    shifts = sorted({start - first + offset for start, end in named for offset in range(end - start + 1)},
-                    key=lambda shift: (abs(shift), shift))
+    shifts = {line - first for start, end in named for line in range(start, end + 1)}
+    match = None
     for shift in shifts:
         moved = tuple((first + shift, last + shift) for first, last in entry.ranges)
         if shift and inside(moved, entry, spans, len(lines)) and fingerprint(lines, moved) == entry.fingerprint:
-            return f'the lines moved: the same text is now at lines = "{show_ranges(moved)}"'
+            if match is not None:
+                return "the same text matches multiple locations: check which lines the reason applies to"
+            match = moved
+    if match is not None:
+        return f'the lines moved: the same text is now at lines = "{show_ranges(match)}"'
     if not inside(entry.ranges, entry, spans, len(lines)):
         return f"lines {show_ranges(entry.ranges)} are not inside {' or '.join(f'`{name}`' for name in entry.functions)}"
     return (f'the text of the lines changed: check that the reason still holds, then write '
