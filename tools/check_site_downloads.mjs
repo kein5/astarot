@@ -30,6 +30,14 @@ const withSums = (names) => names.flatMap((name) => [name, `${name}.sha256`]);
 // offers on Windows and on Linux.
 const CASES = [
     {
+        title: "spaces around the CPU name",
+        release: release("v1.0.0", ["ASTAROT Linux ARM64 release.AppImage"]),
+        expect: { "ASTAROT Linux ARM64 release.AppImage": "linux appimage - arm64" },
+        linux: null,
+        linuxArm: "ASTAROT Linux ARM64 release.AppImage",
+        skipped: 0,
+    },
+    {
         title: "v0.2.0 as published",
         release: release("v0.2.0", [
             "candidate-linux.json",

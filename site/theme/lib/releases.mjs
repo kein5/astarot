@@ -85,7 +85,8 @@ export function classify(asset) {
   if (!os) return null
   // x86_64 is split into x86 and 64 by the word split; join it back before looking.
   const joined = name.toLowerCase().replace(/x86[-_]64/g, 'x86_64')
-  const arch = Object.entries(ARCHES).find(([word]) => new RegExp(`(^|[-_.])${word}([-_.]|$)`).test(joined))?.[1] ?? null
+  const arch =
+    Object.entries(ARCHES).find(([word]) => new RegExp(String.raw`(^|[-_.\s])${word}([-_.\s]|$)`).test(joined))?.[1] ?? null
   const variant = VARIANTS.find((word) => list.includes(word)) ?? null
   return { name, url, size: Number(asset.size) || 0, os, format: rule.format, variant, arch }
 }
