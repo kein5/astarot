@@ -2233,6 +2233,63 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn pdd_decoder_and_voice_caption_save_separately_and_escape_discards_an_edit() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["VOICE_SETTINGS"]["japanese_server"] = serde_json::json!("bundled"));
+    run.ready();
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["japanese"]["model"] = serde_json::json!("local.gguf");
+        next
+    });
+    let mut stage = stage_on(&run, PageId::Tts);
+    stage.frames_until("the download inventory arrived", |stage| {
+        let downloads = stage.app.tts.downloads_mut();
+        !downloads.models().is_empty() && !downloads.is_busy()
+    });
+    stage.app.tts.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[{"id":"irodori-v5-pdd4-q8","name":"PDD4","target":"japanese","total_bytes":1,"license":"MIT"}]}),
+        &serde_json::json!({"downloaded":{"irodori-v5-pdd4-q8":{"model":"local.gguf"}}}),
+    );
+    let voice = || config.get("VOICE_SETTINGS");
+    stage.frames(2);
+    assert_eq!(stage.node(Role::ComboBox, "Japanese model").value(), Some("PDD4"));
+    assert_eq!(stage.node(Role::ComboBox, "Codec Decoder").value(), Some("Original (default)"));
+    stage.tab_to(Role::ComboBox, "Codec Decoder");
+    stage.key(Key::Down);
+    stage.frames_until("the decoder is saved", |stage| !stage.app.tts.is_saving() && voice()["japanese_codec_decoder"] == "w384-48k");
+
+    let caption = "Voice Caption";
+    stage.tab_to(Role::TextInput, caption);
+    stage.type_text(&"a".repeat(501));
+    stage.key(Key::Enter);
+    stage.frames(2);
+    assert!(stage.says("Use up to 500 characters. Remove any control characters."));
+    assert_eq!(voice()["japanese_voice_caption"], "");
+    stage.click(Role::TextInput, caption);
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, caption).value().unwrap_or_default(), "");
+    stage.click(Role::TextInput, caption);
+    stage.type_text("calm");
+    stage.key(Key::Enter);
+    stage.key(Key::Enter);
+    stage.frames_until("one caption is saved", |stage| !stage.app.tts.is_saving() && voice()["japanese_voice_caption"] == "calm");
+    stage.click(Role::TextInput, caption);
+    stage.type_text("more");
+    stage.key(Key::Escape);
+    assert_eq!(voice()["japanese_voice_caption"], "calm");
+    assert_eq!(stage.node(Role::TextInput, caption).value(), Some("calm"));
+    stage.click(Role::TextInput, caption);
+    clear_field(&mut stage, caption);
+    stage.key(Key::Tab);
+    stage.frames_until("leaving an empty caption clears it", |stage| !stage.app.tts.is_saving() && voice()["japanese_voice_caption"] == "");
+    assert_eq!(voice()["japanese_codec_decoder"], "w384-48k");
+    assert!(run.received().iter().all(|line| !line.contains("start_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the Saved phrases page
 
 /// A WAV file of `ms` milliseconds of silence, 16-bit mono at 16 kHz.

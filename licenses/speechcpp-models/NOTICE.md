@@ -8,7 +8,7 @@ destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
 VRCT-VOX does not redistribute, modify or host any of them.
 
-The files, sizes and SHA-256 are speech.cpp 0.18.1's (the same as 0.11.0's
+The files, sizes and SHA-256 are speech.cpp 0.19.0's (the same as 0.11.0's
 for the names offered before) (`speech models --json`, copied by
 `tools/speechcpp_models.py` into `native/ops/data/speechcpp_models.json`). The
 revisions of those names are those of 0.11.0 and 0.11.2: 0.11.4 moved every
@@ -98,14 +98,14 @@ chosen by default.
 The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
 (`native/model-catalog/src/entries.rs`), to the file speech.cpp
-0.10.0, 0.11.0, 0.11.2, 0.11.4, 0.15.0, 0.16.0, 0.18.0 and 0.18.1 fetch for each name (the revisions, sizes and SHA-256
+0.10.0, 0.11.0, 0.11.2, 0.11.4, 0.15.0, 0.16.0, 0.18.0, 0.18.1 and 0.19.0 fetch for each name (the revisions, sizes and SHA-256
 are unchanged since each model was added). The review was made on 2026-11-16 against the pinned revisions;
 the details are in `docs/internals/licensing.md`
 ("Additional speech.cpp TTS models"). `irodori-tts-v5`, which speech.cpp 0.15.0
 added, was reviewed on 2026-12-09 at the revision 0.15.0 names ("Cohere
 Transcribe 2.0 and Irodori-TTS v5" in the same file), and `irodori-tts-v5-mf`,
 which 0.16.0 added, on 2026-12-11 at the revision 0.16.0 names ("Irodori-TTS v5
-Small MF").
+Small MF"). The PDD files and their embedded decoders were reviewed on 2026-12-18 at the revisions below.
 
 | speech.cpp name | GGUF repository @ pinned revision | License | Files offered |
 |---|---|---|---|
@@ -114,6 +114,8 @@ Small MF").
 | `irodori-tts-large` | [sakasegawa/Irodori-TTS-v4-Large-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/tree/79cae5947a97e941c62912749e1387c8b35ec16b) @ `79cae5947a97e941c62912749e1387c8b35ec16b` | Gemma Terms of Use, with the Gemma Prohibited Use Policy + MIT + Apache-2.0 | Q8_0 (default) |
 | `irodori-tts-v5` | [sakasegawa/Irodori-TTS-v5-Small-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/tree/2ee8d8a2446038ea34ef09d55f5c0ad51251af33) @ `2ee8d8a2446038ea34ef09d55f5c0ad51251af33`, converted from [Aratako/Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) | MIT (model, codec) + Apache-2.0 (codec base) | Q8_0 (default) |
 | `irodori-tts-v5-mf` | [sakasegawa/Irodori-TTS-v5-Small-MF-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/tree/6b7f6db8ff613a2c176af66abca74abef3164246) @ `6b7f6db8ff613a2c176af66abca74abef3164246`, converted from [Aratako/Irodori-TTS-v5-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) @ `add78d8687cf8b99808ca79adf2212e1c3ee2aa6` | MIT (model, codec) + Apache-2.0 (codec base) | Q8_0 (default) |
+| `irodori-tts-v5-pdd4` | [sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF/blob/555e378bc9b97d75ea17888bfc2c03dcd256d479/README.md), from [DeNA](https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step) with [both distilled decoders](https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder) | MIT (model, codec, decoders) + Apache-2.0 (codec base) | Q8_0 (default) |
+| `irodori-tts-v5-pdd2` | [sakasegawa/Irodori-TTS-v5-Small-PDD-2step-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-PDD-2step-GGUF/blob/e74afc94f947742e59ffbbcd85f5ce6c851b72a5/README.md), from [DeNA](https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-2step) with [both distilled decoders](https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder) | MIT (model, codec, decoders) + Apache-2.0 (codec base) | Q8_0 (default) |
 | `qwen3-tts-0.6b` | [sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/tree/fd9df9364613a92a86b4137074bc281204823033) @ `fd9df9364613a92a86b4137074bc281204823033` | Apache-2.0 | Q8_0 (default), Q5_K |
 | `qwen3-tts-1.7b` | [sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/tree/a72e6c6575d67652488cdffc1c863215a9899978) @ `a72e6c6575d67652488cdffc1c863215a9899978` | Apache-2.0 | Q8_0 (default) |
 

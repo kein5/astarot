@@ -14,6 +14,34 @@ const fn pinned(filename: &'static str, size: u64, sha256: &'static str, role: &
     Artifact { filename, size, sha256, role, remote: Some(Remote { repo, revision, path }) }
 }
 
+// Both PDD downloads use the same naming scheme. Keep the license links
+// pinned to the exact repository and revision used to fetch the weights.
+macro_rules! irodori_pdd {
+    ($steps:literal, $revision:literal, $size:literal, $sha256:literal) => {{
+        macro_rules! source {
+            ($suffix:literal) => {
+                concat!("sakasegawa/Irodori-TTS-v5-Small-PDD-", $steps, "step-GGUF", $suffix)
+            };
+        }
+        Model {
+            id: concat!("irodori-v5-pdd", $steps, "-q8"),
+            target: "japanese",
+            name: concat!("Irodori-TTS v5 Small PDD", $steps, " · Q8_0"),
+            provider: "DeNA / Aratako / sakasegawa",
+            repo: source!(""),
+            revision: $revision,
+            license: "MIT + Apache-2.0",
+            licenses: &[
+                concat!("https://huggingface.co/", source!("/blob/"), $revision, "/README.md"),
+                concat!("https://huggingface.co/", source!("/blob/"), $revision, "/LICENSE-MIT"),
+                concat!("https://huggingface.co/", source!("/blob/"), $revision, "/LICENSE-APACHE-2.0"),
+            ],
+            notice: "irodori_v5_pdd",
+            artifacts: &[file(concat!("Irodori-TTS-1.3B-PDD-", $steps, "step-v5-Q8_0.gguf"), $size, $sha256, "model")],
+        }
+    }};
+}
+
 /// The entries the catalog lists first, before the recognizers it builds from speech.cpp's
 /// catalog: a voice for each speech target and for RVC.
 pub const BEFORE_RECOGNIZERS: &[Model] = &[
@@ -194,6 +222,8 @@ pub const AFTER_RECOGNIZERS: &[Model] = &[
         notice: "irodori_v5_mf",
         artifacts: &[file("Irodori-TTS-1.3B-MF-v5-Q8_0.gguf", 1647491296, "4f490910588f6ca63165a397c822f7435d438830bbcbb68b36682c96b163d507", "model")],
     },
+    irodori_pdd!(4, "555e378bc9b97d75ea17888bfc2c03dcd256d479", 1759757216, "33b87bec3b9bcc7d777b7ecdaebd2b987584883098e119949f9aaf40cb3ad25d"),
+    irodori_pdd!(2, "e74afc94f947742e59ffbbcd85f5ce6c851b72a5", 1759669920, "de80a83609274d9808ea59ddcafdf5ec6208b5e7c73aa273493a7b4250f59976"),
     Model {
         id: "qwen3-17b-q8",
         target: "multilingual",

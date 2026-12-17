@@ -396,6 +396,7 @@ voice_settings! {
     multilingual_instructions = "",
     // Irodori-TTS v5 (#1998): the voice of `none` described in words, and a tag put before each
     // text, the words of `[...]` without the brackets. Empty is none.
+    japanese_codec_decoder = "original",
     japanese_voice_caption = "",
     multilingual_voice_caption = "",
     japanese_style_tag = "",
@@ -498,6 +499,9 @@ impl VoiceSettings {
     }
 
     fn validate(&self, platform: Platform) -> Result<(), SettingsError> {
+        if !matches!(self.japanese_codec_decoder.as_str(), "original" | "w384-48k" | "w768-48k") {
+            return Err(SettingsError("Invalid codec decoder"));
+        }
         for (seed, instruction, caption, tag) in [
             (&self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag),
             (&self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag),
@@ -715,6 +719,9 @@ impl VoiceSettings {
             (&self.multilingual_voice, &self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
         };
         Ok(SynthesisOptions {
+            saved_caption: role == "japanese" && voice == "none" && !is_blank(caption),
+            codec_decoder: (role == "japanese" && self.japanese_server == "bundled" && self.japanese_codec_decoder != "original")
+                .then(|| self.japanese_codec_decoder.clone()),
             // Validated: at most 16 ASCII digits and not above SAFE_SEED_MAX.
             seed: if seed.is_empty() { None } else { Some(seed.parse().map_err(|_| SettingsError("Invalid seed"))?) },
             instructions: if is_blank(instructions) { String::new() } else { instructions.clone() },

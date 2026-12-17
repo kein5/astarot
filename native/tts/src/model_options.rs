@@ -8,6 +8,10 @@ use serde_json::{Number, Value};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SynthesisOptions {
     pub seed: Option<u64>,
+    /// Saved captions stay dormant on a model without caption support. An
+    /// explicit request still reports a missing capability to its caller.
+    pub saved_caption: bool,
+    pub codec_decoder: Option<String>,
     /// Blank means none.
     pub instructions: String,
     /// The voice described in words (Irodori-TTS v5's `voice_caption`, #1998). Blank means none.
@@ -48,6 +52,8 @@ pub struct ModelOptions {
     pub instructions: bool,
     /// The model takes a voice described in words (`voice_caption`, a string option).
     pub voice_caption: bool,
+    #[serde(skip)]
+    pub codec_decoders: Vec<String>,
     /// The model reads tags written in the text (#1998). speech.cpp has no option for the tags
     /// themselves: Irodori-TTS v5 of 40 steps takes the scale of their guidance, `cfg_scale_tag`,
     /// and v5 Small MF (speech.cpp 0.16.0), which learned that guidance, takes no option of it, so
@@ -138,7 +144,7 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
         let (Some(id), Some(options)) = (id, options) else {
             return Err("invalid_options");
         };
-        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, tags: reads_tags(speech), voices: voices(speech, options) };
+        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, codec_decoders: Vec::new(), tags: reads_tags(speech), voices: voices(speech, options) };
         let mut seen = std::collections::HashSet::new();
         for option in options {
             let option = option.as_object().ok_or("invalid_option")?;
@@ -163,6 +169,12 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
             }
             if name == "voice_caption" && kind == Some("string") {
                 result.voice_caption = true;
+            }
+            if name == "codec_decoder" && kind == Some("string") {
+                if let Some(choices) = option.get("choices").and_then(Value::as_array) {
+                    result.codec_decoders = choices.iter().filter_map(Value::as_str)
+                        .filter(|s| matches!(*s, "w384-48k" | "w768-48k")).map(str::to_owned).collect();
+                }
             }
             if name == "cfg_scale_tag" {
                 result.tags = true;

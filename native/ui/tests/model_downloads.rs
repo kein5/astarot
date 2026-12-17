@@ -373,6 +373,39 @@ fn a_long_catalog_expands_without_hiding_an_active_download_or_starting_a_review
 }
 
 #[test]
+fn only_the_pdd2_card_warns_about_skipped_sentences_before_review() {
+    let payload: Value = serde_json::from_str(include_str!("../../../tests/contracts/core_payloads.json")).unwrap();
+    let models = payload["answers"]["/get/data/model_download_catalog"]["models"].as_array().unwrap();
+    let pdd: Vec<_> = models.iter().filter(|m| matches!(m["id"].as_str(), Some("irodori-v5-pdd4-q8" | "irodori-v5-pdd2-q8"))).collect();
+    assert_eq!(pdd.len(), 2);
+    let name = pdd.iter().find(|m| m["id"] == "irodori-v5-pdd2-q8").unwrap()["name"].as_str().unwrap();
+    for (lang, hint) in [
+        ("ja", "日本語を2ステップで読み上げます。短い発言向けです。長い文章では文が抜けることがあります。長文にはPDD4をお使いください。"),
+        ("en", "Japanese speech in two steps. Best for short messages. PDD2 may skip sentences in longer passages. Use PDD4 for longer text."),
+    ] {
+        let _language = astarot_i18n::testing::use_language(lang);
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = Stage::new(json!({}));
+        stage.app.config = Some(open_config(dir.path()));
+        stage.app.downloads.set_for_test(&json!({"models":pdd}), &json!({}));
+        let review = tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
+        for (layout, width) in [("grid", 820.0), ("grid", 380.0), ("list", 380.0), ("list", 820.0)] {
+            stage.app.config.as_ref().unwrap().write(keys::CATALOG_LAYOUT, layout.to_owned()).unwrap();
+            stage.target = Offscreen::new(width, 900.0, 1.0).unwrap();
+            stage.frames(5);
+            let hints: Vec<_> = stage.nodes().into_iter().filter(|(_, node)| node.role() == Role::Label && node.value() == Some(hint)).collect();
+            assert_eq!(hints.len(), 1, "{lang} {layout} {width}");
+            let text = hints[0].1.bounds().unwrap();
+            let button = stage.node(Role::Button, &review).bounds().unwrap();
+            assert!(text.x0 >= 0.0 && text.x1 <= f64::from(width) && text.x0 < button.x1 && text.x1 > button.x0, "{text:?} {button:?}");
+            assert!(text.y0 >= 0.0 && text.y1 > text.y0 && text.y1 <= button.y0 && button.y1 <= 900.0, "{text:?} {button:?}");
+            assert!(stage.app.downloads.reviewed().is_none());
+        }
+        stage.app.config.take().unwrap().close();
+    }
+}
+
+#[test]
 fn cards_reflow_and_keep_the_focused_model_in_view() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::new(json!({}));

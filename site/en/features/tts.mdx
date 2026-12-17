@@ -97,6 +97,10 @@ While nothing is being spoken, it keeps running short calculations on the GPU so
 
 In 0.9.0-beta.1, open Settings → "Text to speech (TTS)" → "On your PC (speech.cpp)" and download Irodori-TTS v5 Small or Small MF. Neither model is available in 0.8.0. The beta has no "Voice description" or "Tag before each text" field.
 
+Select Irodori-TTS v5 Small PDD4 or PDD2 under "Japanese model". Use "Codec Decoder" to choose the original decoder or a distilled one (w384-48k or w768-48k). All three come with the model.
+
+For PDD4, PDD2 and v5 Small, clear "Japanese voice name" to show "Voice Caption". Describe the voice, for example "calm and low". Choosing a named voice keeps your description for later.
+
 Type tags directly in your message where you want them to apply. Use a free tag in square brackets, such as `[soft breathy giggle]` or `[pause]`, and a tag around the words it applies to, `<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>` or `<forceful>`, closed as `</whisper>`. `明日は晴れです。<whisper>ここだけの話ですが、</whisper>午後は暑くなります。` whispers the middle part. The tags are part of the message: the chatbox shows them, and the translation gets them too, which may not keep them. Models other than Irodori-TTS v5 read them aloud. The readings of the "Term dictionary" are not applied to the words of a tag.
 
 ### Stop

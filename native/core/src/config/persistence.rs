@@ -722,6 +722,15 @@ impl Config {
         }
     }
 
+    // Keep sampling overrides found in imported files on disk only. They have
+    // never been ASTAROT controls, and PDD rejects even explicit defaults.
+    fn sampling_override(key: &str) -> bool {
+        let name = key.strip_prefix("japanese_").or_else(|| key.strip_prefix("multilingual_")).unwrap_or(key);
+        matches!(name, "steps" | "guidance" | "guidance_scale" | "cfg_scale" | "cfg_scale_text" | "cfg_scale_speaker"
+            | "cfg_scale_instructions" | "cfg_scale_voice_caption" | "cfg_scale_tag" | "cfg_guidance_mode"
+            | "cfg_min_t" | "cfg_max_t" | "cfg_min_t_voice_caption" | "cfg_min_t_instructions" | "cfg_min_t_tag")
+    }
+
     /// The saved values, in the file's order, then the keys this version does not know.
     fn snapshot(&self, state: &State) -> Map<String, Value> {
         let mut snapshot: Map<String, Value> = self
@@ -744,7 +753,11 @@ impl Config {
                 }
                 if k.name == "VOICE_SETTINGS" {
                     // Readable by 0.5 while the new engine readings are unchanged.
-                    return Some((k.name.to_string(), crate::voice_settings::file_voice(&value)));
+                    let mut voice = crate::voice_settings::file_voice(&value);
+                    if let (Some(fields), Some(saved)) = (voice.as_object_mut(), state.file.saved.get(k.name).and_then(Value::as_object)) {
+                        fields.extend(saved.iter().filter(|(k, _)| Self::sampling_override(k)).map(|(k, v)| (k.clone(), v.clone())));
+                    }
+                    return Some((k.name.to_string(), voice));
                 }
                 Some((k.name.to_string(), value))
             })
@@ -975,6 +988,9 @@ impl Config {
     fn apply_saved(&self, mut data: Map<String, Value>) {
         let saved = data.clone();
         self.state.lock().unwrap().file.saved = data.clone();
+        if let Some(voice) = data.get_mut("VOICE_SETTINGS").and_then(Value::as_object_mut) {
+            voice.retain(|key, _| !Self::sampling_override(key));
+        }
         if !data.contains_key("OCR_VR_CAPTURE_REGION") {
             data.insert("OCR_VR_CAPTURE_REGION".into(), json!({ "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 }));
         }
@@ -1020,7 +1036,7 @@ impl Config {
             match self.check(&state, key, value) {
                 Ok(stored) => Self::store(&mut state, key, stored),
                 Err(_) if from_newer => {
-                    newer.insert(key.clone(), value.clone());
+                    newer.insert(key.clone(), saved[key].clone());
                 }
                 Err(_) => {}
             }

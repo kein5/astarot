@@ -173,7 +173,7 @@ struct Pending {
 
 #[derive(Serialize)]
 struct SpeechBody<'a> {
-    /// The model the options were checked against, named with a tag (below); left out otherwise.
+    /// Name the checked model when applying a tag or a decoder.
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
     input: &'a str,
@@ -186,6 +186,8 @@ struct SpeechBody<'a> {
     instructions: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     voice_caption: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codec_decoder: Option<&'a str>,
 }
 
 struct Streaming {
@@ -249,9 +251,10 @@ impl PcmStream {
             return Err(SpeechError::new(Code::InvalidStyleTag));
         }
         let instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
-        let voice_caption = (!is_blank(&options.voice_caption)).then_some(options.voice_caption.as_str());
+        let mut codec_decoder = options.codec_decoder.as_deref();
+        let mut voice_caption = (!is_blank(&options.voice_caption)).then_some(options.voice_caption.as_str());
         let style_tag = (!is_blank(&options.style_tag)).then(|| options.style_tag.trim());
-        let capability = if options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
+        let capability = if codec_decoder.is_some() || options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
             Some(client.get_model_options(Some(token))?)
         } else {
             None
@@ -267,7 +270,15 @@ impl PcmStream {
                 return Err(SpeechError::new(Code::TtsInstructionsUnsupported));
             }
             if voice_caption.is_some() && !capability.voice_caption {
-                return Err(SpeechError::new(Code::TtsVoiceCaptionUnsupported));
+                if !options.saved_caption {
+                    return Err(SpeechError::new(Code::TtsVoiceCaptionUnsupported));
+                }
+                voice_caption = None;
+            }
+            // Only send a decoder the running model offers. PDD fixes its sampling
+            // schedule, so SpeechBody deliberately has no steps or guidance fields.
+            if !capability.codec_decoders.iter().any(|name| Some(name.as_str()) == codec_decoder) {
+                codec_decoder = None;
             }
             // A model that does not read tags would read the tag aloud (Irodori-TTS v4 does).
             if style_tag.is_some() && !capability.tags {
@@ -282,7 +293,7 @@ impl PcmStream {
         // but a tag is text to it. A request with a tag names the model that was checked, so a
         // server that holds another model by the time it arrives, such as Irodori-TTS v4 started
         // on the same address, refuses it (404) rather than reading the tag aloud.
-        let model = style_tag.and(capability.as_ref()).map(|capability| capability.model.as_str());
+        let model = style_tag.or(codec_decoder).and(capability.as_ref()).map(|capability| capability.model.as_str());
         let transport = |error: HttpError, waiting: bool| -> SpeechError {
             if let Err(cancelled) = token.check() {
                 return cancelled;
@@ -302,7 +313,7 @@ impl PcmStream {
         // Shutting down wakes the reader; the stream owns the final close.
         token.register(move || interrupter.interrupt());
         token.check()?;
-        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption })
+        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
         connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         // Initial model work can include cold GPU kernels. Keep the connection

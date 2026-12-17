@@ -1797,6 +1797,63 @@ fn tts_model_choices_preserve_spaces_in_saved_paths() {
 }
 
 #[test]
+fn japanese_voice_controls_follow_the_downloaded_model_and_reference_voice() {
+    use serde_json::json;
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::on(PageId::Tts);
+    stage.target = Offscreen::new(520.0, 3200.0, 1.0).expect("narrow window");
+    stage.app.tts.downloads_mut().set_for_test(
+        &json!({"models":[
+            {"id":"irodori-v5-pdd4-q8","name":"PDD4","target":"japanese","total_bytes":1,"license":"MIT"},
+            {"id":"irodori-v5-pdd2-q8","name":"PDD2","target":"japanese","total_bytes":1,"license":"MIT"},
+            {"id":"irodori-v5-q8","name":"v5","target":"japanese","total_bytes":1,"license":"MIT"},
+            {"id":"irodori-v5-mf-q8","name":"MF","target":"japanese","total_bytes":1,"license":"MIT"}
+        ]}),
+        &json!({"downloaded":{
+            "irodori-v5-pdd4-q8":{"model":"four.gguf"}, "irodori-v5-pdd2-q8":{"model":"two.gguf"},
+            "irodori-v5-q8":{"model":"small.gguf"}, "irodori-v5-mf-q8":{"model":"mf.gguf"}
+        }}),
+    );
+    for (path, name, server, decoder, caption) in [
+        ("four.gguf", "none", "bundled", true, true),
+        ("two.gguf", "recording", "bundled", true, false),
+        ("two.gguf", "none", "external", false, false),
+        ("small.gguf", "none", "bundled", false, true),
+        ("mf.gguf", "none", "bundled", false, false),
+        ("other/four.gguf", "none", "bundled", false, false),
+        ("two.gguf", "none", "bundled", true, true),
+    ] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["japanese"]["model"] = json!(path);
+            next
+        });
+        stage.app.config.update("VOICE_SETTINGS", |voice| {
+            let mut next = voice.clone();
+            next["japanese_server"] = json!(server);
+            next["japanese_voice"] = json!(name);
+            next["japanese_voice_caption"] = json!("落ち着いた低い声");
+            next["japanese_codec_decoder"] = json!("w768-48k");
+            next
+        });
+        stage.frames(2);
+        for (role, label, visible, saved) in [
+            (Role::ComboBox, "Codec Decoder", decoder, "w768-48k（蒸留版）"),
+            (Role::TextInput, "Voice Caption", caption, "落ち着いた低い声"),
+        ] {
+            let row = stage.find(role, label);
+            assert_eq!(row.is_some(), visible, "{path} {name} {server} {label}");
+            if let Some(row) = row {
+                assert!(row.is_disabled(), "no core");
+                assert_eq!(row.value(), Some(saved));
+                let bounds = row.bounds().unwrap();
+                assert!(bounds.x0 >= 0.0 && bounds.x1 <= 520.0 && bounds.x1 > bounds.x0, "{label} {bounds:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Tts);

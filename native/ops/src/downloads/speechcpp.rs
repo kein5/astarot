@@ -318,8 +318,7 @@ mod tests {
         assert!(words("irodori-v5-mf-q8", "stronger").is_empty());
     }
 
-    // The screens find a name of `stronger` by the profile's `name`, in the first row that has it
-    // (src-ui/logics/setup/firstRunSetup.ts): that row is the file the name fetches first.
+    // The first row for each name is the file speech.cpp fetches by default.
     #[test]
     fn the_first_row_of_a_profiled_name_is_the_file_it_fetches_first() {
         let rows = named_rows();
@@ -464,6 +463,28 @@ mod tests {
         assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(1_803_886_264_u64)));
         assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
         assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
+    }
+
+    #[test]
+    fn pdd_offers_one_reviewed_file_per_model_and_changes_no_default() {
+        let catalog = super::super::catalog::catalog();
+        for steps in [4, 2] {
+            let name = format!("irodori-tts-v5-pdd{steps}");
+            let source = super::snapshot().models.iter().find(|m| m.name == name).unwrap();
+            let file = source.files.iter().find(|f| f.kind == "q8_0").unwrap();
+            let row = catalog.iter().find(|m| m.id == format!("irodori-v5-pdd{steps}-q8")).unwrap();
+            assert_eq!(row.target, "japanese");
+            assert_eq!(row.repo, source.repository);
+            assert_eq!(row.revision, source.revision);
+            assert_eq!(row.license, "MIT + Apache-2.0");
+            assert_eq!(row.artifacts.len(), 1);
+            assert_eq!(row.total_bytes(), file.size);
+            assert_eq!(row.artifacts[0].filename, file.file);
+            assert_eq!(row.artifacts[0].sha256, file.sha256);
+            let profile = model_profile(&row.id);
+            assert_eq!(profile.get("name").and_then(Json::as_str), Some(name.as_str()));
+            assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
+        }
     }
 
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own

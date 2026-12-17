@@ -3,10 +3,9 @@
 //! that read on this PC, the way to the voice route, and under "More settings" the monitor and the
 //! microphone's speech.
 //!
-//! The rules are the shipping app's (`VoiceSettings.tsx`, `TtsEngine.tsx`, `SpeechServers.tsx`),
-//! as far as this screen goes:
+//! Saving speech settings:
 //!
-//! - Every value is a field of one object, `VOICE_SETTINGS`. A change sends only the fields it
+//! - Voice and decoder preferences belong to `VOICE_SETTINGS`. A change sends only the fields it
 //!   changes, each a string, and the core answers with the whole object it saved. One change is
 //!   on its way at a time; the rows take no other change meanwhile. A refusal is said under the
 //!   form, in the words of its code.
@@ -25,6 +24,7 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, TARGET_SLOTS, TabSlots, keys};
+use astarot_core::voice_settings::valid_voice_caption;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
 use astarot_i18n::keys::cpui::settings::tts as own_text;
@@ -49,6 +49,8 @@ pub mod rows {
     pub const ENGINE: &str = "tts.engine";
     pub const JAPANESE_SERVER: &str = "tts.japanese_server";
     pub const JAPANESE_MODEL: &str = "tts.japanese_model";
+    pub const CODEC_DECODER: &str = "tts.codec_decoder";
+    pub const VOICE_CAPTION: &str = "tts.voice_caption";
     pub const JAPANESE_VOICE: &str = "tts.japanese_voice";
     pub const MULTILINGUAL_SERVER: &str = "tts.multilingual_server";
     pub const MULTILINGUAL_MODEL: &str = "tts.multilingual_model";
@@ -516,24 +518,37 @@ impl TtsPage {
             change = Some(json!({ (role.server_field()): chosen }));
         }
         // When using the bundled server, let the user choose among downloaded catalog models for this profile.
-        if model_row_visible(role.model_row(), voice) {
-            self.show_profile_model(ui, theme, page, config, link, role);
+        let model = if model_row_visible(role.model_row(), voice) {
+            self.show_profile_model(ui, theme, page, config, link, role)
+        } else {
+            None
+        };
+        let pdd = matches!(model.as_deref(), Some("irodori-v5-pdd4-q8" | "irodori-v5-pdd2-q8"));
+        if pdd {
+            let decoders = [
+                ("original", own_text::DECODER_ORIGINAL),
+                ("w384-48k", own_text::DECODER_W384),
+                ("w768-48k", own_text::DECODER_W768),
+            ].map(|(id, label)| (id.to_owned(), label.to_string()));
+            let row = ChoiceRow {
+                id: rows::CODEC_DECODER,
+                label: own_text::CODEC_DECODER,
+                description: Some(own_text::CODEC_DECODER_DESC),
+                value: voice["japanese_codec_decoder"].as_str().unwrap_or("original"),
+                options: &decoders,
+                disabled: off,
+                refusal: None,
+            };
+            if let Some(chosen) = choice_row(ui, theme, page, row) {
+                change = Some(json!({ "japanese_codec_decoder": chosen }));
+            }
         }
         // The voice: a name the server's model knows, or none for no reference recording.
         let saved = of(role.voice_field());
-        let shown = voice_shown(&saved).to_owned();
-        let label = role.voice_label().to_string();
-        let description = voice_ui::VOICE_LIST_HINT.to_string();
-        let (mut focused, mut submitted) = (false, false);
-        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: role.voice_row(), name: &label, description: Some(&description), saved: &shown, width: None, disabled: off, pending: self.voice_write.is_pending() };
-                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                said_under(ui, theme, None, self.texts.problem(role.voice_row()));
-            });
-            focused
-        });
-        if let Some(typed) = self.texts.settle(role.voice_row(), &shown, focused, submitted) {
+        let shown = voice_shown(&saved);
+        let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
+        let hint = if takes_caption { own_text::REFERENCE_HINT } else { voice_ui::VOICE_LIST_HINT };
+        if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off) {
             match voice_to_save(&typed) {
                 Some(name) if name != saved => {
                     self.texts.sent(role.voice_row());
@@ -541,6 +556,23 @@ impl TtsPage {
                 }
                 Some(_) => self.texts.sent(role.voice_row()),
                 None => self.texts.set_problem(role.voice_row(), Some(own_text::VOICE_INVALID.to_string())),
+            }
+        }
+        if role == Role::Japanese {
+            if takes_caption && shown.is_empty() {
+                let caption = of("japanese_voice_caption");
+                if let Some(typed) = self.edit_text(ui, theme, page, rows::VOICE_CAPTION, own_text::VOICE_CAPTION, &own_text::VOICE_CAPTION_DESC.to_string(), &caption, off) {
+                    if valid_voice_caption(typed.trim()) {
+                        self.texts.sent(rows::VOICE_CAPTION);
+                        if typed.trim() != caption {
+                            change = Some(json!({ "japanese_voice_caption": typed.trim() }));
+                        }
+                    } else {
+                        self.texts.set_problem(rows::VOICE_CAPTION, Some(own_text::VOICE_CAPTION_INVALID.to_string()));
+                    }
+                }
+            } else {
+                self.texts.forget(rows::VOICE_CAPTION);
             }
         }
         change
@@ -657,7 +689,7 @@ impl TtsPage {
 
     /// The downloaded speech.cpp model chosen for a bundled TTS profile (`japanese` or
     /// `multilingual`), applied through `/run/check_model_download` and `/run/apply_model_download`.
-    fn show_profile_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, role: Role) {
+    fn show_profile_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, role: Role) -> Option<String> {
         let target = role.profile();
         let saved_path = config
             .get("SPEECH_SERVER_SETTINGS")
@@ -671,8 +703,8 @@ impl TtsPage {
         let downloaded = self.downloads.model_options(target, pick);
         let matched = self.downloads.find_by_path(target, &saved_path).map(|model| model.id.clone());
         let mut options: Vec<(String, String)> = Vec::new();
-        let value = if let Some(id) = matched {
-            id
+        let value = if let Some(id) = &matched {
+            id.clone()
         } else if saved_path.trim().is_empty() {
             options.push((String::new(), source_models::UNSET.to_string()));
             String::new()
@@ -707,6 +739,7 @@ impl TtsPage {
             self.downloads.use_model(link, &chosen, false, config, now);
             ui.request_repaint();
         }
+        matched
     }
 
     /// An installed engine: its pages, its address with the button that checks it, what the
@@ -814,21 +847,26 @@ impl TtsPage {
     #[allow(clippy::too_many_arguments)]
     fn show_url(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, voice: &Value, off: bool, row: &'static str, field: &'static str, label: Key, example: &str) -> Option<Value> {
         let saved = voice.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let name = label.to_string();
         let description = if row == rows::ENGINE_URL { voice_ui::engine::URL_HINT.to_string() } else { tr!(voice_ui::EXAMPLE, value = example).to_string() };
+        let typed = self.edit_text(ui, theme, page, row, label, &description, &saved, off)?;
+        self.texts.sent(row);
+        let typed = typed.trim().to_owned();
+        (typed != saved).then(|| json!({ field: typed }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn edit_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: &'static str, label: Key, description: &str, saved: &str, off: bool) -> Option<String> {
+        let name = label.to_string();
         let (mut focused, mut submitted) = (false, false);
-        setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
+        setting_row_with_focus(ui, theme, &name, Some(description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: row, name: &name, description: Some(&description), saved: &saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: row, name: &name, description: Some(description), saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(row));
             });
             focused
         });
-        let typed = self.texts.settle(row, &saved, focused, submitted)?;
-        self.texts.sent(row);
-        let typed = typed.trim().to_owned();
-        (typed != saved).then(|| json!({ field: typed }))
+        self.texts.settle(row, saved, focused, submitted)
     }
 
     /// The state of the bundled servers, with the button that reads it again.
@@ -1040,6 +1078,7 @@ fn text_change(id: &str, typed: &str, voice: &Value) -> Option<(&'static str, St
     let saved = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
     let field = match id {
         rows::JAPANESE_VOICE => "japanese_voice",
+        rows::VOICE_CAPTION if valid_voice_caption(typed.trim()) => "japanese_voice_caption",
         rows::MULTILINGUAL_VOICE => "multilingual_voice",
         rows::JAPANESE_URL => "japanese_url",
         rows::MULTILINGUAL_URL => "multilingual_url",
