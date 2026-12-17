@@ -54,6 +54,7 @@ const WORDS = {
         ["ASTAROT/Speaking", "/ja/features/avatar-parameters"],
         ["SmartScreen", "/ja/guide/install"],
         ["VRChatが見つかりません", "/ja/guide/troubleshooting", "log"],
+        ["vLLM-Omni", "/ja/features/talk-ai"],
         ["FUSE", "/ja/guide/install"],
     ],
     en: [
@@ -76,6 +77,7 @@ const WORDS = {
         ["ASTAROT/Speaking", "/en/features/avatar-parameters"],
         ["SmartScreen", "/en/guide/install"],
         ["VRChat not found", "/en/guide/troubleshooting", "log"],
+        ["vLLM-Omni", "/en/features/talk-ai"],
         ["FUSE", "/en/guide/install"],
     ],
 };
