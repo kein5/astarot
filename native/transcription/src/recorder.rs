@@ -859,7 +859,7 @@ mod tests {
             queue.clips.push_back(Clip { speech: None, samples: vec![1; 2000], ended: resumed, cut: Cut::Silence });
         }
         shared.ready.notify_all();
-        until("what was heard after the revocation was asked about", || asked.lock().unwrap().contains(&2000));
+        until("what was heard after the revocation was delivered", || events.lock().unwrap().len() == 2);
         shared.stop.store(true, Ordering::SeqCst);
         shared.ready.notify_all();
         worker.join().unwrap();
