@@ -255,6 +255,7 @@ The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/wor
 - The file names stay as they are. The README badges, the provenance check of `tools/prepare_release.py` and `tools/release_automation.py` name the files, and a renamed file starts a new history in the Actions tab.
 - The rulesets require checks by job name, with the matrix value when there is one (`headless (ubuntu-latest)`). Rename such a job only together with the ruleset. `commit-conventions` is a job of `repo-checks.yml`, which checks the repository itself.
 - The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
+- The checking workflows (`voice-tests.yml`, `repo-checks.yml`, `rust-crates.yml`, `rust-docs.yml` and `dependency-review.yml`) share one `concurrency` form, so a change cannot queue runs that a newer run only repeats. A pull request keeps only its newest run, and a new push to it cancels the run of the commit before it. A branch keeps the run in progress and the newest one waiting, which means a waiting run for an older commit is dropped when a newer push comes. The merge queue builds each commit on a temporary branch of its own, so its runs never share a group. The run in progress is never cancelled on a branch, because caches, badges and the Bencher history need a run that finishes; they just no longer have a point for every commit while merges keep landing. Deploys, badge publishing and releases keep their own groups.
 - The caches are saved on the default branch (`main`) only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
 
 ## Native UI tests
@@ -269,7 +270,7 @@ The other tests in `native/app/tests/` cover the first run, messages, Stop and M
 
 Rust coverage is measured with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and mutation testing with [cargo-mutants](https://mutants.rs/). Both have their versions pinned in `mise.toml` (`cargo:cargo-llvm-cov`, `cargo:cargo-mutants`; cargo builds them from source, so the first install takes a few minutes). As decided in [Issue #550](https://github.com/kein5/astarot/issues/550) and #871, they are used as follows.
 
-- For coverage, the `rust-coverage` job in `voice-tests.yml` in CI measures the figures per crate for every pull request and every push to main, and shows them as a table in the job summary (Summary). There is no threshold, and CI does not fail when the figures drop. You can measure locally with the same tool (`tools/rust_coverage.py`).
+- For coverage, the `rust-coverage` job in `voice-tests.yml` in CI measures the figures per crate for pull requests and for the pushes to main that run, and shows them as a table in the job summary (Summary). While merges keep landing, main keeps only the run in progress and the newest one waiting ([GitHub Actions workflows](#github-actions-workflows)), so an intermediate commit can have no coverage measurement of its own. There is no threshold, and CI does not fail when the figures drop. You can measure locally with the same tool (`tools/rust_coverage.py`).
 - Mutation testing does not run in CI; you run it by hand. When to run it is in "When to run mutation testing" below.
 
 ```sh
@@ -538,9 +539,9 @@ A failure for which the log names no test (a build error, a step that timed out,
 
 ### OpenSSF Scorecard
 
-"Publish: OpenSSF Scorecard" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on the default branch (`main`): on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
+"Publish: OpenSSF Scorecard" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on the default branch (`main`): every day at 02:41 UTC, when a branch protection rule changes, and by hand. It does not run on push. The score describes how the repository is run rather than what a commit changed, and the pushes of 2026-12-17 queued fourteen of these runs. The README badge can therefore be up to a day old. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
 
-The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules. If the default branch changes from `main`, change the branch in the workflow too.
+The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules, the daily schedule included. Scheduled runs run on the default branch, and the job checks the default branch itself rather than naming `main`, so renaming the default branch needs no change here.
 
 ---
 
@@ -799,6 +800,7 @@ Linuxでプリセットの公開後に保存先が移動しても、終了コー
 - ファイル名は変えません。READMEのバッジ、`tools/prepare_release.py`の来歴の検査、`tools/release_automation.py`がファイル名を使い、ファイル名を変えるとActionsのタブで履歴が分かれるためです。
 - ルールセットは、必須のチェックをジョブ名で指定します（matrixがあればその値も入り、`headless (ubuntu-latest)`のようになります）。そのジョブの名前は、ルールセットと一緒にしか変えません。`commit-conventions`は、リポジトリそのものを検査する`repo-checks.yml`のジョブです。
 - 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
+- 変更を検査するワークフロー（`voice-tests.yml`、`repo-checks.yml`、`rust-crates.yml`、`rust-docs.yml`、`dependency-review.yml`）は`concurrency`の形をそろえています。新しい実行が繰り返すだけの実行を並べないためです。PRは最新の実行だけを残し、新しくpushすると前のコミットの実行を取り消します。ブランチは実行中の1件と待機中の最新の1件を残します。そのため古いコミットの待機中の実行は新しいpushが来た時点で落ちます。マージキューはコミットごとに一時的なブランチを作るので実行同士が同じまとまりに入ることはありません。実行中のものはブランチでは取り消しません。キャッシュとバッジとBencherの履歴には完走する実行が要るからです。マージが続く間はコミットごとの点がそろわないだけです。デプロイとバッジの公開とリリースはそれぞれのまとまりのままです。
 - キャッシュは既定のブランチ（`main`）でだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
 
 ## ネイティブ画面の試験
@@ -813,7 +815,7 @@ CPUI の設定画面は `cargo test --locked -p astarot-app --test settings_page
 
 Rustのカバレッジは [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)、ミューテーションテストは [cargo-mutants](https://mutants.rs/) で測ります。どちらも `mise.toml` で版を固定しています（`cargo:cargo-llvm-cov`、`cargo:cargo-mutants`。cargo でソースから組むので、初めの1回は数分かかります）。[Issue #550](https://github.com/kein5/astarot/issues/550) と #871 の決定で、使い方は次のとおりです。
 
-- **カバレッジ**: CIの `voice-tests.yml` の `rust-coverage` のジョブが、PRと、mainへのpushごとに、クレートごとの数字を測り、ジョブの要約（Summary）に表で出します。しきい値はなく、数字が下がってもCIは失敗しません。手元でも同じ道具で測れます（`tools/rust_coverage.py`）。
+- **カバレッジ**: CIの `voice-tests.yml` の `rust-coverage` のジョブが、PRと実行されるmainへのpushでクレートごとの数字を測り、ジョブの要約（Summary）に表で出します。マージが続く間はmainに実行中の1件と待機中の最新の1件しか残らないため（[GitHub Actionsのワークフロー](#github-actionsのワークフロー)）、途中のコミットにはカバレッジの測定が無いことがあります。しきい値はなく、数字が下がってもCIは失敗しません。手元でも同じ道具で測れます（`tools/rust_coverage.py`）。
 - **ミューテーションテスト**: CIでは回さず、手で回します。回す場面は下の「ミューテーションテストを回す場面」にあります。
 
 ```sh
@@ -1081,6 +1083,6 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ### OpenSSF Scorecardによる計測
 
-「Publish: OpenSSF Scorecard」（`.github/workflows/scorecard.yml`）が、既定のブランチ（`main`）で[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
+「Publish: OpenSSF Scorecard」（`.github/workflows/scorecard.yml`）が、既定のブランチ（`main`）で[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは毎日02:41 UTCと、ブランチの保護の規則が変わったときと、手動で動かしたときです。pushでは動きません。点数が示すのはコミットの変更ではなくリポジトリの運用のしかたで、2026-12-17のpushではこの実行が14件並びました。そのためREADMEのバッジは最大で1日古くなります。バッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
 
-ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは`tests/voice/test_security_regressions.py`で固定しています。既定のブランチを`main`から変えるときは、ワークフローのブランチも変えます。
+ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは毎日の時刻も含めて`tests/voice/test_security_regressions.py`で固定しています。定期の実行は既定のブランチで動き、ジョブは`main`と書かずに既定のブランチかどうかを確かめます。そのため既定のブランチの名前を変えてもここは直さなくて構いません。
