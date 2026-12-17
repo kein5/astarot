@@ -168,7 +168,7 @@ export function detectPlatform(nav) {
   if (nav?.userAgentData?.mobile || /Android|iPhone|iPad|iPod|CrOS/i.test(text)) return { os: 'other', arch }
   if (/Windows|Win32|Win64/i.test(text)) return { os: 'windows', arch }
   if (/Mac/i.test(text)) return { os: 'macos', arch }
-  if (/Linux|X11/i.test(text)) return { os: 'linux', arch }
+  if (/Linux/i.test(text)) return { os: 'linux', arch }
   return { os: 'other', arch }
 }
 
