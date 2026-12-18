@@ -1714,6 +1714,9 @@ impl App for SettingsApp {
         let (win_w, win_h) = ui.window_size();
         // The title bar and the window's border are not room for the settings.
         let mut title_bar = self.title_bar.take();
+        // Carry the title bar through the header and the search rail in both scroll layouts.
+        let backdrop = if title_bar.is_some() { theme.palette.rail } else { theme.palette.canvas };
+        let title_icon = title_bar.as_ref().and_then(|_| self.main_window_options.as_ref()?.icon.clone());
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
         if let Some(rect) = chrome_input.as_ref().and_then(|input| input.moved_to) {
             self.save_window_place(rect);
@@ -1811,12 +1814,12 @@ impl App for SettingsApp {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
                 // Keep both voice actions visible while the rest of the page scrolls.
-                ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
+                ui.row().w_fill().px(12.0).py(6.0).bg(backdrop).children(&mut actions);
                 let (_, area) = ui.scroll()
                     .fill()
                     .p(12.0)
                     .gap(6.0)
-                    .bg(theme.palette.canvas)
+                    .bg(backdrop)
                     .children_with_response(|ui| {
                         render_settings_top_bar(
                             ui,
@@ -1883,7 +1886,7 @@ impl App for SettingsApp {
                 .fill()
                 .p(12.0)
                 .gap(6.0)
-                .bg(theme.palette.canvas)
+                .bg(backdrop)
                 .children(|ui| {
                     self.talk_frame(ui, false);
                     render_settings_top_bar(
@@ -1964,6 +1967,7 @@ impl App for SettingsApp {
                 let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
+                    icon: title_icon.as_ref(),
                     labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
                         hovered: input.hovered.map(button),
