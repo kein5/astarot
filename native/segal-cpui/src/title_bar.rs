@@ -2,10 +2,9 @@
 //!
 //! [`window_frame`] draws the window's border, the title bar and the content below it. The
 //! title bar is 34 logical px high at 100% UI scaling with three 44 px window buttons flush
-//! right (minimize, maximize or restore, close), as the Tauri title bar is
-//! (`WindowTitleBar.css.ts`). What differs from it is on purpose: title and icons dim while the
-//! window is not the active one, minimize and maximize show a press, a hairline closes the bar,
-//! and its sizes stay within bounds at any UI scaling. The icons are drawn on whole pixels.
+//! right (minimize, maximize or restore, close). Each button paints a disc within its full
+//! rectangular target. The title and icons dim while the window is inactive. The sizes stay
+//! within bounds at any UI scaling, and the icons are drawn on whole pixels.
 //!
 //! The window buttons are declared after the content, so they come last in the Tab order. Their
 //! keyboard focus is CPUI's own ring, which CPUI draws inside a button where the edge of the
@@ -26,7 +25,7 @@ use crate::tokens::SegalTheme;
 pub const TITLE_BAR_HEIGHT_BASE: f32 = 34.0;
 /// Window button width in logical px at 100% UI scaling (Tauri: `4.4rem`).
 pub const TITLE_BAR_BUTTON_WIDTH_BASE: f32 = 44.0;
-/// The hairline under the title bar and the border around the window, in logical px.
+/// Width of the window and tooltip borders, in logical px.
 const HAIRLINE: f32 = 1.0;
 /// Side of the window button icons, in logical px, as the system's caption glyphs are.
 const ICON_SIZE: f32 = 10.0;
@@ -87,6 +86,8 @@ pub struct TitleBarPointer {
 #[derive(Debug, Clone, Copy)]
 pub struct TitleBarConfig<'a> {
     pub title: &'a str,
+    /// Decorative window icon beside the title, inside the drag area.
+    pub icon: Option<&'a cpui::Bitmap>,
     pub labels: TitleBarLabels<'a>,
     /// `None`: CPUI's own pointer drives the buttons.
     pub native_pointer: Option<TitleBarPointer>,
@@ -110,7 +111,7 @@ pub struct TitleBarMetrics {
     pub button_width: f32,
     /// The border around the window: none while it is maximized.
     pub frame_inset: f32,
-    /// The line under the bar.
+    /// Space below the caption, filled to match the bar so the content stays in place.
     pub hairline: f32,
 }
 
@@ -140,13 +141,12 @@ impl TitleBarMetrics {
         }
     }
 
-    /// The bottom edge of the title bar from the top of the window, the border included. The
-    /// hairline under the bar belongs to the content.
+    /// The bottom edge of the caption, the window border included.
     pub fn bar_bottom(&self) -> f32 {
         self.frame_inset + self.bar_height
     }
 
-    /// The height the title bar and its hairline take from the content.
+    /// Space reserved above the content, inside the window border.
     pub fn content_top(&self) -> f32 {
         self.bar_height + self.hairline
     }
@@ -256,9 +256,16 @@ fn title_bar(
                 .h_fill()
                 .pl(theme.spacing.medium)
                 .pr(theme.spacing.small)
+                .gap(theme.spacing.small)
                 .items_center()
                 .drag_window()
                 .children(|ui| {
+                    if let Some(icon) = config.icon {
+                        let side = (metrics.bar_height - 12.0).min(32.0);
+                        ui.row().w(side).h(side).opacity(if window_focused { 1.0 } else { 0.6 }).children(|ui| {
+                            ui.image(icon).size(side, side);
+                        });
+                    }
                     ui.text(config.title)
                         .text_size(title_size)
                         .font_weight(FontWeight::MEDIUM)
@@ -291,8 +298,7 @@ fn title_bar(
                 }
             }
         });
-        // `rail` over `canvas`: the same quiet line as the settings groups.
-        ui.row().w_fill().h(metrics.hairline).bg(p.border).children(|_| {});
+        ui.row().w_fill().h(metrics.hairline).bg(p.rail).children(|_| {});
     });
 
     show_tooltip(ui, theme, &config, state, &buttons, window_focused);
@@ -406,16 +412,19 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
                 // A press answers at once; hover eases in.
                 let (fill, strength) = match (pressed, close) {
                     (true, true) => (p.danger_active, 1.0),
-                    (true, false) => (p.surface, 1.0),
+                    (true, false) => (p.surface_elevated, 1.0),
                     (false, true) => (p.danger, hover),
                     (false, false) => (p.secondary_hover, hover),
                 };
                 // The pointer is on it this frame and the fill starts next frame: no flash of
                 // bright ink on the bar's own color in between.
                 let strength = if hovered && !pressed { strength.max(0.001) } else { strength };
-                if strength > 0.0 {
-                    painter.rect(Rect::new(0.0, 0.0, w, h), p.rail.mix(fill, strength));
-                }
+                // Only the paint is round. Keep the canvas flush with the window edges for
+                // pointer input, the native snap menu, keyboard focus and accessibility.
+                let diameter = w.min(h) - 6.0;
+                let disc = Rect::new((w - diameter) * 0.5, (h - diameter) * 0.5, diameter, diameter);
+                let base = if window_focused { p.surface } else { p.canvas };
+                painter.rounded(disc, diameter * 0.5, base.mix(fill, strength));
                 let lit = if close { p.on_danger } else { p.text };
                 let ink = resting.mix(lit, strength);
                 let origin = (r.rect().x, r.rect().y);
@@ -556,6 +565,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let config = TitleBarConfig {
                 title: "ASTAROT",
+                icon: None,
                 labels: LABELS,
                 native_pointer: self.native_pointer,
                 corner_radius: self.corner_radius,
@@ -687,12 +697,12 @@ mod tests {
     }
 
     #[test]
-    fn bar_is_rail_colored_with_a_hairline_and_a_border() {
+    fn bar_keeps_the_window_border_but_has_no_divider() {
         let stage = Stage::new(860.0, 640.0);
         let p = stage.app.theme.palette;
         assert_eq!(stage.pixel(0, 300), rgb(p.border), "focused window border");
         assert_eq!(stage.pixel(400, 10), rgb(p.rail), "bar fill");
-        assert_eq!(stage.pixel(400, 35), rgb(p.border), "hairline");
+        assert_eq!(stage.pixel(400, 35), rgb(p.rail), "no divider");
         assert_eq!(stage.pixel(400, 300), rgb(p.canvas), "content");
     }
 
@@ -778,72 +788,71 @@ mod tests {
         let ring = ring_on_rail(&stage);
         assert_eq!(stage.pixel(left + 1, top + 17), ring, "the ring, inside the button");
         assert_eq!(stage.pixel(left + 22, top + 1), ring, "the ring's top edge");
-        assert_eq!(stage.pixel(left + 22, top + 17), rgb(p.rail), "and none in the middle");
-        // Nothing of CPUI's ring spills over the neighbors, the hairline or the border.
+        assert_eq!(stage.pixel(left + 22, top + 17), rgb(p.surface), "and none in the middle");
+        // Nothing of CPUI's ring spills over the neighbors, the content or the border.
         assert_eq!(stage.pixel(left - 2, top + 17), rgb(p.rail), "left neighbor");
         assert_eq!(stage.pixel(left + 44 + 1, top + 17), rgb(p.rail), "right neighbor");
-        assert_eq!(stage.pixel(left + 22, 35), rgb(p.border), "hairline");
+        assert_eq!(stage.pixel(left + 22, 35), rgb(p.rail), "no divider");
         assert_eq!(stage.pixel(left + 22, 0), rgb(p.border), "window border");
         assert_eq!(stage.pixel(left + 22, 37), rgb(p.canvas), "no ring below the bar either");
     }
 
+    fn disc(stage: &Stage, button: TitleBarButton) -> u32 {
+        let (x, y) = middle(button);
+        stage.pixel(x as u32 - 10, y as u32)
+    }
+
     #[test]
-    fn hover_and_press_fill_the_buttons() {
+    fn hover_and_press_fill_only_the_discs() {
         let mut stage = Stage::new(860.0, 640.0);
         let p = stage.app.theme.palette;
-        let corner = |stage: &Stage, button: TitleBarButton| {
-            let (x, y) = middle(button);
-            stage.pixel(x as u32 - 18, y as u32 - 13)
-        };
         stage.ctx.input.pointer = Some(middle(TitleBarButton::Maximize));
         stage.frames(3);
-        assert_eq!(corner(&stage, TitleBarButton::Maximize), rgb(p.secondary_hover));
-        assert_eq!(corner(&stage, TitleBarButton::Close), rgb(p.rail));
+        assert_eq!(disc(&stage, TitleBarButton::Maximize), rgb(p.secondary_hover));
+        let (x, y) = middle(TitleBarButton::Maximize);
+        assert_eq!(stage.pixel(x as u32 - 12, y as u32 - 12), rgb(p.rail), "outside the circle");
+        assert_eq!(disc(&stage, TitleBarButton::Close), rgb(p.surface));
         (stage.ctx.input.pressed, stage.ctx.input.down) = (true, true);
         stage.frames(1);
         stage.ctx.input.pressed = false;
         stage.frames(1);
-        assert_eq!(corner(&stage, TitleBarButton::Maximize), rgb(p.surface), "pressed");
+        assert_eq!(disc(&stage, TitleBarButton::Maximize), rgb(p.surface_elevated), "pressed");
         (stage.ctx.input.released, stage.ctx.input.down) = (true, false);
         stage.frames(1);
         stage.ctx.input.released = false;
 
         stage.ctx.input.pointer = Some(middle(TitleBarButton::Close));
         stage.frames(3);
-        assert_eq!(corner(&stage, TitleBarButton::Close), rgb(p.danger));
+        assert_eq!(disc(&stage, TitleBarButton::Close), rgb(p.danger));
         (stage.ctx.input.pressed, stage.ctx.input.down) = (true, true);
         stage.frames(1);
         stage.ctx.input.pressed = false;
         stage.frames(1);
-        assert_eq!(corner(&stage, TitleBarButton::Close), rgb(p.danger_active), "pressed");
+        assert_eq!(disc(&stage, TitleBarButton::Close), rgb(p.danger_active), "pressed");
     }
 
     #[test]
     fn os_pointer_drives_the_buttons_when_given() {
         let mut stage = Stage::new(860.0, 640.0);
         let p = stage.app.theme.palette;
-        let corner = |stage: &Stage, button: TitleBarButton| {
-            let (x, y) = middle(button);
-            stage.pixel(x as u32 - 18, y as u32 - 13)
-        };
         stage.app.native_pointer = Some(TitleBarPointer {
             hovered: Some(TitleBarButton::Close),
             pressed: None,
         });
         stage.frames(3);
-        assert_eq!(corner(&stage, TitleBarButton::Close), rgb(p.danger));
+        assert_eq!(disc(&stage, TitleBarButton::Close), rgb(p.danger));
         stage.app.native_pointer = Some(TitleBarPointer {
             hovered: Some(TitleBarButton::Minimize),
             pressed: Some(TitleBarButton::Minimize),
         });
         stage.frames(3);
-        assert_eq!(corner(&stage, TitleBarButton::Minimize), rgb(p.surface));
-        assert_eq!(corner(&stage, TitleBarButton::Close), rgb(p.rail));
+        assert_eq!(disc(&stage, TitleBarButton::Minimize), rgb(p.surface_elevated));
+        assert_eq!(disc(&stage, TitleBarButton::Close), rgb(p.surface));
         // CPUI's own pointer is ignored then.
         stage.app.native_pointer = Some(TitleBarPointer::default());
         stage.ctx.input.pointer = Some(middle(TitleBarButton::Maximize));
         stage.frames(3);
-        assert_eq!(corner(&stage, TitleBarButton::Maximize), rgb(p.rail));
+        assert_eq!(disc(&stage, TitleBarButton::Maximize), rgb(p.surface));
     }
 
     #[test]
@@ -984,18 +993,23 @@ mod tests {
                 stage.ctx.set_window_maximized(maximized);
                 stage.frames(2);
                 let p = stage.app.theme.palette;
-                // Minimize and maximize, inside the border and above the hairline: nothing but
-                // the bar's fill and the ink, so no line lies between two pixels.
-                let inset = if maximized { 0.0 } else { 1.0 };
-                let x = ((860.0 - inset - 132.0 + 1.0) * scale).ceil() as u32..((860.0 - inset - 44.0 - 1.0) * scale) as u32;
-                let y = ((inset + 2.0) * scale).ceil() as u32..((inset + 32.0) * scale) as u32;
+                // Sample just the glyphs and their immediate background, clear of the
+                // antialiased circular edges. A blurred stroke introduces a third color.
+                let m = TitleBarMetrics::new(&stage.app.theme, 860.0, maximized, scale);
+                let cy = ((m.frame_inset + m.bar_height * 0.5) * scale).round() as u32;
+                let radius = (7.0 * scale).round() as u32;
                 let mut inked = 0;
-                for (x, y) in x.flat_map(|x| y.clone().map(move |y| (x, y))) {
-                    let pixel = stage.pixel(x, y);
-                    if pixel == rgb(p.secondary_text) {
-                        inked += 1;
-                    } else {
-                        assert_eq!(pixel, rgb(p.rail), "a blurred pixel at ({x}, {y}), scale {scale}");
+                for offset in [2.5, 1.5] {
+                    let cx = ((860.0 - m.frame_inset - offset * m.button_width) * scale).round() as u32;
+                    for y in cy - radius..cy + radius {
+                        for x in cx - radius..cx + radius {
+                            let pixel = stage.pixel(x, y);
+                            if pixel == rgb(p.secondary_text) {
+                                inked += 1;
+                            } else {
+                                assert_eq!(pixel, rgb(p.surface), "a blurred pixel at ({x}, {y}), scale {scale}");
+                            }
+                        }
                     }
                 }
                 assert!(inked > 30, "both icons are drawn at scale {scale}: {inked} px");
@@ -1106,6 +1120,7 @@ mod tests {
         assert_eq!(stage.pixel(0, 300), rgb(p.canvas));
         stage.ctx.input.pointer = Some((859.0, 0.0));
         stage.frames(3);
-        assert_eq!(stage.pixel(859, 0), rgb(p.danger), "the corner pixel is the close button");
+        assert_eq!(stage.pixel(859, 0), rgb(p.rail), "the disc leaves the corner unpainted");
+        assert_eq!(stage.pixel(828, 17), rgb(p.danger), "the corner still targets Close");
     }
 }
