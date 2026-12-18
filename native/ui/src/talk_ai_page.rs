@@ -270,13 +270,19 @@ impl TalkAiPage {
             self.reset_answers();
             return;
         }
-        if public && !self.acknowledged {
-            let ack = ui.button(output::ACKNOWLEDGE.to_string()).outline().response();
-            page.tab_stop(&ack);
-            self.acknowledged = ack.clicked();
-            return;
+        // Keep the first target in place. Repeated clicks and Enter must never
+        // land on the final consent, even when both arrive in adjacent frames.
+        if public {
+            let ack = ui.key("share-answers", |ui| {
+                ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+            });
+            if !self.acknowledged {
+                page.tab_stop(&ack);
+                self.acknowledged = ack.clicked();
+                return;
+            }
         }
-        let agree = ui.button(consent::AGREE.to_string()).primary().response();
+        let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().response());
         page.tab_stop(&agree);
         if agree.clicked() {
             link.start_talk_ai(Consent::Planned {

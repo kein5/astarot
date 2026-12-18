@@ -224,8 +224,15 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
             stage.click(Role::Button, "Start conversation");
             assert!(stage.says(&format!("Virtual mic · {shared}")));
             assert!(stage.find(Role::Button, agree).is_none());
-            stage.click(Role::Button, share);
+            stage.tab_to(Role::Button, share);
+            let before = stage.node(Role::Button, share).bounds().unwrap();
+            stage.key(Key::Enter);
+            let after = stage.node(Role::Button, agree).bounds().unwrap();
+            assert!(before.y1 <= after.y0, "sharing and starting must have separate targets");
+            stage.key(Key::Enter);
+            stage.key(Key::Enter);
             assert!(stage.find(Role::Button, agree).is_some());
+            assert!(stage.node(Role::Button, share).is_disabled());
             assert_eq!(run.link.talk_ai().phase, Phase::Idle);
         }
         stage.tab_to(Role::ComboBox, device);
@@ -235,6 +242,8 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.click(Role::Button, "Start conversation");
         assert!(stage.find(Role::Button, agree).is_none());
         stage.click(Role::Button, share);
+        stage.click(Role::Button, share);
+        assert!(stage.find(Role::Button, agree).is_some());
         assert_eq!(run.link.talk_ai().phase, Phase::Idle);
         if down == 2 {
             stage.tab_to(Role::ComboBox, "Stream output");
