@@ -281,7 +281,8 @@ impl ControlPanel {
                 companion::STATE_STARTING.to_string()
             } else if on > 0 {
                 tr!(companion::STATE_ACTIVE, count = on).to_string()
-            } else if cx.switches.is_empty() {
+            } else if cx.switches.is_empty() || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible) {
+                // The switches do not include Talk AI. Its own controls show what is being sent.
                 String::new()
             } else {
                 companion::STATE_IDLE.to_string()
