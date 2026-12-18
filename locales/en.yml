@@ -2429,7 +2429,7 @@ voice_ui:
         tts_translation_not_ready: "Translated speech needs translation. Turn on Translation and enable the target language of the selected slot."
         tts_language_unsupported: "TTS cannot speak the selected language. Choose a supported language."
         tts_output_missing: "No output is selected for TTS. Choose an output device in Settings → Text to speech (TTS). On Linux you can also choose the managed virtual microphone in Settings → Device → Voice route."
-        speech_server_not_ready: "The TTS server for this language is not responding. If you use an external server, make sure it is running and its URL in Settings → Text to speech (TTS) is correct, then turn on Text to speech (TTS) again."
+        speech_server_not_ready: "The TTS server is not ready. Check that it is running and that its URL is correct in Settings → Text to speech (TTS). Then turn TTS on again."
         speech_server_model_invalid: "The bundled TTS server for this language has no usable model. In Settings → Text to speech (TTS), enter an existing GGUF model file for Japanese TTS or Multilingual TTS, and turn on Text to speech (TTS) again."
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "The bundled TTS server could not read its model file. The file may be damaged or incomplete. Download the model again from its card in Settings → Text to speech (TTS), or choose another file, then turn on Text to speech (TTS) again."
