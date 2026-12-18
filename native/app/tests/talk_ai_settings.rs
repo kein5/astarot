@@ -194,7 +194,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
             Arc::new(support::TwoOfEach)
         }
         fn outputs(&self, _: &[String]) -> Result<Vec<OutputOption>> {
-            Ok(["Speakers", "astarot.managed.tts"].map(|id| OutputOption {
+            Ok(["Speakers", "vrct.managed.mix", "vrct.managed.tts", "CABLE Input (VB-Audio Virtual Cable)", "astarot.managed.tts"].map(|id| OutputOption {
                 id: id.into(), label: id.into(),
             }).to_vec())
         }
@@ -217,6 +217,17 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.click(Role::Button, "Start conversation");
         assert!(stage.find(Role::Button, share).is_none());
         assert!(stage.find(Role::Button, agree).is_some());
+        for shared in ["vrct.managed.mix", "vrct.managed.tts", "CABLE Input (VB-Audio Virtual Cable)"] {
+            stage.tab_to(Role::ComboBox, device);
+            stage.key(Key::Down);
+            assert!(stage.find(Role::Button, agree).is_none());
+            stage.click(Role::Button, "Start conversation");
+            assert!(stage.says(&format!("Virtual mic · {shared}")));
+            assert!(stage.find(Role::Button, agree).is_none());
+            stage.click(Role::Button, share);
+            assert!(stage.find(Role::Button, agree).is_some());
+            assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+        }
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         assert!(stage.find(Role::Button, agree).is_none());
