@@ -298,7 +298,7 @@ impl StreamServers {
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService) {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return;
@@ -470,6 +470,8 @@ impl StreamServers {
                     },
                 );
                 let row = TextRow {
+                    blocked: None,
+                    range: None,
                     id: rows::HOST,
                     label: text::websocket_host::LABEL,
                     description: Some(text::websocket_host::DESC),
@@ -508,7 +510,7 @@ impl StreamServers {
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let mut focused = false;
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { id, name: &label, description: Some(&description), saved, placeholder: tls_placeholder.as_deref(), width: None, disabled: !ready, pending };
+                            let spec = TextSpec { blocked: None, range: None, id, name: &label, description: Some(&description), saved, placeholder: tls_placeholder.as_deref(), width: None, disabled: !ready, pending };
                             let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
@@ -664,6 +666,8 @@ impl StreamServers {
 fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &Writes, config: &Config, ready: bool, color: &Color, typed: &mut Vec<(&'static str, String)>) {
     let saved: String = config.read(color.key);
     let row = TextRow {
+        blocked: None,
+        range: None,
         id: color.id,
         label: color.label,
         description: None,
@@ -689,6 +693,8 @@ fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts:
     // which is the only time a saved number can be empty.
     let placeholder = matches!(number.id, rows::PORT | rows::OBS_PORT).then(|| range_placeholder(number.min, number.max));
     let row = TextRow {
+        blocked: None,
+        range: Some((number.min, number.max)),
         id: number.id,
         label: number.label,
         description: number.description,

@@ -91,6 +91,10 @@ fn keys_are_separate_masked_and_removed_without_echo() {
         assert_eq!(run.read(id)["configured"], true);
         assert!(!stage.says("synthetic-entry"));
         stage.click(Role::Button, &remove);
+        stage.click(Role::Button, &format!("{label}: Cancel"));
+        assert_eq!(run.read(id)["configured"], true);
+        stage.click(Role::Button, &remove);
+        stage.click(Role::Button, &format!("{label}: Confirm deletion"));
         stage.frames_until("key removed", |s| s.find(Role::Button, &remove).is_none());
         assert_eq!(run.read(id)["configured"], false);
     }

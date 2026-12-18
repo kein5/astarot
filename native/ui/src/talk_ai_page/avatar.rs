@@ -128,6 +128,7 @@ impl TalkAiPage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id,
                         label,
                         description: Some(desc),

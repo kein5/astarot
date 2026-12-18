@@ -319,6 +319,8 @@ impl ExperimentalPage {
                     page,
                     &mut self.texts,
                     TextRow {
+                        blocked: None,
+                        range: None,
                         id,
                         label,
                         description: Some(description),

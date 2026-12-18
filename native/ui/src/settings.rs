@@ -1483,7 +1483,7 @@ impl SettingsApp {
             Err(_) => {
                 self.selected_compute_device_key = self.persisted_compute_device_key.clone();
                 self.record_write_err(
-                    keys::SELECTED_TRANSLATION_COMPUTE_DEVICE.name(),
+                    &config_page::translation::translation_compute_device::LABEL.to_string(),
                     text::status::REFUSED_COMPUTE_DEVICE,
                 );
             }
@@ -1509,7 +1509,7 @@ impl SettingsApp {
             Err(_) => {
                 self.compute_type = self.persisted_compute_type.clone();
                 self.record_write_err(
-                    keys::SELECTED_TRANSLATION_COMPUTE_TYPE.name(),
+                    &compute_text::LABEL_TYPE.to_string(),
                     text::status::REFUSED_COMPUTE_TYPE,
                 );
             }
@@ -1531,7 +1531,8 @@ impl SettingsApp {
                 );
             }
             Err(_) => {
-                self.record_write_err(keys::FONT_FAMILY.name(), text::status::REFUSED_VALUE);
+                self.font_family = self.persisted_font_family.clone();
+                self.record_write_err(&config_page::appearance::font_family::LABEL.to_string(), text::status::REFUSED_VALUE);
             }
         }
     }
@@ -1609,7 +1610,8 @@ impl SettingsApp {
                 );
             }
             Err(_) => {
-                self.record_write_err(keys::UI_SCALING.name(), text::status::REFUSED_RANGE);
+                self.ui_scaling = self.persisted_ui_scaling;
+                self.record_write_err(&config_page::appearance::ui_size::LABEL.to_string(), text::status::REFUSED_RANGE);
             }
         }
     }
@@ -2123,7 +2125,10 @@ impl App for SettingsApp {
                         tr!(text::status::FOREGROUND_OFF).to_string()
                     });
                 }
-                Err(_) => self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE),
+                Err(_) => {
+                    self.foreground = self.config.read(keys::ENABLE_FOREGROUND);
+                    self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
+                }
             }
         }
         if auto_clear_changed {
@@ -2140,7 +2145,8 @@ impl App for SettingsApp {
                     });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::AUTO_CLEAR_MESSAGE_BOX.name(), text::status::REFUSED_UPDATE)
+                    self.auto_clear_message_box = self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX);
+                    self.record_write_err(&config_page::others::auto_clear_the_message_box::LABEL.to_string(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -2158,7 +2164,8 @@ impl App for SettingsApp {
                     });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), text::status::REFUSED_UPDATE)
+                    self.show_resend_button = self.config.read(keys::SHOW_RESEND_BUTTON);
+                    self.record_write_err(&config_page::appearance::show_resend_button::LABEL.to_string(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -3203,7 +3210,7 @@ impl SettingsApp {
                     // in its next frame.
                     let on: bool = self.config.read(keys::ENABLE_FOREGROUND);
                     if self.config.write(keys::ENABLE_FOREGROUND, !on).is_err() {
-                        self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE);
+                        self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
                     }
                     ui.request_repaint();
                 }
@@ -3504,7 +3511,19 @@ impl SettingsApp {
                     }
 
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let desc: &str = &if waiting_for_logs && !snap.mic_active {
+                    let inputs = SwitchInputs { realtime: Some(snap), muted: self.voice.state().muted() };
+                    let now = Instant::now();
+                    if let Some(link) = &self.core_link {
+                        self.switches.poll(link, now, &inputs);
+                        ui.request_repaint_after(self.switches.next_poll(now));
+                    }
+                    let mic = self.switches.view(Feature::MicInput, &inputs, now);
+                    let known = self.core_link.is_none() || self.switches.is_known();
+                    let desc: &str = &if !known {
+                        astarot_i18n::keys::cpui::settings::translation::LOADING.to_string()
+                    } else if let Some(block) = &mic.block {
+                        block.words()
+                    } else if waiting_for_logs && !snap.mic_active {
                         astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
                     } else {
                         tr!(text::voice_route::START_STOP_DESCRIPTION).to_string()
@@ -3517,16 +3536,16 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = snap.ready
+                                let can_start = snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
                                         snap.phase,
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
-                                let start_resp = ui
-                                    .button(tr!(text::voice_route::START))
-                                    .primary()
+                                let start = ui.button(tr!(text::voice_route::START));
+                                let start_resp = (if can_start { start.primary() } else { start.outline() })
+                                    .tooltip(desc)
                                     .disabled(!can_start)
                                     .aria_description(desc)
                                     .response();
@@ -4405,11 +4424,15 @@ fn render_settings_top_bar(
 
                 actions(ui);
 
-                // Every settings page except About says changes apply at once; while a change waits
-                // for a restart, every page says so instead (`DESIGN.md`).
+                // Keep the credential exception visible even when a restart is pending.
                 if waits_for_restart || current_page != PageId::AboutVrct {
-                    let notice = if waits_for_restart {
+                    let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+                    let notice = if waits_for_restart && keys {
+                        astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
+                    } else if waits_for_restart {
                         tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
+                    } else if keys {
+                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     } else {
                         tr!(voice_ui::APPLIES_NOW).to_string()
                     };
