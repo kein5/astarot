@@ -437,11 +437,13 @@ pub struct Projects {
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
-    pub notice: Option<String>,
+    pub notice: Option<astarot_i18n::Key>,
+    pub setup: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
+    DismissNotice,
     Acknowledge(Vec<u64>),
     Confirm(u64),
     CancelDestination,
@@ -519,6 +521,7 @@ pub struct IoFlow {
     library: Option<Vec<Project>>,
     preview: Option<(Project, String)>,
     problems: Vec<String>,
+    setup: Vec<String>,
     recovery: Vec<String>,
     prepared: Option<(FileAction, files::Destination)>,
     confirmation: u64,
@@ -609,6 +612,12 @@ impl IoFlow {
 
     pub fn files(&mut self, controller: &RealtimeController, action: FileAction) {
         let core = controller.backend().core().clone();
+        if action == FileAction::DismissNotice {
+            self.file_notice = None;
+            if self.switching.is_none() { self.notice = None; }
+            self.recovery.clear();
+            return;
+        }
         if let FileAction::Acknowledge(ids) = &action {
             return core.acknowledge_file_warnings(ids);
         }
@@ -616,11 +625,13 @@ impl IoFlow {
             return;
         }
         self.file_notice = None;
+        self.recovery.clear();
+        if self.stop_notice().is_none() { self.notice = None; }
         if !matches!(action, FileAction::Confirm(_)) {
             self.prepared = None;
         }
         match action {
-            FileAction::CancelDestination | FileAction::Acknowledge(_) => {}
+            FileAction::DismissNotice | FileAction::CancelDestination | FileAction::Acknowledge(_) => {}
             FileAction::Import(path) => {
                 let name = text::SHARE_NAME.to_string();
                 self.preview = None;
@@ -660,6 +671,7 @@ impl IoFlow {
     }
 
     pub fn save(&mut self, controller: &RealtimeController, project: Project) -> Option<Project> {
+        self.file_notice = None;
         let result = controller.backend().core().save_project(project);
         self.library = None;
         self.notice = Some(if result.is_ok() { text::SAVED } else { text::SAVE_FAILED });
@@ -667,6 +679,7 @@ impl IoFlow {
     }
 
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
+        self.file_notice = None;
         if let ProjectAction::Apply(project) = &action
             && !controller.backend().core().can_select_project(project)
         {
@@ -723,12 +736,13 @@ impl IoFlow {
         if open && (refresh || self.library.is_none()) {
             if self.library.is_none() { self.library = Some(core.saved_projects()); }
             use astarot_core::controller::audio_devices::Source;
-            self.problems.clear();
+            self.setup.clear();
             for (source, key) in [(Source::Mic, text::FILE_MISSING_MIC), (Source::Speaker, text::FILE_MISSING_SPEAKER)] {
                 if core.audio_devices().selected(source).is_none() {
-                    self.problems.push(key.to_string());
+                    self.setup.push(key.to_string());
                 }
             }
+            self.problems.clear();
             for id in core.broken_plans() {
                 self.problems.push(tr!(text::BROKEN_PLAN, id = id).to_string());
             }
@@ -736,9 +750,6 @@ impl IoFlow {
             self.estimates.insert(0, measured(&core.resource_usage()));
         }
         let mut problems = self.problems.clone();
-        if let Some(notice) = self.file_notice {
-            problems.push(notice.to_string());
-        }
         problems.extend(self.recovery.iter().cloned());
         let status = core.file_status();
         let gap_warnings = file_gap_warnings(&status);
@@ -754,7 +765,7 @@ impl IoFlow {
             let file = path.to_string_lossy().into_owned();
             problems.push(tr!(text::FILE_LOCATION, n = n, file = file).to_string());
         }
-        for n in status.finished.into_iter().rev() {
+        if status.active.is_none() && file_updates.is_empty() && !incomplete && let Some(&n) = status.finished.last() {
             file_updates.push(tr!(text::FILE_FINISHED, n = n).to_string());
         }
         for file in status.cleanup {
@@ -778,7 +789,8 @@ impl IoFlow {
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
-            notice: self.notice.map(|key| key.to_string()),
+            notice: self.stop_notice().or(self.file_notice).or(self.notice),
+            setup: self.setup.clone(),
         }
     }
 
