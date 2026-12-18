@@ -1,27 +1,27 @@
 {
-  "version": "0.9.0",
-  "notes": "https://github.com/kein5/astarot/releases/tag/v0.9.0",
-  "pub_date": "2026-12-13T06:43:29Z",
+  "version": "0.10.0-beta.1",
+  "notes": "https://github.com/kein5/astarot/releases/tag/v0.10.0-beta.1",
+  "pub_date": "2026-12-18T21:43:45Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTFVaOWNib040RWFoZTVQYk9rcG56bHpXd1RVeHQvT1c3NHFGVnN4aXpudFF4VVpzK1kwRitzR0dJd3I4RGVNNERnK243NE1MV0NmS1c4a1FjcEQ1MFhkaWpML2ZJOVE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTQ0MjA4CWZpbGU6QVNUQVJPVF9zZXR1cC5leGUJdmVyc2lvbjowLjkuMAo0YWgwenhVYnBvd3c5Vy94ZnhqRGs4aDVMVWxEdy9zdWRWMVpmRzkrOEhWdHE2Y2h2cmtUVlZtdjN5WTJVNUlsaG5KN1VJUFRvTXdOVVdDWUI2K0tBZz09Cg==",
-      "url": "https://github.com/kein5/astarot/releases/download/v0.9.0/ASTAROT_setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHJzaWduIHNlY3JldCBrZXkKUlVRTFVaOWNib040RVFkdm9mZjVldDBieFBnR2FSKy9iRzYwMy8ya25SMXBNK0JTL1h2S3lKSE15a3c3a2RhZ3B6cy9STG1tNmZubzBLNkM3WFVJWXlwbzd5NTR4eDNqY0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjMwMjIzCWZpbGU6QVNUQVJPVF9zZXR1cC5leGUJdmVyc2lvbjowLjEwLjAtYmV0YS4xClhWYllpTVJwZ0srYi9EUzhSVXZrZ0VaVTM3ai9ZMldtSUcyaE5zaU0rQkZYays3dHpsZE5FUEN5dUVWcHYxdFFuNDdYczFlcXZkYXM2eHlVeHpDOENBPT0K",
+      "url": "https://github.com/kein5/astarot/releases/download/v0.10.0-beta.1/ASTAROT_setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTFVaOWNib040RWJDdldhVFRscEEwMTRITGhXbSsxeWFYNzZMczV4ZXgzOWtMUTRCZXFNWGsyMFZQc3IyR0xVeTV6aTJtUmErZmlvSExCaDByZ0VjbHFETHVpNFhra0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTQ0MjA4CWZpbGU6QVNUQVJPVC0wLjkuMC1saW51eC14NjQtcmVsZWFzZS5BcHBJbWFnZQl2ZXJzaW9uOjAuOS4wCm8rejVxWG1leSt5bzkxdkM2MWdEb044YmlXRU5VOCtJM3FpcUdaZlBKZmlYM3B6VGFUOUVETTZxTTFmS040SFREMHd2V2ZkR0toZWQ5TlNXM1pwWEFBPT0K",
-      "url": "https://github.com/kein5/astarot/releases/download/v0.9.0/ASTAROT-0.9.0-linux-x64-release.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHJzaWduIHNlY3JldCBrZXkKUlVRTFVaOWNib040RVFMRHkzcjAwZ2VYcnZxNUtaQ005K1J2bTlYczJqcGVKdWVoMlNudGxMK0FtN0tCL2w0K29vdjc4dFNxL1k2dzNrZGlZWEwzejFhZU80S1hzZEphSFFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjMwMjIzCWZpbGU6QVNUQVJPVC0wLjEwLjAtYmV0YS4xLWxpbnV4LXg2NC1yZWxlYXNlLkFwcEltYWdlCXZlcnNpb246MC4xMC4wLWJldGEuMQppUWd6MWRpN3pBeXhnalJidzFxeG04Y2RLMm1Remw3ZS9ZRmJxZ1k4bXFtOVJramFCcmhUYXZ5Y0c5VGRLb0FzaENGdVpCMTJZb0txTUcwOEtteDZBZz09Cg==",
+      "url": "https://github.com/kein5/astarot/releases/download/v0.10.0-beta.1/ASTAROT-0.10.0-beta.1-linux-x64-release.AppImage"
     },
     "linux-x86_64-cpui-archive": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTFVaOWNib040RVg1b082WGFNa200bzAwd1R6emM5RW5KNVdzYUxaTGJxOWc1R0pkd2oxa05xbFQ4TUVwQUZFSzJ3N29pSTV0aTlrVENtQlRFcG5BRXVGNHQ2UnR6bnd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTQ0MjA4CWZpbGU6QVNUQVJPVC0wLjkuMC1saW51eC14NjQtcmVsZWFzZS50YXIuZ3oJdmVyc2lvbjowLjkuMAp3ZC9sS1Q0Qk80Qm9SNWhoWmRIOTZIQ2lJOXFNTWVmWlU4YkIvQVY0TzhyaFhuM08zQmtobFBHYWhKcWtseVNOVzhJUXNuaHlhSTdzTWtoZVh4VVZBUT09Cg==",
-      "url": "https://github.com/kein5/astarot/releases/download/v0.9.0/ASTAROT-0.9.0-linux-x64-release.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHJzaWduIHNlY3JldCBrZXkKUlVRTFVaOWNib040RWQ4SGUyaHk1QTF0c1VSR3F0Q3JQQ25PVkJrbGRtQ21oV29yWThxdWtHVmdhZWEycHRjMlpnS2xXTWNIdjd3QS8wVFJKWHQrMEk3WW4zTDg0L09vNWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjMwMjI0CWZpbGU6QVNUQVJPVC0wLjEwLjAtYmV0YS4xLWxpbnV4LXg2NC1yZWxlYXNlLnRhci5negl2ZXJzaW9uOjAuMTAuMC1iZXRhLjEKY2Rrd1lDckx1L3dUcHd4ZGp2dHFDN2NnQWlDYkRRWWM4L3V3Wjh3WHVRc3FmMmhHa3pUUUxxdHQ5b0JiRTVHdXNFVS9WdEdCU1d5L1VHOHptcWNjQmc9PQo=",
+      "url": "https://github.com/kein5/astarot/releases/download/v0.10.0-beta.1/ASTAROT-0.10.0-beta.1-linux-x64-release.tar.gz"
     },
     "windows-x86_64-cpui": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTFVaOWNib040RWFoZTVQYk9rcG56bHpXd1RVeHQvT1c3NHFGVnN4aXpudFF4VVpzK1kwRitzR0dJd3I4RGVNNERnK243NE1MV0NmS1c4a1FjcEQ1MFhkaWpML2ZJOVE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTQ0MjA4CWZpbGU6QVNUQVJPVF9zZXR1cC5leGUJdmVyc2lvbjowLjkuMAo0YWgwenhVYnBvd3c5Vy94ZnhqRGs4aDVMVWxEdy9zdWRWMVpmRzkrOEhWdHE2Y2h2cmtUVlZtdjN5WTJVNUlsaG5KN1VJUFRvTXdOVVdDWUI2K0tBZz09Cg==",
-      "url": "https://github.com/kein5/astarot/releases/download/v0.9.0/ASTAROT_setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHJzaWduIHNlY3JldCBrZXkKUlVRTFVaOWNib040RVFkdm9mZjVldDBieFBnR2FSKy9iRzYwMy8ya25SMXBNK0JTL1h2S3lKSE15a3c3a2RhZ3B6cy9STG1tNmZubzBLNkM3WFVJWXlwbzd5NTR4eDNqY0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjMwMjIzCWZpbGU6QVNUQVJPVF9zZXR1cC5leGUJdmVyc2lvbjowLjEwLjAtYmV0YS4xClhWYllpTVJwZ0srYi9EUzhSVXZrZ0VaVTM3ai9ZMldtSUcyaE5zaU0rQkZYays3dHpsZE5FUEN5dUVWcHYxdFFuNDdYczFlcXZkYXM2eHlVeHpDOENBPT0K",
+      "url": "https://github.com/kein5/astarot/releases/download/v0.10.0-beta.1/ASTAROT_setup.exe"
     },
     "linux-x86_64-cpui": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTFVaOWNib040RWJDdldhVFRscEEwMTRITGhXbSsxeWFYNzZMczV4ZXgzOWtMUTRCZXFNWGsyMFZQc3IyR0xVeTV6aTJtUmErZmlvSExCaDByZ0VjbHFETHVpNFhra0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTQ0MjA4CWZpbGU6QVNUQVJPVC0wLjkuMC1saW51eC14NjQtcmVsZWFzZS5BcHBJbWFnZQl2ZXJzaW9uOjAuOS4wCm8rejVxWG1leSt5bzkxdkM2MWdEb044YmlXRU5VOCtJM3FpcUdaZlBKZmlYM3B6VGFUOUVETTZxTTFmS040SFREMHd2V2ZkR0toZWQ5TlNXM1pwWEFBPT0K",
-      "url": "https://github.com/kein5/astarot/releases/download/v0.9.0/ASTAROT-0.9.0-linux-x64-release.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHJzaWduIHNlY3JldCBrZXkKUlVRTFVaOWNib040RVFMRHkzcjAwZ2VYcnZxNUtaQ005K1J2bTlYczJqcGVKdWVoMlNudGxMK0FtN0tCL2w0K29vdjc4dFNxL1k2dzNrZGlZWEwzejFhZU80S1hzZEphSFFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjMwMjIzCWZpbGU6QVNUQVJPVC0wLjEwLjAtYmV0YS4xLWxpbnV4LXg2NC1yZWxlYXNlLkFwcEltYWdlCXZlcnNpb246MC4xMC4wLWJldGEuMQppUWd6MWRpN3pBeXhnalJidzFxeG04Y2RLMm1Remw3ZS9ZRmJxZ1k4bXFtOVJramFCcmhUYXZ5Y0c5VGRLb0FzaENGdVpCMTJZb0txTUcwOEtteDZBZz09Cg==",
+      "url": "https://github.com/kein5/astarot/releases/download/v0.10.0-beta.1/ASTAROT-0.10.0-beta.1-linux-x64-release.AppImage"
     }
   }
 }
