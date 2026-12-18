@@ -582,7 +582,7 @@ impl RvcPage {
                 // Choosing RVC is its own press: saving another field never switches the mode.
                 if needs_selection(&saved) {
                     let label = voice_ui::SELECT_RVC_LABEL.to_string();
-                    let description = voice_ui::SELECT_RVC_PENDING.to_string();
+                    let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
                         land(ui, page, rows::SELECT, &button, locked);
@@ -633,7 +633,10 @@ impl RvcPage {
                         }
                     } else {
                         let prepare = ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).response();
-                        page.tab_stop(&prepare);
+                        if !locked { page.tab_stop(&prepare); }
+                        if busy {
+                            status_readout(ui, theme, ReadoutTone::Info, &feedback::STOP_CONVERSION.to_string());
+                        }
                         if prepare.clicked()
                             && !locked
                             && let Some(link) = link
@@ -816,9 +819,13 @@ impl RvcPage {
                     let label = voice::VC_RVC_HIGHPASS.to_string();
                     let on = saved["rvc_highpass"].as_bool().unwrap_or(true);
                     let mut pressed = false;
-                    setting_row_with_focus(ui, theme, &label, None, |ui| {
+                    let reason = busy.then(|| feedback::STOP_CONVERSION.to_string());
+                    if let Some(words) = &reason {
+                        status_readout(ui, theme, ReadoutTone::Info, words);
+                    }
+                    setting_row_with_focus(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
-                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), ..SwitchOptions::default() });
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
                         pressed = response.changed() && !locked;
                         response.focused()

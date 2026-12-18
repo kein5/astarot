@@ -3433,18 +3433,12 @@ impl SettingsApp {
 
         // What speech recognition still needs on this PC, pointing straight to the model section
         // below. If first-run setup is still suggested, keep a quiet button to reopen it.
-        if page.id() == PageId::Transcription
-            && self.core_link.as_ref().is_some_and(|link| link.is_ready())
-            && let first_run::Recognition::NeedsSetup { model, vad } = first_run::recognition_of(&self.config)
-        {
-            let guidance = match (model, vad) {
-                (true, true) => text::transcription::SETUP_NEEDS_BOTH,
-                (true, false) => text::transcription::SETUP_NEEDS_MODEL,
-                (false, true) => text::transcription::SETUP_NEEDS_VAD,
-                (false, false) => text::transcription::CHOOSE_ENGINE,
-            };
+        let setup = (page.id() == PageId::Transcription && self.core_link.as_ref().is_some_and(|link| link.is_ready()))
+            .then(|| first_run::recognition_of(&self.config));
+        let missing = setup.and_then(recognition_guidance);
+        if let Some(guidance) = missing {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                if (model || vad) && self.config.transcription().engine.is_none() {
+                if guidance != text::transcription::CHOOSE_ENGINE && self.config.transcription().engine.is_none() {
                     ui.text(tr!(text::transcription::CHOOSE_ENGINE)).text_size(theme.typography.description);
                 }
                 status_readout(ui, theme, ReadoutTone::Warning, &guidance.to_string());
@@ -3547,8 +3541,10 @@ impl SettingsApp {
                     }
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
-                    let desc: &str = &if !known {
-                        astarot_i18n::keys::cpui::settings::translation::LOADING.to_string()
+                    let desc: &str = &if let Some(reason) = missing.filter(|_| !snap.mic_active) {
+                        reason.to_string()
+                    } else if !known {
+                        text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
                         block.words()
                     } else if waiting_for_logs && !snap.mic_active {
@@ -3564,7 +3560,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = snap.ready && known && missing.is_none() && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -4645,6 +4641,19 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
     }
 }
 
+fn recognition_guidance(state: first_run::Recognition) -> Option<Key> {
+    use first_run::Recognition::*;
+    use text::transcription::*;
+    match state {
+        NeedsSetup { model: true, vad: true } => Some(SETUP_NEEDS_BOTH),
+        NeedsSetup { model: true, vad: false } => Some(SETUP_NEEDS_MODEL),
+        NeedsSetup { model: false, vad: true } => Some(SETUP_NEEDS_VAD),
+        NeedsSetup { model: false, vad: false } => Some(CHOOSE_ENGINE),
+        Unknown => Some(text::translation::LOADING),
+        Cloud | OwnServer | Ready => None,
+    }
+}
+
 /// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
@@ -4839,6 +4848,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recognition_start_uses_the_setup_banner_until_the_engine_is_ready() {
+        use first_run::Recognition::*;
+        use text::transcription::*;
+        for (model, vad, reason) in [
+            (true, true, SETUP_NEEDS_BOTH), (true, false, SETUP_NEEDS_MODEL),
+            (false, true, SETUP_NEEDS_VAD), (false, false, CHOOSE_ENGINE),
+        ] {
+            assert_eq!(recognition_guidance(NeedsSetup { model, vad }), Some(reason));
+        }
+        for ready in [Cloud, OwnServer, Ready] {
+            assert_eq!(recognition_guidance(ready), None);
+        }
+    }
+
+    #[test]
     fn a_model_deadline_wakes_the_app_without_a_window_frame() {
         let (send, receive) = mpsc::channel();
         let timer = model_timer(Waker::new(move || { let _ = send.send(()); })).unwrap();
@@ -4930,22 +4954,6 @@ mod tests {
     }
 
     #[test]
-    fn quitting_during_a_download_keeps_the_app_open_until_confirmed() {
-        let (_dir, mut app) = settings_for_test();
-        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
-            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
-        }));
-        for _ in 0..2 {
-            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
-            assert!(app.ask_quit);
-        }
-        assert!(!app.close_requested(Window::MAIN));
-        assert!(!app.ended);
-        let (_dir, mut idle) = settings_for_test();
-        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
-    }
-
-    #[test]
     fn a_file_failure_marks_the_edited_row_until_a_successful_write() {
         let (dir, mut app) = settings_for_test();
         let path = dir.path().join("config.json");
@@ -4965,6 +4973,22 @@ mod tests {
         assert!(app.pending_rows.is_empty());
         assert!(app.active_save_failure.is_none());
         assert!(!app.work_in_progress());
+    }
+
+    #[test]
+    fn quitting_during_a_download_keeps_the_app_open_until_confirmed() {
+        let (_dir, mut app) = settings_for_test();
+        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
+            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
+        }));
+        for _ in 0..2 {
+            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+            assert!(app.ask_quit);
+        }
+        assert!(!app.close_requested(Window::MAIN));
+        assert!(!app.ended);
+        let (_dir, mut idle) = settings_for_test();
+        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
     }
 
     #[test]
