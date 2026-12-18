@@ -320,7 +320,7 @@ impl CaptionLook {
                         blocked: None,
                         id: "vr.overlay_look",
                         label: text::SECTION_LABEL_OVERLAY,
-                        description: Some(text::position_rotation::DESC),
+                        description: None,
                         value: log.id(),
                         options: &logs,
                         disabled: false,
@@ -329,6 +329,7 @@ impl CaptionLook {
                 );
                 edit_other = chosen.and_then(|id| Log::ALL.into_iter().find(|log| log.id() == id));
 
+                ui.text(text::position_rotation::DESC.to_string()).w_fill().text_size(theme.typography.description);
                 for part in PARTS {
                     let said = |shown: i64| part.unit.said(shown);
                     let value = part.unit.of_saved(&look[part.field]);

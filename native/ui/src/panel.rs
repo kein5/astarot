@@ -791,8 +791,10 @@ impl ControlPanel {
         let theme = cx.theme;
         let (from, to) = view.pair();
         let pair = tr!(main_page::LANGUAGE_PAIR, from = from, to = to).to_string();
-        let name = [main_page::LANGUAGE_SETTINGS.to_string(), pair].join(" · ");
-        let opener = ui.toggle(&mut self.languages_open, &name).small().outline().self_stretch().response();
+        let name = format!("{} · {pair}", main_page::LANGUAGE_SETTINGS);
+        let opener = ui.toggle(&mut self.languages_open, main_page::LANGUAGE_SETTINGS.to_string())
+            .small().outline().self_stretch().aria_label(&name).response();
+        ui.text(pair).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
         self.stops.add(&opener);
         if !self.languages_open {
             return;

@@ -380,7 +380,7 @@ main_page:
     foreground: "最前面固定"
     quick_settings: "クイック設定"
     quick_settings_on: "{{count}}件オン"
-    quick_settings_all_off: "すべてオフ"
+    quick_settings_all_off: "0件オン"
     overlay_settings_action: "位置や見た目を設定"
     # The row under the main switches that shows the ones the usage presets hide (#554, Q-10).
     more_features: "ほかの機能（{{number}}）"
