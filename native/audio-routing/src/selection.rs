@@ -69,11 +69,14 @@ pub fn selected(snapshot: &DeviceSnapshot, source: Source, saved: &Saved) -> Opt
 }
 
 /// What to open (`_audioTarget`): the saved choice unless Auto Select follows the OS
-/// default, then the default, then the first row. `None` when nothing is listed, or when
+/// default, then the default, then the first row. A manual microphone never falls back. `None` also when
 /// an old name-only choice matches two rows and Auto Select is off (no guessing which).
 pub fn target(snapshot: &DeviceSnapshot, source: Source, saved: &Saved, follow_default: bool) -> Option<Device> {
     if let Some(chosen) = selected(snapshot, source, saved).filter(|_| !(saved.auto && follow_default)) {
         return Some(chosen);
+    }
+    if source == Source::Mic && !saved.auto {
+        return None;
     }
     if source == Source::Speaker {
         if saved.pinned_monitor() {
@@ -192,7 +195,9 @@ mod tests {
         assert_eq!(target(&s, Source::Mic, &auto, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
         assert_eq!(target(&s, Source::Mic, &auto, false).unwrap().name, "Mic A");
         let gone = saved("Windows WASAPI", "Gone", "mic:Windows WASAPI:{gone}", false);
-        assert_eq!(target(&s, Source::Mic, &gone, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)", "the default replaces a missing device");
+        assert_eq!(target(&s, Source::Mic, &gone, true), None);
+        assert_eq!(target(&s, Source::Mic, &gone, false), None);
+        assert_eq!(target(&s, Source::Mic, &Saved { auto: true, ..gone }, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
     }
 
     #[test]

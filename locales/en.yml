@@ -4177,6 +4177,7 @@ talk_ai:
         live_stream: "Stream → others may hear answers"
         live_both: "Both → others may hear answers"
         purpose: "Conversation use"
+        microphone: "Microphone"
         sends: "Your microphone audio and instructions go to the following service."
         failed: "Could not start the conversation. Check the service, key and audio devices."
         label: "Where the answer plays"
@@ -4479,7 +4480,7 @@ talk_ai:
         talk_output_invalid: "The output for the answer is not valid."
         talk_output_failed: "The answer could not be played. Check the output device."
         talk_microphone_in_use: "Microphone transcription cannot be used while you talk with Talk AI. Turn it on after the conversation ends."
-        talk_microphone_missing: "No microphone was found. Choose one on the Device page of the settings."
+        talk_microphone_missing: "The selected microphone is unavailable. Choose a microphone in Settings → Device."
         # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
         talk_microphone_feedback: "The microphone is the virtual microphone the answer plays into, so Talk AI would hear its own answers. Choose your real microphone on the Device page of the settings, or set \"Where the answer plays\" to \"Your headphones\"."
         talk_microphone_failed: "Your voice could not be captured. Check the microphone on the Device page of the settings."

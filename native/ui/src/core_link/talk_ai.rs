@@ -119,6 +119,7 @@ pub enum Consent<'a> {
         stream: Option<&'a str>,
         confirmed: Vec<&'a str>,
         bindings: &'a [Value],
+        microphone: &'a (String, String),
         local: &'a [String],
         epoch: u64,
     },
@@ -376,11 +377,11 @@ impl State {
             return false;
         }
         let (mode, provider, endpoint, data) = match consent {
-            Consent::Planned { provider, destination, game, stream, confirmed, local, bindings, epoch }
+            Consent::Planned { provider, destination, game, stream, confirmed, local, bindings, microphone, epoch }
                 if (game.is_some() || stream.is_some()) && game.into_iter().chain(stream)
                     .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id, local))
                     .eq(confirmed.iter().copied()) => {
-                let mut answers = json!({"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch});
+                let mut answers = json!({"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch, "microphone": microphone});
                 if !bindings.is_empty() {
                     answers["bindings"] = json!(bindings);
                 }

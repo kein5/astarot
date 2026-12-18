@@ -1679,7 +1679,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
         "AUTO_MIC_SELECT": false,
         "SELECTED_MIC_HOST": WASAPI,
         "SELECTED_MIC_DEVICE": "Mic C",
-        "SELECTED_MIC_DEVICE_ID": format!("win:{WASAPI}:{{c}}"),
+        "SELECTED_MIC_DEVICE_ID": format!("mic:{WASAPI}:{{c}}"),
         "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
         "REALTIME_ASR_SETTINGS": {
             "server": "external",

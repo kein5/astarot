@@ -2200,3 +2200,14 @@ fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() 
     eventually("meter stopped", || run.capture.running(Source::Speaker) == 0);
     run.ui.stop();
 }
+
+#[test]
+fn captions_refuse_a_missing_manual_mic_even_with_a_working_default() {
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{other}")], Some("{other}"), &[], None));
+    let saved = json!({"AUTO_MIC_SELECT":false, "SELECTED_MIC_HOST":"Windows WASAPI",
+        "SELECTED_MIC_DEVICE":"USB Mic", "SELECTED_MIC_DEVICE_ID":"mic:Windows WASAPI:{gone}"});
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
+    assert!(run.capture.opened().is_empty());
+}

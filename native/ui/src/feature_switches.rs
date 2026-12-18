@@ -552,8 +552,7 @@ impl FeatureSwitches {
 
     fn take_rvc_answers(&mut self, link: &CoreLink) {
         if let Some(reply) = self.rvc_sources.poll(link) {
-            // The input chosen on the voice changer's page, while the core lists it; else the
-            // one the core prefers.
+            // Only use the preferred input when the user has not chosen a specific one.
             let chosen = self.rvc_source.clone();
             let source = reply.outcome.ok().and_then(|sources| {
                 let failed = sources.get("error").is_some_and(|error| !error.is_null());
@@ -561,7 +560,7 @@ impl FeatureSwitches {
                     return None;
                 }
                 let listed = |id: &Value| sources.get("sources").and_then(Value::as_array).is_some_and(|list| list.iter().any(|source| source.get("id") == Some(id)));
-                chosen.filter(listed).or_else(|| sources.get("preferred").filter(|preferred| !preferred.is_null()).cloned())
+                chosen.or_else(|| sources.get("preferred").cloned()).filter(listed)
             });
             match (source, self.direct.rvc_options()) {
                 (Some(source), Some(options)) => {

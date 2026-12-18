@@ -801,3 +801,15 @@ fn the_first_monitor_pass_reports_an_unchanged_speaker_once_and_keeps_listening(
     assert_eq!(run.capture.running(Source::Speaker), 1);
     run.ui.stop();
 }
+
+#[test]
+fn a_manual_mic_that_does_not_open_never_tries_a_second_device() {
+    let run = start(cloud());
+    run.ui.ok("/set/disable/auto_mic_select", None);
+    run.capture.refuse("{a}");
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/set/enable/transcription_send")["result"], false);
+    assert!(run.capture.opened().is_empty());
+    assert_eq!(run.ui.ok("/get/data/selected_mic_device", None), "Mic A");
+    run.ui.stop();
+}

@@ -29,7 +29,7 @@ use crate::code::Code;
 use crate::graph::Endpoint;
 use crate::identity::Device;
 use crate::manager::{DeviceBackend, Topology, Watch};
-use crate::naming::{crc32, output_identity, refused_as_default_microphone, WASAPI_HOST};
+use crate::naming::{crc32, microphone_identity, output_identity, refused_as_default_microphone, WASAPI_HOST};
 use crate::report::Reporter;
 use crate::snapshot::{DefaultMic, Host, RawLists, LOOPBACK_SUFFIX};
 use crate::sync::audio_op_lock;
@@ -367,7 +367,10 @@ pub fn enumerate_endpoints(source: &str) -> Result<Vec<EndpointRow>> {
     let _com = Com::init()?;
     let _lock = audio_op_lock().lock();
     let enumerator = enumerator()?;
-    Ok(named(&enumerator, flow_of(source))?.into_iter().map(|(_, name, _)| EndpointRow { endpoint: endpoint_for(&output_identity(WASAPI_HOST, &name), source), label: name }).collect())
+    Ok(named(&enumerator, flow_of(source))?.into_iter().map(|(id, name, _)| {
+        let identity = if source == "mic" { microphone_identity(&id, &name) } else { output_identity(WASAPI_HOST, &name) };
+        EndpointRow { endpoint: endpoint_for(&identity, source), label: name }
+    }).collect())
 }
 
 /// The OS default microphone or speaker. A cable as the default microphone would
@@ -380,7 +383,12 @@ pub fn default_endpoint(source: &str) -> Result<Endpoint> {
         let _lock = audio_op_lock().lock();
         let enumerator = enumerator().map_err(|_| missing())?;
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow_of(source), eMultimedia) }.map_err(|_| missing())?;
-        output_identity(WASAPI_HOST, &friendly_name(&device).map_err(|_| missing())?)
+        let name = friendly_name(&device).map_err(|_| missing())?;
+        if source == "mic" {
+            microphone_identity(&endpoint_id(&device).map_err(|_| missing())?, &name)
+        } else {
+            output_identity(WASAPI_HOST, &name)
+        }
     };
     if source == "mic" && refused_as_default_microphone(&identity) {
         return Err(Error::new(Code::RealtimeDefaultEndpointFeedback));
@@ -390,7 +398,9 @@ pub fn default_endpoint(source: &str) -> Result<Endpoint> {
 
 /// The one active endpoint of `flow` whose identity is `identity`.
 pub(crate) fn find_by_identity(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, identity: &str) -> Result<IMMDevice> {
-    let mut matches: Vec<IMMDevice> = named(enumerator, flow)?.into_iter().filter(|(_, name, _)| output_identity(WASAPI_HOST, name) == identity).map(|(_, _, device)| device).collect();
+    let mut matches: Vec<IMMDevice> = named(enumerator, flow)?.into_iter().filter(|(id, name, _)| {
+        (flow == eCapture && microphone_identity(id, name) == identity) || output_identity(WASAPI_HOST, name) == identity
+    }).map(|(_, _, device)| device).collect();
     if matches.len() != 1 {
         return Err(Error::new(Code::EndpointMissing));
     }

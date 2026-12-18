@@ -295,16 +295,22 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
     }
 }
 
-/// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
-/// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
-/// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
+/// Match the PipeWire node lifetime or native WASAPI microphone ID. Only legacy lists
+/// without native identities use a unique label (#1510).
 pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
-        if device.is_loopback == Some(true) {
-            let wanted = astarot_audio_routing::graph::speaker_endpoint(device)?;
+        if device.is_loopback == Some(true) || device.endpoint_id.is_some() {
+            let wanted = astarot_audio_routing::graph::node_endpoint(device)?;
             return listed.iter().any(|(endpoint, _)| *endpoint == wanted).then_some(wanted);
         }
         return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+    }
+    if device.is_loopback == Some(false) && let Some(id) = &device.endpoint_id {
+        let exact = astarot_audio_routing::naming::microphone_identity(id, &device.name);
+        if listed.iter().any(|(e, _)| astarot_audio_routing::naming::device_host(&e.name)
+            .is_some_and(|host| host.starts_with("Windows WASAPI:"))) {
+            return listed.iter().find(|(e, _)| e.name == exact).map(|(e, _)| e.clone());
+        }
     }
     let label = device.name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&device.name);
     let mut named = listed.iter().filter(|(_, listed)| listed == label);
@@ -1156,7 +1162,7 @@ impl Core {
             return match selection::target(&self.audio_devices().snapshot(), source, saved, true) {
                 Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
                     .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
-                _ if source == Source::Speaker && saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
+                _ if source == Source::Mic || saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
@@ -1422,7 +1428,7 @@ impl Core {
         }
         let platform = (self.services().transcription.capture)(self.config().environment());
         if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| {
-            if source == Source::Speaker { wanted == recorded } else { wanted.name == recorded.name }
+            wanted == recorded
         }) {
             return;
         }
@@ -2468,6 +2474,26 @@ mod tests {
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert!(!given_hint(&options(&["prompt"], &many)).contains("用語119"));
         assert!(given_hint(&options(&["keywords"], &many)).contains("用語119"));
+    }
+
+    #[test]
+    fn a_same_name_microphone_must_have_the_selected_identity() {
+        let mut device = Device {
+            name: "Headset".into(), node_name: Some("usb".into()), object_serial: Some(11),
+            endpoint_id: Some("7:11:usb".into()), ..Device::default()
+        };
+        let listed = |cookie, serial, name: &str| [(Endpoint {
+            cookie, serial, name: name.into(), media_class: "Audio/Source".into()
+        }, "Headset".into())];
+        assert!(endpoint_of_device(&listed(7, 11, "usb"), &device).is_some());
+        assert_eq!(endpoint_of_device(&listed(7, 12, "usb"), &device), None);
+        assert_eq!(endpoint_of_device(&listed(8, 11, "usb"), &device), None);
+        device.node_name = None;
+        device.is_loopback = Some(false);
+        device.endpoint_id = Some("{a}".into());
+        let windows = |id| listed(1, 0, &astarot_audio_routing::naming::microphone_identity(id, "Headset"));
+        assert!(endpoint_of_device(&windows("{a}"), &device).is_some());
+        assert_eq!(endpoint_of_device(&windows("{b}"), &device), None);
     }
 
     #[test]

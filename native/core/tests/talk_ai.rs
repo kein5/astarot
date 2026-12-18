@@ -1723,12 +1723,14 @@ fn talk_opens_the_selected_pipewire_node_instead_of_its_label_or_the_default() {
     use common::{fake_audio::FakeAudio, fake_capture::FakeCapture};
 
     let capture = FakeCapture::new();
-    capture.add_endpoint(Source::Mic, "other", "Headset");
-    capture.add_endpoint(Source::Mic, "chosen", "Headset");
+    let other = capture.add_endpoint(Source::Mic, "other", "Headset");
+    let chosen = capture.add_endpoint(Source::Mic, "chosen", "Headset");
     capture.set_default(Source::Mic, Some("other"));
     let mut lists = RawLists::none();
-    let devices = ["other", "chosen"].map(|node| Device {
-        name: "Headset".into(), node_name: Some(node.into()), ..Device::default()
+    let devices = [other, chosen].map(|endpoint| Device {
+        object_serial: Some(endpoint.serial),
+        endpoint_id: Some(format!("{}:{}:{}", endpoint.cookie, endpoint.serial, endpoint.name)),
+        name: "Headset".into(), node_name: Some(endpoint.name), ..Device::default()
     });
     lists.mic_devices.push(("PipeWire".into(), devices.to_vec()));
     let mut setup = Setup::default();
@@ -1736,7 +1738,7 @@ fn talk_opens_the_selected_pipewire_node_instead_of_its_label_or_the_default() {
     setup.services.transcription.capture = capture.factory();
     setup.saved = Some(json!({
         "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "PipeWire",
-        "SELECTED_MIC_DEVICE": "Headset", "SELECTED_MIC_DEVICE_ID": "pipewire:chosen"
+        "SELECTED_MIC_DEVICE": "Headset", "SELECTED_MIC_DEVICE_ID": "mic:PipeWire:7:101:chosen"
     }));
     let (ui, session_id, server) = ready_conversation(setup);
     ui.ok("/set/enable/talk_ai_audio", Some(json!({"session_id":session_id, "indicator_visible":true})));
@@ -1746,5 +1748,24 @@ fn talk_opens_the_selected_pipewire_node_instead_of_its_label_or_the_default() {
     assert_eq!(capture.opened(), [(Source::Mic, "chosen".into())]);
     ui.ok("/set/disable/talk_ai", None);
     server.join().unwrap();
+    ui.stop();
+}
+
+// CT-17: a hotplug between agreement and the painted band invalidates consent.
+#[test]
+fn a_same_label_microphone_change_refuses_the_connection() {
+    use common::fake_audio::{FakeAudio, windows};
+    let fake = FakeAudio::with(windows(&[("Headset", "{b}")], Some("{b}"), &[], None));
+    let mut setup = Setup::default();
+    setup.services.audio = fake.platform();
+    let ui = enabled(setup);
+    ui.ready();
+    let destination = ui.ok("/get/data/talk_ai_catalog", None)[0]["destination"].clone();
+    let refused = ui.request("/set/enable/talk_ai", Some(json!({
+        "provider":"openai", "destination":destination, "indicator_visible":true,
+        "consent":{"audio":true, "answers":{"game":"", "epoch":0, "microphone":["{a}", "Headset"]}}
+    })));
+    assert_eq!(common::error_code(&refused), "talk_microphone_missing");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle");
     ui.stop();
 }

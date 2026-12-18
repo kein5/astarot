@@ -15,6 +15,8 @@ pub(in crate::controller) struct Conversation {
     confirmed: Vec<String>,
     pub epoch: u64,
     #[serde(default)]
+    pub microphone: Option<(String, String)>,
+    #[serde(default)]
     bindings: Vec<Binding>,
 }
 

@@ -1334,6 +1334,8 @@ impl Voice {
     fn output_devices(&self, core: &Core, talk: bool) -> Reply {
         let settings = self.bus.settings();
         if talk {
+            // Refresh both sides of the review, off the UI thread.
+            core.audio_devices().refresh();
             use astarot_audio_routing::graph;
             let unavailable = || ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() }));
             match core.services().audio.talk_graph() {
@@ -1776,6 +1778,16 @@ impl Voice {
     /// the user has not picked another input on the RVC page.
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
         let config = core.config();
+        if !config.read(keys::AUTO_MIC_SELECT) {
+            let mic = core.audio_devices().selected(super::audio_devices::Source::Mic)?;
+            if self.windows {
+                let identity = astarot_audio_routing::naming::microphone_identity(mic.endpoint_id.as_ref()?, &mic.name);
+                return sources.iter().find(|s| s.id.name == identity).map(|s| s.id.clone());
+            }
+            let endpoint = astarot_audio_routing::graph::node_endpoint(&mic)?;
+            let id = SourceId::from(&endpoint);
+            return sources.iter().any(|s| s.id == id).then_some(id);
+        }
         let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
         if !self.windows {
