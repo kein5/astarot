@@ -1428,6 +1428,12 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.frames(3);
     assert!(stage.take_asked().is_empty());
     assert!(stage.says("日本語の長い会話用の計画"));
+    stage.tab_to(Role::Button, &words::DISCARD.to_string());
+    stage.key(Key::Space);
+    stage.key(Key::Tab);
+    stage.key(Key::Enter);
+    assert!(!stage.says("日本語の長い会話用の計画"));
+    assert!(stage.find(Role::Button, &words::DUPLICATE.to_string()).is_some());
     stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = Some(42);
     stage.frames(3);
     assert!(stage.says(&words::FILE_LIVE.to_string()));

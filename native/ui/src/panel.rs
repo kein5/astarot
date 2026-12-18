@@ -260,6 +260,20 @@ impl ControlPanel {
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
+        // Keep the question outside the scrolling editor and its tab order.
+        if ui.is_dialog_open(DISCARD) {
+            if let Some(projects) = cx.flow.and_then(|view| view.projects.as_ref())
+                && let Some(item) = &self.editing
+                && !projects.busy && !projects.saved.contains(item) && item != &projects.default
+            {
+                if crate::confirm::ask(ui, theme, DISCARD, &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(), None, &flow_text::DISCARD.to_string()) {
+                    self.editing = projects.saved.iter().find(|p| p.id == item.id).cloned();
+                    self.project_source = None;
+                }
+            } else {
+                ui.close_dialog(DISCARD);
+            }
+        }
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
@@ -468,7 +482,7 @@ impl ControlPanel {
         self.editing = Some(project);
     }
 
-    fn project_editor(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, view: &Projects, actions: &mut Vec<PanelAction>) {
+    fn project_editor(&mut self, ui: &mut Ui<'_>, view: &Projects, actions: &mut Vec<PanelAction>) {
         use flow_text as words;
         let default = words::PROJECT_DEFAULT.to_string();
         let name = |p: &Project| {
@@ -620,11 +634,6 @@ impl ControlPanel {
             if button(ui, &mut self.stops, words::DISCARD.to_string(), unlocked) {
                 ui.open_dialog(DISCARD);
             }
-            if crate::confirm::ask(ui, theme, DISCARD, &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(), None, &words::DISCARD.to_string()) && unlocked {
-                self.editing = view.saved.iter().find(|p| p.id == item.id).cloned();
-                self.project_source = None;
-                return;
-            }
         } else {
             if item.has_files() && view.active.as_ref() == Some(&item) && view.saving.is_none() {
                 let field = ui
@@ -710,7 +719,7 @@ impl ControlPanel {
                     actions.push(PanelAction::Files(FileAction::Acknowledge(projects.warning_ids.clone())));
                 }
             }
-            self.project_editor(ui, theme, projects, actions);
+            self.project_editor(ui, projects, actions);
         }
         ui.text(tr!(flow_text::HINT)).w_fill().text_size(small).text_color(quiet);
         if view.lanes.is_empty() {
