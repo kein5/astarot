@@ -86,6 +86,29 @@ class SpecCatalogTests(unittest.TestCase):
         self.assertGreater(len(keys), 150)
         self.assertEqual(sorted(set(keys) - set(checks)), [])
 
+    def test_settings_include_field_docs_and_separate_credentials(self):
+        module = load_catalog()
+        english, japanese = versions(module.render_config())
+        for text, heading, runtime in (
+                (english, "## Keys in the OS credential store", "## Keys not saved"),
+                (japanese, "## OSの資格情報ストアに保存するキー", "## 保存しないキー")):
+            saved, rest = text.split(heading)
+            credentials, live = rest.split(runtime)
+            self.assertIn("| `ENABLE_FOREGROUND` | `bool` |", saved)
+            self.assertIn("The main window stays above the others.", saved)
+            self.assertIn("whether with the translation.", saved)
+            self.assertIn("| `VERSION` | `String` |", live)
+            self.assertNotIn("| `AUTH_KEYS` |", saved)
+            self.assertIn("| `AUTH_KEYS` | `AuthKeys` |", credentials)
+
+    def test_missing_field_stops_generation(self):
+        module = load_catalog()
+        fields = module.setting_fields()
+        del fields["VERSION"]
+        with mock.patch.object(module, "setting_fields", return_value=fields):
+            with self.assertRaisesRegex(ValueError, "typed.rs.*VERSION"):
+                module.render_config()
+
     def test_the_checks_of_common_forms_are_put_in_words(self):
         module = load_catalog()
         cases = {
