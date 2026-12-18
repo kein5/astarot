@@ -534,7 +534,7 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 | `installer_moved_from.txt` | The Windows install folder (from 0.7.0) | The path of the old install folder (UTF-16 with a byte order mark), placed when the installer moves the install folder. The app rewrites the paths at the next startup and deletes the file ([Moving the install folder on Windows](#moving-the-install-folder-on-windows)) |
 | `voice_mute_state.json` | The same folder as `config.json` | `{"version": 1, "muted": boolean}`. Written at once and replaced atomically |
 | `telemetry_state.json` | `PATH_DATA` | The record of whether usage reports were sent that day (UTC) (the date the startup report was sent, and the error codes sent that day), and the last 20 reports exactly as sent (`sent`: the PC's local time, the body, and whether it was accepted) |
-| `io.github.kein5.astarot.desktop` | `$XDG_DATA_HOME/applications/` | The desktop file for registering shortcuts on Wayland. Up to 0.6.x it was `io.github.kein5.vrct-vox.desktop`; a file with the line `X-VRCT-VOX-Generated=true` (written by an earlier version) is deleted after the new file is written. A file without that line is kept as the user's or a package's |
+| `io.github.kein5.astarot.desktop` | `$XDG_DATA_HOME/applications/` | The desktop file for registering shortcuts on Wayland. Up to 0.6.x it was `io.github.kein5.vrct-vox.desktop`; a file with the line `X-VRCT-VOX-Generated=true` (written by an earlier version) is deleted after the new file is written. A file without that line is kept as the user's or a package's. When the file is the app's own, the app also writes `icons/hicolor/256x256/apps/astarot.png` under the same data folder if none is there, because an AppImage or a tar archive installs no icon for the desktop file to name |
 
 The UI keeps no state of its own (it does not use `localStorage` either). It receives all the screen state from the core.
 
@@ -1145,7 +1145,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `installer_moved_from.txt` | Windowsのインストール先（0.7.0から） | インストーラーがインストール先を移したときに置く、旧のインストール先のパス（バイト順マーク付きのUTF-16）。アプリが次の起動でパスを付け替えて消す（[Windowsのインストール先の移動](#windowsのインストール先の移動)） |
 | `voice_mute_state.json` | `config.json`と同じフォルダ | `{"version": 1, "muted": 真偽}`。すぐに書き、原子的に置き換える |
 | `telemetry_state.json` | `PATH_DATA` | 利用状況の通知をその日（UTC）に送ったかどうかの記録（起動の通知を送った日付と、その日に送ったエラーコード）と、送った内容そのものの直近20件（`sent`: このPCの時刻、本文、受け付けられたか） |
-| `io.github.kein5.astarot.desktop` | `$XDG_DATA_HOME/applications/` | Waylandでショートカットを登録するためのデスクトップファイル。0.6.xまでは`io.github.kein5.vrct-vox.desktop`で、`X-VRCT-VOX-Generated=true`の行があるもの（前の版が書いたもの）は、新しいファイルを書いたあとに消す。その行がないファイルは利用者かパッケージのものとして残す |
+| `io.github.kein5.astarot.desktop` | `$XDG_DATA_HOME/applications/` | Waylandでショートカットを登録するためのデスクトップファイル。0.6.xまでは`io.github.kein5.vrct-vox.desktop`で、`X-VRCT-VOX-Generated=true`の行があるもの（前の版が書いたもの）は、新しいファイルを書いたあとに消す。その行がないファイルは利用者かパッケージのものとして残す。ファイルがアプリ自身のものなら、同じデータフォルダーの`icons/hicolor/256x256/apps/astarot.png`も、無ければ書く。AppImageやtarはデスクトップファイルが指すアイコンを入れないためである |
 
 UIは独自の状態を持たない（`localStorage`も使わない）。画面の状態はすべて中核から受け取る。
 
