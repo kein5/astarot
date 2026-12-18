@@ -136,9 +136,69 @@ struct Review {
     model: String,
 }
 
+fn failure_reason(code: Option<&str>, provider: Option<&str>) -> Key {
+    match code {
+        Some("talk_unreachable") if provider == Some("vllm_omni") => text::errors_local::TALK_UNREACHABLE,
+        Some("asr_capture_stream_create_failed" | "talk_microphone_failed") => text::errors::TALK_MICROPHONE_FAILED,
+        Some("talk_key_required") if provider == Some("gemini") => text::START_NEEDS_GEMINI_KEY,
+        Some(code) => Key::find(&format!("talk_ai.errors.{code}"))
+            .filter(|key| key.variables().is_empty())
+            .unwrap_or(text::output::FAILED),
+        None => text::output::FAILED,
+    }
+}
+
 impl TalkAiPage {
+    fn start_problem(&self, review: &Review) -> Option<String> {
+        use astarot_i18n::keys::cpui::settings::translation as common;
+        let local = review.provider == "vllm_omni";
+        if self.writes.has_pending() {
+            return Some(common::SAVING.to_string());
+        }
+        if local && self.fields.text(URL).unwrap_or_default().trim().is_empty() {
+            return Some(text::NEEDS_ADDRESS.to_string());
+        }
+        let fields = [
+            (PROVIDER, labels::PROVIDER), (VOICE, labels::VOICE), (INSTRUCTIONS, labels::INSTRUCTIONS),
+            (MODEL, text::gemini_model::LABEL), (OPENAI_KEY, text::key::LABEL),
+            (GEMINI_KEY, text::key_gemini::LABEL), (URL, text::local_url::LABEL),
+        ];
+        for (id, label) in fields {
+            if id == URL && !local { continue; }
+            if self.fields.problem(id).is_some() || self.writes.refusal(id).is_some() {
+                return Some(tr!(text::FIX_FIELD, field = label.to_string()).to_string());
+            }
+            if id == URL && self.fields.text(URL) != Some(&review.destination) {
+                return Some(labels::UNSAVED.to_string());
+            }
+            if self.fields.is_changed(id) {
+                return Some(if matches!(id, OPENAI_KEY | GEMINI_KEY) {
+                    common::KEY_ENTER.to_string()
+                } else {
+                    tr!(text::UNSAVED_FIELD, field = label.to_string()).to_string()
+                });
+            }
+        }
+        let key = match review.provider.as_str() {
+            "openai" => Some((&self.openai, text::START_NEEDS_KEY)),
+            "gemini" => Some((&self.gemini, text::START_NEEDS_GEMINI_KEY)),
+            _ => None,
+        };
+        if let Some((read, missing)) = key {
+            if read.slot.is_pending() { return Some(astarot_i18n::keys::common::LOADING.to_string()); }
+            if let Some(error) = &read.error { return Some(error.clone()); }
+            if read.value["configured"] != true { return Some(missing.to_string()); }
+        }
+        if review.provider == "gemini" && review.model.is_empty() {
+            return Some(text::START_NEEDS_MODEL.to_string());
+        }
+        if review.destination.trim().is_empty() { return Some(text::NEEDS_ADDRESS.to_string()); }
+        self.proxy.review.is_some().then(|| text::PROXY_REVIEW.to_string())
+    }
+
     fn read_outputs(&mut self, link: &CoreLink, action: Refresh) {
         self.refreshing = Some(action);
+        self.devices.error = None;
         self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
     }
 
@@ -232,16 +292,42 @@ impl TalkAiPage {
         let stream = (self.route != Route::Game).then_some(if self.stream.is_empty() { default } else { &self.stream });
         let shared: Vec<_> = game.into_iter().chain(stream).filter(|id| shared_device(id, &local)).collect();
         let pipewire = self.devices.value["pipewire"] == true;
-        let bindings: Vec<_> = [(game, self.game.is_empty()), (stream, self.stream.is_empty())]
-            .into_iter()
-            .filter_map(|(id, system)| {
-                let id = id?;
-                let device = self.devices.value["devices"].as_array()?.iter().find(|d| d["id"] == id)?;
-                device.get("identity").map(|identity| json!({ "system": system, "identity": identity }))
-            })
-            .collect();
+        let pending = self.devices.slot.is_pending();
+        let refreshed = if pending { None } else { self.refreshing.take() };
+        let mut bindings = Vec::new();
+        let mut blocked = false;
+        if self.devices.error.is_some() || !self.devices.value["error"].is_null() {
+            blocked = true;
+            status_readout(ui, theme, ReadoutTone::Warning, &output::LIST_FAILED.to_string());
+        } else if !self.devices.value.is_null() {
+            let mut warned_default = false;
+            for (id, system, label) in [
+                (game, self.game.is_empty(), output::GAME_DEVICE),
+                (stream, self.stream.is_empty(), output::STREAM_DEVICE),
+            ] {
+                let Some(id) = id else { continue };
+                let identity = self.devices.value["devices"].as_array()
+                    .and_then(|items| items.iter().find(|d| d["id"] == id))
+                    .and_then(|device| device.get("identity"));
+                if id.is_empty() || !selectable(id) || (pipewire && identity.is_none()) {
+                    blocked = true;
+                    if system && warned_default { continue; }
+                    warned_default |= system;
+                    let reason = if system {
+                        output::UNAVAILABLE.to_string()
+                    } else {
+                        tr!(output::SELECTED_MISSING, output = label.to_string()).to_string()
+                    };
+                    status_readout(ui, theme, ReadoutTone::Warning, &reason);
+                } else if let Some(identity) = identity {
+                    bindings.push(json!({ "system": system, "identity": identity }));
+                }
+            }
+        } else {
+            blocked = true;
+        }
         let public = !shared.is_empty();
-        if public {
+        if public && !blocked {
             status_readout(ui, theme, ReadoutTone::Warning, &output::WARNING.to_string());
         }
         let review = Review {
@@ -257,30 +343,13 @@ impl TalkAiPage {
             voice: config.read(keys::TALK_AI_VOICE),
             model: config.read(keys::TALK_AI_GEMINI_MODEL),
         };
-        let missing = match review.provider.as_str() {
-            "openai" if self.openai.value["configured"] != true => Some(text::START_NEEDS_KEY),
-            "gemini" if self.gemini.value["configured"] != true => Some(text::START_NEEDS_GEMINI_KEY),
-            "gemini" if review.model.is_empty() => Some(text::START_NEEDS_MODEL),
-            _ => None,
-        };
-        if let Some(reason) = missing {
-            status_readout(ui, theme, ReadoutTone::Info, &reason.to_string());
+        if let Some(reason) = self.start_problem(&review) {
+            blocked = true;
+            status_readout(ui, theme, ReadoutTone::Info, &reason);
         }
-        let pending = self.devices.slot.is_pending();
-        let refreshed = if pending { None } else { self.refreshing.take() };
-        let unavailable = self.devices.error.is_some() || !self.devices.value["error"].is_null()
-            || (pipewire && review.bindings.len() != game.into_iter().chain(stream).count())
-            || game.into_iter().chain(stream).any(|id| id.is_empty() || !selectable(id));
-        if unavailable && !self.devices.value.is_null() {
-            status_readout(ui, theme, ReadoutTone::Warning, &output::UNAVAILABLE.to_string());
+        if pending {
+            status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string());
         }
-        let blocked = unavailable || missing.is_some() || self.writes.has_pending() || self.proxy.review.is_some()
-            || review.destination.is_empty()
-            || (review.provider == "vllm_omni" && self.fields.text(URL) != Some(&review.destination))
-            || [INSTRUCTIONS, VOICE, MODEL].iter().any(|id| self.fields.is_changed(id))
-            || [INSTRUCTIONS, VOICE, MODEL, PROVIDER, OPENAI_KEY, GEMINI_KEY]
-                .iter()
-                .any(|id| self.fields.problem(id).is_some() || self.writes.refusal(id).is_some());
         // Start shows a fresh review. Agree only proceeds if the same review
         // survived the read, including the identity and sharing of both sinks.
         let unchanged = self.review.as_ref() == Some(&review);
@@ -291,10 +360,17 @@ impl TalkAiPage {
         if blocked || (!unchanged && !show_fresh) {
             self.review = None;
             self.acknowledged = false;
-            if link.talk_ai().phase == Phase::Failed && link.talk_ai().mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
-                status_readout(ui, theme, ReadoutTone::Failed, &output::FAILED.to_string());
+            let live = link.talk_ai();
+            if live.phase == Phase::Failed && live.mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
+                let reason = failure_reason(live.error.as_deref(), live.provider_id.as_deref());
+                status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
             }
             let start = ui.button(text::START.to_string()).disabled(blocked || pending).response();
+            if pending && self.refreshing.is_some() {
+                let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
+                page.tab_stop(&cancel);
+                if cancel.clicked() { self.reset_answers(); }
+            }
             if !blocked && !pending {
                 page.tab_stop(&start);
                 if start.clicked() {
@@ -311,44 +387,51 @@ impl TalkAiPage {
             self.review = Some(review);
         }
         let review = self.review.as_ref().unwrap();
-        ui.text(consent::TITLE.to_string()).w_fill();
-        ui.text(output::SENDS.to_string()).w_fill();
-        let name = entry["name"].as_str().unwrap_or_default();
-        ui.text(format!("{name} · {}", review.destination)).w_fill();
-        if entry["cloud"] == true {
-            ui.text(consent::CLOUD.to_string()).w_fill();
-        }
-        for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
-            if let Some(id) = device {
-                let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
-                ui.text(format!("{purpose} · {label}")).w_fill();
+        let (mut cancelled, mut agreed) = (false, false);
+        setting_group(ui, theme, &consent::TITLE.to_string(), |ui| {
+            ui.text(output::SENDS.to_string()).w_fill();
+            let name = entry["name"].as_str().unwrap_or_default();
+            ui.text(format!("{name} · {}", review.destination)).w_fill();
+            if entry["cloud"] == true {
+                ui.text(consent::CLOUD.to_string()).w_fill();
             }
-        }
-        let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
-        page.tab_stop(&cancel);
-        if cancel.clicked() {
-            self.reset_answers();
-            return;
-        }
-        // Keep the first target in place. Repeated clicks and Enter must never
-        // land on the final consent, even when both arrive in adjacent frames.
-        if public {
-            let ack = ui.key("share-answers", |ui| {
-                ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
-            });
-            if !self.acknowledged {
-                page.tab_stop(&ack);
-                self.acknowledged = ack.clicked();
+            for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
+                if let Some(id) = device {
+                    let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
+                    ui.text(format!("{purpose} · {label}")).w_fill();
+                }
+            }
+            let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
+            page.tab_stop(&cancel);
+            if cancel.clicked() {
+                cancelled = true;
                 return;
             }
-        }
-        let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().response());
-        page.tab_stop(&agree);
-        if agree.clicked() && pipewire && !pending && !show_fresh {
+            // Keep the first target in place. Repeated clicks and Enter must never
+            // land on the final consent, even when both arrive in adjacent frames.
+            if public {
+                ui.text(output::PERMISSION_STEP.to_string()).w_fill();
+                let ack = ui.key("share-answers", |ui| {
+                    ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+                });
+                if !self.acknowledged {
+                    page.tab_stop(&ack);
+                    self.acknowledged = ack.clicked();
+                    return;
+                }
+                ui.text(output::START_STEP.to_string()).w_fill();
+            }
+            let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
+            if !pending { page.tab_stop(&agree); }
+            agreed = !pending && agree.clicked();
+        });
+        if cancelled {
+            self.reset_answers();
+        } else if agreed && pipewire && !show_fresh {
             self.read_outputs(link, Refresh::Connect);
-            return;
-        }
-        if (!pipewire && agree.clicked()) || (unchanged && refreshed == Some(Refresh::Connect)) {
+        } else if (!public || self.acknowledged)
+            && ((!pipewire && agreed) || (unchanged && refreshed == Some(Refresh::Connect)))
+        {
             link.start_talk_ai(Consent::Planned {
                 provider: &review.provider,
                 destination: &review.destination,
@@ -457,6 +540,7 @@ impl TalkAiPage {
             self.left(link);
         }
         let link = ready;
+        let windows = config.environment().platform == astarot_core::config::Platform::Windows;
         let busy = link.is_some_and(|link| locked(link.talk_ai().phase));
         let edit = link.filter(|_| !busy);
         if busy {
@@ -535,9 +619,9 @@ impl TalkAiPage {
                         id: "talk_ai_local_vision",
                         name: "talk_ai_local_vision",
                         label: labels::VISION,
-                        description: Some(text::local_vision::DESC),
+                        description: Some(if windows { text::WINDOWS_SCREEN } else { text::local_vision::DESC }),
                         on: config.read(keys::TALK_AI_LOCAL_VISION),
-                        blocked: None,
+                        blocked: windows.then(|| text::WINDOWS_SCREEN.to_string()).as_deref(),
                     },
                 );
             });
@@ -578,6 +662,21 @@ impl TalkAiPage {
                 use astarot_platform::TalkAction;
                 let live = link.talk_ai();
                 if live.mode == Some(crate::core_link::talk_ai::Mode::Direct) {
+                    if matches!(live.phase, Phase::Starting | Phase::Connecting) {
+                        let name = live.provider_name.as_deref().or_else(|| {
+                            self.catalog.value.as_array()?.iter()
+                                .find(|item| item["id"].as_str() == live.provider_id.as_deref())?["name"].as_str()
+                        }).or(live.provider_id.as_deref()).unwrap_or_default();
+                        let state = if live.phase == Phase::Starting {
+                            tr!(text::status::STARTING, name = name).to_string()
+                        } else {
+                            tr!(text::status::CONNECTING, name = name).to_string()
+                        };
+                        status_readout(ui, theme, ReadoutTone::Info, &state);
+                        let stop = ui.button(text::STOP.to_string()).outline().response();
+                        page.tab_stop(&stop);
+                        if stop.clicked() { link.control_talk_ai(TalkAction::Stop, live.generation); }
+                    }
                     for (action, label) in [(TalkAction::Interrupt, text::INTERRUPT), (TalkAction::EndTurn, text::END_TURN)] {
                         if live.allows(action) {
                             let button = ui.button(label.to_string()).outline().response();
@@ -606,7 +705,9 @@ impl TalkAiPage {
             let provider = config.read(keys::TALK_AI_PROVIDER);
             let vision = self.catalog.value.as_array().is_some_and(|items| items.iter()
                 .any(|e| e["id"] == provider && e["vision"] == true));
-            if !vision || (provider == "vllm_omni" && !config.read(keys::TALK_AI_LOCAL_VISION)) {
+            if windows {
+                self.screen_review = None;
+            } else if !vision || (provider == "vllm_omni" && !config.read(keys::TALK_AI_LOCAL_VISION)) {
                 self.screen_review = None;
                 status_readout(ui, theme, ReadoutTone::Info, &text::badge::VOICE_ONLY.to_string());
             } else {
@@ -962,6 +1063,28 @@ fn numbers<const N: usize>(saved: i64, choices: [i64; N], label: impl Fn(i64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_failure_after_handshake_does_not_blame_the_server() {
+        use text::errors::*;
+        // WASAPI initialize_failed becomes AsrCaptureStreamCreateFailed at the
+        // capture boundary and TalkMicrophoneFailed in the Talk AI worker.
+        for (code, expected) in [
+            ("asr_capture_stream_create_failed", TALK_MICROPHONE_FAILED),
+            ("talk_microphone_failed", TALK_MICROPHONE_FAILED),
+            ("talk_microphone_missing", TALK_MICROPHONE_MISSING),
+            ("talk_key_refused", TALK_KEY_REFUSED),
+            ("talk_handshake_refused", TALK_HANDSHAKE_REFUSED),
+            ("talk_unreachable", text::errors_local::TALK_UNREACHABLE),
+            ("talk_session_timeout", TALK_SESSION_TIMEOUT),
+            ("talk_output_failed", TALK_OUTPUT_FAILED),
+            ("other", text::output::FAILED),
+            ("unknown", text::output::FAILED),
+        ] {
+            assert_eq!(failure_reason(Some(code), Some("vllm_omni")), expected);
+        }
+        assert_eq!(failure_reason(Some("talk_unreachable"), Some("openai")), TALK_UNREACHABLE);
+    }
 
     #[test]
     fn both_modes_lock_from_the_start_request_until_the_session_ends() {

@@ -204,6 +204,7 @@ impl Run {
     }
 
     pub fn restart(mut self) -> Self {
+        let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
         let platform = self.link.backend().core().config().environment().platform;
