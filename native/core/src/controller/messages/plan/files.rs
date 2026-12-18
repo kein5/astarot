@@ -57,32 +57,39 @@ impl Batch {
 
 // Keep only notification data after a worker exits. A later save must not
 // discard a path or gap the user has not yet reviewed.
+#[derive(Default)]
 struct Warnings {
     id: u64,
     gaps: Vec<(String, u64)>,
     partial: Vec<String>,
+    no_audio: Vec<String>,
     cleanup: Vec<String>,
     relocated: Vec<PathBuf>,
 }
 
 impl Warnings {
     fn read(batch: &Batch) -> Self {
-        let mut warnings = Self { id: batch.id, gaps: Vec::new(), partial: Vec::new(), cleanup: Vec::new(), relocated: Vec::new() };
-        for (_, progress) in &batch.workers {
-            warnings.partial.extend(progress.partial.lock().unwrap().iter().cloned());
-            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
-            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
-        }
+        let mut warnings = Self { id: batch.id, ..Self::default() };
         for (name, at) in &batch.results {
             let at = at.load(Relaxed);
             if at != GOOD {
                 warnings.gaps.push((name.clone(), at));
             }
         }
+        for (_, progress) in &batch.workers {
+            match &*progress.recording.lock().unwrap() {
+                Some(InterruptedRecording::Playable(name)) => warnings.partial.push(name.clone()),
+                Some(InterruptedRecording::NoAudio(name)) => warnings.no_audio.push(name.clone()),
+                None => {}
+            }
+            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
+            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
+        }
         warnings
     }
 
     fn show(&self, status: &mut FileStatus) {
+        status.no_audio.extend(self.no_audio.iter().cloned());
         status.partial.extend(self.partial.iter().cloned());
         status.gaps.extend(self.gaps.iter().cloned());
         status.cleanup.extend(self.cleanup.iter().cloned());
@@ -121,6 +128,7 @@ pub struct FileStatus {
     pub warning_ids: Vec<u64>,
     pub gaps: Vec<(String, u64)>,
     pub partial: Vec<String>,
+    pub no_audio: Vec<String>,
     pub cleanup: Vec<String>,
     pub relocated: Vec<(u64, PathBuf)>,
 }
@@ -136,12 +144,17 @@ struct Output {
     tx: SyncSender<Packet>,
     progress: Arc<Progress>,
 }
+enum InterruptedRecording {
+    Playable(String),
+    NoAudio(String),
+}
+
 struct Progress {
     cleanup: Mutex<Vec<String>>,
     relocated: Mutex<Vec<PathBuf>>,
     missing: Arc<AtomicU64>,
     interrupted: AtomicU64,
-    partial: Mutex<Option<String>>,
+    recording: Mutex<Option<InterruptedRecording>>,
     audio_us: AtomicU64,
 }
 struct Packet {
@@ -161,7 +174,7 @@ impl Progress {
             relocated: Mutex::default(),
             missing: Arc::new(AtomicU64::new(GOOD)),
             interrupted: AtomicU64::new(GOOD),
-            partial: Mutex::default(),
+            recording: Mutex::default(),
             audio_us: AtomicU64::new(0),
         }
     }
@@ -563,9 +576,12 @@ fn write_stream(
     }
     let interrupted = progress.interrupted.load(Relaxed);
     if interrupted != GOOD {
-        if segment > 0 {
-            *progress.partial.lock().unwrap() = Some(path.to_string_lossy().into_owned());
-        }
+        let name = path.to_string_lossy().into_owned();
+        *progress.recording.lock().unwrap() = Some(if segment > 0 {
+            InterruptedRecording::Playable(name)
+        } else {
+            InterruptedRecording::NoAudio(name)
+        });
         progress.fail(interrupted);
     }
     Ok(())
@@ -917,6 +933,7 @@ mod tests {
             assert_eq!(status.gaps.len(), 1);
             assert!(status.finished.is_empty());
             assert_eq!(status.partial.len(), usize::from(received));
+            assert_eq!(status.no_audio.len(), usize::from(!received));
             assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");
             assert!(unfinished(dir.path()).unwrap().names.is_empty());
             if received {
@@ -926,6 +943,7 @@ mod tests {
                 assert_eq!(&wav[4..8], &2436u32.to_le_bytes());
                 assert_eq!(&wav[40..44], &2400u32.to_le_bytes());
             } else {
+                assert_eq!(status.no_audio[0], status.gaps[0].0);
                 assert!(!dir.path().join(&status.gaps[0].0).exists());
             }
         }
@@ -943,6 +961,7 @@ mod tests {
         core.file_audio("chat", i64::MAX, core.file_status().active, Some(&AudioFrame::mono(vec![0; 32002], 8000).unwrap()));
         assert!(core.saving_files());
         assert!(core.incomplete_files()[0].0.ends_with("chat.wav"));
+        assert!(core.file_status().no_audio.is_empty());
         core.process_message(&crate::controller::messages::CHAT, "next", None, None, None, None);
         core.stop_files();
         assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");

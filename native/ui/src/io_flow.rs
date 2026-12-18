@@ -540,6 +540,18 @@ pub struct IoFlow {
     seq: u64,
 }
 
+fn file_gap_warnings(status: &files::FileStatus) -> Vec<String> {
+    status.gaps.iter().map(|(name, ms)| {
+        if status.no_audio.contains(name) {
+            text::FILE_NO_AUDIO.to_string()
+        } else if status.partial.contains(name) {
+            tr!(text::FILE_PARTIAL_WAV, file = name).to_string()
+        } else {
+            tr!(text::FILE_GAP, file = name, ms = *ms).to_string()
+        }
+    }).collect()
+}
+
 impl IoFlow {
     pub fn new() -> Self {
         Self::default()
@@ -727,6 +739,8 @@ impl IoFlow {
         }
         problems.extend(self.recovery.iter().cloned());
         let status = core.file_status();
+        let gap_warnings = file_gap_warnings(&status);
+        let incomplete = !gap_warnings.is_empty();
         let mut file_updates = Vec::new();
         for n in status.finalizing {
             file_updates.push(tr!(text::FILE_FINISHING, n = n).to_string());
@@ -744,15 +758,7 @@ impl IoFlow {
         for file in status.cleanup {
             problems.push(tr!(text::FILE_CLEANUP, file = file).to_string());
         }
-        let gaps = status.gaps;
-        let incomplete = !gaps.is_empty();
-        for (name, ms) in gaps {
-            if status.partial.contains(&name) {
-                problems.push(tr!(text::FILE_PARTIAL_WAV, file = name).to_string());
-            } else {
-                problems.push(tr!(text::FILE_GAP, file = name, ms = ms).to_string());
-            }
-        }
+        problems.extend(gap_warnings);
         Projects {
             saving: status.active,
             file_updates,
@@ -868,6 +874,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn recording_warnings_distinguish_playable_absent_and_unfinished_files() {
+        let status = files::FileStatus {
+            gaps: vec![("saved.wav".into(), 1), ("absent.wav".into(), 2), ("broken.wav".into(), 3)],
+            partial: vec!["saved.wav".into()],
+            no_audio: vec!["absent.wav".into()],
+            ..Default::default()
+        };
+        for (language, playable, absent, unfinished) in [
+            ("en", "play", "did not create", "Incomplete"),
+            ("ja", "再生できます", "作成しませんでした", "未完了"),
+        ] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let warnings = file_gap_warnings(&status);
+            assert!(warnings[0].contains("saved.wav") && warnings[0].contains(playable));
+            assert!(warnings[1].contains(absent) && !warnings[1].contains("absent.wav"));
+            assert!(warnings[2].contains("broken.wav") && warnings[2].contains(unfinished));
+            assert!(!text::FILE_INCOMPLETE.to_string().to_lowercase().contains(&unfinished.to_lowercase()));
+            println!("{language} {} {warnings:?}", text::FILE_INCOMPLETE);
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
