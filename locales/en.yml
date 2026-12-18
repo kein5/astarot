@@ -1133,7 +1133,7 @@ config_page:
         multi_lines: "Multiple lines"
         overlay_enable_single: "Show captions (single line)"
         overlay_enable_multi: "Show captions (multiple lines)"
-        restore_default_settings: "Reset to default settings"
+        restore_default_settings: "Reset both single-line and multi-line captions"
         position: "Position"
         rotation: "Rotation"
         x_position: "X-axis (left-right)"
@@ -2597,7 +2597,7 @@ quick_chat:
     platform_unknown: "The shortcut platform could not be detected. Reopen settings to try again."
     open_failed: "The input window could not be opened or focused. Try opening it again from Hotkeys settings."
     quick_chat_not_ready: "Could not send. Your draft is kept. Check that the main window is ready and settings are closed."
-    quick_chat_unconfirmed: "Sending has not been confirmed yet. Your draft is kept, and the next send waits until it is confirmed."
+    quick_chat_unconfirmed: "Delivery is unconfirmed. Sending again may duplicate the message."
     quick_chat_busy: "Another message is still being handed to the main window."
 
 voice_setup_errors:
@@ -3822,7 +3822,7 @@ first_run_setup:
         use: "Turn on {{switches}} on the left to use it."
         unused: "Not used: no model was installed. {{switches}} can stay off."
     later: "Later"
-    done: "Done"
+    done: "End setup guide"
     # The one consent and start for every feature chosen (#1266). choose_other is the action of a
     # button to a settings page (config_page.page_link.do).
     total: "Total {{size}}"
@@ -4584,6 +4584,22 @@ resource_forecast:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    safeguard:
+        starting: "Starting"
+        stopping: "Stopping"
+        edit_draft: "Edit draft"
+        back: "Keep working"
+        discard: "Discard unsaved changes to this plan?"
+        clear: "Clear the conversation record?"
+        clear_scope: "This removes the record from ASTAROT. Separately saved logs will remain."
+        cancel_download: "Cancel the download of {{name}}?"
+        cancel_scope: "The partial file will be deleted. The next download will start from the beginning."
+        stop_download: "Cancel download"
+        quit: "Quit ASTAROT?"
+        quit_scope: "Downloads, file saves and conversations in progress will stop."
+        return_setup: "Back to setup"
+        no_block: "No setup issues found"
+        unknown: "Status unavailable"
     log_folder_interrupted: "The log folder change could not be confirmed. Check the folder in Advanced settings."
     log_folder_capture_pending: "Wait for the log folder change before starting capture."
     log_folder_pending: "Wait for the log folder change before sending."
@@ -4955,6 +4971,7 @@ cpui:
         backend_exited: "The ASTAROT engine stopped unexpectedly (exit code: {{code}})."
         auto_mic_off_failed: "Could not turn off automatic microphone selection."
         caption_permission_required: "Review microphone caption access in Speech recognition settings. Approve the new destination or revoke access."
+        mic_open_failed: "Could not open the microphone. Check microphone permissions and whether another app is using it."
         caption_worker_failed: "Microphone captions stopped. Check the local server, then start Mic input again."
         mic_start_failed: "Could not start microphone recognition. Check that a microphone is available, and check the settings."
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."

@@ -308,6 +308,7 @@ pub struct SettingsApp {
     telemetry: Telemetry,
     /// The first-run setup, over the settings while it is open.
     first_run: FirstRun,
+    ask_quit: bool,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     /// The models of one's own, under the model list.
@@ -644,6 +645,7 @@ impl SettingsApp {
             },
             telemetry: Telemetry::new(),
             first_run: FirstRun::new(),
+            ask_quit: false,
             downloads: ModelDownloads::new(),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
@@ -1010,6 +1012,41 @@ impl SettingsApp {
                 }
             }
         }
+    }
+
+    fn work_in_progress(&mut self) -> bool {
+        self.io_flow.files_pending()
+            || self.realtime.as_ref().is_some_and(|controller| {
+                let status = controller.backend().core().file_status();
+                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
+            })
+            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
+            || self.updater.fetch_progress().is_some()
+            || self.runtimes.is_busy()
+            || self.downloads.busy_on_exit()
+            || self.transcription_page.downloads_mut().busy_on_exit()
+            || self.tts_page.downloads_mut().busy_on_exit()
+            || self.translation_page.downloads_mut().busy_on_exit()
+            || self.ocr.downloads_mut().busy_on_exit()
+    }
+
+    fn confirm_quit(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        use astarot_i18n::keys::cpui::safeguard;
+        const QUIT: &str = "quit-busy";
+        if std::mem::take(&mut self.ask_quit) && !ui.is_dialog_open(QUIT) {
+            ui.open_dialog(QUIT);
+        }
+        if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
+            Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
+            self.finish_quit();
+            ui.quit();
+        }
+    }
+
+    fn finish_quit(&mut self) {
+        self.save_llm_instructions_on_leaving();
+        self.save_typed_before_exit();
+        self.shutdown_on_exit();
     }
 
     fn shutdown_on_exit(&self) {
@@ -1810,6 +1847,7 @@ impl App for SettingsApp {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
+                self.first_run.return_button(ui);
                 // Keep both voice actions visible while the rest of the page scrolls.
                 ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
                 let (_, area) = ui.scroll()
@@ -1886,6 +1924,7 @@ impl App for SettingsApp {
                 .bg(theme.palette.canvas)
                 .children(|ui| {
                     self.talk_frame(ui, false);
+                    self.first_run.return_button(ui);
                     render_settings_top_bar(
                         ui,
                         &theme,
@@ -2231,6 +2270,8 @@ impl App for SettingsApp {
             self.show_startup_failure(ui, &theme, &link);
         }
 
+        self.confirm_quit(ui, &theme);
+
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
@@ -2269,6 +2310,10 @@ impl App for SettingsApp {
                 self.message.left(&link);
             }
             return true;
+        }
+        if !self.close_hides_to_tray() && self.work_in_progress() {
+            self.ask_quit = true;
+            return false;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         // So is what is typed on the advanced page, also when the app stays in the tray.
@@ -2945,6 +2990,11 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                QuickChatAction::Edit => {
+                    self.quick_message.resume_editing();
+                    self.quick_sent_at = None;
+                    ui.request_repaint();
+                }
                 QuickChatAction::Close => {
                     self.quick_chat_closed();
                     ui.close_window();
@@ -3249,10 +3299,11 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Quit => {
-                // As closing the window: what is typed in the instructions' field is saved first.
-                self.save_llm_instructions_on_leaving();
-                self.save_typed_before_exit();
-                self.shutdown_on_exit();
+                if self.work_in_progress() {
+                    self.ask_quit = true;
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.finish_quit();
                 CommandEffect::Quit
             }
             AppCommand::Restart => {
@@ -4819,6 +4870,22 @@ mod tests {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         (dir, app)
+    }
+
+    #[test]
+    fn quitting_during_a_download_keeps_the_app_open_until_confirmed() {
+        let (_dir, mut app) = settings_for_test();
+        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
+            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
+        }));
+        for _ in 0..2 {
+            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+            assert!(app.ask_quit);
+        }
+        assert!(!app.close_requested(Window::MAIN));
+        assert!(!app.ended);
+        let (_dir, mut idle) = settings_for_test();
+        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
     }
 
     #[test]

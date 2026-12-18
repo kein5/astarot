@@ -181,6 +181,8 @@ impl Default for ControlPanel {
     }
 }
 
+const DISCARD: &str = "discard-plan";
+
 impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
@@ -208,6 +210,7 @@ impl ControlPanel {
         let theme = cx.theme;
         let mut actions = Vec::new();
         let box_had_keyboard = self.message_focused;
+        let confirming = ui.is_dialog_open(DISCARD);
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -271,10 +274,24 @@ impl ControlPanel {
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
+        // Keep the question outside the scrolling editor and its tab order.
+        if ui.is_dialog_open(DISCARD) {
+            if let Some(projects) = cx.flow.and_then(|view| view.projects.as_ref())
+                && let Some(item) = &self.editing
+                && !projects.busy && !projects.saved.contains(item) && item != &projects.default
+            {
+                if crate::confirm::ask(ui, theme, DISCARD, &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(), None, &flow_text::DISCARD.to_string()) {
+                    self.editing = projects.saved.iter().find(|p| p.id == item.id).cloned();
+                    self.project_source = None;
+                }
+            } else {
+                ui.close_dialog(DISCARD);
+            }
+        }
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
-        if ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
+        if !confirming && ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
             actions.push(PanelAction::Close);
         }
         actions
@@ -601,9 +618,7 @@ impl ControlPanel {
                 actions.push(PanelAction::SaveProject(Box::new(item.clone())));
             }
             if button(ui, &mut self.stops, words::DISCARD.to_string(), unlocked) {
-                self.editing = view.saved.iter().find(|p| p.id == item.id).cloned();
-                self.project_source = None;
-                return;
+                ui.open_dialog(DISCARD);
             }
         } else {
             if item.has_files() && view.active.as_ref() == Some(&item) && view.saving.is_none() {

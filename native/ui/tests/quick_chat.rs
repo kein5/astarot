@@ -265,6 +265,15 @@ fn while_a_message_is_on_its_way_it_cannot_be_edited_or_sent_again() {
     assert!(stage.says(&text::QUICK_CHAT_UNCONFIRMED.to_string()));
     stage.key(Key::Enter);
     assert!(stage.take_asked().is_empty());
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some(astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()));
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), vec![QuickChatAction::Edit]);
+    stage.app.shown = Shown::Idle;
+    stage.frames(2);
+    stage.type_text("x");
+    assert_eq!(stage.app.draft, "firstx");
+    assert!(stage.take_asked().is_empty());
 }
 
 #[test]
@@ -296,6 +305,12 @@ fn a_narrow_low_window_at_a_large_ui_size_keeps_the_field_and_the_button() {
     let _language = astarot_i18n::testing::use_language("ja");
     let stage = Stage::sized(Shown::Unconfirmed, true, 320.0, 120.0, 200);
     assert!(stage.named(&field_name()).is_some(), "{:?}", stage.names());
+    let edit = stage.button(&astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()).bounds().unwrap();
+    let send = stage.button(&text::SEND.to_string()).bounds().unwrap();
+    let warning = stage.named(&text::QUICK_CHAT_UNCONFIRMED.to_string()).unwrap().bounds().unwrap();
+    assert!(warning.x1 - warning.x0 > 240.0, "the warning wraps across the window");
+    assert!(edit.x0 >= 0.0 && edit.x1 <= send.x0 && send.x1 <= 320.0, "both buttons fit");
+    assert!(stage.button(&text::SEND.to_string()).is_disabled());
     assert!(stage.named(&text::SEND.to_string()).is_some(), "{:?}", stage.names());
 }
 
