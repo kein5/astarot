@@ -1452,6 +1452,47 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
 }
 
 #[test]
+fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_starting_capture() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let saved = "speaker:PipeWire:7:11:usb";
+    let run = Run::start_on(astarot_core::config::Platform::Linux, |config, services| {
+        services.audio = Arc::new(support::TestAudio::PipeWireSpeaker);
+        config["AUTO_SPEAKER_SELECT"] = serde_json::json!(false);
+        config["SELECTED_SPEAKER_DEVICE"] = serde_json::json!("Headset");
+        config["SELECTED_SPEAKER_DEVICE_ID"] = serde_json::json!(saved);
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let device = "Speaker device: Device";
+    let warning = "Select a speaker again or turn on Auto select.";
+    stage.frames_until("the missing speaker and its replacement", |s| {
+        s.says(warning) && !s.node(Role::ComboBox, device).is_disabled()
+    });
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
+    let mark = run.received().len();
+    stage.tab_to(Role::Button, "Refresh devices");
+    stage.key(Key::Space);
+    stage.frames(2);
+    assert_eq!(run.received()[mark..].iter().filter(|p| *p == "/get/data/selectable_speaker_device_options").count(), 1);
+    stage.frames_until("the refreshed speaker list", |s| !s.node(Role::ComboBox, device).is_disabled());
+    assert_eq!(stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID), saved);
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
+    assert!(stage.says(warning));
+
+    stage.tab_to(Role::ComboBox, device);
+    stage.key(Key::Down);
+    stage.frames_until("the replacement is saved", |s| {
+        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "speaker:PipeWire:7:12:usb" && !s.node(Role::ComboBox, device).is_disabled()
+    });
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Headset"));
+    assert!(!stage.says(warning));
+    assert_eq!(stage.app.device.checks_sent(Source::Speaker), 0);
+    assert!(!stage.app.device.is_checking(Source::Speaker));
+    assert!(!run.received()[mark..].iter().any(|p| matches!(p.as_str(), "/set/enable/check_speaker_threshold" | "/set/enable/transcription_receive")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_press() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

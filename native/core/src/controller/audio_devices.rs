@@ -360,9 +360,15 @@ impl AudioDevices {
     fn publish_locked(&self, source: Source, device: Option<&Device>, previous: Option<&Device>) {
         let snapshot = self.snapshot();
         let saved = self.saved(source);
+        // Keep the missing identity for the UI and for the next start. Clearing it
+        // would make realtime recognition fall back to the system default.
+        let missing = source == Source::Speaker && saved.pinned_monitor() && device.is_none();
         let choice = device_keys(source);
-        let name = device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone());
-        let identity = device_id(device).to_owned();
+        let (name, identity) = if missing {
+            (saved.name.clone(), saved.id.clone())
+        } else {
+            (device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone()), device_id(device).to_owned())
+        };
         let ambiguous = selection::ambiguous(&snapshot, source, device, &saved);
         if source == Source::Mic && (saved.id != identity || (!ambiguous && saved.name != name)) {
             self.mic_choice_revision.fetch_add(1, Ordering::SeqCst);
@@ -594,7 +600,7 @@ impl AudioDevices {
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
         let chosen = match (by_id, data.as_str()) {
             (true, Some(id)) if !id.is_empty() => resolve_device(&devices, id, None),
-            (false, Some(name)) => resolve_device(&devices, "", Some(name)),
+            (false, Some(name)) => resolve_device(&devices, "", Some(name)).filter(|d| source != Source::Speaker || d.node_name.is_none()),
             _ => None,
         };
         let Some(chosen) = chosen.cloned() else { return self.rollback(key) };

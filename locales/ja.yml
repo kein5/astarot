@@ -740,6 +740,10 @@ config_page:
             option_manual: "手動"
             desc_for_vad: "音声認識サーバー（speech.cpp）のSilero VADで人の声を検出し、話し終わるごとに音声認識へ送信します。BGMや環境音の誤認識を抑えやすくなります。同梱サーバーは録音を始めるときに自動で起動します。"
         speaker_device:
+            system_default: "システムの既定"
+            choose: "スピーカーを選択"
+            offline: "切断中 · {{device}}"
+            disconnected: "スピーカーを選び直すか「自動選択」をオンにしてください。"
             label: "スピーカー（デバイス）"
         speaker_dynamic_energy_threshold:
             label: "スピーカーの感度の決め方"
