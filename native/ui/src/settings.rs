@@ -3000,7 +3000,9 @@ impl SettingsApp {
         // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
         // text to speech that could not start). A start the user took back is no failure.
         let switch_refusal = self.switches.refusal().map(|refusal| refusal.words()).or_else(|| {
-            realtime_snap.as_ref().and_then(|snap| snap.last_error.clone()).filter(|error| !error.contains("tts_enable_cancelled"))
+            realtime_snap.as_ref().and_then(|snap| {
+                snap.tts_start_error.map(|key| key.to_string()).or_else(|| snap.last_error.clone())
+            })
         });
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
@@ -4869,6 +4871,8 @@ mod tests {
             send_to_chatbox: false,
             tts_enabled: false,
             tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
             caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: false,

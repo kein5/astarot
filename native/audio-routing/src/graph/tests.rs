@@ -219,26 +219,69 @@ fn the_route_names_begin_with_its_prefix() {
     assert!(!managed_ready(&data));
 }
 
+fn playback_graph() -> Graph {
+    let mut data = graph();
+    data.push(node(12, "speaker", "Audio/Sink", json!(112), json!({
+        "device.api":"alsa", "device.id":13, "api.alsa.pcm.card":0,
+        "factory.name":"api.alsa.pcm.sink", "api.alsa.pcm.stream":"playback"
+    })));
+    data.push(json!({"type":DEVICE, "id":13, "info":{"props":{
+        "media.class":"Audio/Device", "device.api":"alsa:pcm", "device.bus":"usb", "api.alsa.card":0
+    }}}));
+    data
+}
+
 #[test]
 fn local_playback_requires_unique_hardware_and_rejects_virtual_nodes() {
-    let mut data = graph();
-    let hardware = json!({"device.api":"alsa", "device.bus":"usb",
-        "factory.name":"api.alsa.pcm.sink", "api.alsa.pcm.stream":"playback"});
-    data.push(node(12, "speaker", "Audio/Sink", json!(112), hardware.clone()));
+    let mut data = playback_graph();
     assert_eq!(local_playback(&data, "speaker").unwrap().serial, 112);
-    for props in [
-        json!({}), json!({"node.virtual":true}), json!({"node.loopback":true}),
-        json!({"node.link-group":"pair"}), json!({"device.bus":"virtual"}),
-        json!({"factory.name":"support.null-audio-sink"}),
+    data[4]["info"]["props"]["device.bus"] = json!("bluetooth");
+    assert!(local_playback(&data, "speaker").is_none());
+    data[4]["info"]["props"]["device.bus"] = json!("pci");
+    data[4]["info"]["props"]["device.api"] = json!("alsa");
+    assert_eq!(local_playback(&data, "speaker").unwrap().serial, 112);
+    for index in [3, 4] {
+        for key in ["node.virtual", "node.loopback", "node.link-group", ROUTE_PROPERTY, BRIDGE_PROPERTY] {
+            let mut changed = data.clone();
+            changed[index]["info"]["props"][key] = json!(true);
+            assert!(local_playback(&changed, "speaker").is_none(), "{index} {key}");
+        }
+        for key in data[index]["info"]["props"].as_object().unwrap().keys() {
+            let mut changed = data.clone();
+            changed[index]["info"]["props"].as_object_mut().unwrap().remove(key);
+            assert!(local_playback(&changed, "speaker").is_none(), "{index} {key}");
+        }
+        let mut duplicate = data.clone();
+        let mut other = data[index].clone();
+        if index == 3 {
+            other["id"] = json!(14);
+            other["info"]["props"]["object.serial"] = json!(114);
+        }
+        duplicate.push(other);
+        assert!(local_playback(&duplicate, "speaker").is_none());
+    }
+}
+
+#[test]
+fn a_node_bus_cannot_replace_or_contradict_the_device() {
+    let mut data = playback_graph();
+    data[3]["info"]["props"]["device.bus"] = json!("usb");
+    assert!(local_playback(&data, "speaker").is_some());
+    for (index, key, value) in [
+        (3, "device.id", json!("13")), (3, "device.id", json!(11)),
+        (3, "device.api", json!("other")), (3, "device.bus", json!("virtual")),
+        (3, "factory.name", json!("support.null-audio-sink")),
+        (3, "api.alsa.pcm.stream", json!("capture")), (3, "media.class", json!("Audio/Source")),
+        (4, "api.alsa.card", json!(1)), (4, "device.api", json!("bluez5")),
+        (4, "device.bus", json!("pci")), (4, "device.bus", Value::Null),
+        (4, "media.class", json!("Audio/Sink")),
     ] {
         let mut changed = data.clone();
-        if props == json!({}) {
-            changed[3] = node(12, "speaker", "Audio/Sink", json!(112), props);
-        } else {
-            changed[3]["info"]["props"].as_object_mut().unwrap().extend(props.as_object().unwrap().clone());
-        }
-        assert!(local_playback(&changed, "speaker").is_none());
+        changed[index]["info"]["props"][key] = value;
+        assert!(local_playback(&changed, "speaker").is_none(), "{index} {key}");
     }
-    data.push(node(13, "speaker", "Audio/Sink", json!(113), hardware));
+    data[4]["type"] = json!(NODE);
+    assert!(local_playback(&data, "speaker").is_none());
+    data.pop();
     assert!(local_playback(&data, "speaker").is_none());
 }

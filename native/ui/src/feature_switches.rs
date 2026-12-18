@@ -388,6 +388,7 @@ pub struct FeatureSwitches {
     listening_held: bool,
     /// The voice pipeline's last error seen, to tell a new one.
     seen_error: Option<String>,
+    seen_tts_refusals: u64,
     was_ready: bool,
     refusal: Option<SwitchRefusal>,
     /// The blocked switch whose reason is shown: the one last pressed.
@@ -435,6 +436,10 @@ impl FeatureSwitches {
         if let Some(snap) = inputs.realtime {
             self.translation.observe(snap.translation_enabled);
             self.tts.observe(snap.tts_enabled);
+            if self.seen_tts_refusals != snap.tts_start_refusals {
+                self.seen_tts_refusals = snap.tts_start_refusals;
+                self.tts = Asked::default();
+            }
             if snap.last_error != self.seen_error {
                 self.seen_error.clone_from(&snap.last_error);
                 if snap.last_error.is_some() {

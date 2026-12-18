@@ -22,6 +22,7 @@ use crate::identity::Device;
 pub type Graph = Vec<Value>;
 
 pub const NODE: &str = "PipeWire:Interface:Node";
+pub const DEVICE: &str = "PipeWire:Interface:Device";
 pub const CORE: &str = "PipeWire:Interface:Core";
 pub const LINK: &str = "PipeWire:Interface:Link";
 pub const CLIENT: &str = "PipeWire:Interface:Client";
@@ -325,17 +326,39 @@ pub fn enumerate_outputs(graph: &[Value]) -> Result<Vec<OutputOption>> {
     Ok(result)
 }
 
-/// Only an unambiguous hardware playback node can skip sharing consent.
-/// A loopback, a software sink or incomplete metadata is not evidence of privacy.
-pub fn local_playback(graph: &[Value], name: &str) -> Option<Endpoint> {
-    let item = node(graph, name).ok()?;
-    let hardware = matches!(prop_str(item, "device.bus"), Some("pci" | "usb"))
-        && prop_str(item, "device.api") == Some("alsa")
-        && prop_str(item, "factory.name") == Some("api.alsa.pcm.sink")
-        && prop_str(item, "api.alsa.pcm.stream") == Some("playback");
-    if !hardware || prop(item, "node.virtual").is_some_and(|v| v != false)
+fn routed_or_virtual(item: &Value) -> bool {
+    prop(item, "node.virtual").is_some_and(|v| v != false)
         || prop(item, "node.loopback").is_some_and(|v| v != false)
         || prop(item, "node.link-group").is_some()
+        || props(item).is_some_and(has_route_marker)
+}
+
+/// PipeWire puts the bus on the Device. A bus copied to a node cannot stand
+/// in for a missing parent, or override conflicting evidence on either side.
+pub fn local_playback(graph: &[Value], name: &str) -> Option<Endpoint> {
+    let item = node(graph, name).ok()?;
+    if prop_str(item, "device.api") != Some("alsa")
+        || prop_str(item, "factory.name") != Some("api.alsa.pcm.sink")
+        || prop_str(item, "api.alsa.pcm.stream") != Some("playback")
+        || routed_or_virtual(item)
+    {
+        return None;
+    }
+    let id = u32::try_from(as_int(prop(item, "device.id")?)?).ok()?;
+    let mut matches = graph.iter().filter(|obj| obj.get("id").and_then(as_int) == Some(u64::from(id)));
+    let parent = matches.next()?;
+    if matches.next().is_some() || kind(parent) != Some(DEVICE)
+        || prop_str(parent, "media.class") != Some("Audio/Device")
+        || !matches!(prop_str(parent, "device.api"), Some("alsa" | "alsa:pcm"))
+        || routed_or_virtual(parent)
+    {
+        return None;
+    }
+    let bus = prop_str(parent, "device.bus")?;
+    let card = as_int(prop(parent, "api.alsa.card")?)?;
+    if !matches!(bus, "pci" | "usb")
+        || prop(item, "device.bus").is_some_and(|value| value != bus)
+        || as_int(prop(item, "api.alsa.pcm.card")?)? != card
     {
         return None;
     }

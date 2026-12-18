@@ -26,8 +26,9 @@ Before starting the conversation, go to "The AI's avatar" and select "Choose a V
 ### Share your screen
 
 1. Choose a service that accepts images and use local outputs for all answers. For vLLM-Omni, turn on "Allow screen sharing with this server" if the model accepts images.
-2. Start the conversation as described above. Once connected, go to "Screen sharing", choose "Screen to show" and select "Start screen sharing".
-3. Check the destination, source, interval and picture size. Select "Agree and share". If your system asks, choose the window or monitor to share.
+2. Before starting the conversation, go to "Screen sharing" and choose the type of screen under "Screen to show". You can also change this choice while connected, before sharing starts.
+3. Start the conversation as described above. Once connected, select "Start screen sharing".
+4. Check the destination, source, interval and picture size. Select "Agree and share". If your system asks, choose the window or monitor to share.
 
 Cancelling the system picker or stopping screen sharing ends the conversation.
 

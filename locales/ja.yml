@@ -2425,7 +2425,7 @@ voice_ui:
         tts_translation_not_ready: "翻訳結果の読み上げには翻訳が必要です。翻訳をオンにし、選択中の枠の翻訳先言語を有効にしてください。"
         tts_language_unsupported: "選択中の言語はTTSで読み上げられません。対応する言語を選んでください。"
         tts_output_missing: "TTSの出力先が未選択です。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。Linuxでは設定の「デバイス」→「音声経路」で「管理対象の仮想マイク」も選べます。"
-        speech_server_not_ready: "読み上げる言語のTTSサーバーが応答しません。外部サーバーを使う場合は、サーバーが動いていることと設定の「テキスト読み上げ（TTS）」のURLを確認してから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        speech_server_not_ready: "読み上げサーバーの準備ができていません。サーバーの起動と設定の「テキスト読み上げ（TTS）」のURLを確認し、読み上げをもう一度オンにしてください。"
         speech_server_model_invalid: "この言語の同梱TTSサーバーに使えるモデルがありません。設定の「テキスト読み上げ（TTS）」で「日本語TTS」または「多言語TTS」に既存のGGUFモデルファイルを指定し、「テキスト読み上げ（TTS）」をオンにしてください。"
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "同梱TTSサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。設定の「テキスト読み上げ（TTS）」のモデルのカードからもう一度取得するか、別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
