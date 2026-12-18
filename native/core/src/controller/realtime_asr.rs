@@ -873,7 +873,15 @@ impl Core {
             return false;
         }
         let dir = direction(source);
-        let active = Self::realtime_active(&self.realtime().state(), source);
+        let active = {
+            let state = self.realtime().state();
+            // Keep the previous indication until the OS confirms exit.
+            // This does not authorize any further delivery.
+            if state.owners[i].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping()) {
+                return false;
+            }
+            Self::realtime_active(&state, source)
+        };
         if active != toggle.shown[i] {
             toggle.shown[i] = active;
             match reason.filter(|_| !active) {
@@ -1359,9 +1367,14 @@ impl Core {
 
     /// `_disableRealtimeToggle`.
     pub(crate) fn disable_realtime_toggle(self: &Arc<Self>, source: Source) -> Reply {
-        self.invalidate_locked(&mut self.realtime().state(), source);
+        let unconfirmed = {
+            let mut state = self.realtime().state();
+            self.invalidate_locked(&mut state, source);
+            state.owners[index(source)].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping())
+        };
         self.publish_realtime_toggle(source, None);
-        ok(json!(false))
+        // The microphone switch already treats true as an unconfirmed stop.
+        ok(json!(unconfirmed))
     }
 
     /// The Device page's choice of `source` was saved ([`super::audio_devices::AudioDevices::on_choice`]):
@@ -1874,6 +1887,11 @@ impl Core {
                 }
                 if let Some(plan) = plan {
                     plan.lock().unwrap_or_else(|e| e.into_inner()).ended();
+                }
+                // Delivery can finish before the session has reaped its child.
+                // Wait here, outside the controller and plan locks.
+                while session.caption_worker_stopping() {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 core.realtime_ended(source, generation);
             })
