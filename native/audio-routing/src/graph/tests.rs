@@ -317,3 +317,53 @@ fn speaker_rows_require_physical_playback_and_bind_the_server_and_node() {
         assert_eq!(speaker_devices(&unsafe_graph), (vec![], None), "{key}");
     }
 }
+
+#[test]
+fn bluetooth_requires_a_connected_matching_parent_and_its_own_monitor() {
+    let mut data = graph();
+    data.push(node(12, "bluez_output.test.1", "Audio/Sink", json!(112), json!({
+        "device.api":"bluez5", "device.id":13, "factory.name":"api.bluez5.a2dp.sink",
+        "api.bluez5.profile":"a2dp-sink", "api.bluez5.address":"02:00:00:00:00:01", "node.description":"Headset"
+    })));
+    data.push(json!({"id":13, "type":DEVICE, "info":{"props":{
+        "media.class":"Audio/Device", "device.api":"bluez5", "device.bus":"bluetooth",
+        "api.bluez5.connection":"connected", "api.bluez5.address":"02:00:00:00:00:01"
+    }}}));
+    data.push(json!({"id":14, "type":PORT, "info":{"props":{"node.id":12, "port.direction":"out", "port.monitor":true}}}));
+    let name = "bluez_output.test.1";
+    let mut data = with_default(data, json!([{"subject":0,"key":"default.audio.sink","value":{"name":name}}]));
+    let (rows, default) = speaker_devices(&data);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Headset");
+    assert_eq!(default.as_ref(), rows.first());
+    assert_eq!(speaker_endpoint(&rows[0]), Some(endpoint(&data, name, "Audio/Sink").unwrap()));
+    assert!(local_playback(&data, name).is_none(), "listening must not grant sharing");
+    for (index, key, value) in [
+        (3, "device.api", json!("alsa")), (3, "factory.name", json!("support.null-audio-sink")),
+        (3, "api.bluez5.profile", json!("headset-head-unit")), (3, "device.bus", json!("usb")),
+        (3, "device.id", json!("13")), (3, "node.loopback", json!(true)), (3, "node.link-group", json!("loop")),
+        (3, ROUTE_PROPERTY, json!("v1")), (4, "node.virtual", json!(true)), (4, "media.class", json!("Audio/Sink")),
+        (4, "device.api", json!("alsa")), (4, "device.bus", json!("pci")),
+        (4, "api.bluez5.address", json!("02:00:00:00:00:02")), (4, "api.bluez5.connection", json!("disconnected")),
+        (5, "node.id", json!(11)), (5, "port.direction", json!("in")), (5, "port.monitor", json!(false)),
+    ] {
+        let mut changed = data.clone();
+        changed[index]["info"]["props"][key] = value;
+        assert_eq!(speaker_devices(&changed), (vec![], None), "{index} {key}");
+    }
+    for index in [3, 4, 5] {
+        let mut missing = data.clone();
+        missing.remove(index);
+        assert_eq!(speaker_devices(&missing), (vec![], None));
+    }
+    let mut unnamed = data.clone();
+    unnamed[3]["info"]["props"].as_object_mut().unwrap().remove("node.description");
+    assert_eq!(speaker_devices(&unnamed).0[0].name, "Bluetooth (112)");
+    let mut duplicate = data.clone();
+    duplicate.push(data[4].clone());
+    assert_eq!(speaker_devices(&duplicate), (vec![], None));
+    for index in [3, 4] {
+        data[index]["info"]["props"]["api.bluez5.address"] = json!("bad");
+    }
+    assert_eq!(speaker_devices(&data), (vec![], None));
+}
