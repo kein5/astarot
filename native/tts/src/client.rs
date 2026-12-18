@@ -33,6 +33,7 @@ pub struct SpeechCppTts {
     port: u16,
     timeout: Duration,
     first_audio_timeout: Duration,
+    adaptive_reads: bool,
     monitors: ListenerMonitors,
     probe: Probe,
 }
@@ -44,10 +45,12 @@ impl std::fmt::Debug for SpeechCppTts {
 }
 
 impl SpeechCppTts {
-    /// A client for a local server, with a 2 s connect and chunk timeout and a
-    /// 10 s budget for the first audio (cold GPU kernels can take that long).
+    /// Bound connection and control requests separately from PCM generation.
+    /// External servers do not tell us which device is doing the work.
     pub fn new(base_url: &str) -> Result<Self, SettingsError> {
-        Self::with_timeouts(base_url, Duration::from_secs(2), Duration::from_secs(10))
+        let mut client = Self::with_timeouts(base_url, Duration::from_secs(2), Duration::from_secs(10))?;
+        client.adaptive_reads = true;
+        Ok(client)
     }
 
     pub fn with_timeouts(base_url: &str, timeout: Duration, first_audio_timeout: Duration) -> Result<Self, SettingsError> {
@@ -60,6 +63,7 @@ impl SpeechCppTts {
             base_url,
             timeout,
             first_audio_timeout,
+            adaptive_reads: false,
             monitors: listener_monitors().clone(),
             probe: std::sync::Arc::new(listener_missing),
         })
@@ -190,7 +194,15 @@ struct SpeechBody<'a> {
     codec_decoder: Option<&'a str>,
 }
 
+/// Later batches can take several times as long as the first. Only a whole
+/// sample is progress. A listening port alone never renews this budget.
+fn pcm_wait(longest: Duration) -> Duration {
+    longest.saturating_mul(4).clamp(Duration::from_secs(2), Duration::from_secs(16))
+}
+
 struct Streaming {
+    requested_at: Instant,
+    longest_wait: Duration,
     response: Response,
     rate: u32,
     pending: Vec<u8>,
@@ -316,9 +328,8 @@ impl PcmStream {
         let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
         connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
-        // Initial model work can include cold GPU kernels. Keep the connection
-        // and later chunk stalls short, but allow a bounded first audio.
-        let first_audio_deadline = Instant::now() + client.first_audio_timeout;
+        let requested_at = Instant::now();
+        let first_audio_deadline = requested_at + client.first_audio_timeout;
         connection.set_timeout(Some(client.first_audio_timeout));
         connection.set_deadline(Some(first_audio_deadline));
         let mut response = connection.response().map_err(|e| transport(e, true))?;
@@ -340,7 +351,7 @@ impl PcmStream {
             .and_then(|rate| rate.trim().strip_prefix('+').unwrap_or(rate.trim()).parse::<u32>().ok())
             .filter(|rate| valid_rate(*rate))
             .ok_or(SpeechError::new(Code::InvalidSampleRate))?;
-        Ok(Streaming { response, rate, pending: Vec::new(), samples: 0, waiting_for_audio: true, first_audio_deadline, owner, watch_stopped: Event::new(), watch: None })
+        Ok(Streaming { requested_at, longest_wait: Duration::ZERO, response, rate, pending: Vec::new(), samples: 0, waiting_for_audio: true, first_audio_deadline, owner, watch_stopped: Event::new(), watch: None })
     }
 
     fn next_frame(&mut self, streaming: &mut Streaming) -> Result<Option<AudioFrame>, SpeechError> {
@@ -353,6 +364,16 @@ impl PcmStream {
                 HttpError::Timeout if waiting => SpeechError::new(Code::FirstAudioTimeout),
                 error => transport_error(error),
             }
+        };
+        // Output may have held the previous frame for playback. Count only
+        // time spent waiting for the server, including HTTP chunk framing.
+        let started = if streaming.waiting_for_audio {
+            streaming.requested_at
+        } else {
+            let now = Instant::now();
+            let wait = if self.client.adaptive_reads { pcm_wait(streaming.longest_wait) } else { self.client.timeout };
+            streaming.response.set_deadline(Some(now + wait));
+            now
         };
         loop {
             token.check()?;
@@ -378,10 +399,11 @@ impl PcmStream {
             if complete == 0 {
                 continue;
             }
+            streaming.longest_wait = streaming.longest_wait.max(started.elapsed());
             if streaming.waiting_for_audio {
                 streaming.waiting_for_audio = false;
-                streaming.response.set_deadline(None);
-                streaming.response.set_timeout(Some(self.client.timeout));
+                // Each next_frame sets one absolute deadline across partial reads.
+                streaming.response.set_timeout(None);
                 // The consumer may next be suspended inside a slow output
                 // write; do not wait for its next HTTP read to notice that the
                 // server is no longer there.
@@ -476,5 +498,17 @@ fn transport_error(error: HttpError) -> SpeechError {
         HttpError::Timeout => SpeechError::transport("stalled"),
         HttpError::Interrupted => SpeechError::transport("interrupted"),
         HttpError::Transport(fault) => SpeechError::transport(fault.word()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcm_wait_bounds_both_fast_and_slow_generation() {
+        assert_eq!(pcm_wait(Duration::from_millis(100)), Duration::from_secs(2));
+        assert_eq!(pcm_wait(Duration::from_secs(3)), Duration::from_secs(12));
+        assert_eq!(pcm_wait(Duration::from_secs(9)), Duration::from_secs(16));
     }
 }

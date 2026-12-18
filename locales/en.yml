@@ -2371,6 +2371,7 @@ voice_ui:
     mute_row_description: "{{scope}} The same as \"Mute ASTAROT's audio output\" at the top of the window."
     monitor_heading: "Monitor"
     generation_heading: "Generation"
+    speech_active: "Generating or playing speech…"
     topbar_stop: "Stop speech"
     topbar_stop_count: "Stop speech ({{count}})"
     topbar_stop_short: "Stop speech"

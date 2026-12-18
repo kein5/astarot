@@ -4319,6 +4319,9 @@ fn render_voice_actions(
         if mute.changed() {
             *toggle_mute_clicked = true;
         }
+        if voice.speech_active() {
+            ui.text(voice_ui::SPEECH_ACTIVE);
+        }
     });
 }
 

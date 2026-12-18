@@ -249,6 +249,18 @@ fn mute_name() -> String {
 }
 
 #[test]
+fn speech_progress_is_visible_only_while_active() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let progress = voice_ui::SPEECH_ACTIVE.to_string();
+        assert!(!Stage::new(VoiceState::default()).says(&progress));
+        let stage = Stage::sized(speaking(0), 360.0, 640.0, 100);
+        assert!(stage.says(&progress));
+        assert!(stage.find(Role::Button, &stop_name()).is_some());
+    }
+}
+
+#[test]
 fn stop_and_mute_are_one_named_group_in_both_languages() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
