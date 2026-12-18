@@ -190,11 +190,13 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         report::Reporter, virtual_mic::CableDevices};
     struct WithCable;
     impl AudioPlatform for WithCable {
+        fn default_playback(&self) -> Option<String> { Some("Speakers".into()) }
+        fn local_playback(&self) -> Vec<String> { vec!["Speakers".into()] }
         fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
             Arc::new(support::TwoOfEach)
         }
         fn outputs(&self, _: &[String]) -> Result<Vec<OutputOption>> {
-            Ok(["Speakers", "vrct.managed.mix", "vrct.managed.tts", "CABLE Input (VB-Audio Virtual Cable)", "astarot.managed.tts"].map(|id| OutputOption {
+            Ok(["Speakers", "vrct.managed.mix", "vrct.managed.tts", "VB-Audio-Virtual-Cable", "Unidentified", "CABLE Input (VB-Audio Virtual Cable)", "astarot.managed.tts"].map(|id| OutputOption {
                 id: id.into(), label: id.into(),
             }).to_vec())
         }
@@ -207,7 +209,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
     });
     let mut stage = mount(&run, 720.);
     let agree = "Agree and start";
-    let share = "Share answers through the selected virtual mics";
+    let share = "Allow others to hear answers through these outputs";
     for (down, device) in [(0, "Game output"), (1, "Stream output"), (2, "Game output")] {
         stage.tab_to(Role::ComboBox, "Conversation use");
         for _ in 0..down { stage.key(Key::Down); }
@@ -217,12 +219,12 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.click(Role::Button, "Start conversation");
         assert!(stage.find(Role::Button, share).is_none());
         assert!(stage.find(Role::Button, agree).is_some());
-        for shared in ["vrct.managed.mix", "vrct.managed.tts", "CABLE Input (VB-Audio Virtual Cable)"] {
+        for shared in ["vrct.managed.mix", "vrct.managed.tts", "VB-Audio-Virtual-Cable", "Unidentified", "CABLE Input (VB-Audio Virtual Cable)"] {
             stage.tab_to(Role::ComboBox, device);
             stage.key(Key::Down);
             assert!(stage.find(Role::Button, agree).is_none());
             stage.click(Role::Button, "Start conversation");
-            assert!(stage.says(&format!("Virtual mic · {shared}")));
+            assert!(stage.says(&format!("Possible virtual mic · {shared}")));
             assert!(stage.find(Role::Button, agree).is_none());
             stage.tab_to(Role::Button, share);
             let before = stage.node(Role::Button, share).bounds().unwrap();
@@ -238,7 +240,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         assert!(stage.find(Role::Button, agree).is_none());
-        assert!(stage.says("Virtual mic · astarot.managed.tts"));
+        assert!(stage.says("Possible virtual mic · astarot.managed.tts"));
         stage.click(Role::Button, "Start conversation");
         assert!(stage.find(Role::Button, agree).is_none());
         stage.click(Role::Button, share);

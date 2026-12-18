@@ -17,10 +17,11 @@ pub(in crate::controller) struct Conversation {
 }
 
 /// Use the same classification in the picker, the session and the playback worker.
-pub fn shared_device(id: &str) -> bool {
+pub fn shared_device(id: &str, local: &[String]) -> bool {
     // A retired PipeWire route can still carry answers to others. Include it for
     // consent only, without claiming or managing old nodes again (ADR-014).
-    astarot_app_identity::audio_route::is_route_name_with(id, true) || naming::is_virtual_cable(id)
+    !id.is_empty() && (astarot_app_identity::audio_route::is_route_name_with(id, true)
+        || naming::is_virtual_cable(id) || !local.iter().any(|name| name == id))
 }
 
 pub fn selectable(id: &str) -> bool {
@@ -33,10 +34,14 @@ impl Conversation {
     }
 
     pub(in crate::controller) fn shared(&self) -> bool {
-        self.devices().any(shared_device)
+        !self.confirmed.is_empty()
     }
 
-    pub(in crate::controller) fn resolve(data: &Value, epoch: u64) -> Result<Option<Self>, UiErrorCode> {
+    pub(in crate::controller) fn shares(&self, id: &str) -> bool {
+        self.confirmed.iter().any(|name| name == id)
+    }
+
+    pub(in crate::controller) fn resolve(data: &Value, epoch: u64, local: &[String]) -> Result<Option<Self>, UiErrorCode> {
         let Some(value) = data["consent"].get("answers") else {
             return Ok(None);
         };
@@ -48,7 +53,7 @@ impl Conversation {
         if plan.epoch != epoch
             || plan
                 .devices()
-                .filter(|id| shared_device(id))
+                .filter(|id| shared_device(id, local))
                 .ne(plan.confirmed.iter().map(String::as_str))
         {
             return Err(UiErrorCode::TalkOutputConsentRequired);
@@ -63,15 +68,26 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn unverified_outputs_require_confirmation_even_without_a_driver_suffix() {
+        let wasapi = naming::output_identity("Windows WASAPI", "VB-Audio Virtual Cable");
+        for id in ["VB-Audio-Virtual-Cable", "Unknown device", &wasapi] {
+            let mut request = json!({"consent":{"answers":{"epoch":1, "game":id}}});
+            assert!(matches!(Conversation::resolve(&request, 1, &[]), Err(UiErrorCode::TalkOutputConsentRequired)));
+            request["consent"]["answers"]["confirmed"] = json!([id]);
+            assert!(Conversation::resolve(&request, 1, &[]).unwrap().unwrap().shares(id));
+        }
+    }
+
+    #[test]
     fn retired_routes_require_consent_to_that_exact_output() {
         for id in ["vrct.managed.mix", "vrct.managed.tts"] {
             let mut request = json!({"consent":{"answers":{"epoch":1, "game":id}}});
             for confirmed in [json!([]), json!(["astarot.managed.tts"])] {
                 request["consent"]["answers"]["confirmed"] = confirmed;
-                assert!(matches!(Conversation::resolve(&request, 1), Err(UiErrorCode::TalkOutputConsentRequired)));
+                assert!(matches!(Conversation::resolve(&request, 1, &["Speakers".into()]), Err(UiErrorCode::TalkOutputConsentRequired)));
             }
             request["consent"]["answers"]["confirmed"] = json!([id]);
-            assert!(Conversation::resolve(&request, 1).unwrap().unwrap().shared());
+            assert!(Conversation::resolve(&request, 1, &["Speakers".into()]).unwrap().unwrap().shared());
         }
     }
 
@@ -83,15 +99,15 @@ mod tests {
             for confirmed in [json!([]), json!(["astarot.managed.tts"]), json!(["Speakers"])] {
                 request["consent"]["answers"]["confirmed"] = confirmed;
                 assert!(matches!(
-                    Conversation::resolve(&request, 1),
+                    Conversation::resolve(&request, 1, &["Speakers".into()]),
                     Err(UiErrorCode::TalkOutputConsentRequired)
                 ));
             }
             request["consent"]["answers"]["confirmed"] = json!([cable]);
-            assert!(Conversation::resolve(&request, 1).unwrap().unwrap().shared());
+            assert!(Conversation::resolve(&request, 1, &["Speakers".into()]).unwrap().unwrap().shared());
         }
         assert!(
-            Conversation::resolve(&json!({"consent":{"answers":{"epoch":1,"game":"","stream":"Speakers"}}}), 1)
+            Conversation::resolve(&json!({"consent":{"answers":{"epoch":1,"game":"","stream":"Speakers"}}}), 1, &["Speakers".into()])
                 .unwrap()
                 .is_some_and(|p| !p.shared())
         );

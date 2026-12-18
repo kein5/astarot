@@ -136,6 +136,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     // the system's default may have to be read from the device.
     let capture = (core.services().transcription.capture)(core.config().environment());
     let microphone = microphone(core, capture.as_ref());
+    let local = core.services().audio.local_playback();
     let (state, lease, destination, epoch) = {
         let session = core.talk_ai.lock().unwrap();
         let (Some(state), Some(_)) = (&session.state, &session.talk) else {
@@ -161,7 +162,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             }
             plan.devices()
                 .map(|id| {
-                    if shared_device(id) {
+                    if plan.shares(id) {
                         Destination::Virtual(id.into())
                     } else {
                         Destination::Headphones(id.into())
@@ -172,7 +173,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             vec![match &data["output"] {
                 Value::Null => Destination::Headphones(String::new()),
                 Value::String(device) if device.len() <= 1024 && !device.chars().any(char::is_control) => {
-                    if shared_device(device) {
+                    if shared_device(device, &local) {
                         if data["share_output"] != true {
                             return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
                         }
@@ -339,6 +340,7 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
     let failed = |_| UiErrorCode::TalkOutputFailed.as_str();
     let mut outputs = Vec::new();
     let mut opened: Vec<String> = Vec::new();
+    let local = core.services().audio.local_playback();
     let mut default = None;
     for destination in destinations {
         let shared = matches!(destination, Destination::Virtual(_));
@@ -352,7 +354,7 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
             Destination::Headphones(id) | Destination::Virtual(id) => id,
         };
         // A change of OS default can never turn a local choice into sharing.
-        if shared != shared_device(id) {
+        if shared != shared_device(id, &local) {
             return Err(UiErrorCode::TalkOutputConsentRequired.as_str());
         }
         if opened
@@ -371,12 +373,12 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
                     .map_err(failed)?
                     .into_iter()
                     .map(|d| d.id)
-                    .filter(|id| shared_device(id))
+                    .filter(|id| shared_device(id, &local))
                     .collect()
             } else {
                 Vec::new()
             };
-            (voice.monitor_output())(id, RATE, 1, &exclude)
+            voice.local_answer(id, RATE, &exclude)
         }
         .map_err(failed)?;
         outputs.push(Sink { shared, output });

@@ -1670,6 +1670,7 @@ fn invalid_answer_plans_are_refused_before_connecting() {
     let address = ui.ok("/get/data/talk_ai_local_url", None);
     let private = json!({"game":"", "stream":null, "epoch":0});
     for (field, value) in [
+        ("game", json!("VB-Audio-Virtual-Cable")), ("stream", json!("Unknown device")),
         ("game", json!("astarot.managed.tts")), ("stream", json!("astarot.managed.tts")), ("game", json!(null)), ("obs", json!(true)),
         ("chat", json!("post")), ("plugin", json!("third-party")), ("epoch", json!(1)), ("share_output", json!(true)),
     ] {
@@ -1679,7 +1680,7 @@ fn invalid_answer_plans_are_refused_before_connecting() {
             "provider":"vllm_omni", "destination":address, "indicator_visible":true, "consent":{"audio":true, "answers":plan}
         })));
         assert_eq!(refused["status"], 400, "{field}: {refused}");
-        if value == "astarot.managed.tts" {
+        if value == "astarot.managed.tts" || value == "VB-Audio-Virtual-Cable" || value == "Unknown device" {
             assert_eq!(common::error_code(&refused), "talk_output_consent_required");
         } else {
             assert!(matches!(common::error_code(&refused), "talk_output_invalid" | "talk_output_consent_required"));
