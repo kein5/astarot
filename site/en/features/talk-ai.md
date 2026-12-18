@@ -73,7 +73,7 @@ To have the AI answer people who call you by name in VRChat while you are away o
 2. Press "Start conversation". A confirmation screen shows what is sent, where it goes and how to stop. Nothing is sent until you agree. No hotkey starts a conversation.
 3. Speak into your microphone. With vLLM-Omni, press "Done speaking" (or its hotkey) when you finish a turn.
 4. While a conversation is open, a band at the top of the main and settings windows shows what is being sent. When no ASTAROT window is on screen, a small pill at the top right of the screen shows it too and ends the conversation with one press.
-5. To stop the current spoken answer without ending the conversation, press "Stop the answer" in the tray's control panel (or use the "Stop the Talk AI answer" hotkey). "Mute ASTAROT's audio output" also silences an answer played into the virtual microphone while keeping the conversation open.
+5. To stop the current spoken answer without ending the conversation, press "Stop the answer" in the tray's control panel (or use the "Stop the Talk AI answer" hotkey). "Mute ASTAROT's audio output" silences answers on all Windows outputs and on Linux outputs that require sharing consent.
 6. To end the conversation, press "End conversation" on the Talk AI page, on the top band, in the control panel or on the screen-corner pill, choose "End Talk AI" in the tray menu, or press the "End the Talk AI conversation" hotkey ([Quick Chat and hotkeys](./quick-chat#hotkeys)).
 
 To change the service, or the screen interval, picture size or picture detail, end the conversation first.
