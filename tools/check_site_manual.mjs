@@ -9,12 +9,12 @@
 // Exits 1 and names what is missing.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
+
+import { languageScript, MANUAL_REDIRECTS } from "../site/theme/lib/manualRedirects.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
-const { MANUAL_REDIRECTS } = await import(pathToFileURL(join(root, "site/theme/lib/manualRedirects.mjs")));
 const SITE = "https://kein5.github.io/astarot/";
 const BASE = "/astarot/";
 
@@ -55,10 +55,12 @@ for (const [path, to] of destinations) {
     // In the head, before anything is drawn: the script that picks the language, the canonical
     // address and, without scripts, the Japanese page.
     const head = html.slice(0, html.indexOf("</head>"));
-    const script = [...head.matchAll(/<script(?=[\s/>])[^>]*>(.*?)<\/script(?=[\s/>])[^>]*>/gis)].find(([, code]) =>
+    const embedded = [...head.matchAll(/<script(?=[\s/>])[^>]*>(.*?)<\/script(?=[\s/>])[^>]*>/gis)].find(([, code]) =>
         code.includes("location.replace"),
     )?.[1];
-    if (!script) failures.push(`${path}: missing redirect script in the head`);
+    // Run only the generator from this checkout. The supplied HTML is data, even for a custom dist.
+    const script = languageScript(BASE, "vrct-vox-docs-locale", to);
+    if (embedded !== script) failures.push(`${path}: missing or changed redirect script in the head`);
     else {
         for (const [saved, browser, expected] of [
             ["en", "ja-JP", "en"],

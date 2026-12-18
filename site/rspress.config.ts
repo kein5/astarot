@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@rspress/core'
 import type { Sidebar } from '@rspress/core'
 import { LOCALE_KEY } from './theme/lib/locale'
-import { MANUAL_REDIRECTS } from './theme/lib/manualRedirects.mjs'
+import { MANUAL_REDIRECTS, languageScript } from './theme/lib/manualRedirects.mjs'
 
 const repo = 'https://github.com/kein5/astarot'
 const site = 'https://kein5.github.io/astarot/'
@@ -18,17 +18,7 @@ const DEFAULT_LANG = 'mul'
 // / only picks a language. Its head sends the reader on before the page is drawn, so the picker
 // does not show while the site's scripts load; it stays for readers without JavaScript. Same choice
 // as preferredLocale() in theme/lib/locale.ts: the language picked in the menu, else the browser's.
-const pickLanguage = (rest: string) => `(function () {
-  var locale
-  try { locale = localStorage.getItem(${JSON.stringify(LOCALE_KEY)}) } catch (e) {}
-  if (locale !== 'ja' && locale !== 'en') {
-    var languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]
-    locale = languages.some(function (language) { return language && language.toLowerCase().indexOf('ja') === 0 }) ? 'ja' : 'en'
-  }
-  var root = document.documentElement
-  root.style.visibility = 'hidden'
-  try { location.replace(${JSON.stringify(base)} + locale + ${JSON.stringify(rest)}) } catch (e) { root.style.visibility = '' }
-})()`
+const pickLanguage = (rest: string) => languageScript(base, LOCALE_KEY, rest)
 
 // Rspress links each page to the same page in the other language (hreflang, with siteOrigin);
 // readers whose language is neither go to /, the language picker.
