@@ -19,6 +19,8 @@ Charges depend on your plan with the service.
 4. Select "Start conversation". Check the service address and each device. Other people may hear answers through a virtual microphone. ASTAROT also asks for confirmation when it cannot verify that an output is local. This includes all Windows outputs. In either case, screen sharing is unavailable. If you agree, select "Allow others to hear answers through these outputs".
 5. Select "Agree and start". To end the conversation, select "End conversation" on the band at the top of the window.
 
+On Linux, if the output changes before you connect, check the new device and confirm again. If ASTAROT cannot identify the output, it will not connect. Check your audio settings, then leave the Talk AI page and reopen it.
+
 ### Show the AI's avatar
 
 Before starting the conversation, go to "The AI's avatar" and select "Choose a VRM file". Choose a model you have permission to use and turn on "Show the AI's avatar during a conversation".

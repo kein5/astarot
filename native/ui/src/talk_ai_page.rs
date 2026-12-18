@@ -74,6 +74,7 @@ pub struct TalkAiPage {
     gemini: Read,
     check: Read,
     devices: Read,
+    refreshing: Option<Refresh>,
     route: Route,
     game: String,
     stream: String,
@@ -114,11 +115,19 @@ impl Route {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Refresh {
+    Review,
+    Connect,
+}
+
 #[derive(PartialEq)]
 struct Review {
     provider: String,
     destination: String,
     route: Route,
+    bindings: Vec<Value>,
+    shared: Vec<String>,
     game: Option<String>,
     stream: Option<String>,
     epoch: u64,
@@ -128,7 +137,13 @@ struct Review {
 }
 
 impl TalkAiPage {
+    fn read_outputs(&mut self, link: &CoreLink, action: Refresh) {
+        self.refreshing = Some(action);
+        self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
+    }
+
     fn reset_answers(&mut self) {
+        self.refreshing = None;
         self.route = Route::Game;
         self.game.clear();
         self.stream.clear();
@@ -177,6 +192,7 @@ impl TalkAiPage {
                 "stream" => Route::Stream,
                 _ => Route::Game,
             };
+            self.refreshing = None;
             self.review = None;
             self.acknowledged = false;
             if self.route == Route::Game { self.stream.clear(); }
@@ -204,6 +220,7 @@ impl TalkAiPage {
             }) {
                 self.review = None;
                 self.acknowledged = false;
+                self.refreshing = None;
                 *selected = next;
             }
         }
@@ -212,6 +229,15 @@ impl TalkAiPage {
         let game = (self.route != Route::Stream).then_some(if self.game.is_empty() { default } else { &self.game });
         let stream = (self.route != Route::Game).then_some(if self.stream.is_empty() { default } else { &self.stream });
         let shared: Vec<_> = game.into_iter().chain(stream).filter(|id| shared_device(id, &local)).collect();
+        let pipewire = self.devices.value["pipewire"] == true;
+        let bindings: Vec<_> = [(game, self.game.is_empty()), (stream, self.stream.is_empty())]
+            .into_iter()
+            .filter_map(|(id, system)| {
+                let id = id?;
+                let device = self.devices.value["devices"].as_array()?.iter().find(|d| d["id"] == id)?;
+                device.get("identity").map(|identity| json!({ "system": system, "identity": identity }))
+            })
+            .collect();
         let public = !shared.is_empty();
         if public {
             status_readout(ui, theme, ReadoutTone::Warning, &output::WARNING.to_string());
@@ -220,6 +246,8 @@ impl TalkAiPage {
             provider,
             destination,
             route: self.route,
+            bindings,
+            shared: shared.iter().map(|id| (*id).to_owned()).collect(),
             game: game.map(str::to_owned),
             stream: stream.map(str::to_owned),
             epoch: link.backend().core().delivery_epoch(),
@@ -236,7 +264,11 @@ impl TalkAiPage {
         if let Some(reason) = missing {
             status_readout(ui, theme, ReadoutTone::Info, &reason.to_string());
         }
-        let unavailable = game.into_iter().chain(stream).any(|id| id.is_empty() || !selectable(id));
+        let pending = self.devices.slot.is_pending();
+        let refreshed = if pending { None } else { self.refreshing.take() };
+        let unavailable = self.devices.error.is_some() || !self.devices.value["error"].is_null()
+            || (pipewire && review.bindings.len() != game.into_iter().chain(stream).count())
+            || game.into_iter().chain(stream).any(|id| id.is_empty() || !selectable(id));
         if unavailable && !self.devices.value.is_null() {
             status_readout(ui, theme, ReadoutTone::Warning, &output::UNAVAILABLE.to_string());
         }
@@ -247,21 +279,36 @@ impl TalkAiPage {
             || [INSTRUCTIONS, VOICE, MODEL, PROVIDER, OPENAI_KEY, GEMINI_KEY]
                 .iter()
                 .any(|id| self.fields.problem(id).is_some() || self.writes.refusal(id).is_some());
-        if blocked || self.review.as_ref() != Some(&review) {
+        // Start shows a fresh review. Agree only proceeds if the same review
+        // survived the read, including the identity and sharing of both sinks.
+        let unchanged = self.review.as_ref() == Some(&review);
+        if !unchanged {
+            self.acknowledged = false;
+        }
+        let show_fresh = refreshed == Some(Refresh::Review) || (refreshed == Some(Refresh::Connect) && self.review.is_some());
+        if blocked || (!unchanged && !show_fresh) {
             self.review = None;
             self.acknowledged = false;
             if link.talk_ai().phase == Phase::Failed && link.talk_ai().mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
                 status_readout(ui, theme, ReadoutTone::Failed, &output::FAILED.to_string());
             }
-            let start = ui.button(text::START.to_string()).disabled(blocked).response();
-            if !blocked {
+            let start = ui.button(text::START.to_string()).disabled(blocked || pending).response();
+            if !blocked && !pending {
                 page.tab_stop(&start);
                 if start.clicked() {
-                    self.review = Some(review);
+                    if pipewire {
+                        self.read_outputs(link, Refresh::Review);
+                    } else {
+                        self.review = Some(review);
+                    }
                 }
             }
             return;
         }
+        if show_fresh {
+            self.review = Some(review);
+        }
+        let review = self.review.as_ref().unwrap();
         ui.text(consent::TITLE.to_string()).w_fill();
         ui.text(output::SENDS.to_string()).w_fill();
         let name = entry["name"].as_str().unwrap_or_default();
@@ -295,11 +342,15 @@ impl TalkAiPage {
         }
         let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().response());
         page.tab_stop(&agree);
-        if agree.clicked() {
+        if agree.clicked() && pipewire && !pending && !show_fresh {
+            self.read_outputs(link, Refresh::Connect);
+            return;
+        }
+        if (!pipewire && agree.clicked()) || (unchanged && refreshed == Some(Refresh::Connect)) {
             link.start_talk_ai(Consent::Planned {
                 provider: &review.provider,
                 destination: &review.destination,
-                game, stream, confirmed: shared, local: &local,
+                game, stream, confirmed: shared, local: &local, bindings: &review.bindings,
                 epoch: review.epoch,
             });
             self.reset_answers();

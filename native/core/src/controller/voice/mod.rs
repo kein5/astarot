@@ -1333,6 +1333,25 @@ impl Voice {
 
     fn output_devices(&self, core: &Core, talk: bool) -> Reply {
         let settings = self.bus.settings();
+        if talk {
+            use astarot_audio_routing::graph;
+            let unavailable = || ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() }));
+            match core.services().audio.talk_graph() {
+                Err(_) => return unavailable(),
+                Ok(Some(data)) => {
+                    let Ok(outputs) = graph::enumerate_outputs(&data) else { return unavailable() };
+                    let devices: Vec<_> = outputs.into_iter().filter_map(|d| {
+                        let endpoint = graph::endpoint(&data, &d.id, "Audio/Sink").ok()?;
+                        Some(json!({"id": d.id, "label": d.label, "identity": [endpoint.cookie, endpoint.serial]}))
+                    }).collect();
+                    return ok(json!({
+                        "devices": devices, "pipewire": true, "default": graph::current_sink(&data),
+                        "local": super::messages::plan::conversation::local_outputs(&data), "error": null,
+                    }));
+                }
+                Ok(None) => {}
+            }
+        }
         match core.audio_devices().outputs(&[settings.output_device.clone(), settings.monitor_device.clone()]) {
             Ok(devices) if talk => ok(json!({
                 "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(),

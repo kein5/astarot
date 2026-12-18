@@ -294,6 +294,13 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     (devices, first)
 }
 
+/// Consent needs one effective default. A configured preference may be offline.
+pub fn current_sink(graph: &[Value]) -> Option<String> {
+    let mut defaults = default_names(graph, true).into_iter().filter(|(key, _)| key == "default.audio.sink");
+    let (_, name) = defaults.next()?;
+    (defaults.next().is_none() && !name.is_empty()).then_some(name)
+}
+
 /// The session's default sink name. For the monitor only: speech never uses a default.
 pub fn default_output(graph: &[Value]) -> Result<String> {
     let defaults = default_names(graph, true);
