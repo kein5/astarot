@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::Config;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::user_models as own;
 use astarot_i18n::keys::{model_catalog, model_downloads as download_text, path_picker, user_models as text};
 use astarot_i18n::{Key, tr};
@@ -596,7 +597,7 @@ impl UserModels {
                         ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                             let path = self.paths.entry(role.clone()).or_default();
                             let before = path.clone();
-                            let field = ui.text_input(path).disabled(off).aria_label(&field_label).w_fill().response();
+                            let field = ui.text_input(path).disabled(off).aria_label(&field_label).placeholder(tr!(placeholder_text::USER_MODEL_FILE, kind = suffix.as_str())).w_fill().response();
                             if *path != before {
                                 self.problem = None;
                             }
