@@ -177,6 +177,7 @@ fn quiet(ms: u64) -> Sound {
 
 #[derive(Clone, Default)]
 struct FakeCapture {
+    refuse_open: bool,
     script: Arc<Mutex<VecDeque<Sound>>>,
     opened: Arc<Mutex<Vec<(CaptureSource, String)>>>,
     endpoints: Arc<Mutex<Vec<(Endpoint, String)>>>,
@@ -239,6 +240,10 @@ impl CapturePlatform for FakeCapture {
             CaptureTarget::Endpoint(ep) => ep.name.clone(),
         };
         self.opened.lock().unwrap().push((source, id));
+        if self.refuse_open {
+            // WASAPI returns this code on initialize_failed.
+            return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::AsrCaptureStreamCreateFailed).into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let script = Arc::clone(&self.script);
@@ -1962,15 +1967,20 @@ mod talk_page;
 // transport together. Only the microphone, speaker and peer are stand-ins.
 #[test]
 fn talk_ai_waits_for_each_band_before_connecting_and_recording() {
-    check_talk_bands(false);
+    check_talk_bands(false, false);
 }
 
 #[test]
 fn talk_ai_reviews_the_screen_separately_and_waits_for_the_source_band() {
-    check_talk_bands(true);
+    check_talk_bands(true, false);
 }
 
-fn check_talk_bands(share: bool) {
+#[test]
+fn talk_ai_reports_the_microphone_when_the_server_answered_but_capture_cannot_open() {
+    check_talk_bands(false, true);
+}
+
+fn check_talk_bands(share: bool, refuse_open: bool) {
     use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     use cpui::accesskit::Role;
@@ -1991,8 +2001,9 @@ fn check_talk_bands(share: bool) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
-    let capture = FakeCapture::default();
-    let run = Run::start_with(|settings, services| {
+    let capture = FakeCapture { refuse_open, ..Default::default() };
+    let platform = if share { CorePlatform::Linux } else { CorePlatform::Windows };
+    let run = Run::start_on(platform, |settings, services| {
         settings["EXPERIMENTAL_FEATURES"] = json!({"talk_ai_conversation": true});
         settings["TALK_AI_AVATAR_OVERLAY"] = true.into();
         settings["TALK_AI_AVATAR_MODEL"] = json!(broken);
@@ -2039,6 +2050,12 @@ fn check_talk_bands(share: bool) {
     let stream = client.unwrap().0;
     stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(support::TIMEOUT)).unwrap();
+    if refuse_open {
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("connecting", |s| s.says("Connecting to vLLM-Omni"));
+        assert!(page.find(Role::Button, "Start conversation").is_none());
+        assert!(!page.node(Role::Button, "End conversation").is_disabled());
+    }
     let mut socket = tungstenite::accept(stream).unwrap();
     socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
     let read = |message: Message| serde_json::from_str::<serde_json::Value>(message.to_text().unwrap()).unwrap();
@@ -2050,6 +2067,16 @@ fn check_talk_bands(share: bool) {
     stage.frames(1);
     assert!(stage.says("vLLM-Omni"));
     stage.app.sync_talk_band(true);
+    if refuse_open {
+        eventually("failed microphone", || link.talk_ai().phase == Phase::Failed);
+        assert_eq!(link.talk_ai().error.as_deref(), Some("talk_microphone_failed"));
+        assert_eq!(capture.opened().len(), 1);
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("microphone advice", |s| s.says("Your voice could not be captured"));
+        assert!(!page.says("Check that vLLM-Omni is running"));
+        assert!(!page.says("Check the service, key and audio devices"));
+        return;
+    }
     assert_eq!(read(socket.read().unwrap())["type"], "input_audio_buffer.append");
     eventually("sending", || link.talk_ai().sending_audio);
     let error = astarot_i18n::keys::talk_ai::avatar::problem::AVATAR_MODEL_NOT_VRM.to_string();

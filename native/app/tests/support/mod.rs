@@ -157,6 +157,10 @@ impl Run {
     /// A core whose saved settings and services a test changed before it started: `change` is
     /// given the settings as `config.json` holds them, and the stand-in services.
     pub fn start_with(change: impl FnOnce(&mut Value, &mut Services)) -> Self {
+        Self::start_on(CorePlatform::Windows, change)
+    }
+
+    pub fn start_on(platform: CorePlatform, change: impl FnOnce(&mut Value, &mut Services)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
         let mut settings = json!({
@@ -168,16 +172,16 @@ impl Run {
         let mut services = services();
         change(&mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
-        Self::open(dir, services)
+        Self::open(dir, services, platform)
     }
 
-    fn open(dir: tempfile::TempDir, services: Services) -> Self {
+    fn open(dir: tempfile::TempDir, services: Services, platform: CorePlatform) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
             app_dir: dir.path().to_path_buf(),
             data_dir: dir.path().to_path_buf(),
-            platform: CorePlatform::Windows,
+            platform,
             compute_devices: vec![Environment::cpu_device()],
             devices: None,
             websocket_token: None,
@@ -189,10 +193,11 @@ impl Run {
     }
 
     pub fn restart(mut self) -> Self {
+        let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
         drop(self);
-        let reopened = Self::open(dir, services());
+        let reopened = Self::open(dir, services(), platform);
         reopened.ready();
         reopened
     }
