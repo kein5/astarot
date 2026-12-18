@@ -383,6 +383,9 @@ impl ControlPanel {
                 actions.push(PanelAction::ToggleMute);
             }
         });
+        if voice.speech_active() {
+            ui.text(voice_ui::SPEECH_ACTIVE).w_fill();
+        }
         // Said once when the core has stopped the speech, as a notice that assistive technology
         // announces while the keyboard stays on the button.
         let stopped = voice.stop_phase() == StopPhase::Stopped;

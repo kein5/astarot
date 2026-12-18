@@ -2367,6 +2367,7 @@ voice_ui:
     mute_row_description: "{{scope}}画面上部の「ASTAROTの音声出力をミュート」と同じ操作です。"
     monitor_heading: "モニター"
     generation_heading: "生成の設定"
+    speech_active: "読み上げ音声を生成・再生中…"
     topbar_stop: "読み上げを停止"
     topbar_stop_count: "読み上げを停止（{{count}}）"
     topbar_stop_short: "読み上げを停止"

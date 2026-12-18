@@ -490,6 +490,9 @@ impl Voice {
         };
         let speech = LeveledSpeech { router: AudioRouter::new(Arc::new(factory)), volume: volume_of(config, keys::TTS_OUTPUT_VOLUME) };
         let mut options = BusOptions::new(Arc::new(speech));
+        // A minute of PCM plus time for generation. The client separately
+        // bounds each gap even when the server keeps its port open.
+        options.speechcpp_timeout = Some(Duration::from_secs(90));
         let owner = Arc::downgrade(core);
         options.audio_tap = Some(Arc::new(move |event, frame| {
             if let Some(core) = owner.upgrade() {
