@@ -111,7 +111,7 @@ impl FakeAudio {
     /// changed. A pass that lists the devices after a notification sent here therefore means the
     /// pass before it is over. Two rounds are needed: the first ends the pass under way, the second
     /// ends the pass the first notification started. Nothing has changed for those passes, except
-    /// that the first pass after start-up compares with empty lists and reports every list once.
+    /// that the first pass also reports the changes pending from the initial enumeration.
     pub fn settle(&self) {
         for _ in 0..2 {
             let before = self.0.listed.load(Ordering::SeqCst);
