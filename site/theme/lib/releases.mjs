@@ -1,7 +1,6 @@
 // The home page's download button (components/DownloadButton.tsx) reads the latest release from
-// the GitHub API and sorts its assets with this file. It names nothing by its exact file name, so
-// a release that renames, adds or drops a file still lists without a change here: a file is known
-// by its extension and the words in its name (os, engine, cpu). A file that none of the rules
+// the GitHub API and sorts its assets with this file. It reads the extension and the words in a file name
+// (os, engine, cpu), with known x64 names for the Windows packages. A file that none of the rules
 // knows is left out of the list, and the menu points to the release page for it.
 //
 // The files are named ASTAROT from 0.7.0. Releases of 0.7.x also carry each one under its name
@@ -27,7 +26,7 @@ const DOWNLOAD_PREFIX = `${REPO_URL}/releases/download/`
  * @property {Os} os
  * @property {Format} format
  * @property {string | null} variant  a word from VARIANTS, including 'cpu' inferred by readRelease, or null
- * @property {string | null} arch     'x64' or 'arm64', or null when the name has none
+ * @property {string | null} arch     'x64' or 'arm64', or null when unknown
  */
 
 // Checksums, signatures and the release's own records go with a download; they are not one.
@@ -63,6 +62,9 @@ function osOf(list, fallback) {
   return fallback
 }
 
+// The stable Windows names omit the CPU (tools/release_candidate.py), as did their old copies.
+const WINDOWS_X64 = new Set(['ASTAROT_setup.exe', 'ASTAROT.zip', 'VRCT-VOX_setup.exe', 'VRCT-VOX.zip', 'VRCT-VOX_cuda.zip'])
+
 const VARIANTS = ['cuda', 'vulkan', 'cpu', 'rocm', 'directml']
 const ARCHES = { x64: 'x64', x86_64: 'x64', amd64: 'x64', arm64: 'arm64', aarch64: 'arm64' }
 
@@ -86,7 +88,8 @@ export function classify(asset) {
   // x86_64 is split into x86 and 64 by the word split; join it back before looking.
   const joined = name.toLowerCase().replace(/x86[-_]64/g, 'x86_64')
   const arch =
-    Object.entries(ARCHES).find(([word]) => new RegExp(String.raw`(^|[-_.\s])${word}([-_.\s]|$)`).test(joined))?.[1] ?? null
+    Object.entries(ARCHES).find(([word]) => new RegExp(String.raw`(^|[-_.\s])${word}([-_.\s]|$)`).test(joined))?.[1] ??
+    (WINDOWS_X64.has(name) ? 'x64' : null)
   const variant = VARIANTS.find((word) => list.includes(word)) ?? null
   return { name, url, size: Number(asset.size) || 0, os, format: rule.format, variant, arch }
 }
