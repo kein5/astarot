@@ -63,6 +63,9 @@ impl DeviceBackend for NoAudio {
 }
 
 impl AudioPlatform for NoAudio {
+    fn default_playback(&self) -> Option<String> { Some("Speakers".into()) }
+    fn local_playback(&self) -> Vec<String> { vec!["Speakers".into()] }
+
     fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
         Arc::new(self.clone())
     }

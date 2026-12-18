@@ -1328,9 +1328,15 @@ impl Voice {
         ok(core.config().read_json(SETTINGS_KEY))
     }
 
-    fn output_devices(&self, core: &Core) -> Reply {
+    fn output_devices(&self, core: &Core, talk: bool) -> Reply {
         let settings = self.bus.settings();
         match core.audio_devices().outputs(&[settings.output_device.clone(), settings.monitor_device.clone()]) {
+            Ok(devices) if talk => ok(json!({
+                "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(),
+                "local": core.services().audio.local_playback(),
+                "default": core.services().audio.default_playback(),
+                "error": null,
+            })),
             Ok(devices) => ok(json!({ "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(), "error": null })),
             Err(_) => ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() })),
         }
@@ -2493,7 +2499,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/voice_status", OPEN, |core, _| with_voice(core, |voice| ok(voice.status())));
     b.command("/get/data/tts_model_options", OPEN, |core, query| with_voice(core, |voice| voice.model_options(core, query)));
     b.command("/get/data/tts_engine_voices", OPEN, |core, query| with_voice(core, |voice| voice.engine_voices(query)));
-    b.with("/get/data/voice_output_devices", OPEN, |core, _| with_voice(core, |voice| voice.output_devices(core)));
+    b.with("/get/data/voice_output_devices", OPEN, |core, data| with_voice(core, |voice| voice.output_devices(core, data["talk_ai"] == true)));
     // The stop requests are answered as they arrive (`IMMEDIATE_ENDPOINTS`).
     b.with("/run/stop_voice", OPEN, |core, _| with_voice(core, |voice| voice.stop_voice(core)));
     b.command("/run/enable_tts", OPEN, |core, on| with_voice(core, |voice| voice.enable_tts(core, on)));

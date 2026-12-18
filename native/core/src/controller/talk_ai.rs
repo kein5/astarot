@@ -206,8 +206,8 @@ impl State {
             // The answer goes into the virtual microphone, where others hear it.
             "game_output": self.answers.as_ref().is_some_and(|plan| plan.game.is_some()),
             "stream_output": self.answers.as_ref().is_some_and(|plan| plan.stream.is_some()),
-            "game_shared": self.answers.as_ref().and_then(|p| p.game.as_deref()).is_some_and(super::messages::plan::conversation::shared_device),
-            "stream_shared": self.answers.as_ref().and_then(|p| p.stream.as_deref()).is_some_and(super::messages::plan::conversation::shared_device),
+            "game_shared": self.answers.as_ref().is_some_and(|p| p.game.as_deref().is_some_and(|id| p.shares(id))),
+            "stream_shared": self.answers.as_ref().is_some_and(|p| p.stream.as_deref().is_some_and(|id| p.shares(id))),
             "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output()),
             // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
             "manual_turns": self.local
@@ -248,6 +248,8 @@ fn invalid(code: &str) -> Reply {
 }
 
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
+    // Never wait for PipeWire while holding the delivery or session lock.
+    let local_outputs = core.services().audio.local_playback();
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() || !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
@@ -278,7 +280,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if data["indicator_visible"] != true {
         return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
-    let answers = match super::messages::plan::conversation::Conversation::resolve(data, core.delivery_epoch()) {
+    let answers = match super::messages::plan::conversation::Conversation::resolve(data, core.delivery_epoch(), &local_outputs) {
         Ok(plan) => plan,
         Err(code) => return invalid(code.as_str()),
     };

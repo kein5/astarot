@@ -15,8 +15,8 @@ Charges depend on your plan with the service.
 
 1. Open Settings → Talk AI. Under "AI service", choose a service and enter the API key or server address it requires. For Gemini Live, enter the model name too.
 2. Under "Conversation use", select "Game", "Stream" or "Game and stream".
-3. Choose a device under "Game output" or "Stream output". If you selected both uses, choose a device for each. Both default to "System output (local)".
-4. Select "Start conversation". Check the service address and the device for each use. If you chose a virtual microphone, other people may hear the answers and you cannot share your screen. Select "Share answers through the selected virtual mics" to confirm.
+3. Choose a device under "Game output" or "Stream output". If you selected both uses, choose a device for each. Both default to "System output".
+4. Select "Start conversation". Check the service address and each device. Other people may hear answers through a virtual microphone. ASTAROT also asks for confirmation when it cannot verify that an output is local. This includes all Windows outputs. In either case, screen sharing is unavailable. If you agree, select "Allow others to hear answers through these outputs".
 5. Select "Agree and start". To end the conversation, select "End conversation" on the band at the top of the window.
 
 ### Show the AI's avatar

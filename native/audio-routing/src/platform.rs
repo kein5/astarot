@@ -19,6 +19,15 @@ pub trait AudioPlatform: Send + Sync {
     /// The outputs speech can play to. On Windows, `keep` holds saved choices from other
     /// hosts, listed while a WASAPI device of the same name exists.
     fn outputs(&self, keep: &[String]) -> Result<Vec<OutputOption>>;
+    /// Resolve the system choice to an explicit device for the consent review.
+    fn default_playback(&self) -> Option<String> {
+        None
+    }
+    /// Outputs positively identified as local playback. A WASAPI display name
+    /// alone cannot distinguish a cable from hardware.
+    fn local_playback(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The devices of the virtual microphone check; `None` where it is not offered
     /// (Linux makes its own virtual microphone).
     fn cables(&self) -> Option<Arc<dyn CableDevices>>;
@@ -50,6 +59,25 @@ impl AudioPlatform for NativePlatform {
             let _ = keep;
             Err(crate::error::Error::new(crate::code::Code::UnsupportedPlatform))
         }
+    }
+
+    #[cfg(windows)]
+    fn default_playback(&self) -> Option<String> {
+        crate::wasapi::output::default_output().ok()
+    }
+
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    fn default_playback(&self) -> Option<String> {
+        crate::pipewire::output::default_output().ok()
+    }
+
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    fn local_playback(&self) -> Vec<String> {
+        let Ok(data) = crate::pipewire::read_graph_data(true, None) else { return Vec::new() };
+        crate::graph::nodes(&data)
+            .filter_map(crate::graph::node_name)
+            .filter_map(|name| crate::graph::local_playback(&data, name).map(|e| e.name))
+            .collect()
     }
 
     fn cables(&self) -> Option<Arc<dyn CableDevices>> {

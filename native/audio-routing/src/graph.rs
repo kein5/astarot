@@ -325,6 +325,23 @@ pub fn enumerate_outputs(graph: &[Value]) -> Result<Vec<OutputOption>> {
     Ok(result)
 }
 
+/// Only an unambiguous hardware playback node can skip sharing consent.
+/// A loopback, a software sink or incomplete metadata is not evidence of privacy.
+pub fn local_playback(graph: &[Value], name: &str) -> Option<Endpoint> {
+    let item = node(graph, name).ok()?;
+    let hardware = matches!(prop_str(item, "device.bus"), Some("pci" | "usb"))
+        && prop_str(item, "device.api") == Some("alsa")
+        && prop_str(item, "factory.name") == Some("api.alsa.pcm.sink")
+        && prop_str(item, "api.alsa.pcm.stream") == Some("playback");
+    if !hardware || prop(item, "node.virtual").is_some_and(|v| v != false)
+        || prop(item, "node.loopback").is_some_and(|v| v != false)
+        || prop(item, "node.link-group").is_some()
+    {
+        return None;
+    }
+    endpoint(graph, name, "Audio/Sink").ok()
+}
+
 /// The mute state of one managed node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GateState {

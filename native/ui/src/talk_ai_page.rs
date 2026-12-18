@@ -183,11 +183,14 @@ impl TalkAiPage {
             if self.route == Route::Stream { self.game.clear(); }
         }
         use astarot_core::controller::messages::plan::conversation::{selectable, shared_device};
+        let local: Vec<_> = self.devices.value["local"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).map(str::to_owned).collect();
+        let default = self.devices.value["default"].as_str().unwrap_or_default();
         let mut devices = vec![(String::new(), output::LOCAL.to_string())];
         for item in self.devices.value["devices"].as_array().into_iter().flatten() {
             if let Some(id) = item["id"].as_str().filter(|id| !id.is_empty() && selectable(id)) {
                 let name = item["label"].as_str().unwrap_or(id);
-                let label = if shared_device(id) { format!("{} · {name}", output::SHARED) } else { name.to_owned() };
+                let label = if shared_device(id, &local) { format!("{} · {name}", output::SHARED) } else { name.to_owned() };
                 devices.push((id.to_owned(), label));
             }
         }
@@ -199,12 +202,16 @@ impl TalkAiPage {
                 id, label, description: None, value: selected, options: &devices,
                 disabled: devices.len() == 1, refusal: self.devices.error.as_deref(),
             }) {
+                self.review = None;
+                self.acknowledged = false;
                 *selected = next;
             }
         }
-        let game = (self.route != Route::Stream).then_some(self.game.as_str());
-        let stream = (self.route != Route::Game).then_some(self.stream.as_str());
-        let shared: Vec<_> = game.into_iter().chain(stream).filter(|id| shared_device(id)).collect();
+        // Bind the system choice to the device shown in this review. A later
+        // change of default must not redirect an acknowledged answer.
+        let game = (self.route != Route::Stream).then_some(if self.game.is_empty() { default } else { &self.game });
+        let stream = (self.route != Route::Game).then_some(if self.stream.is_empty() { default } else { &self.stream });
+        let shared: Vec<_> = game.into_iter().chain(stream).filter(|id| shared_device(id, &local)).collect();
         let public = !shared.is_empty();
         if public {
             status_readout(ui, theme, ReadoutTone::Warning, &output::WARNING.to_string());
@@ -229,7 +236,11 @@ impl TalkAiPage {
         if let Some(reason) = missing {
             status_readout(ui, theme, ReadoutTone::Info, &reason.to_string());
         }
-        let blocked = missing.is_some() || self.writes.has_pending() || self.proxy.review.is_some()
+        let unavailable = game.into_iter().chain(stream).any(|id| id.is_empty() || !selectable(id));
+        if unavailable && !self.devices.value.is_null() {
+            status_readout(ui, theme, ReadoutTone::Warning, &output::UNAVAILABLE.to_string());
+        }
+        let blocked = unavailable || missing.is_some() || self.writes.has_pending() || self.proxy.review.is_some()
             || review.destination.is_empty()
             || (review.provider == "vllm_omni" && self.fields.text(URL) != Some(&review.destination))
             || [INSTRUCTIONS, VOICE, MODEL].iter().any(|id| self.fields.is_changed(id))
@@ -282,7 +293,7 @@ impl TalkAiPage {
             link.start_talk_ai(Consent::Planned {
                 provider: &review.provider,
                 destination: &review.destination,
-                game, stream, confirmed: shared,
+                game, stream, confirmed: shared, local: &local,
                 epoch: review.epoch,
             });
             self.reset_answers();
@@ -318,7 +329,8 @@ impl TalkAiPage {
     fn poll(&mut self, link: &CoreLink) {
         self.writes.poll(link);
         if !self.open {
-            self.devices.request(link, "/get/data/voice_output_devices");
+            self.devices = Read::default();
+            self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
             self.sources.request(link, "/get/data/talk_ai_screen_sources");
         }
         if !self.open || self.writes.take_ended("talk_ai_local_vision") {

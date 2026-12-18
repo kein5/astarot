@@ -118,6 +118,7 @@ pub enum Consent<'a> {
         game: Option<&'a str>,
         stream: Option<&'a str>,
         confirmed: Vec<&'a str>,
+        local: &'a [String],
         epoch: u64,
     },
     Audio {
@@ -374,9 +375,9 @@ impl State {
             return false;
         }
         let (mode, provider, endpoint, data) = match consent {
-            Consent::Planned { provider, destination, game, stream, confirmed, epoch }
+            Consent::Planned { provider, destination, game, stream, confirmed, local, epoch }
                 if (game.is_some() || stream.is_some()) && game.into_iter().chain(stream)
-                    .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id))
+                    .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id, local))
                     .eq(confirmed.iter().copied()) => (
                 Mode::Direct,
                 provider,

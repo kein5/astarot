@@ -213,6 +213,10 @@ impl DeviceBackend for FakeAudio {
 }
 
 impl AudioPlatform for FakeAudio {
+    fn local_playback(&self) -> Vec<String> {
+        ["Speakers", "A", "B"].map(str::to_owned).into()
+    }
+
     fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
         Arc::new(self.clone())
     }

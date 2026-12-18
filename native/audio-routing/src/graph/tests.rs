@@ -218,3 +218,27 @@ fn the_route_names_begin_with_its_prefix() {
     }
     assert!(!managed_ready(&data));
 }
+
+#[test]
+fn local_playback_requires_unique_hardware_and_rejects_virtual_nodes() {
+    let mut data = graph();
+    let hardware = json!({"device.api":"alsa", "device.bus":"usb",
+        "factory.name":"api.alsa.pcm.sink", "api.alsa.pcm.stream":"playback"});
+    data.push(node(12, "speaker", "Audio/Sink", json!(112), hardware.clone()));
+    assert_eq!(local_playback(&data, "speaker").unwrap().serial, 112);
+    for props in [
+        json!({}), json!({"node.virtual":true}), json!({"node.loopback":true}),
+        json!({"node.link-group":"pair"}), json!({"device.bus":"virtual"}),
+        json!({"factory.name":"support.null-audio-sink"}),
+    ] {
+        let mut changed = data.clone();
+        if props == json!({}) {
+            changed[3] = node(12, "speaker", "Audio/Sink", json!(112), props);
+        } else {
+            changed[3]["info"]["props"].as_object_mut().unwrap().extend(props.as_object().unwrap().clone());
+        }
+        assert!(local_playback(&changed, "speaker").is_none());
+    }
+    data.push(node(13, "speaker", "Audio/Sink", json!(113), hardware));
+    assert!(local_playback(&data, "speaker").is_none());
+}
