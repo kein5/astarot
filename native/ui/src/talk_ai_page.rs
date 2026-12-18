@@ -3,7 +3,7 @@
 use astarot_core::config::{Config, keys};
 use astarot_i18n::{
     Key,
-    keys::{config_page::common::connection_check, cpui::settings::talk_ai as labels, talk_ai as text},
+    keys::{config_page::common::connection_check, cpui::settings::placeholders as placeholder_text, cpui::settings::talk_ai as labels, talk_ai as text},
     tr,
 };
 use cpui::Ui;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint, talk_ai::Phase};
 use crate::setting_rows::{
-    ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, multiline_field, refusal_words, said_under, switch_row,
+    ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_placeholder, multiline_field, refusal_words, said_under, switch_row,
     text_field_with,
 };
 use crate::settings_frame::{PageId, PageUi};
@@ -520,7 +520,7 @@ impl TalkAiPage {
                     status_readout(ui, theme, ReadoutTone::Info, &guidance);
                 }
                 let url = config.read(keys::TALK_AI_LOCAL_URL);
-                self.field(ui, theme, page, edit, URL, text::local_url::LABEL, text::local_url::DESC, &url);
+                self.field(ui, theme, page, edit, URL, text::local_url::LABEL, text::local_url::DESC, &url, Some(example_placeholder("ws://127.0.0.1:8000/v1/realtime")));
                 self.connection(ui, theme, page, edit, &url);
                 switch_row(
                     ui,
@@ -540,9 +540,9 @@ impl TalkAiPage {
             });
             setting_group(ui, theme, &text::providers::group::API.to_string(), |ui| {
                 status_readout(ui, theme, ReadoutTone::Info, &text::providers::group_help::API.to_string());
-                self.field(ui, theme, page, edit, OPENAI_KEY, text::key::LABEL, text::key::DESC, "");
+                self.field(ui, theme, page, edit, OPENAI_KEY, text::key::LABEL, text::key::DESC, "", None);
                 status_readout(ui, theme, ReadoutTone::Info, &text::fact::DIRECT_CLIENT.to_string());
-                self.field(ui, theme, page, edit, GEMINI_KEY, text::key_gemini::LABEL, text::key_gemini::DESC, "");
+                self.field(ui, theme, page, edit, GEMINI_KEY, text::key_gemini::LABEL, text::key_gemini::DESC, "", None);
                 self.field(
                     ui,
                     theme,
@@ -552,10 +552,11 @@ impl TalkAiPage {
                     text::gemini_model::LABEL,
                     text::gemini_model::DESC,
                     &config.read(keys::TALK_AI_GEMINI_MODEL),
+                    Some(placeholder_text::TALK_AI_GEMINI_MODEL.to_string()),
                 );
             });
             setting_group(ui, theme, &text::behavior::TITLE.to_string(), |ui| {
-                self.field(ui, theme, page, edit, VOICE, labels::VOICE, text::voice::DESC, &config.read(keys::TALK_AI_VOICE));
+                self.field(ui, theme, page, edit, VOICE, labels::VOICE, text::voice::DESC, &config.read(keys::TALK_AI_VOICE), Some(text::voice::DEFAULT.to_string()));
                 self.field(
                     ui,
                     theme,
@@ -565,6 +566,7 @@ impl TalkAiPage {
                     labels::INSTRUCTIONS,
                     text::instructions::DESC,
                     &config.read(keys::TALK_AI_INSTRUCTIONS),
+                    Some(placeholder_text::TALK_AI_INSTRUCTIONS.to_string()),
                 );
             });
             if let Some(link) = edit {
@@ -623,12 +625,16 @@ impl TalkAiPage {
         label: Key,
         description: Key,
         saved: &str,
+        placeholder: Option<String>,
     ) {
         let key = match id {
             OPENAI_KEY => Some(&self.openai),
             GEMINI_KEY => Some(&self.gemini),
             _ => None,
         };
+        // A key field is always drawn empty, so its placeholder is the one thing that says
+        // whether typing adds a key or replaces the saved one. Only this row knows which.
+        let placeholder = match key { Some(read) => Some(key_placeholder(read.value["configured"] == true, None)), None => placeholder };
         let pending = self.writes.is_pending(id);
         let disabled =
             edit.is_none() || (id == VOICE && self.writes.is_pending(PROVIDER)) || key.is_some_and(|read| read.slot.is_pending());
@@ -637,7 +643,7 @@ impl TalkAiPage {
         let (mut focused, mut submitted, mut remove) = (false, false, false);
         setting_row_with_focus(ui, theme, &name, Some(&hint), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &name, description: Some(&hint), saved, width: None, disabled, pending };
+                let spec = TextSpec { id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
                 (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
                     multiline_field(ui, page, &mut self.fields, spec)
                 } else {

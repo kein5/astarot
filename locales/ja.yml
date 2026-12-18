@@ -4031,8 +4031,6 @@ talk_ai:
         stored: "システムの資格情報ストアに保存してあります"
         memory: "アプリを閉じるまで覚えています（システムの資格情報ストアに保存できませんでした）"
         remove: "キーを削除"
-        placeholder: "APIキーを貼り付け"
-        placeholder_replace: "新しいキーで置き換える"
     # Gemini LiveのAPIキー（#1504）。OpenAIのキーとは別に保存する。
     key_gemini:
         label: "GeminiのAPIキー"
@@ -4579,6 +4577,36 @@ cpui:
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"
+        # 空の設定欄に出す文言。その欄で空が何を意味するか、または受け付ける値の形を示す。
+        # 空を拒否する欄に裸の既定値は置かない。効いている値に見えてしまうため。
+        placeholders:
+            api_key: "APIキーを貼り付け"
+            api_key_replace: "新しいキーで置き換える"
+            range: "{{min}}〜{{max}}"
+            hex_color: "#rrggbb"
+            talk_ai_gemini_model: "未設定です。Live API対応モデルの名前を入力"
+            talk_ai_instructions: "例: 日本語で短く答えて"
+            proxy_names: "未設定です。例: みお, みおちゃん"
+            proxy_note: "例: 10分ほど離席中。日本語でくだけた口調で"
+            proxy_model_cloud: "未設定です。例: gpt-4.1-mini"
+            proxy_model_local: "未設定です。例: qwen3:8b"
+            papago_secret: "Client Secretを貼り付け"
+            papago_id: "Client IDを貼り付け"
+            temperature: "各エンジンの既定値"
+            caption_model: "未設定です。サーバーの一覧にあるモデルのID"
+            custom_whisper_key: "キーが不要なら任意の文字列"
+            word_filter: "追加する単語をカンマ区切りで入力"
+            rvc_runtime: "未設定（実行環境のフォルダーを選択）"
+            rvc_model: "未設定（.pthのファイルを選択）"
+            rvc_index: "省略可（.indexのファイルを選択）"
+            tls_empty: "空欄ならお使いのPCの中だけ"
+            saved_phrase_example: "例: よろしくね！"
+            saved_phrase_empty: "未登録"
+            log_folder: "フォルダーの絶対パス"
+            osc_ip: "IPv4またはIPv6アドレス"
+            avatar_parameter_off: "オフ（既定: {{name}}）"
+            user_model_file: "未選択（{{kind}}のファイル）"
+            message_format_nothing: "なし"
         talk_ai:
             proxy_listening: "音声認識の設定を開く"
             proxy_speech: "読み上げの設定を開く"

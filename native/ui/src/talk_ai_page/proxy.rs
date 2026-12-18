@@ -176,8 +176,8 @@ impl TalkAiPage {
         let url = config.read(keys::TALK_AI_PROXY_LOCAL_URL);
         let names = config.read(keys::TALK_AI_PROXY_NAMES);
         let note = config.read(keys::TALK_AI_PROXY_INSTRUCTIONS);
-        self.field(ui, theme, page, Some(link), NAMES, p::names::LABEL, p::names::DESC, &names.join(", "));
-        self.field(ui, theme, page, Some(link), NOTE, p::instructions::LABEL, p::instructions::DESC, &note);
+        self.field(ui, theme, page, Some(link), NAMES, p::names::LABEL, p::names::DESC, &names.join(", "), Some(placeholder_text::PROXY_NAMES.to_string()));
+        self.field(ui, theme, page, Some(link), NOTE, p::instructions::LABEL, p::instructions::DESC, &note, Some(placeholder_text::PROXY_NOTE.to_string()));
         let services =
             [("openai".to_owned(), p::backend::OPENAI.to_string()), ("local".to_owned(), p::backend::LOCAL.to_string())];
         if let Some(next) = choice_row(
@@ -197,11 +197,14 @@ impl TalkAiPage {
             self.writes.send(link, BACKEND, &endpoint::set_data(BACKEND), Some(&json!(next)));
         }
         if local {
-            self.field(ui, theme, page, Some(link), URL, p::local_url::LABEL, p::local_url::DESC, &url);
+            self.field(ui, theme, page, Some(link), URL, p::local_url::LABEL, p::local_url::DESC, &url, Some(example_placeholder("http://127.0.0.1:11434/v1")));
         } else {
             self.fields.forget(URL);
         }
-        self.field(ui, theme, page, Some(link), MODEL, p::model::LABEL, p::model::DESC, &model);
+        // The sample is a model of the service chosen above: a local name under the cloud
+        // service, or the other way round, would send the user to a model that is not there.
+        let model_sample = if local { placeholder_text::PROXY_MODEL_LOCAL } else { placeholder_text::PROXY_MODEL_CLOUD };
+        self.field(ui, theme, page, Some(link), MODEL, p::model::LABEL, p::model::DESC, &model, Some(model_sample.to_string()));
         let options = config.read_json(keys::TALK_AI_PROXY_OPTIONS);
         self.proxy_options(ui, theme, page, link, &options);
 

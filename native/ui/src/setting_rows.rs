@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use astarot_i18n::keys::{cpui::settings::placeholders as placeholder_text, voice_ui};
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
 use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_row_with_focus, setting_row_with_lead, status_readout};
@@ -484,6 +485,19 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
     (chosen != row.value && !row.disabled).then_some(chosen)
 }
 
+/// A sample value as an empty field shows it, said to be an example. A field that refuses an
+/// empty value shows its default this way, so that the sample does not look like the value in
+/// use.
+pub fn example_placeholder(value: &str) -> String {
+    tr!(voice_ui::EXAMPLE, value = value).to_string()
+}
+
+/// The range a number field takes, from the definition that checks it. The numbers go in as
+/// texts, so that a port reads 65535 and not a number grouped by the language.
+pub fn range_placeholder(min: i64, max: i64) -> String {
+    tr!(placeholder_text::RANGE, min = min.to_string(), max = max.to_string()).to_string()
+}
+
 /// What the text fields of a page hold while they are typed into.
 ///
 /// The rules are the shipping app's for a text or a number entry (`useSettingsLogics.ts`): what
@@ -596,6 +610,10 @@ pub struct TextSpec<'a> {
     pub description: Option<&'a str>,
     /// The saved value.
     pub saved: &'a str,
+    /// What the field shows while it is empty: what empty means there, or the shape of a value
+    /// it takes. None only where the row already says that beside the field, or where a sample
+    /// would read as a value of the user's.
+    pub placeholder: Option<&'a str>,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
 
@@ -646,6 +664,9 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
     let disabled = spec.disabled || spec.pending;
     let before = field.text.clone();
     let input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description(spec.description);
+    // CPUI draws the placeholder only while the value is empty, and it hides what is typed
+    // into a secret field, never the placeholder.
+    let input = match spec.placeholder { Some(placeholder) => input.placeholder(placeholder), None => input };
     let input = match kind {
         InputKind::Plain => input,
         InputKind::Multiline => input.multiline(4),
@@ -685,6 +706,8 @@ pub struct TextRow<'a> {
     pub description: Option<Key>,
     /// The saved value, as the field shows it.
     pub saved: &'a str,
+    /// What the field shows while it is empty ([`TextSpec::placeholder`]).
+    pub placeholder: Option<String>,
     pub width: f32,
     /// Whether the row takes no change now: the core is not ready.
     pub disabled: bool,
@@ -703,7 +726,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, description: description.as_deref(), saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });
@@ -728,6 +751,17 @@ pub struct KeyRow<'a> {
     /// key typed now goes with it (`/set/data/<name>_and_url`), so that it never reaches the
     /// address saved before.
     pub pair_url: Option<&'a str>,
+    /// What the empty field shows, where pasting an API key is not what it asks for (a client
+    /// secret, or a server that needs no key). None asks for the API key, or for a new one
+    /// while a key is saved.
+    pub placeholder: Option<Key>,
+}
+
+/// What a key field shows while it is empty, which is how it is always drawn: the words its row
+/// asks for, else the API key to paste, or a new one to replace the saved key with. Never a
+/// sample that looks like a key.
+pub fn key_placeholder(has_key: bool, asked: Option<Key>) -> String {
+    asked.unwrap_or(if has_key { placeholder_text::API_KEY_REPLACE } else { placeholder_text::API_KEY }).to_string()
 }
 
 /// Where a typed key is sent, and with what: alone, or with the address it belongs to.
@@ -747,6 +781,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     use astarot_i18n::keys::cpui::settings::translation as key_text;
 
     let label = row.label.to_string();
+    let placeholder = key_placeholder(row.has_key, row.placeholder);
     let pending = writes.is_pending(row.id);
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
@@ -760,7 +795,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                 let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
                 ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
             }
-            let spec = TextSpec { id: row.id, name: &label, description: row.description, saved: "", width: None, disabled: !ready, pending };
+            let spec = TextSpec { id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
@@ -885,6 +920,31 @@ mod tests {
         texts.settle("folder", "C:\\logs", true, false);
         assert!(!texts.is_changed("folder"));
         assert!(texts.take_left().is_empty());
+    }
+
+    #[test]
+    fn an_empty_field_says_what_empty_means_and_a_sample_says_it_is_one() {
+        let _language = astarot_i18n::testing::use_language("en");
+        // A default a field refuses empty for is a sample, not the value in use.
+        assert_eq!(example_placeholder("127.0.0.1"), "e.g. 127.0.0.1");
+        // The numbers are not grouped by the language: a port is 65535.
+        assert_eq!(range_placeholder(1, 65535), "1 to 65535");
+        assert_eq!(range_placeholder(-24, 24), "-24 to 24");
+        // A key field asks for a key, and for a new one while one is saved.
+        assert_eq!(key_placeholder(false, None), "Paste the API key");
+        assert_eq!(key_placeholder(true, None), "Replace with a new key");
+        // The words a row asks for stand in both states: a client secret is not an API key.
+        assert_eq!(key_placeholder(false, Some(placeholder_text::PAPAGO_SECRET)), "Paste the Client Secret");
+        assert_eq!(key_placeholder(true, Some(placeholder_text::PAPAGO_SECRET)), "Paste the Client Secret");
+    }
+
+    #[test]
+    fn the_placeholders_of_the_shared_rows_are_japanese_too() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert_eq!(example_placeholder("127.0.0.1"), "例: 127.0.0.1");
+        assert_eq!(range_placeholder(1, 65535), "1〜65535");
+        assert_eq!(key_placeholder(false, None), "APIキーを貼り付け");
+        assert_eq!(key_placeholder(true, None), "新しいキーで置き換える");
     }
 
     /// P2 #13 of the impeccable critique: CPUI's switch keeps its 36 × 20 px target at any UI

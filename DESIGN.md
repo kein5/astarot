@@ -259,6 +259,7 @@ Every setting saves by itself; there is no save button and no "saved" notice (#1
 
 - A text field saves on Enter or when focus leaves it, once its check accepts the value. Escape puts the saved value back.
 - An API key or another credential left empty keeps the saved one: only Enter on the empty field deletes it.
+- An empty text field says what empty means there, in its placeholder: the default in force where empty keeps one, "not set" where a feature cannot start without a value, and the range or shape a number or color takes. A field that refuses an empty value never shows a bare default, because a sample would read as the value in use; it says "e.g." first. A credential field asks for the key to paste, or for a new one while one is saved, and never shows a sample that looks like a key. The label and the hint stay as they are. A field keeps no placeholder only where its label already gives the range or shape, where the hint that opens with the keyboard gives it and the field is empty only while it is being retyped, or where a sample would read as the user's own words.
 - Fields saved together save as one group when focus leaves the group and every field in it is accepted, or on Enter. These are the TLS certificate and key, an address and its key, and the voice, route, server and caption forms. A choice, a switch or a list edit in a group saves at once, and a slider when it is let go.
 - A value a field refuses is never sent. What is wrong and what kind of value would do is said in words under the field, which is marked invalid. A refusal by the core is said there too, not as a notice.
 - A field stays usable while a save waits, so focus stays where it was; an edit made meanwhile is saved once that save ends.
@@ -517,6 +518,7 @@ CPUIでは主画面と設定を同じウィンドウに表示します。おし�
 
 - 文字の入力欄は、Enterを押すか、欄からフォーカスが外れたときに、検査で受け付けた値を保存します。Escを押すと保存してある値に戻します。
 - APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残します。消すのは、空の欄でEnterを押したときだけです。
+- 空の文字の入力欄は、プレースホルダで空がそこで何を意味するかを示します。空でも既定が効く欄ではその既定を、値がないと機能を始められない欄では「未設定」を、数や色の欄では受け付ける範囲や形を示します。空を拒否する欄に裸の既定値は置きません。見本が効いている値に見えてしまうためです。先に「例:」と示します。認証情報の欄は貼り付けるキーを求め、保存してあるキーがあるときは新しいキーを求めます。キーらしく見える見本は置きません。ラベルと説明はそのまま残します。プレースホルダを置かないのは、ラベルが範囲や形をすでに示す欄、打ち直している間だけ空になってキーボードと一緒に開く説明がそれを示す欄、見本が利用者自身の言葉に見えてしまう欄だけです。
 - 一緒に保存する欄は、フォーカスが組の外に出て、組の全部の欄が受け付けられる値のとき、またはEnterで、1つの組として保存します。TLSの証明書と秘密鍵、アドレスとそのキー、声、経路、サーバー、字幕のフォームが当たります。組の中の選択、スイッチ、一覧の変更はすぐに保存し、スライダーは離したときに保存します。
 - 欄が断った値は送りません。何が違い、どんな値ならよいかを欄の下に言葉で出し、欄を正しくない印にします。中核に断られたときも、通知ではなくそこに出します。
 - 保存を待つ間も欄は使えるので、フォーカスはその場に残ります。その間の変更は、待っている保存が終わってから保存します。

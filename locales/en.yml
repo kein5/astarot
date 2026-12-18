@@ -4043,8 +4043,6 @@ talk_ai:
         stored: "Kept in the system's credential store"
         memory: "Kept until the app closes (the system's credential store did not take it)"
         remove: "Remove key"
-        placeholder: "Paste the API key"
-        placeholder_replace: "Replace with a new key"
     # Gemini Live's key (#1504), kept apart from the OpenAI keys.
     key_gemini:
         label: "Gemini API key"
@@ -4592,6 +4590,36 @@ cpui:
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
+        # What an empty settings field shows: what empty means there, or the shape of a value it takes.
+        # A field that refuses an empty value never shows a bare default, which would look like the value in use.
+        placeholders:
+            api_key: "Paste the API key"
+            api_key_replace: "Replace with a new key"
+            range: "{{min}} to {{max}}"
+            hex_color: "#rrggbb"
+            talk_ai_gemini_model: "Not set — enter a Live API model name"
+            talk_ai_instructions: "e.g. Answer briefly in Japanese"
+            proxy_names: "Not set — e.g. Mio, Mi-chan"
+            proxy_note: "e.g. Away for 10 minutes. Speak casually in Japanese."
+            proxy_model_cloud: "Not set — e.g. gpt-4.1-mini"
+            proxy_model_local: "Not set — e.g. qwen3:8b"
+            papago_secret: "Paste the Client Secret"
+            papago_id: "Paste the Client ID"
+            temperature: "Each engine's default"
+            caption_model: "Not set — the model ID your server lists"
+            custom_whisper_key: "Any text if the server needs no key"
+            word_filter: "Add words separated by commas"
+            rvc_runtime: "Not set (choose the runtime folder)"
+            rvc_model: "Not set (choose a .pth file)"
+            rvc_index: "Optional (choose a .index file)"
+            tls_empty: "Empty = your PC only"
+            saved_phrase_example: "e.g. Nice to meet you!"
+            saved_phrase_empty: "Empty"
+            log_folder: "Absolute path to a folder"
+            osc_ip: "IPv4 or IPv6 address"
+            avatar_parameter_off: "Off (default: {{name}})"
+            user_model_file: "No {{kind}} file chosen"
+            message_format_nothing: "Nothing"
         talk_ai:
             proxy_listening: "Open speech recognition settings"
             proxy_speech: "Open text-to-speech settings"
