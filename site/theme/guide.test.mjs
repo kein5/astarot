@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { access, readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -129,4 +129,25 @@ test('the anchor checker checks full heading IDs after a query string or encoded
   assert.match(result.stderr, /#missing-encoded .*ja\/guide\/custom-models\.html/)
   assert.match(result.stderr, /#tts#missing .*en\/guide\/custom-models\.html/)
   assert.doesNotMatch(result.stderr, /#tts |#example|#asr/)
+})
+
+test('the manual checker accepts mixed-case tags and rejects a changed redirect without running it', async (t) => {
+  const dist = mkdtempSync(join(tmpdir(), 'manual-redirect-'))
+  t.after(() => rmSync(dist, { recursive: true, force: true }))
+  for (const dir of ['manual', 'en', 'ja']) {
+    cpSync(new URL(`../dist/${dir}/`, import.meta.url), join(dist, dir), { recursive: true })
+  }
+  mkdirSync(join(dist, 'static'))
+  const file = join(dist, 'manual/install.html')
+  const html = (await readFile(file, 'utf8')).replace('<script>', '<SCRIPT>').replace('</script>', '</ScRiPt >')
+  const checker = fileURLToPath(new URL('../../tools/check_site_manual.mjs', import.meta.url))
+  const check = () => spawnSync(process.execPath, [checker, dist], { encoding: 'utf8' })
+  writeFileSync(file, html)
+  const valid = check()
+  assert.equal(valid.status, 0, valid.stderr)
+  writeFileSync(file, html.replace('<SCRIPT>', '<SCRIPT>throw new Error("unexpected execution");'))
+  const changed = check()
+  assert.equal(changed.status, 1)
+  assert.match(changed.stderr, /manual\/install: missing or changed redirect script/)
+  assert.doesNotMatch(changed.stderr, /unexpected execution/)
 })

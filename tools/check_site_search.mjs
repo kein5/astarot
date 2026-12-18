@@ -35,6 +35,7 @@ const { LocalProvider } = await import(pathToFileURL(provider));
 const WORDS = {
     ja: [
         ["VB-CABLE", "/ja/guide/windows-audio"],
+        ["DeepL", "/ja/features/translation"],
         ["Ctrl+Shift+Q", "/ja/features/quick-chat"],
         ["mDNS", "/ja/guide/troubleshooting"],
         ["PipeWire", "/ja/guide/linux-audio"],
@@ -66,6 +67,7 @@ const WORDS = {
     ],
     en: [
         ["VB-CABLE", "/en/guide/windows-audio"],
+        ["DeepL", "/en/features/translation"],
         ["Ctrl+Shift+Q", "/en/features/quick-chat"],
         ["mDNS", "/en/guide/troubleshooting"],
         ["PipeWire", "/en/guide/linux-audio"],
