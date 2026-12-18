@@ -1714,3 +1714,36 @@ fn virtual_default_refuses_local_playback_before_capture() {
     server.join().unwrap();
     ui.stop();
 }
+
+#[test]
+fn talk_opens_the_selected_pipewire_node_instead_of_its_label_or_the_default() {
+    use astarot_audio_routing::{identity::Device, snapshot::RawLists};
+    use astarot_transcription::capture::Source;
+    use common::{fake_audio::FakeAudio, fake_capture::FakeCapture};
+
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "other", "Headset");
+    capture.add_endpoint(Source::Mic, "chosen", "Headset");
+    capture.set_default(Source::Mic, Some("other"));
+    let mut lists = RawLists::none();
+    let devices = ["other", "chosen"].map(|node| Device {
+        name: "Headset".into(), node_name: Some(node.into()), ..Device::default()
+    });
+    lists.mic_devices.push(("PipeWire".into(), devices.to_vec()));
+    let mut setup = Setup::default();
+    setup.services.audio = FakeAudio::with(lists).platform();
+    setup.services.transcription.capture = capture.factory();
+    setup.saved = Some(json!({
+        "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "Headset", "SELECTED_MIC_DEVICE_ID": "pipewire:chosen"
+    }));
+    let (ui, session_id, server) = ready_conversation(setup);
+    ui.ok("/set/enable/talk_ai_audio", Some(json!({"session_id":session_id, "indicator_visible":true})));
+    common::net::eventually_or("the microphone opens", || !capture.opened().is_empty(), || {
+        ui.ok("/get/data/talk_ai_status", None).to_string()
+    });
+    assert_eq!(capture.opened(), [(Source::Mic, "chosen".into())]);
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}

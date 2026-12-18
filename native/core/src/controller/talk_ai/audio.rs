@@ -387,12 +387,24 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
 
 /// The microphone the conversation records: the one of the Device page (the chosen one, or the
 /// default it follows), else the system's default endpoint. `None` when there is none.
-fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
+pub(super) fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
     core.audio_devices()
         .target(Source::Mic, true)
         .filter(|device| !device.is_no_device())
         .map(Target::Device)
         .or_else(|| capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint))
+}
+
+/// Keep the device label for feedback checks, then open the PipeWire node by
+/// identity. A vanished node must not redirect capture to a different microphone.
+pub(super) fn capture_target(target: Target, capture: &dyn CapturePlatform) -> Option<Target> {
+    if let Target::Device(device) = &target
+        && device.node_name.is_some()
+    {
+        let listed = capture.endpoints(Source::Mic).ok()?;
+        return super::super::realtime_asr::endpoint_of_device(&listed, device).map(Target::Endpoint);
+    }
+    Some(target)
 }
 
 /// Whether `microphone` records what the answer is played into, so the conversation would hear
@@ -425,7 +437,7 @@ fn run(
     let Some(app) = core.upgrade() else {
         return Ok(());
     };
-    let target = microphone.ok_or(UiErrorCode::TalkMicrophoneMissing.as_str())?;
+    let target = microphone.and_then(|mic| capture_target(mic, capture.as_ref())).ok_or(UiErrorCode::TalkMicrophoneMissing.as_str())?;
     let mut output = Some(open_output(&app, &destination)?);
     drop(app);
     if audio.stopped.load(Ordering::Acquire) {

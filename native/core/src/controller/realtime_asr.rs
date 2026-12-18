@@ -299,7 +299,7 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
 /// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
 /// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
 /// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
-fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
+pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
         return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
     }
