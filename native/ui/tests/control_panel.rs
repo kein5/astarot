@@ -1321,6 +1321,7 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
     let _language = astarot_i18n::testing::use_language("ja");
     for mode in [Mode::Direct, Mode::Proxy] {
         let mut stage = Stage::new(VoiceState::default());
+        stage.app.switches = six();
         let direct = mode == Mode::Direct;
         let stop = if direct { talk_ai::STOP } else { talk_ai::proxy::STOP }.to_string();
         stage.app.talk = Some(Snapshot {
@@ -1336,6 +1337,7 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
             ..Default::default()
         });
         stage.frames(3);
+        assert!(!stage.says(&companion::STATE_IDLE.to_string()));
         assert!(stage.says(&band::ENDING.to_string()));
         assert!(stage.says(&band::OUTPUT_ON.to_string()));
         if direct {
@@ -1352,6 +1354,7 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
 
         stage.app.talk = Some(Snapshot::default());
         stage.frames(3);
+        assert!(stage.says(&companion::STATE_IDLE.to_string()));
         assert!(!stage.says("Example"));
         assert!(!stage.says(&band::OUTPUT_ON.to_string()));
         assert!(stage.find(Role::Button, &stop).is_none());

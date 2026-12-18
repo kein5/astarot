@@ -3904,7 +3904,7 @@ companion:
     state_starting: "Starting"
     # The panel's state (#1503): some of the six switches on, or none.
     state_active: "In use ({{count}} on)"
-    state_idle: "All switches off"
+    state_idle: "All off"
     "on": "On"
     "off": "Off"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.

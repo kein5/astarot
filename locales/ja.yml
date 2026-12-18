@@ -3893,7 +3893,7 @@ companion:
     state_starting: "起動中"
     # The panel's state (#1503): some of the six switches on, or none.
     state_active: "使用中（{{count}}個オン）"
-    state_idle: "スイッチはすべてオフ"
+    state_idle: "すべてオフ"
     "on": "オン"
     "off": "オフ"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
