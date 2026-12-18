@@ -224,7 +224,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
             stage.key(Key::Down);
             assert!(stage.find(Role::Button, agree).is_none());
             stage.click(Role::Button, "Start conversation");
-            assert!(stage.says(&format!("Possible virtual mic · {shared}")));
+            assert!(stage.says(&format!("Others may hear answers · {shared}")));
             assert!(stage.find(Role::Button, agree).is_none());
             stage.tab_to(Role::Button, share);
             let before = stage.node(Role::Button, share).bounds().unwrap();
@@ -240,7 +240,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         assert!(stage.find(Role::Button, agree).is_none());
-        assert!(stage.says("Possible virtual mic · astarot.managed.tts"));
+        assert!(stage.says("Others may hear answers · astarot.managed.tts"));
         stage.click(Role::Button, "Start conversation");
         assert!(stage.find(Role::Button, agree).is_none());
         stage.click(Role::Button, share);

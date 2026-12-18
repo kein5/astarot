@@ -1364,7 +1364,7 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device."));
+    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
