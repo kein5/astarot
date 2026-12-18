@@ -68,6 +68,14 @@ impl Drop for Setup {
     }
 }
 
+fn observe_download(m: &Downloads) -> Arc<AtomicBool> {
+    let published = Arc::new(AtomicBool::new(false));
+    let flag = published.clone();
+    let request = json!({"id": "test-model", "consent": true, "catalog_version": m.catalog_version()});
+    m.start_with(&request, move |_| flag.store(true, Ordering::SeqCst)).unwrap();
+    published
+}
+
 fn start(m: &Downloads) -> Result<Json, Error> {
     m.start(&json!({"id": "test-model", "consent": true, "catalog_version": m.catalog_version()}))
 }
@@ -358,9 +366,10 @@ fn incomplete_oversized_or_corrupt_download_never_publishes() {
     for (data, expected) in [(b"GGUFwrong".to_vec(), "size_mismatch"), (vec![b'x'; 200], "size_mismatch"), (corrupt, "hash_mismatch")] {
         let s = setup();
         s.manager.set_transport(Arc::new(move |_: &str| body(&data)));
-        start(&s.manager).unwrap();
+        let published = observe_download(&s.manager);
         let job = finish(&s.manager);
         assert_eq!((phase(&job), text(&job, "error_code")), ("failed", expected));
+        assert!(!published.load(Ordering::SeqCst));
         assert_eq!(job.get("paths"), Some(&Json::Object(Object::new())));
         assert!(files_named(&s.root, ".gguf").is_empty() && partials(&s.root).is_empty());
     }
@@ -389,16 +398,19 @@ fn cancel_keeps_no_partial_path_and_old_job_cannot_cancel_retry() {
     let (entered, release) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
     let (e, r) = (entered.clone(), release.clone());
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Gated { data: Cursor::new(CONTENT.to_vec()), entered: e.clone(), release: r.clone() })) }));
-    start(&s.manager).unwrap();
+    let published = observe_download(&s.manager);
     assert!(entered.wait(STUCK));
     let old = text(&job(&s.manager), "job_id").to_string();
     s.manager.cancel("test-model", &old).unwrap();
     release.set();
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    assert!(!published.load(Ordering::SeqCst));
     assert!(files_named(&s.root, ".gguf").is_empty());
     s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
-    start(&s.manager).unwrap();
+    let retried = observe_download(&s.manager);
     let retry = finish(&s.manager);
+    assert!(retried.load(Ordering::SeqCst));
+    assert!(!published.load(Ordering::SeqCst));
     assert_eq!(phase(&retry), "ready");
     assert_eq!(code(s.manager.cancel("test-model", &old).unwrap_err()), "stale_job");
     assert_eq!(text(&job(&s.manager), "job_id"), text(&retry, "job_id"));
