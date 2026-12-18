@@ -321,16 +321,69 @@ pub struct OutputOption {
 
 /// Every sink, by node name.
 pub fn enumerate_outputs(graph: &[Value]) -> Result<Vec<OutputOption>> {
-    let mut result = Vec::new();
-    for item in graph {
-        if prop_str(item, "media.class") != Some("Audio/Sink") {
-            continue;
-        }
+    outputs(graph).collect()
+}
+
+fn outputs(graph: &[Value]) -> impl Iterator<Item = Result<OutputOption>> {
+    graph.iter().filter(|item| prop_str(item, "media.class") == Some("Audio/Sink")).map(|item| {
         let name = node_name(item).ok_or_else(|| Error::new(Code::PipewireUnavailable))?;
         let label = prop_str(item, "node.description").unwrap_or(name);
-        result.push(OutputOption { id: name.to_owned(), label: label.to_owned() });
+        Ok(OutputOption { id: name.to_owned(), label: label.to_owned() })
+    })
+}
+
+/// Manual listening is limited to sinks we can identify as physical playback devices.
+/// Reuse the output list, but never offer a managed route or guess the first sink.
+pub fn speaker_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
+    let outputs: Vec<_> = outputs(graph).flatten().collect();
+    let mut devices = Vec::new();
+    for output in &outputs {
+        let Some(endpoint) = local_playback(graph, &output.id) else { continue };
+        if output.id.is_empty() || is_own_name(&output.id) || output.id.contains('\0') || output.id.len() > 512
+            || node(graph, &output.id).is_ok_and(|item| prop(item, "vrct.asr.capture").is_some())
+        {
+            continue;
+        }
+        let name = if output.label.is_empty() || output.label == crate::identity::NO_DEVICE {
+            output.id.clone()
+        } else if outputs.iter().filter(|other| other.label == output.label).count() > 1 {
+            format!("{} ({})", output.label, output.id)
+        } else {
+            output.label.clone()
+        };
+        devices.push(Device {
+            index: devices.len() as i64,
+            name,
+            host_api: Some(PIPEWIRE_MIC_HOST.to_owned()),
+            node_name: Some(output.id.clone()),
+            object_serial: Some(endpoint.serial),
+            endpoint_id: Some(format!("{}:{}:{}", endpoint.cookie, endpoint.serial, endpoint.name)),
+            is_loopback: Some(true),
+            ..Device::default()
+        });
     }
-    Ok(result)
+    // As in realtime capture, skip the managed mix when it is the session default.
+    // A different virtual default must not send a meter to an unrelated physical sink.
+    let default = default_output(graph).ok().and_then(|name| {
+        let wanted = if is_own_name(&name) || node(graph, &name).is_ok_and(|item| props(item).is_some_and(has_route_marker)) {
+            default_for(&default_names(graph, true), "default.configured.audio.sink")?
+        } else {
+            name
+        };
+        devices.iter().find(|d| d.node_name.as_ref() == Some(&wanted)).cloned()
+    });
+    (devices, default)
+}
+
+/// Rebuild the exact monitor selected in a device snapshot. A node name alone is insufficient.
+pub fn speaker_endpoint(device: &Device) -> Option<Endpoint> {
+    let (cookie, rest) = device.endpoint_id.as_deref()?.split_once(':')?;
+    let (serial, name) = rest.split_once(':')?;
+    let serial = serial.parse().ok()?;
+    if device.node_name.as_deref() != Some(name) || device.object_serial != Some(serial) || device.is_loopback != Some(true) {
+        return None;
+    }
+    Some(Endpoint { cookie: cookie.parse().ok()?, serial, name: name.to_owned(), media_class: "Audio/Sink".into() })
 }
 
 fn routed_or_virtual(item: &Value) -> bool {

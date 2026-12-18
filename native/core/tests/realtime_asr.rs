@@ -2093,3 +2093,48 @@ fn caption_child_stop_interrupts_handshake_and_a_manual_start_gets_a_new_worker(
     assert_eq!(connections(), 2);
     run.ui.stop();
 }
+
+#[test]
+fn pipewire_listening_and_volume_check_keep_the_selected_monitor_or_stop() {
+    use astarot_audio_routing::{identity::Device, manager::Topology, snapshot::RawLists};
+    let lists = |serial: u64| {
+        let row = |name: &str, serial: u64| Device {
+            name: name.into(), node_name: Some(name.into()), host_api: Some("PipeWire".into()),
+            endpoint_id: Some(format!("7:{serial}:{name}")), object_serial: Some(serial), is_loopback: Some(true),
+            ..Device::default()
+        };
+        let default = row("alsa.out", 101);
+        RawLists { speaker_devices: vec![default.clone(), row("alsa.usb", serial)], default_speaker_device: default, ..RawLists::none() }
+    };
+    let fake = FakeAudio::with(lists(102));
+    let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    let usb = run.capture.add_endpoint(Source::Speaker, "alsa.usb", "Headphones");
+    assert_eq!(usb.serial, 102);
+    let selected = "speaker:PipeWire:7:102:alsa.usb";
+    let get = "/get/data/selected_speaker_device_id";
+    assert_eq!(run.ui.ok(get, None), "speaker:PipeWire:7:101:alsa.out");
+    run.ui.ok("/set/disable/auto_speaker_select", None);
+    assert_eq!(run.ui.request("/set/data/selected_speaker_device", Some(json!("alsa.usb")))["status"], 400);
+    assert_eq!(run.ui.ok("/set/data/selected_speaker_device_id", Some(json!(selected))), selected);
+    assert!(run.capture.opened().is_empty());
+    run.capture.hear(Source::Speaker, &[speech(300)]);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), true);
+    eventually("the selected monitor supplies levels", || run.ui.on(mark, "/run/check_speaker_volume").iter().any(|l| l["result"] == 3000));
+    assert_eq!(run.capture.opened(), [(Source::Speaker, "7:102:alsa.usb".into())]);
+    run.ui.ok("/set/disable/check_speaker_threshold", None);
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("listening opened the non-default sink", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.usb".into())));
+    fake.set(lists(103));
+    fake.event(Topology::DeviceChanged);
+    eventually("the old monitor stopped", || run.capture.running(Source::Speaker) == 0);
+    assert_eq!(run.ui.ok(get, None), selected);
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
+    let answer = run.ui.request("/set/enable/transcription_receive", None);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing", "{answer}");
+    assert_eq!(run.capture.opened().len(), 2, "neither the default nor the replacement was opened");
+    run.ui.ok("/set/enable/auto_speaker_select", None);
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("Auto restores the default", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.out".into())));
+    run.ui.stop();
+}

@@ -286,3 +286,34 @@ fn a_node_bus_cannot_replace_or_contradict_the_device() {
     data.pop();
     assert!(local_playback(&data, "speaker").is_none());
 }
+
+#[test]
+fn speaker_rows_require_physical_playback_and_bind_the_server_and_node() {
+    let mut data = playback_graph();
+    data.retain(|item| prop_str(item, "media.class") != Some("Audio/Source"));
+    assert!(microphone_devices(&data).0.is_empty());
+    assert!(speaker_devices(&data).1.is_none(), "no implicit first output");
+    let mut data = with_default(data, json!([{"subject":0,"key":"default.audio.sink","value":{"name":"speaker"}}]));
+    let (rows, default) = speaker_devices(&data);
+    assert_eq!(rows.len(), 1, "the managed sink is never offered");
+    assert_eq!(default.as_ref(), rows.first());
+    assert_eq!(speaker_endpoint(&rows[0]), Some(endpoint(&data, "speaker", "Audio/Sink").unwrap()));
+    let managed = with_default(playback_graph(), json!([
+        {"subject":0, "key":"default.audio.sink", "value":{"name":VC_SINK}},
+        {"subject":0, "key":"default.configured.audio.sink", "value":{"name":"speaker"}}
+    ]));
+    assert_eq!(speaker_devices(&managed).1, default);
+    let original = &rows[0].endpoint_id;
+    data[0]["info"]["cookie"] = json!(43);
+    assert_ne!(&speaker_devices(&data).0[0].endpoint_id, original);
+    data[0]["info"]["cookie"] = json!(42);
+    let sink = data.iter_mut().find(|item| node_name(item) == Some("speaker")).unwrap();
+    sink["info"]["props"]["object.serial"] = json!(113);
+    assert_ne!(&speaker_devices(&data).0[0].endpoint_id, original);
+    for key in ["node.virtual", "node.loopback", ROUTE_PROPERTY, "vrct.asr.capture"] {
+        let mut unsafe_graph = data.clone();
+        let sink = unsafe_graph.iter_mut().find(|item| node_name(item) == Some("speaker")).unwrap();
+        sink["info"]["props"][key] = json!(true);
+        assert_eq!(speaker_devices(&unsafe_graph), (vec![], None), "{key}");
+    }
+}
