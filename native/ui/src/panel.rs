@@ -176,6 +176,8 @@ impl Default for ControlPanel {
     }
 }
 
+const DISCARD: &str = "discard-plan";
+
 impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
@@ -199,6 +201,7 @@ impl ControlPanel {
         let theme = cx.theme;
         let mut actions = Vec::new();
         let box_had_keyboard = self.message_focused;
+        let confirming = ui.is_dialog_open(DISCARD);
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -260,7 +263,7 @@ impl ControlPanel {
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
-        if ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
+        if !confirming && ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
             actions.push(PanelAction::Close);
         }
         actions
@@ -465,7 +468,7 @@ impl ControlPanel {
         self.editing = Some(project);
     }
 
-    fn project_editor(&mut self, ui: &mut Ui<'_>, view: &Projects, actions: &mut Vec<PanelAction>) {
+    fn project_editor(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, view: &Projects, actions: &mut Vec<PanelAction>) {
         use flow_text as words;
         let default = words::PROJECT_DEFAULT.to_string();
         let name = |p: &Project| {
@@ -615,6 +618,9 @@ impl ControlPanel {
                 actions.push(PanelAction::SaveProject(Box::new(item.clone())));
             }
             if button(ui, &mut self.stops, words::DISCARD.to_string(), unlocked) {
+                ui.open_dialog(DISCARD);
+            }
+            if crate::confirm::ask(ui, theme, DISCARD, &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(), None, &words::DISCARD.to_string()) && unlocked {
                 self.editing = view.saved.iter().find(|p| p.id == item.id).cloned();
                 self.project_source = None;
                 return;
@@ -704,7 +710,7 @@ impl ControlPanel {
                     actions.push(PanelAction::Files(FileAction::Acknowledge(projects.warning_ids.clone())));
                 }
             }
-            self.project_editor(ui, projects, actions);
+            self.project_editor(ui, theme, projects, actions);
         }
         ui.text(tr!(flow_text::HINT)).w_fill().text_size(small).text_color(quiet);
         if view.lanes.is_empty() {

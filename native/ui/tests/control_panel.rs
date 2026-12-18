@@ -1419,6 +1419,15 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     assert!(!copy.routes.get("mic_chatbox").on);
     assert_eq!(copy.files, [1, 0, 0, 0]);
     assert!(copy.name.contains("会話"));
+    // Escape belongs to the confirmation, and the edited plan stays in the panel.
+    stage.tab_to(Role::Button, &words::DISCARD.to_string());
+    stage.key(Key::Space);
+    stage.frames(3);
+    assert!(stage.says(&astarot_i18n::keys::cpui::safeguard::DISCARD.to_string()));
+    stage.key(Key::Escape);
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.says("日本語の長い会話用の計画"));
     stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = Some(42);
     stage.frames(3);
     assert!(stage.says(&words::FILE_LIVE.to_string()));

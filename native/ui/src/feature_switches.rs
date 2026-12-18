@@ -129,7 +129,7 @@ impl Budget {
 }
 
 impl Block {
-    fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         if value.get("ready").and_then(Value::as_bool) != Some(false) {
             return None;
         }
@@ -627,7 +627,10 @@ impl FeatureSwitches {
         let starting = starting || waiting;
         let block = (!on && !pending).then(|| self.blocks.get(feature.id()).cloned()).flatten();
         let mic_runs = feature == Feature::MicInput && snap.is_some_and(mic_on_or_pending);
-        let (status, level) = if mic_runs { self.mic_status(on, inputs) } else { (None, None) };
+        let (status, level) = if mic_runs { self.mic_status(on, inputs) } else if pending && feature != Feature::MicInput {
+            use astarot_i18n::keys::cpui::safeguard;
+            (Some(if starting { safeguard::STARTING } else { safeguard::STOPPING }), None)
+        } else { (None, None) };
         SwitchView { feature, on, pending, starting, waiting, block, status, level }
     }
 
@@ -1027,6 +1030,20 @@ mod tests {
         assert!(!asked.pending(true, now + Duration::from_millis(100)), "the core reports what was asked for");
         assert!(!asked.pending(false, now + SWITCH_WAITS), "not answered in time: the switch is the core's again");
         assert!(!Asked::default().pending(false, now));
+    }
+
+    #[test]
+    fn a_switch_shows_the_direction_only_while_the_change_is_pending() {
+        use astarot_i18n::keys::cpui::safeguard;
+        let now = Instant::now();
+        let mut switches = FeatureSwitches::new();
+        for feature in [Feature::Translation, Feature::Tts] {
+            switches.note_asked(feature, true, now);
+            assert_eq!(switches.view(feature, &no_inputs(), now).status, Some(safeguard::STARTING));
+            assert_eq!(switches.view(feature, &no_inputs(), now + SWITCH_WAITS).status, None);
+        }
+        switches.rvc_stopping = true;
+        assert_eq!(switches.view(Feature::Rvc, &no_inputs(), now).status, Some(safeguard::STOPPING));
     }
 
     #[test]

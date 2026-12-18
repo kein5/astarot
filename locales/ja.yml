@@ -1133,7 +1133,7 @@ config_page:
         multi_lines: "複数行"
         overlay_enable_single: "字幕（一行）を表示する"
         overlay_enable_multi: "字幕（複数行）を表示する"
-        restore_default_settings: "初期値に戻す"
+        restore_default_settings: "1行と複数行の字幕を両方とも初期値に戻す"
         position: "位置"
         rotation: "回転"
         x_position: "X軸（左右）"
@@ -2590,7 +2590,7 @@ quick_chat:
     platform_unknown: "ショートカットの対応環境を確認できませんでした。設定画面を開き直してください。"
     open_failed: "小窓の表示または入力フォーカスの移動に失敗しました。ホットキー設定からもう一度開いてください。"
     quick_chat_not_ready: "送信できませんでした。下書きは残しています。本体の起動が完了し、設定画面が閉じていることを確認してください。"
-    quick_chat_unconfirmed: "送信の確認が届いていません。下書きを保持し、確認が届くまで次の送信を待ちます。"
+    quick_chat_unconfirmed: "送信済みの可能性があります。再送すると同じ文が2回届くことがあります。"
     quick_chat_busy: "別のメッセージを本体に受け渡しています。"
 
 voice_setup_errors:
@@ -3798,7 +3798,7 @@ first_run_setup:
         use: "左の{{switches}}をオンにすると使えます。"
         unused: "モデルを入れていないので使いません。{{switches}}はオフのままでかまいません。"
     later: "後で"
-    done: "完了"
+    done: "案内を終了"
     # The one consent and start for every feature chosen (#1266). choose_other is the action of a
     # button to a settings page (config_page.page_link.do).
     total: "合計 {{size}}"
@@ -4560,6 +4560,22 @@ resource_forecast:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    safeguard:
+        starting: "起動中"
+        stopping: "停止中"
+        edit_draft: "編集に戻る"
+        back: "戻る"
+        discard: "この計画の変更を破棄しますか？"
+        clear: "会話の記録を消去しますか？"
+        clear_scope: "ASTAROT内の記録を消去します。別に保存したログは残ります。"
+        cancel_download: "「{{name}}」のダウンロードを中止しますか？"
+        cancel_scope: "途中まで取得したファイルも削除します。次回は最初からダウンロードします。"
+        stop_download: "ダウンロードを中止"
+        quit: "ASTAROTを終了しますか？"
+        quit_scope: "進行中のダウンロードやファイルの保存は中断されます。対話も終了します。"
+        return_setup: "初回の準備に戻る"
+        no_block: "設定に不足は見つかりませんでした"
+        unknown: "状態を確認できません"
     log_folder_interrupted: "ログの保存先の変更を確認できませんでした。「高度な設定」で保存先を確認してください。"
     log_folder_capture_pending: "ログの保存先を変更中です。完了後に入力を開始できます。"
     log_folder_pending: "ログの保存先を変更中です。完了後に送信できます。"
@@ -4899,6 +4915,7 @@ cpui:
         backend_exited: "バックエンドが異常終了しました（終了コード: {{code}}）"
         auto_mic_off_failed: "自動マイク選択の解除に失敗しました"
         caption_permission_required: "音声認識の設定でマイクの字幕の接続先を確認し、もう一度許可するか、許可を取り消してください。"
+        mic_open_failed: "マイクを開けませんでした。マイクの使用許可とほかのアプリが使用中でないかを確認してください。"
         caption_worker_failed: "マイクの字幕が止まりました。ローカルサーバーを確認してマイク入力を再開してください。"
         mic_start_failed: "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
         mic_stop_unconfirmed: "マイク認識の停止を確認できませんでした"
