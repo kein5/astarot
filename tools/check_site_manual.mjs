@@ -55,7 +55,7 @@ for (const [path, to] of destinations) {
     // In the head, before anything is drawn: the script that picks the language, the canonical
     // address and, without scripts, the Japanese page.
     const head = html.slice(0, html.indexOf("</head>"));
-    const script = [...head.matchAll(/<script\b[^>]*>(.*?)<\/script\s*>/gis)].find(([, code]) =>
+    const script = [...head.matchAll(/<script(?=[\s/>])[^>]*>(.*?)<\/script(?=[\s/>])[^>]*>/gis)].find(([, code]) =>
         code.includes("location.replace"),
     )?.[1];
     if (!script) failures.push(`${path}: missing redirect script in the head`);
