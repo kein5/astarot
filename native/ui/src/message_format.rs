@@ -17,6 +17,7 @@ use astarot_core::config::{Config, MessageAffixes, MessageFormat, Setting, Setti
 use astarot_core::controller::messages::format_message;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::others::{self as text, message_format_common as format_text};
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, Ui};
 use segal_cpui::{SegalTheme, fold, setting_row_with_focus};
@@ -322,7 +323,9 @@ impl FormatEditor {
                     let name = name.to_string();
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         ui.text(&name).w_fill().text_size(small).text_color(quiet);
-                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).aria_description(&description).response();
+                        // Empty puts nothing there. The preview above already shows the result,
+                        // so the field says only that.
+                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).aria_description(&description).placeholder(tr!(placeholder_text::MESSAGE_FORMAT_NOTHING)).response();
                         if !disabled {
                             page.tab_stop(&response);
                         }
