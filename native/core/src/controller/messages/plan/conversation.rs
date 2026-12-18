@@ -18,7 +18,9 @@ pub(in crate::controller) struct Conversation {
 
 /// Use the same classification in the picker, the session and the playback worker.
 pub fn shared_device(id: &str) -> bool {
-    graph::is_virtual_name(id) || naming::is_virtual_cable(id)
+    // A retired PipeWire route can still carry answers to others. Include it for
+    // consent only, without claiming or managing old nodes again (ADR-014).
+    astarot_app_identity::audio_route::is_route_name_with(id, true) || naming::is_virtual_cable(id)
 }
 
 pub fn selectable(id: &str) -> bool {
@@ -59,6 +61,19 @@ impl Conversation {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn retired_routes_require_consent_to_that_exact_output() {
+        for id in ["vrct.managed.mix", "vrct.managed.tts"] {
+            let mut request = json!({"consent":{"answers":{"epoch":1, "game":id}}});
+            for confirmed in [json!([]), json!(["astarot.managed.tts"])] {
+                request["consent"]["answers"]["confirmed"] = confirmed;
+                assert!(matches!(Conversation::resolve(&request, 1), Err(UiErrorCode::TalkOutputConsentRequired)));
+            }
+            request["consent"]["answers"]["confirmed"] = json!([id]);
+            assert!(Conversation::resolve(&request, 1).unwrap().unwrap().shared());
+        }
+    }
 
     #[test]
     fn consent_follows_the_device_even_when_the_purposes_are_reversed() {
