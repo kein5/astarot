@@ -1541,3 +1541,14 @@ fn plan_pickers_only_fill_their_own_fields_and_preview_never_prints_json() {
     }
     assert_eq!(stage.node(Role::TextInput, &words::SHARE_PATH.to_string()).value(), Some("input.json"));
 }
+
+#[test]
+fn stop_all_is_idle_only_until_work_starts() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 520.);
+    let label = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+    assert!(stage.node(Role::Button, &label).is_disabled());
+    stage.app.switches[0].pending = true;
+    stage.frames(3);
+    assert!(!stage.node(Role::Button, &label).is_disabled());
+}

@@ -317,6 +317,7 @@ impl CaptionLook {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: "vr.overlay_look",
                         label: text::SECTION_LABEL_OVERLAY,
                         description: Some(text::position_rotation::DESC),
@@ -336,7 +337,7 @@ impl CaptionLook {
                         theme,
                         page,
                         sliders,
-                        SliderRow { id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
+                        SliderRow { blocked: None, id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
                     );
                     if let Some(shown) = let_go {
                         changed = Some((part.field, part.unit.to_saved(shown)));
@@ -349,7 +350,7 @@ impl CaptionLook {
                     ui,
                     theme,
                     page,
-                    ChoiceRow { id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
+                    ChoiceRow { blocked: None, id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
                 );
                 if let Some(tracker) = chosen {
                     changed = Some(("tracker", json!(tracker)));
