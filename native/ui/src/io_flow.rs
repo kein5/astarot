@@ -549,7 +549,9 @@ fn file_gap_warnings(status: &files::FileStatus) -> Vec<String> {
         } else {
             tr!(text::FILE_GAP, file = name, ms = *ms).to_string()
         }
-    }).collect()
+    }).chain(status.finalize_failed.iter().map(|name| {
+        tr!(text::FILE_FINALIZE_FAILED, file = name).to_string()
+    })).collect()
 }
 
 impl IoFlow {
@@ -880,6 +882,7 @@ mod tests {
         let status = files::FileStatus {
             gaps: vec![("saved.wav".into(), 1), ("absent.wav".into(), 2), ("broken.wav".into(), 3)],
             partial: vec!["saved.wav".into()],
+            finalize_failed: vec!["complete.wav.part".into()],
             no_audio: vec!["absent.wav".into()],
             ..Default::default()
         };
@@ -889,6 +892,8 @@ mod tests {
         ] {
             let _language = astarot_i18n::testing::use_language(language);
             let warnings = file_gap_warnings(&status);
+            assert!(warnings[3].contains("complete.wav.part"));
+            assert!(!warnings[3].contains("missing") && !warnings[3].contains("欠け"));
             assert!(warnings[0].contains("saved.wav") && warnings[0].contains(playable));
             assert!(warnings[1].contains(absent) && !warnings[1].contains("absent.wav"));
             assert!(warnings[2].contains("broken.wav") && warnings[2].contains(unfinished));

@@ -62,6 +62,7 @@ struct Warnings {
     id: u64,
     gaps: Vec<(String, u64)>,
     partial: Vec<String>,
+    finalize_failed: Vec<String>,
     no_audio: Vec<String>,
     cleanup: Vec<String>,
     relocated: Vec<PathBuf>,
@@ -78,6 +79,7 @@ impl Warnings {
         }
         for (_, progress) in &batch.workers {
             match &*progress.recording.lock().unwrap() {
+                Some(InterruptedRecording::FinalizeFailed(name)) => warnings.finalize_failed.push(name.clone()),
                 Some(InterruptedRecording::Playable(name)) => warnings.partial.push(name.clone()),
                 Some(InterruptedRecording::NoAudio(name)) => warnings.no_audio.push(name.clone()),
                 None => {}
@@ -90,6 +92,7 @@ impl Warnings {
 
     fn show(&self, status: &mut FileStatus) {
         status.no_audio.extend(self.no_audio.iter().cloned());
+        status.finalize_failed.extend(self.finalize_failed.iter().cloned());
         status.partial.extend(self.partial.iter().cloned());
         status.gaps.extend(self.gaps.iter().cloned());
         status.cleanup.extend(self.cleanup.iter().cloned());
@@ -104,7 +107,7 @@ impl State {
                 return true;
             }
             let result = Warnings::read(batch);
-            let complete = result.gaps.is_empty() && result.relocated.is_empty();
+            let complete = result.gaps.is_empty() && result.finalize_failed.is_empty() && result.relocated.is_empty();
             if complete {
                 self.finished.push(batch.id);
                 if self.finished.len() > 3 {
@@ -128,6 +131,7 @@ pub struct FileStatus {
     pub warning_ids: Vec<u64>,
     pub gaps: Vec<(String, u64)>,
     pub partial: Vec<String>,
+    pub finalize_failed: Vec<String>,
     pub no_audio: Vec<String>,
     pub cleanup: Vec<String>,
     pub relocated: Vec<(u64, PathBuf)>,
@@ -146,6 +150,7 @@ struct Output {
 }
 enum InterruptedRecording {
     Playable(String),
+    FinalizeFailed(String),
     NoAudio(String),
 }
 
@@ -570,8 +575,21 @@ fn write_stream(
         if !progress.live() {
             return Ok(());
         }
-        let _confirmed = folder.open()?;
-        publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)?;
+        let result = folder.open().and_then(|_confirmed| {
+            publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)
+        });
+        // Only the last segment has drained the channel. Earlier failures
+        // leave queued audio unwritten and still need the gap warning.
+        if result.is_err() && kind == WAV && packets.peek().is_none() {
+            let name = part.file_name().unwrap().to_string_lossy().into_owned();
+            *progress.recording.lock().unwrap() = Some(InterruptedRecording::FinalizeFailed(name));
+            let interrupted = progress.interrupted.load(Relaxed);
+            if interrupted != GOOD {
+                progress.fail(interrupted);
+            }
+            return Ok(());
+        }
+        result?;
         segment += 1;
     }
     let interrupted = progress.interrupted.load(Relaxed);
@@ -905,6 +923,44 @@ mod tests {
         core.stop_files();
         assert_eq!(&wait_for(second.path(), "chat.wav")[44..], audio.pcm());
         assert!(core.incomplete_files().is_empty());
+    }
+
+    #[test]
+    fn a_wav_name_collision_keeps_all_samples_and_does_not_report_missing_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut p = core.default_project().duplicate("copy".into());
+        p.files[1] = WAV;
+        let p = core.save_project(p).unwrap();
+        assert!(core.select_project(p.clone(), core.delivery_epoch()));
+        let old = dir.path().join("astarot-old.wav.part");
+        fs::write(&old, b"untouched").unwrap();
+        core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+        let name = core.delivery.files.state.lock().unwrap().batches[0].results[0].0.clone();
+        let id = core.file_status().active;
+        let audio = AudioFrame::mono(vec![42; 14400], 24000).unwrap();
+        for _ in 0..3 {
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+        }
+        fs::create_dir(dir.path().join(&name)).unwrap();
+        core.stop_files();
+        core.finish_files();
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let parent = folder.open().unwrap();
+        let parts = folder.parts(&parent).unwrap();
+        let part = format!("{name}.part");
+        let wav = fs::read(folder.path(&parts).join(&part)).unwrap();
+        assert_eq!(&wav[44..], audio.pcm().repeat(3));
+        assert_eq!(wav.len(), 43244);
+        let status = core.file_status();
+        assert!(status.finished.is_empty());
+        assert!(status.gaps.is_empty(), "{:?}", status.gaps);
+        assert_eq!(status.finalize_failed, [part.clone()]);
+        assert_eq!(status.warning_ids, [id.unwrap()]);
+        core.acknowledge_file_warnings(&status.warning_ids);
+        assert!(core.file_status().warning_ids.is_empty());
+        assert_eq!(fs::read(&old).unwrap(), b"untouched");
+        assert_eq!(fs::read(folder.path(&parts).join(&part)).unwrap(), wav);
     }
 
     #[test]
