@@ -2,7 +2,7 @@
 //! per connection makes the process lifetime the mute and session boundary.
 use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket};
 use astarot_ops::process::OwnedChild;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{
     io::{self, Read, Write},
     process::Stdio,
@@ -120,13 +120,23 @@ pub fn child() -> Result<()> {
 pub(super) struct Worker(Arc<Mutex<Option<OwnedChild>>>);
 
 impl Worker {
+    // Creating a process can itself block on Windows. A busy slot is an
+    // unconfirmed stop, never proof that no child exists.
+    fn try_slot(&self) -> Option<MutexGuard<'_, Option<OwnedChild>>> {
+        match self.0.try_lock() {
+            Ok(slot) => Some(slot),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     pub(super) fn pending(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.try_slot().is_none_or(|slot| slot.is_some())
     }
 
     // The immediate request runs under the controller lock. Bound its wait.
     pub(super) fn stop(&self) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut slot) = self.try_slot() else { return };
         if let Some(child) = slot.as_ref()
             && child.kill_and_reap(Duration::from_millis(50))
         {
@@ -204,6 +214,9 @@ impl Link {
         *slot = Some(child);
         drop(slot);
         let pipe = Pipe { cancel: cancel.clone(), worker: owner.clone(), tx, rx, seq: 0 };
+        if cancel.is_cancelled() {
+            return None;
+        }
         std::thread::Builder::new()
             .spawn(move || {
                 while let Ok(b) = q.recv() {
@@ -278,6 +291,17 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_in_progress_spawn_cannot_confirm_a_stop() {
+        let worker = Worker::default();
+        let spawning = worker.0.lock().unwrap();
+        assert!(worker.pending());
+        worker.stop();
+        assert!(worker.pending());
+        drop(spawning);
+        assert!(!worker.pending());
+    }
 
     #[test]
     fn pcm_is_bounded_sequenced_and_encoded_only_after_validation() {
