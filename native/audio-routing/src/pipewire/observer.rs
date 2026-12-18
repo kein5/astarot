@@ -17,7 +17,7 @@ use pw::spa;
 use pw::types::ObjectType;
 use serde_json::{json, Map, Value};
 
-use crate::graph::{Graph, CLIENT, CORE, DEVICE, LINK, METADATA, NODE};
+use crate::graph::{Graph, CLIENT, CORE, DEVICE, LINK, METADATA, NODE, PORT};
 use crate::graph_source::{GraphUnavailable, Snapshotter};
 use crate::sync::{monotonic, Event};
 
@@ -253,6 +253,13 @@ fn bind(registry: &pw::registry::RegistryRc, global: &pw::registry::GlobalObject
     let id = global.id;
     let global_props = dict(global.props);
     let entry = match global.type_ {
+        ObjectType::Port => {
+            // The registry advertises monitor ports with their node ID and direction.
+            if global_props.get("port.monitor") == Some(&Value::Bool(true)) {
+                objects.borrow_mut().items.insert(id, json!({"id": id, "type": PORT, "info": {"props": global_props}}));
+            }
+            return;
+        }
         ObjectType::Node => {
             let Ok(node) = registry.bind::<pw::node::Node, _>(global) else { return };
             let (info_objects, param_objects) = (objects.clone(), objects.clone());

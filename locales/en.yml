@@ -740,6 +740,10 @@ config_page:
             option_manual: "Manual"
             desc_for_vad: "Detects speech with Silero VAD on the speech recognition server (speech.cpp) and sends audio to transcription each time you finish speaking. Reduces background music and ambient noise. The bundled server starts by itself when recording starts."
         speaker_device:
+            system_default: "System default"
+            choose: "Choose a speaker"
+            offline: "Disconnected · {{device}}"
+            disconnected: "Select a speaker again or turn on Auto select."
             label: "Speaker device"
         speaker_dynamic_energy_threshold:
             label: "Speaker sensitivity mode"

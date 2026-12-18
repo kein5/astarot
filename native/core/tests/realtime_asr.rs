@@ -2093,3 +2093,110 @@ fn caption_child_stop_interrupts_handshake_and_a_manual_start_gets_a_new_worker(
     assert_eq!(connections(), 2);
     run.ui.stop();
 }
+
+#[test]
+fn pipewire_listening_and_volume_check_keep_the_selected_monitor_or_stop() {
+    use astarot_audio_routing::{identity::Device, manager::Topology, snapshot::RawLists};
+    let lists = |serial: u64| {
+        let row = |name: &str, serial: u64| Device {
+            name: name.into(), node_name: Some(name.into()), host_api: Some("PipeWire".into()),
+            endpoint_id: Some(format!("7:{serial}:{name}")), object_serial: Some(serial), is_loopback: Some(true),
+            ..Device::default()
+        };
+        let default = row("alsa.out", 101);
+        RawLists { speaker_devices: vec![default.clone(), row("alsa.usb", serial)], default_speaker_device: default, ..RawLists::none() }
+    };
+    let fake = FakeAudio::with(lists(102));
+    let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    let usb = run.capture.add_endpoint(Source::Speaker, "alsa.usb", "Headphones");
+    assert_eq!(usb.serial, 102);
+    let selected = "speaker:PipeWire:7:102:alsa.usb";
+    let get = "/get/data/selected_speaker_device_id";
+    assert_eq!(run.ui.ok(get, None), "speaker:PipeWire:7:101:alsa.out");
+    run.ui.ok("/set/disable/auto_speaker_select", None);
+    assert_eq!(run.ui.request("/set/data/selected_speaker_device", Some(json!("alsa.usb")))["status"], 400);
+    assert_eq!(run.ui.ok("/set/data/selected_speaker_device_id", Some(json!(selected))), selected);
+    assert!(run.capture.opened().is_empty());
+    run.capture.hear(Source::Speaker, &[speech(300)]);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), true);
+    eventually("the selected monitor supplies levels", || run.ui.on(mark, "/run/check_speaker_volume").iter().any(|l| l["result"] == 3000));
+    assert_eq!(run.capture.opened(), [(Source::Speaker, "7:102:alsa.usb".into())]);
+    run.ui.ok("/set/disable/check_speaker_threshold", None);
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("listening opened the non-default sink", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.usb".into())));
+    fake.set(lists(103));
+    fake.event(Topology::DeviceChanged);
+    eventually("the old monitor stopped", || run.capture.running(Source::Speaker) == 0);
+    assert_eq!(run.ui.ok(get, None), selected);
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
+    let answer = run.ui.request("/set/enable/transcription_receive", None);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing", "{answer}");
+    assert_eq!(run.capture.opened().len(), 2, "neither the default nor the replacement was opened");
+    run.ui.ok("/set/enable/auto_speaker_select", None);
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("Auto restores the default", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.out".into())));
+    run.ui.stop();
+}
+
+#[test]
+fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() {
+    use astarot_audio_routing::{graph, manager::Topology, snapshot::RawLists};
+    let lists = |serial: u64| {
+        let data = [
+            json!({"type":graph::CORE,"info":{"cookie":7}}),
+            json!({"id":12,"type":graph::NODE,"info":{"props":{
+                "node.name":"bluez_output.test.1","node.description":"Bluetooth Headset","object.serial":serial,
+                "media.class":"Audio/Sink","device.api":"bluez5","device.id":13,"factory.name":"api.bluez5.a2dp.sink",
+                "api.bluez5.profile":"a2dp-sink","api.bluez5.address":"02:00:00:00:00:01"
+            }}}),
+            json!({"id":13,"type":graph::DEVICE,"info":{"props":{
+                "media.class":"Audio/Device","device.api":"bluez5","device.bus":"bluetooth",
+                "api.bluez5.connection":"connected","api.bluez5.address":"02:00:00:00:00:01"
+            }}}),
+            json!({"id":14,"type":"PipeWire:Interface:Port","info":{"props":{"node.id":12,"port.monitor":true,"port.direction":"out"}}}),
+        ];
+        RawLists { speaker_devices: graph::speaker_devices(&data).0, ..RawLists::none() }
+    };
+    let fake = FakeAudio::with(lists(102));
+    let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    let headset = run.capture.add_endpoint(Source::Speaker, "bluez_output.test.1", "Bluetooth Headset");
+    assert_eq!(headset.serial, 102);
+    let selected = "speaker:PipeWire:7:102:bluez_output.test.1";
+    let set = "/set/data/selected_speaker_device_id";
+    let get = "/get/data/selected_speaker_device_id";
+    run.ui.ok("/set/disable/auto_speaker_select", None);
+    assert_eq!(run.ui.ok(set, Some(json!(selected))), selected);
+    assert!(run.capture.opened().is_empty());
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("headset opened", || run.capture.running(Source::Speaker) == 1);
+    fake.set(RawLists::none());
+    fake.event(Topology::DeviceChanged);
+    eventually("headset stopped", || run.capture.running(Source::Speaker) == 0);
+    assert_eq!(run.ui.ok(get, None), selected);
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
+    let returned = run.capture.add_endpoint(Source::Speaker, "bluez_output.test.1", "Bluetooth Headset");
+    assert_eq!(returned.serial, 103);
+    fake.set(lists(returned.serial));
+    fake.event(Topology::DeviceChanged);
+    fake.settle();
+    assert_eq!(run.capture.running(Source::Speaker), 0);
+    assert_eq!(run.capture.opened().len(), 1, "reconnection must not restart capture");
+    assert_eq!(run.ui.ok(get, None), selected);
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
+    let answer = run.ui.request("/set/enable/transcription_receive", None);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing", "{answer}");
+    assert_eq!(run.capture.opened(), [(Source::Speaker, "bluez_output.test.1".into())]);
+    let replacement = "speaker:PipeWire:7:103:bluez_output.test.1";
+    assert_eq!(run.ui.ok(set, Some(json!(replacement))), replacement);
+    assert_eq!(run.capture.opened().len(), 1, "selection alone must not open the meter");
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Speaker, &[speech(300)]);
+    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), true);
+    eventually("meter opened the new monitor", || run.capture.opened().last() == Some(&(Source::Speaker, "7:103:bluez_output.test.1".into())));
+    eventually("new monitor supplies levels", || run.ui.on(mark, "/run/check_speaker_volume").iter().any(|l| l["result"] == 3000));
+    assert_eq!(run.capture.opened().len(), 2);
+    run.ui.ok("/set/disable/check_speaker_threshold", None);
+    eventually("meter stopped", || run.capture.running(Source::Speaker) == 0);
+    run.ui.stop();
+}

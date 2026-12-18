@@ -876,16 +876,34 @@ impl DevicePage {
         if !hosts.iter().any(|(id, _)| *id == host) {
             hosts.insert(0, (host.clone(), if host == NO_HOST || host.is_empty() { none_found.clone() } else { host.clone() }));
         }
+        let pipewire = source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux;
         let mut devices: Vec<(String, String)> = self.devices[source.at()]
             .iter()
+            .filter(|(id, _)| !pipewire || !id.is_empty())
             .map(|(id, label)| {
                 let shown = if id == NO_DEVICE || label == NO_DEVICE || label.is_empty() { none_found.clone() } else { label.clone() };
                 (id.clone(), shown)
             })
             .collect();
-        if !devices.iter().any(|(id, _)| *id == device_id) {
-            let name = if device_id == NO_DEVICE || device_name == NO_DEVICE || device_name.is_empty() { none_found.clone() } else if loading || failed { device_name.clone() } else { format!("{} · {}", device_name, feedback::DISCONNECTED) };
-            devices.insert(0, (device_id.clone(), name));
+        let listed = devices.iter().any(|(id, _)| *id == device_id);
+        let has_choices = !devices.is_empty();
+        let list_ready = !loading && !failed;
+        let disconnected = list_ready && pipewire && !auto && !listed && device_id.starts_with("speaker:PipeWire:");
+        if !listed {
+            let named_device = device_id != NO_DEVICE && device_name != NO_DEVICE && !device_name.is_empty();
+            let name = if named_device { device_name.clone() } else { none_found.clone() };
+            let shown = if disconnected {
+                tr!(text::speaker_device::OFFLINE, device = name).to_string()
+            } else if list_ready && !pipewire && named_device {
+                format!("{} · {}", name, feedback::DISCONNECTED)
+            } else if list_ready && pipewire && auto && (self.asked || !self.devices[source.at()].is_empty()) && device_id != NO_DEVICE {
+                text::speaker_device::SYSTEM_DEFAULT.to_string()
+            } else if list_ready && pipewire && !auto && device_id.is_empty() && has_choices {
+                text::speaker_device::CHOOSE.to_string()
+            } else {
+                name
+            };
+            devices.insert(0, (device_id.clone(), shown));
         }
         let (mut auto_pressed, mut host_chosen, mut device_chosen) = (false, None, None);
         let named = |part: Key| [label.as_str(), part.to_string().as_str()].join(": ");
@@ -916,20 +934,21 @@ impl DevicePage {
                 // While the microphone's host changes, and until its list is read again, the list
                 // shown is the old host's: none of it is chosen.
                 let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
-                let disabled = !ready || loading || failed || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
+                let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
                 let mut chosen = device_id.clone();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response();
                 if !disabled {
                     page.tab_stop(&response);
                 }
                 focused |= response.focused();
-                if chosen != device_id && !disabled {
+                if chosen != device_id && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
                     device_chosen = Some(chosen);
                 }
 
                 let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                 let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
                 let reason = if loading { Some(feedback::LOADING) } else if failed { Some(feedback::LIST_FAILED) }
+                    else if disconnected { Some(text::speaker_device::DISCONNECTED) }
                     else if chosen_by_core { Some(feedback::MANUAL_DEVICE) } else { None };
                 said_under(ui, theme, reason.map(|k| k.to_string()).as_deref(), refusal);
             });

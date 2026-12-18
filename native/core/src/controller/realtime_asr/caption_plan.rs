@@ -419,7 +419,7 @@ impl Core {
             guard,
             captions,
             starter: owner.starter,
-            endpoint: owner.endpoint.clone(),
+            endpoint: owner.endpoint.name.clone(),
             bundled: owner.bundled.clone(),
         };
         self.transcription().revoke(Source::Mic);

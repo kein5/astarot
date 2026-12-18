@@ -77,22 +77,33 @@ impl AudioPlatform for NoAudio {
     }
 }
 
-/// A PC with two microphones under one audio system and two speakers. None can be opened: the
-/// lists are all there is.
+/// Listed devices only. None can be opened.
 #[derive(Clone)]
-pub struct TwoOfEach;
+pub enum TestAudio {
+    TwoOfEach,
+    PipeWireSpeaker,
+}
+pub use TestAudio::TwoOfEach;
 
 /// The audio system the microphones of [`TwoOfEach`] are listed under.
 pub const AUDIO_SYSTEM: &str = "Windows WASAPI";
 
-impl TwoOfEach {
+impl TestAudio {
     fn device(index: i64, name: &str) -> Device {
         Device { index, name: name.to_owned(), host_api: Some("0".to_owned()), endpoint_id: Some(format!("endpoint-{name}")), ..Device::default() }
     }
 }
 
-impl DeviceBackend for TwoOfEach {
+impl DeviceBackend for TestAudio {
     fn enumerate(&self) -> RawLists {
+        if matches!(self, Self::PipeWireSpeaker) {
+            let speaker = Device {
+                name: "Headset".into(), host_api: Some("PipeWire".into()), node_name: Some("usb".into()),
+                endpoint_id: Some("7:12:usb".into()), object_serial: Some(12), is_loopback: Some(true),
+                ..Device::default()
+            };
+            return RawLists { speaker_devices: vec![speaker.clone()], default_speaker_device: speaker, ..RawLists::none() };
+        }
         let mics = vec![Self::device(0, "Mic A"), Self::device(1, "Mic B")];
         let speakers = vec![Self::device(2, "Speaker A"), Self::device(3, "Speaker B")];
         RawLists {
@@ -113,7 +124,7 @@ impl DeviceBackend for TwoOfEach {
     }
 }
 
-impl AudioPlatform for TwoOfEach {
+impl AudioPlatform for TestAudio {
     fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
         Arc::new(self.clone())
     }
@@ -196,6 +207,7 @@ impl Run {
         let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
+        let platform = self.link.backend().core().config().environment().platform;
         drop(self);
         let reopened = Self::open(dir, services(), platform);
         reopened.ready();

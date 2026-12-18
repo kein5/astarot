@@ -555,6 +555,9 @@ impl Core {
 
     /// The devices to try: the chosen one, the default, then the others (`_start`).
     fn candidate_devices(&self, source: Source, chosen: &Device) -> Vec<Device> {
+        if source == Source::Speaker && chosen.node_name.is_some() {
+            return vec![chosen.clone()];
+        }
         let snapshot = self.audio_devices().snapshot();
         let (default, available): (Option<Device>, Vec<Device>) = match source {
             Source::Mic => (
@@ -593,6 +596,7 @@ impl Core {
         let new_energy = energy.unwrap_or(legacy.energy);
         let resolved = match device {
             Some(device) => device.filter(|d| !d.is_no_device()),
+            None if source == Source::Speaker && !new_transcript => self.audio_devices().selected(source).filter(|d| !d.is_no_device()),
             None => self.audio_devices().selected(source).filter(|d| !d.is_no_device() && d.node_name.is_none()),
         };
         let wanted = new_transcript || new_energy;

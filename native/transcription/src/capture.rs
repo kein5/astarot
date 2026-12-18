@@ -383,7 +383,12 @@ impl CapturePlatform for NativeCapture {
             let _ = timeout;
             match target {
                 Target::Endpoint(endpoint) => crate::linux::open(endpoint, source, on_audio, on_error),
-                // The recorder (the cloud engines) read PyAudioWPatch, which is Windows only.
+                // A volume check uses the same sink monitor as realtime listening.
+                Target::Device(device) if source == Source::Speaker => {
+                    let endpoint = astarot_audio_routing::graph::speaker_endpoint(device).ok_or(Code::AsrCaptureEndpointMissing)?;
+                    crate::linux::open(&endpoint, source, on_audio, on_error)
+                }
+                // The microphone recorder uses WASAPI.
                 Target::Device(_) => Err(Code::AsrCaptureWindowsOnly.into()),
             }
         }
