@@ -1148,7 +1148,7 @@ config_page:
         z_rotation: "Z軸の回転"
         position_rotation:
             label: "位置と回転"
-            desc: "軸ごとにスライダーか横のボタンで動かします。"
+            desc: "各軸のスライダーで調整します。"
         sample_text_button:
             label: "見え方の確認"
             desc: "調整しているあいだ、サンプルの文を1秒ごとに字幕オーバーレイへ送ります。設定を閉じると止まります。"
@@ -4816,10 +4816,33 @@ cpui:
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "キーは保存済みです。変えるときは新しいキーを貼り付けて Enter を押します。"
             key_none: "キーは保存されていません。キーを貼り付けて Enter を押します。"
+            key_restart: "再起動を待つ変更があります。APIキーはEnterで保存します。"
+            translated_only: "翻訳文の読み上げを選ぶと変更できます。"
+            monitor_first: "モニターをオンにすると音量を変更できます。"
+            check_voices: "接続を確認して音声一覧を取得してください。"
+            blend_range: "0〜1の数値を入力してください。"
+            key_enter: "APIキーはEnterで保存します。ほかの変更は自動で保存します。"
+            delete_prompt: "保存したキーを削除しますか？"
+            delete_confirm: "削除する"
+            delete_cancel: "キャンセル"
+            save_failed: "保存できませんでした。値を確認してもう一度お試しください。"
+            saving: "保存中…"
+            stop_conversion: "変換を停止すると変更できます。"
+            stop_audio: "音声処理を停止すると経路を変更できます。"
+            applying: "モデルを適用中…"
+            loading: "読み込み中…"
+            no_models: "選べるモデルがありません"
+            list_failed: "一覧を取得できませんでした"
+            refresh_devices: "デバイスを再検索"
+            disconnected: "切断"
+            automatic: "0で自動"
+            integer_range: "{{min}}〜{{max}}の整数を入力してください。"
+            manual_device: "自動選択をオフにするとデバイスを選べます。"
+            idle: "動作中の機能はありません。"
             delete_key: "キーを削除"
             # Under the key, while the core keeps an address that it did not save alone: the
             # key typed next goes with that address. Saving the saved address again gives it up.
-            key_with_url: "次に入力するキーは {{url}} と一緒に送ります。保存済みのアドレスのままにするときは、アドレスの欄にそのアドレスを入れ直します。"
+            key_with_url: "Enterで {{url}} にキーを送ります。Escでアドレスとキーの変更を取り消します。"
             # The button that opens the page of the service where a key is made.
             get_key: "キーを取得"
             # The group of the OpenAI-compatible server, and its rows. The shipping labels hold

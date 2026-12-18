@@ -21,6 +21,7 @@
 //! The text to speech switch is not touched: the voice changer and text to speech start and stop
 //! apart (CT-22).
 
+use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
@@ -509,7 +510,7 @@ impl RvcPage {
     /// The saved settings, as the core keeps them now: a change saved a moment ago is in them
     /// before the next read of the state.
     fn saved(&self, config: &Config) -> Value {
-        with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS))
+        self.writes.latest(SETTINGS_ROW).cloned().unwrap_or_else(|| with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)))
     }
 
     /// Saves the whole settings with `name` set to `value`. False when it could not be sent now:
@@ -535,7 +536,11 @@ impl RvcPage {
             },
         };
         let Some(value) = value else {
-            self.texts.set_problem(id, Some(voice_ui::INVALID_RVC_NUMBERS.to_string()));
+            let (min, max) = limits(id);
+            let words = if id == rows::INDEX_RATE { feedback::BLEND_RANGE.to_string() } else {
+                tr!(feedback::INTEGER_RANGE, min = min.to_string(), max = max.to_string()).to_string()
+            };
+            self.texts.set_problem(id, Some(words));
             return;
         };
         if self.save(config, link, name, value) {
@@ -554,7 +559,7 @@ impl RvcPage {
         let saved = self.saved(config);
         let busy = self.busy();
         let saving = self.writes.is_pending(SETTINGS_ROW);
-        let locked = !ready || busy || saving;
+        let locked = !ready || busy;
         let status = Status::of(&self.state);
         let to_device = self.state.get("output_route").and_then(Value::as_str) == Some("device");
         let voice_settings = config.read_json(keys::VOICE_SETTINGS);
@@ -648,7 +653,7 @@ impl RvcPage {
                     setting_row_with_focus(ui, theme, &label, None, |ui| {
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                let spec = TextSpec { id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
+                                let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
                                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                                 let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
                                 let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
@@ -705,7 +710,7 @@ impl RvcPage {
                     ui,
                     theme,
                     page,
-                    ChoiceRow { id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
+                    ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
                 ) {
                     self.choose(picked);
                 }
@@ -800,7 +805,7 @@ impl RvcPage {
                         ui,
                         theme,
                         page,
-                        ChoiceRow { id: rows::DEVICE, label: voice::VC_RVC_DEVICE, description: None, value: &device, options: &devices, disabled: locked, refusal: None },
+                        ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::DEVICE, label: voice::VC_RVC_DEVICE, description: None, value: &device, options: &devices, disabled: locked, refusal: None },
                     ) && let Some(link) = link
                     {
                         self.save(config, link, "rvc_device", json!(picked));
@@ -869,8 +874,9 @@ impl RvcPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
+                let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: Some(limits(id)), id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                if id == rows::THREADS { ui.text(feedback::AUTOMATIC).text_color(theme.palette.secondary_text); }
                 said_under(ui, theme, None, self.texts.problem(id));
             });
             focused
@@ -990,5 +996,14 @@ mod tests {
         assert_eq!(options["device"], "cuda");
         assert_eq!(options["threads"], 0);
         assert_eq!(options["highpass"], true);
+    }
+}
+
+
+fn limits(id: &str) -> (i64, i64) {
+    match id {
+        rows::PITCH => (-24, 24),
+        rows::INDEX_RATE => (0, 1),
+        _ => (0, MAX_THREADS),
     }
 }

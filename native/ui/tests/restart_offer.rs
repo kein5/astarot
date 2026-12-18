@@ -91,7 +91,7 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
     let heading_says = |ctx: &mut Context, words: &str| {
         ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     };
-    const APPLIES_NOW: &str = "このページの変更はすぐに反映されます";
+    const APPLIES_NOW: &str = "APIキーはEnterで保存します。ほかの変更は自動で保存します。";
     const WAITS: &str = "再起動を待つ変更があります。ほかの変更はすぐに反映されます";
 
     // The saved language is the one the screen is in, as in a run of the app: no restart waits for it.

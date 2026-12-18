@@ -238,9 +238,15 @@ impl ControlPanel {
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());
                         ui.text(tr!(flow_text::ACTIVE_PROJECT, name = name)).w_fill().truncate();
-                        let stop = ui.key("stop-all", |ui| ui.button(tr!(flow_text::STOP_ALL)).small().outline().response());
-                        self.stops.add(&stop);
-                        if stop.clicked() { actions.push(PanelAction::StopAll); }
+                        let active = view.recording || view.saving.is_some() || cx.voice.stop_offered()
+                            || cx.switches.iter().any(|s| s.on || s.pending)
+                            || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
+                        let stop = ui.key("stop-all", |ui| {
+                            let button = ui.button(tr!(flow_text::STOP_ALL)).small().outline().disabled(!active);
+                            if active { button.response() } else { button.tooltip(astarot_i18n::keys::cpui::settings::translation::IDLE).response() }
+                        });
+                        if active { self.stops.add(&stop); }
+                        if active && stop.clicked() { actions.push(PanelAction::StopAll); }
                     });
                     if view.recording { ui.text(tr!(flow_text::RECORDING_NOW)).w_fill(); }
                     if view.incomplete {

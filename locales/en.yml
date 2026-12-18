@@ -1148,7 +1148,7 @@ config_page:
         z_rotation: "Z-axis rotation"
         position_rotation:
             label: "Position and rotation"
-            desc: "Move the captions along each axis with its slider or the buttons beside it."
+            desc: "Use each slider to adjust the corresponding axis."
         sample_text_button:
             label: "Check how it looks"
             desc: "While you adjust, sample text is sent to the caption overlay every second. It stops when settings close."
@@ -4829,10 +4829,33 @@ cpui:
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "A key is saved. To change it, paste the new key and press Enter."
             key_none: "No key is saved. Paste the key and press Enter."
+            key_restart: "A change needs a restart. Press Enter to save API keys."
+            translated_only: "Choose translated speech to select a target."
+            monitor_first: "Turn on monitoring to adjust the volume."
+            check_voices: "Check the connection to load voices."
+            blend_range: "Enter a number between 0 and 1."
+            key_enter: "Press Enter to save API keys. Other changes save automatically."
+            delete_prompt: "Delete this saved key?"
+            delete_confirm: "Confirm deletion"
+            delete_cancel: "Cancel"
+            save_failed: "Could not save. Check the value and try again."
+            saving: "Saving…"
+            stop_conversion: "Stop conversion to edit these settings."
+            stop_audio: "Stop audio processing to change the route."
+            applying: "Applying the model…"
+            loading: "Loading…"
+            no_models: "No models available"
+            list_failed: "Could not load the list"
+            refresh_devices: "Refresh devices"
+            disconnected: "Disconnected"
+            automatic: "0 = automatic"
+            integer_range: "Enter an integer from {{min}} to {{max}}."
+            manual_device: "Turn off automatic selection to choose a device."
+            idle: "Nothing is running."
             delete_key: "Delete the key"
             # Under the key, while the core keeps an address that it did not save alone: the
             # key typed next goes with that address. Saving the saved address again gives it up.
-            key_with_url: "The next key is sent with {{url}}. To keep the saved address, enter it again in the address field."
+            key_with_url: "Press Enter to send the key to {{url}}. Esc cancels both edits."
             # The button that opens the page of the service where a key is made.
             get_key: "Get a key"
             # The group of the OpenAI-compatible server, and its rows. The shipping labels hold

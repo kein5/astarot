@@ -185,6 +185,7 @@ impl TalkAiPage {
             theme,
             page,
             ChoiceRow {
+                blocked: None,
                 id: BACKEND,
                 label: p::backend::LABEL,
                 description: Some(p::backend::DESC),
@@ -300,6 +301,7 @@ impl TalkAiPage {
                 page,
                 &mut self.proxy.sliders,
                 SliderRow {
+                    blocked: None,
                     id,
                     label,
                     description: Some(desc),

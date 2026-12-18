@@ -178,6 +178,7 @@ impl TalkAiPage {
             theme,
             page,
             ChoiceRow {
+                blocked: None,
                 id: "talk_ai_output",
                 label: output::PURPOSE,
                 description: Some(output::ROUTES),
@@ -215,6 +216,7 @@ impl TalkAiPage {
             (self.route != Route::Game, "talk_ai_stream_device", output::STREAM_DEVICE, &mut self.stream),
         ] {
             if active && let Some(next) = choice_row(ui, theme, page, ChoiceRow {
+                blocked: None,
                 id, label, description: None, value: selected, options: &devices,
                 disabled: devices.len() == 1, refusal: self.devices.error.as_deref(),
             }) {
@@ -488,6 +490,7 @@ impl TalkAiPage {
                         theme,
                         page,
                         ChoiceRow {
+                            blocked: None,
                             id: PROVIDER,
                             label: labels::PROVIDER,
                             description: Some(text::providers::INTRO),
@@ -643,7 +646,7 @@ impl TalkAiPage {
         let (mut focused, mut submitted, mut remove) = (false, false, false);
         setting_row_with_focus(ui, theme, &name, Some(&hint), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
+                let spec = TextSpec { blocked: None, range: None, id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
                 (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
                     multiline_field(ui, page, &mut self.fields, spec)
                 } else {
@@ -665,17 +668,7 @@ impl TalkAiPage {
                     }
                     if configured {
                         let words = text::key::REMOVE.to_string();
-                        let button = ui
-                            .button(&words)
-                            .small()
-                            .outline()
-                            .aria_label(format!("{name}: {words}"))
-                            .disabled(disabled || pending)
-                            .response();
-                        if !disabled && !pending {
-                            page.tab_stop(&button);
-                            remove = button.clicked();
-                        }
+                        remove = self.fields.delete_key(ui, page, id, &name, &words, disabled || pending).0;
                     }
                 }
                 if key.is_none() && !pending && self.fields.text(id) == Some(saved) {
@@ -701,7 +694,7 @@ impl TalkAiPage {
             self.writes.send(link, id, &endpoint::set_data(id), Some(&Value::Null));
         } else if let Some(value) = self.fields.settle(id, saved, focused, submitted)
             && !disabled
-            && !pending
+            && (key.is_none() || !pending)
         {
             self.save(edit, id, value);
             ui.request_repaint();
@@ -780,6 +773,7 @@ impl TalkAiPage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: "talk_ai_screen_source",
                         label: source::LABEL,
                         description: Some(source::DESC),
@@ -822,6 +816,7 @@ impl TalkAiPage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id,
                         label,
                         description: Some(desc),

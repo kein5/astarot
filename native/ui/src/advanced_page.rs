@@ -579,7 +579,7 @@ impl AdvancedPage {
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let spec = TextSpec { id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
+                        let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
                         (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
                         let disabled = !ready || log_pending;
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
@@ -699,6 +699,8 @@ impl AdvancedPage {
                 ui.text(tr!(osc_pointer::DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 let address: String = config.read(keys::OSC_IP_ADDRESS);
                 let row = TextRow {
+                    blocked: None,
+                    range: None,
                     id: rows::OSC_IP,
                     label: text::osc_ip_address::LABEL,
                     description: None,
@@ -712,6 +714,8 @@ impl AdvancedPage {
                 typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
                 let port = config.read(keys::OSC_PORT).to_string();
                 let row = TextRow {
+                    blocked: None,
+                    range: Some((1, 65535)),
                     id: rows::OSC_PORT,
                     label: text::osc_port::LABEL,
                     description: None,
@@ -809,6 +813,7 @@ impl AdvancedPage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: rows::BUDGET_DEDUCTION,
                         label: text::resource_budget_deduction::LABEL,
                         description: Some(text::resource_budget_deduction::DESC),

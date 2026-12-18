@@ -78,13 +78,13 @@ A companion VAD apply retries once for the same ready job if the VAD path is sti
 | Kind of control | When it is saved | Examples |
 |---|---|---|
 | Switches, radio buttons, selects, sliders | `/set/data/…` is sent when it is operated | Opacity, the UI language, the translation engine |
-| Text fields (Settings) | On Enter, or when focus leaves the field, once the field's check accepts the value | The OSC port, API keys, URLs |
+| Text fields (Settings) | On Enter, or when focus leaves the field, once the field's check accepts the value | The OSC port, URLs |
 | Groups of fields (the TLS certificate and key, an address and its key, the TTS, RVC, speech server, audio route, realtime caption and message format forms) | A choice, a switch or a list edit in it at once, a slider when let go; typed text on Enter or when focus leaves the group and every field in it is accepted | The voice name, the model path |
 
 Every setting saves by itself; there is no save button (#1111). The top bar of every settings page but About says that its changes apply at once (`DESIGN.md`). A few changes apply only once the app starts again: a translation processing device whose ONNX Runtime was set up during this run, and a voice changer runtime fetched while the current one was in use. While one waits, the top bar says so on every page, and the setting changed carries a "Restart needed" badge and a "Restart now" button, which starts the app again through `app_restart` (#1533). The app never restarts by itself.
 
 - Escape in a text field puts the saved value back (in a group, the group's saved values).
-- An API key or another credential left empty keeps the saved value; only Enter on the empty field deletes it.
+- Press Enter to save a nonempty API key for the displayed destination. Leaving the field or page never sends it. Escape discards the draft key and its pending address. To remove a saved key, use the delete button and confirm.
 - A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice. The field's save says so of itself: it is sent with `errorPolicy: "inline"` and names itself with its `request_id` (`requestCommand` in `src-ui/logics/common/ipcClient.ts`, #1328), so only the answer to that save is taken as the field's. The words come from one resolver with one order of keys (`src-ui/logics/errors/errorText.ts`).
 - A field or group confirms a save on a success response to the request it sent. A send failure, a rejection or a response timeout does not confirm it: the edit stays and can be fixed and saved again, or put back with Escape. A failed edit does not overwrite a confirmed value. A word filter whose save failed goes back to the saved list and says so.
 - A field stays usable while a save waits; an edit made meanwhile is saved once that save ends.
@@ -109,9 +109,9 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 ### Changing API keys
 
 - When the URL is changed and a key is entered for OpenAI-compatible or Custom Whisper, `{url, auth_key}` is sent once to `/set/data/openai_compatible_auth_key_and_url` or `/set/data/custom_whisper_auth_key_and_url`, even if the key is the same as the saved value. Authentication and models are checked with the entered pair, and on success both are applied. On failure neither changes. The success response also returns `{url, auth_key}`, with an empty key as `null`. If the key is empty, there is no authentication, and saving the URL and deleting the key happen together.
-- Saving the pair also uses the same service's FIFO and the shared lock. An invalid URL returns the saved URL in `data` with the existing URL error, and a failed authentication or model check returns the saved key with the existing authentication error. The screen confirms the save on the response to its own request and keeps failed edits.
+- Saving the pair also uses the same service's FIFO and the shared lock. An invalid URL returns the saved URL in `data` with the existing URL error, and a failed authentication or model check returns the saved key with the existing authentication error. The screen confirms the save on the response to its own request and reports failures beside the field.
 - For a request that changes only the URL, if the validated URL differs from the saved value and a key is saved, nothing is sent outside and nothing changes. It returns 400 with `CREDENTIAL_REENTRY_REQUIRED`, with the saved URL in `data`. For the same URL it returns 200 without network access or saving. If no key is set, only the URL is saved. Editing or deleting only the key also uses the existing endpoints.
-- On screen, the key field is cleared when the URL, ignoring leading and trailing whitespace, changes from the saved value. A key the user typed is not overwritten; if none was typed, restoring the URL also restores the saved key. While the URL differs, a key is saved and the key field is empty, saving is blocked and the screen asks for the key to use with the new URL. For a server that needs no key, delete the saved key first and then change the URL. Pressing Escape puts both saved values back (up to #1111, "Discard" did so; restoring the URL restores the saved key only when no key was typed), and a failed save keeps the edits.
+- If a saved key would move to a different URL, the screen shows the proposed destination and asks for a new key. Enter in the key field submits the nonempty key with that URL. Escape in either field discards both edits, including a destination still awaiting a reply. For a server that needs no key, delete the saved key first and then change the URL.
 
 - Translation and transcription keys are saved after authentication, the list of available models and the model to select have been checked. For translation, initializing the new client also finishes first. DeepL, which has no model list, checks authentication with the new client.
 - During the check, the previous key, availability, model list, selected model and translation client are kept. Even after authentication, nothing changes if there are no models, a model cannot be selected or the client cannot be initialized. The existing `AUTH_…` or `TRANSCRIPTION_API_AUTH_FAILED` is returned, with the saved key in `data`.
@@ -160,7 +160,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 - General `errorLogging()`, for file operations, settings and the like, keeps a traceback that includes the exception message and the chain. However, strings that match a saved API key, authentication token or WebSocket token, Bearer tokens, authentication headers and query or JSON values that contain keys are replaced with `***MASKED***`. The same processing applies when the log cannot be written to the file and goes to standard output. An IPC error built from an exception includes the message with the same masking for a general exception, and returns only the class name for a provider exception.
 - The core does not use LangChain or LangSmith and calls each API directly. Conversations are not sent to LangSmith, including with local LLMs (the Python backend of 0.4 and earlier removed the `LANGSMITH_*` and `LANGCHAIN_*` environment settings and disabled tracing).
 - Requests from the VR UI do not pass through API keys, tokens, model downloads, actions that open files, quitting or updating (`src-ui/logics/common/vrPanelWire.ts`).
-- API key fields in Settings hide a saved key behind an "Edit" cover and turn off spell checking and autocomplete.
+- Settings shows whether a key is saved. The masked field starts empty and never displays the saved key.
 
 ## Internationalization
 
@@ -422,13 +422,13 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 | 操作の種類 | 保存のタイミング | 例 |
 |---|---|---|
 | スイッチ、ラジオボタン、選択欄、スライダー | 操作した時点で`/set/data/…`を送る | 透明度、UIの言語、翻訳エンジン |
-| 文字の入力欄（設定画面） | Enterを押すか欄からフォーカスが外れたとき、欄の検査で受け付けた値を保存する | OSCのポート、APIキー、URL |
+| 文字の入力欄（設定画面） | Enterを押すか欄からフォーカスが外れたとき、欄の検査で受け付けた値を保存する | OSCのポート、URL |
 | 組の欄（TLSの証明書と秘密鍵、アドレスとそのキー、TTS、RVC、音声サーバー、音声経路、リアルタイム字幕、メッセージ書式のフォーム） | 選択、スイッチ、一覧の変更はすぐ、スライダーは離したとき。打った文字はEnterか、フォーカスが組の外に出て組の全部の欄を受け付けられるとき | 声の名前、モデルのパス |
 
 どの設定も自分で保存し、保存のボタンはない（#1111）。About以外の設定のページは、上のバーで変更がすぐに反映されることを伝える（`DESIGN.md`）。いくつかの変更は、アプリを起動し直してから反映される。この起動中にONNX Runtimeを用意した翻訳の処理デバイスと、使用中に取得したボイスチェンジャーの実行環境である。それが待っている間は、上のバーがどのページでもそう伝え、変えた設定に「再起動が必要」の印と「今すぐ再起動」のボタンを出す。ボタンは`app_restart`でアプリを起動し直す（#1533）。アプリが勝手に再起動することはない。
 
 - 文字の欄でEscを押すと、保存してある値に戻す（組では組の保存してある値）。
-- APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残す。消すのは空の欄でEnterを押したときだけ。
+- APIキーは入力後にEnterを押すと表示中の宛先に対して保存される。空欄のままEnterを押しても欄やページを離れても送信されない。Escで入力中のキーと宛先候補を破棄する。保存済みのキーを消すには削除ボタンを押して確認する。
 - 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。欄の保存は、自分でそう名乗る。`errorPolicy: "inline"`を付け、`request_id`で自分を名指して送る（`src-ui/logics/common/ipcClient.ts`の`requestCommand`、#1328）ので、その保存への応答だけを欄のものとして扱う。文は、キーの順が1つに決まった1つの引き方から取る（`src-ui/logics/errors/errorText.ts`）。
 - 欄と組は、送った要求への成功応答で保存を確定する。送信失敗・拒否・応答待ちの期限切れでは確定せず、編集内容を残して直してから保存し直すか、Escで戻せる。確定済みの値は失敗した編集で上書きしない。保存に失敗した単語フィルターは保存してある一覧に戻し、そのことを伝える。
 - 保存を待つ間も欄は使え、その間の変更は待っている保存が終わってから保存する。
@@ -453,9 +453,9 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 ### APIキーの変更
 
 - OpenAI互換とCustom WhisperでURLを変更し、キーを入力した場合は、キーが保存済みの値と同じでも、`/set/data/openai_compatible_auth_key_and_url`または`/set/data/custom_whisper_auth_key_and_url`へ`{url, auth_key}`を1回だけ送る。入力した組み合わせで認証とモデルを確認し、成功したら両方を反映する。失敗時はどちらも変更しない。成功応答も`{url, auth_key}`で返し、空のキーは`null`にする。キーが空なら認証せず、URLの保存とキーの削除をまとめて行う。
-- 組の保存も同じサービスのFIFOと共有ロックを使う。URLが不正なら既存のURLエラーで保存済みURLを`data`に返し、認証・モデル確認の失敗なら既存の認証エラーで保存済みキーを返す。画面は自分の要求への応答で保存を確定し、失敗した編集は残す。
+- 組の保存も同じサービスのFIFOと共有ロックを使う。URLが不正なら既存のURLエラーで保存済みURLを`data`に返し、認証・モデル確認の失敗なら既存の認証エラーで保存済みキーを返す。画面は自分の要求への応答で保存を確定する。失敗したときは欄のそばに理由を出す。
 - URLだけの変更要求では、検証後のURLが保存済みの値と異なり、キーが保存されていれば、外部へ通信せず何も変更しない。400と`CREDENTIAL_REENTRY_REQUIRED`を返し、`data`には保存済みURLを入れる。同じURLなら通信も保存もせず200を返す。キーが未設定ならURLだけを保存する。キーだけの編集・削除も既存のエンドポイントを使う。
-- 画面では、前後の空白を除いてURLが保存済みの値から変わったらキー欄を空にする。利用者が入力したキーは上書きせず、入力していなければURLを元に戻したときに保存済みキーも戻す。URLが異なり、保存済みキーがあるのにキー欄が空の間は保存を止め、新しいURLで使うキーの入力を案内する。キー不要のサーバーでは、先に保存済みキーを削除してからURLを変える。Escを押すと両方の保存値に戻り（#1111までは「破棄」ボタン。URLを元に戻したときに保存済みキーも戻るのはキーを未入力のときだけ）、保存失敗時は編集を残す。
+- 保存済みキーの送信先が変わるときは候補のURLを示して新しいキーの入力を求める。キー欄に入力してEnterを押すとそのURLとキーを送る。どちらの欄でもEscで両方の編集を取り消す。応答待ちの候補も取り消す。キーが不要なサーバーでは先に保存済みキーを削除してからURLを変える。
 
 - 翻訳と文字起こしのキーは、認証、利用可能なモデル一覧、選択するモデルを確かめてから保存する。翻訳では新しいクライアントの初期化も先に終える。モデル一覧を持たないDeepLは、新しいクライアントで認証を確かめる。
 - 確認中は、それまでのキー、利用可能な状態、モデル一覧、選択モデル、翻訳クライアントを保つ。認証後でも、モデルがない、モデルを選べない、クライアントを初期化できない場合は変更しない。既存の`AUTH_…`または`TRANSCRIPTION_API_AUTH_FAILED`を返し、`data`には保存済みのキーを入れる。
@@ -504,7 +504,7 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 - ファイル操作や設定など、一般の`errorLogging()`は例外本文と連鎖を含むトレースバックを残す。ただし、保存済みのAPIキー・認証トークン・WebSocketトークンと一致する文字列、Bearerトークン、認証ヘッダー、キーを含むクエリやJSONの値を`***MASKED***`に置き換える。ログファイルに書けず標準出力へ出す場合も同じ処理を行う。例外から作るIPCエラーは、一般の例外なら同じ秘匿処理をした本文を含め、プロバイダーの例外ならクラス名だけを返す。
 - 中核はLangChainとLangSmithを使わず、各APIを直接呼ぶ。ローカルのLLMを含め、会話をLangSmithへ送らない（0.4までのPythonは、`LANGSMITH_*`と`LANGCHAIN_*`の環境設定を除いてトレースを無効にしていた）。
 - VRパネルからの要求は、APIキー、トークン、モデル取得、ファイルを開く操作、終了、更新を通さない（`src-ui/logics/common/vrPanelWire.ts`）。
-- 設定画面のAPIキー欄は、保存済みのキーを「編集」の覆いで隠し、スペルチェックと自動補完を切る。
+- 設定画面にはキーを保存済みかどうかを示す。入力欄は空の状態で開く。入力した文字は伏せる。保存済みのキーは表示しない。
 
 ## 国際化
 

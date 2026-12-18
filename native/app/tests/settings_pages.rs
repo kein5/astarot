@@ -298,12 +298,15 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     let row = "vrchat.send_only_translated_messages";
     assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", true), None));
     assert!(page.writes_mut().is_pending(row));
-    assert!(!page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", false), None), "no second change while one is on its way");
+    assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", false), None), "the next change waits behind the first");
+    assert!(!run.received().iter().any(|e| e == "/set/disable/send_only_translated_messages"));
     eventually("the core answers", || {
         page.poll(link, config, Instant::now());
         !page.writes_mut().is_pending(row)
     });
-    assert!(config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES));
+    assert!(!config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES), "the second press wins");
+    let changes: Vec<_> = run.received().into_iter().filter(|e| e.ends_with("/send_only_translated_messages") && e.starts_with("/set/")).collect();
+    assert_eq!(changes, ["/set/enable/send_only_translated_messages", "/set/disable/send_only_translated_messages"]);
     assert_eq!(page.writes_mut().refusal(row), None);
     // That the change was answered is told once, for a row that reads its value again then.
     assert!(page.writes_mut().take_ended(row));
@@ -323,6 +326,11 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     assert!(!words.is_empty() && !words.contains("VRC_MIC_MUTE_SYNC_OSC_DISABLED"), "in words, not by its code: {words}");
     // Another row's refusal is not this one's.
     assert_eq!(page.writes_mut().refusal(row), None);
+    assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", true), None));
+    eventually("the last change is saved", || {
+        page.poll(link, config, Instant::now());
+        !page.writes_mut().is_pending(row) && config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES)
+    });
     let restarted = run.restart();
     let saved = restarted.link.backend().core().config();
     assert!(saved.read(keys::SEND_ONLY_TRANSLATED_MESSAGES));
@@ -1413,6 +1421,16 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
             && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
+    let reads_before_refresh = run.received();
+    stage.tab_to(Role::Button, "Refresh devices");
+    stage.key(Key::Space);
+    stage.frames(2);
+    let received = run.received();
+    let reads = &received[reads_before_refresh.len()..];
+    for source in ["mic", "speaker"] {
+        let endpoint = format!("/get/data/selectable_{source}_device_options");
+        assert_eq!(reads.iter().filter(|name| **name == endpoint).count(), 1, "{reads:?}");
+    }
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
     assert!(stage.node(Role::ComboBox, device).is_disabled());
@@ -1430,6 +1448,47 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, device).is_disabled());
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker B"));
     assert!(stage.app.config().read(keys::AUTO_MIC_SELECT), "the microphone's own switch is untouched");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_starting_capture() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let saved = "speaker:PipeWire:7:11:usb";
+    let run = Run::start_on(astarot_core::config::Platform::Linux, |config, services| {
+        services.audio = Arc::new(support::TestAudio::PipeWireSpeaker);
+        config["AUTO_SPEAKER_SELECT"] = serde_json::json!(false);
+        config["SELECTED_SPEAKER_DEVICE"] = serde_json::json!("Headset");
+        config["SELECTED_SPEAKER_DEVICE_ID"] = serde_json::json!(saved);
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let device = "Speaker device: Device";
+    let warning = "Select a speaker again or turn on Auto select.";
+    stage.frames_until("the missing speaker and its replacement", |s| {
+        s.says(warning) && !s.node(Role::ComboBox, device).is_disabled()
+    });
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
+    let mark = run.received().len();
+    stage.tab_to(Role::Button, "Refresh devices");
+    stage.key(Key::Space);
+    stage.frames(2);
+    assert_eq!(run.received()[mark..].iter().filter(|p| *p == "/get/data/selectable_speaker_device_options").count(), 1);
+    stage.frames_until("the refreshed speaker list", |s| !s.node(Role::ComboBox, device).is_disabled());
+    assert_eq!(stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID), saved);
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Disconnected · Headset"));
+    assert!(stage.says(warning));
+
+    stage.tab_to(Role::ComboBox, device);
+    stage.key(Key::Down);
+    stage.frames_until("the replacement is saved", |s| {
+        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "speaker:PipeWire:7:12:usb" && !s.node(Role::ComboBox, device).is_disabled()
+    });
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Headset"));
+    assert!(!stage.says(warning));
+    assert_eq!(stage.app.device.checks_sent(Source::Speaker), 0);
+    assert!(!stage.app.device.is_checking(Source::Speaker));
+    assert!(!run.received()[mark..].iter().any(|p| matches!(p.as_str(), "/set/enable/check_speaker_threshold" | "/set/enable/transcription_receive")));
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1456,6 +1515,8 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("4x50"));
     stage.key(Key::Enter);
     stage.frames(5);
+    assert!(stage.says("Enter an integer from 0 to 2000."));
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("4x50"));
     assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "4x50 is not sent as 450");
     clear_field(&mut stage, threshold);
     stage.type_text("450");
@@ -1465,6 +1526,12 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, threshold).is_disabled());
     clear_field(&mut stage, threshold);
     stage.type_text("99999");
+    stage.key(Key::Enter);
+    stage.frames_until("the range is explained", |stage| stage.says("Enter an integer from 0 to 2000."));
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("99999"));
+    assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 450);
+    clear_field(&mut stage, threshold);
+    stage.type_text("2000");
     stage.key(Key::Enter);
     stage.frames_until("the largest threshold is saved", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 2000);
     stage.frames_until("the field shows what was saved", |stage| stage.node(Role::TextInput, threshold).value() == Some("2000"));
@@ -2490,7 +2557,7 @@ fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
     stage.key(Key::SelectAll);
     stage.type_text("30");
     stage.key(Key::Enter);
-    assert!(stage.says(&voice_ui::INVALID_RVC_NUMBERS.to_string()));
+    assert!(stage.says("Enter an integer from -24 to 24."));
     assert_eq!(direct(&stage)["rvc_pitch"], serde_json::json!(7));
     stage.key(Key::Escape);
 
@@ -2837,4 +2904,60 @@ fn microphone_caption_permission_can_be_repaired_from_the_keyboard() {
         assert_eq!(run.read("realtime_asr_state")["mic"]["requested"], false);
     }
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn cancelled_destinations_never_receive_a_key_even_on_blur_or_page_exit() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (page, service, url_id, key_id, url, key) in [
+        (PageId::Translation, "OpenAI_Compatible", "translation.openai_compatible_url", "translation.openai_compatible_auth_key", "Server URL", "Server API key"),
+        (PageId::Transcription, "Custom_Whisper", "transcription.custom_whisper_url", "transcription.custom_whisper_auth_key", "Custom Whisper server URL", "Custom Whisper server API key"),
+    ] {
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = Run::start_with(|_, services| {
+            let count = Arc::clone(&requests);
+            services.translation.transport = Arc::new(move |request, _| {
+                if request.url.contains("cancelled.invalid") {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(astarot_translation::http::Response::new(401, vec![]))
+            });
+            services.transcription.transport = services.translation.transport.clone();
+        });
+        run.ready();
+        let mut stage = stage_on(&run, page);
+        if page == PageId::Translation {
+            stage.app.config().update_key(keys::AUTH_KEYS, service, Some("synthetic-saved")).unwrap();
+        } else {
+            stage.app.config().update_key(keys::TRANSCRIPTION_AUTH_KEYS, service, Some("synthetic-saved")).unwrap();
+        }
+        assert!(stage.app.frame.open_setting(url_id));
+        stage.frames_until("address focused", |s| s.focused() == Some((Role::TextInput, url.into())));
+        clear_field(&mut stage, url);
+        stage.type_text("https://cancelled.invalid/v1");
+        stage.key(Key::Enter);
+        stage.frames_until("the candidate is shown", |s| s.says("Press Enter to send the key to https://cancelled.invalid/v1. Esc cancels both edits."));
+        assert!(stage.app.frame.open_setting(key_id));
+        stage.frames_until("key focused", |s| s.focused() == Some((Role::PasswordInput, key.into())));
+        stage.type_text("synthetic-draft");
+        stage.key(Key::Escape);
+        stage.frames(2);
+        assert!(!stage.says("Press Enter to send the key to https://cancelled.invalid/v1. Esc cancels both edits."));
+        assert!(stage.app.frame.open_setting(key_id));
+        stage.frames_until("key focused again", |s| s.focused() == Some((Role::PasswordInput, key.into())));
+        stage.key(Key::Enter);
+        stage.key(Key::Enter);
+        stage.type_text("synthetic-blur");
+        stage.key(Key::Tab);
+        assert!(stage.app.frame.open_setting(key_id));
+        stage.frames_until("focus before leaving the page", |s| s.focused() == Some((Role::PasswordInput, key.into())));
+        stage.type_text("synthetic-exit");
+        stage.app.frame.open_page(PageId::Appearance);
+        stage.frames(2);
+        let endpoints = run.received();
+        assert!(!endpoints.iter().any(|e| (e.starts_with("/set/") || e.starts_with("/delete/")) && e.contains("auth_key")), "{endpoints:?}");
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(if page == PageId::Translation { stage.app.config().read(keys::AUTH_KEYS).has(service) }
+            else { stage.app.config().read(keys::TRANSCRIPTION_AUTH_KEYS).has(service) });
+    }
 }

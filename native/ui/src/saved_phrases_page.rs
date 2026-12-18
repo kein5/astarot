@@ -437,7 +437,7 @@ impl SavedPhrasesPage {
                         let (mut focused, mut submitted) = (false, false);
                         setting_row_with_focus(ui, theme, &label, None, |ui| {
                             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                let spec = TextSpec { id, name: &label, description: None, saved: &slot.text, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: self.writes.is_pending(id) };
+                                let spec = TextSpec { blocked: None, range: None, id, name: &label, description: None, saved: &slot.text, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: self.writes.is_pending(id) };
                                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                                 said_under(ui, theme, None, self.texts.problem(id).or(self.writes.refusal(id)));
                             });

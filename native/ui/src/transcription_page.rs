@@ -23,6 +23,7 @@
 //! Showing the page asks no service, turns no microphone on and downloads nothing: it reads the
 //! settings and the download catalog the core keeps.
 
+use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::Config;
@@ -40,7 +41,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
-    CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, key_write, said_under, slider_row, switch_row, text_field,
+    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -287,13 +288,7 @@ pub fn timeouts_hold(record: i64, phrase: i64) -> bool {
 
 /// The page over a [`CoreLink`].
 pub struct TranscriptionPage {
-    /// The address of one's own Whisper server last sent, and one the core did not save alone
-    /// because a key is saved: a key typed after it goes with it.
-    custom_sent: Option<String>,
-    custom_unsaved: Option<String>,
-    /// The address the last key of one's own server was sent with: its success ends only that
-    /// address's wait, not one refused after it.
-    custom_key_pair: Option<String>,
+    destination: Destination,
     /// Whether the page was shown since it was last left: shown again, it reads its downloads
     /// again, as one may have been downloaded from another page meanwhile.
     shown: bool,
@@ -322,9 +317,7 @@ pub struct TranscriptionPage {
 impl Default for TranscriptionPage {
     fn default() -> Self {
         Self {
-            custom_sent: None,
-            custom_unsaved: None,
-            custom_key_pair: None,
+            destination: Destination::default(),
             shown: false,
             writes: Writes::default(),
             texts: Texts::default(),
@@ -376,7 +369,7 @@ impl TranscriptionPage {
         let ready = link.is_ready();
         if ready != self.was_ready {
             self.downloads.reset_for_link();
-            *self = Self { was_ready: ready, downloads: std::mem::take(&mut self.downloads), ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), downloads: std::mem::take(&mut self.downloads), ..Self::default() };
         }
         if !ready {
             return None;
@@ -386,25 +379,7 @@ impl TranscriptionPage {
             self.shown = true;
             self.downloads.read_state_again();
         }
-        // An address the core refused alone is kept for the key typed next; a key saved with
-        // it, or an address saved, ends that.
-        if self.writes.take_ended(rows::CUSTOM_URL) {
-            let sent = self.custom_sent.take();
-            match self.writes.refusal_code(rows::CUSTOM_URL) {
-                // Refused because a key is saved: the address waits for the key typed next.
-                Some(code) if code == CREDENTIAL_REENTRY_REQUIRED => self.custom_unsaved = sent,
-                // Refused for itself: the row says why, and the user corrects the address.
-                Some(_) => {}
-                None if self.writes.refusal(rows::CUSTOM_URL).is_some() => {}
-                None => self.custom_unsaved = None,
-            }
-        }
-        if self.writes.take_ended(rows::CUSTOM_KEY) {
-            let pair = self.custom_key_pair.take();
-            if self.writes.refusal(rows::CUSTOM_KEY).is_none() && self.custom_unsaved == pair {
-                self.custom_unsaved = None;
-            }
-        }
+        self.destination.poll(&mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
         // The core answers a choice with the engine it kept: one that cannot be used now is not
         // chosen, and the engine from before stays.
         if self.writes.take_ended(rows::ENGINE)
@@ -421,10 +396,11 @@ impl TranscriptionPage {
         }
     }
 
-    /// The page is no longer shown: what was typed into a key or the address and not saved is
+    /// The page is no longer shown: what was typed into the address and not saved is
     /// saved now, as when the keyboard leaves its field. The word filter saves nothing that was
     /// only typed. Its host calls this for every frame that draws another page.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        self.destination = Destination::default();
         for (id, typed) in self.texts.take_left() {
             if id != rows::MIC_WORD_FILTER {
                 self.save_text(id, &typed, config, link);
@@ -453,39 +429,22 @@ impl TranscriptionPage {
         }
         if id == rows::CUSTOM_URL {
             let typed = typed.trim();
-            if typed == config.transcription().custom_url {
+            if typed == config.transcription().custom_url && !self.writes.is_pending(id) {
                 // The saved address again: an address the core did not save alone is given up,
                 // and a key typed next goes to the saved address alone.
-                self.custom_unsaved = None;
+                self.destination.candidate = None;
                 self.texts.sent(id);
                 return;
             }
-            self.custom_sent = Some(typed.to_owned());
+            self.texts.forget(rows::CUSTOM_KEY);
+            self.destination.candidate = None;
+            self.destination.sent = Some(typed.to_owned());
             if self.writes.send(link, id, &endpoint::set_data("custom_whisper_url"), Some(&json!(typed))) {
                 self.texts.sent(id);
             }
             return;
         }
-        // A key: an empty field keeps the saved key, and nothing is sent.
-        let Some(service) = services().into_iter().find(|service| service.key_row == id) else { return };
-        if typed.trim().is_empty() {
-            return;
-        }
-        // While a change of the address is on its way, the key of one's own server is not sent:
-        // the core would check it with the address saved before.
-        if id == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL) {
-            return;
-        }
-        // The key of one's own server goes with the address the core did not save alone, never
-        // to the address saved before.
-        let pair = if id == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
-        let (endpoint, data) = key_write(service.key_name, pair.as_deref(), typed);
-        if self.writes.send(link, id, &endpoint, Some(&data)) {
-            if id == rows::CUSTOM_KEY {
-                self.custom_key_pair = pair;
-            }
-            self.texts.sent(id);
-        }
+
     }
 
     /// Draws the page's rows after the voice route, then the reviews over the page.
@@ -538,7 +497,7 @@ impl TranscriptionPage {
                         self.show_custom_url(ui, theme, page, config, link, ready);
                     }
                     let description = service.key_description.map(|key| key.to_string());
-                    let pair = if service.key_row == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
+                    let pair = if service.key_row == rows::CUSTOM_KEY { self.destination.candidate.clone() } else { None };
                     // One's own server needs something in the key field even when it checks no
                     // key, so that field asks for any text and not for an API key.
                     let key_words = (service.key_row == rows::CUSTOM_KEY).then_some(placeholder_text::CUSTOM_WHISPER_KEY);
@@ -547,13 +506,14 @@ impl TranscriptionPage {
                     let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
                     let key_waited = self.writes.is_pending(service.key_row);
                     let action = key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row);
+                    self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
                     if action.get_key {
                         open = service.page;
                     }
                     // A request of one's own server sent now: a key sent with an address notes
                     // that address for its answer; a key sent alone, or a deletion, notes none.
                     if service.key_row == rows::CUSTOM_KEY && !key_waited && self.writes.is_pending(service.key_row) {
-                        self.custom_key_pair = action.sent_with;
+                        self.destination.paired = action.sent_with;
                     }
                     let blocked = (!has_key).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
                     self.show_model(ui, theme, page, config, link, ready, &service, blocked);
@@ -628,7 +588,7 @@ impl TranscriptionPage {
                 let name = label.to_string();
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &name, None, |ui| {
-                    let spec = TextSpec { id, name: &name, description: None, saved, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(id) };
+                    let spec = TextSpec { blocked: None, range: None, id, name: &name, description: None, saved, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(id) };
                     (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused
                 });
@@ -678,12 +638,13 @@ impl TranscriptionPage {
         let options = [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)]
             .map(|(id, label)| (id.to_owned(), label.to_string()));
         let row = ChoiceRow {
+            blocked: None,
             id: rows::SERVER,
             label: own_text::SERVER,
             description: Some(own_text::SERVER_HELP),
             value: server,
             options: &options,
-            disabled: !ready || self.writes.is_pending(rows::SERVER),
+            disabled: !ready,
             refusal: self.writes.refusal(rows::SERVER),
         };
         if let Some(chosen) = choice_row(ui, theme, page, row)
@@ -725,6 +686,7 @@ impl TranscriptionPage {
         mic_options.extend(downloaded.iter().cloned());
         let mic_disabled = !ready || applying || servers_busy || downloaded.is_empty();
         let mic_row = ChoiceRow {
+            blocked: if applying { Some(feedback::APPLYING) } else if servers_busy { Some(feedback::STOP_AUDIO) } else if downloaded.is_empty() { Some(feedback::NO_MODELS) } else { None },
             id: rows::MIC_MODEL,
             label: source_models::MIC,
             description: Some(source_models::HELP),
@@ -786,6 +748,7 @@ impl TranscriptionPage {
         let listening_disabled = !ready || applying || listening_pending || listening_busy
             || listening_options.len() < 2;
         let listening_row = ChoiceRow {
+            blocked: if applying { Some(feedback::APPLYING) } else if listening_busy || servers_busy { Some(feedback::STOP_AUDIO) } else { None },
             id: rows::LISTENING_MODEL,
             label: realtime_text::LISTENING_MODEL,
             description: Some(realtime_text::LISTENING_MODEL_HELP),
@@ -850,16 +813,16 @@ impl TranscriptionPage {
                 options.push((id.to_owned(), name.to_string()));
             }
         }
-        let pending = self.writes.is_pending(rows::ENGINE);
         let refusal = self.writes.refusal(rows::ENGINE).map(str::to_owned);
         let row = ChoiceRow {
+            blocked: None,
             id: rows::ENGINE,
             label: text::select_transcription_engine::LABEL,
             // Only what this screen offers: its server and each input's model are not here.
             description: Some(own_text::ENGINE_DESC),
             value: &saved,
             options: &options,
-            disabled: !ready || pending,
+            disabled: !ready,
             refusal: refusal.as_deref(),
         };
         let chosen = choice_row(ui, theme, page, row);
@@ -889,7 +852,7 @@ impl TranscriptionPage {
     /// The address of one's own Whisper server: the field fills its row, so that a narrow window
     /// keeps the whole row in view. Saved on Enter and when the keyboard leaves it.
     fn show_custom_url(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool) {
-        let saved = config.transcription().custom_url;
+        let saved = self.destination.candidate.clone().unwrap_or_else(|| config.transcription().custom_url);
         let pending = self.writes.is_pending(rows::CUSTOM_URL);
         let refusal = self.writes.refusal(rows::CUSTOM_URL).map(str::to_owned);
         let name = text::custom_whisper_url::LABEL.to_string();
@@ -899,16 +862,17 @@ impl TranscriptionPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
+                let spec = TextSpec { blocked: None, range: None, id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
             });
             focused
         });
+        self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
         // Enter on the saved address gives up an address that waits for a key, also when
         // nothing was typed (the field shows the saved one).
-        if submitted && self.texts.text(rows::CUSTOM_URL).unwrap_or(&saved).trim() == saved.trim() {
-            self.custom_unsaved = None;
+        if submitted && self.texts.text(rows::CUSTOM_URL).unwrap_or(&saved).trim() == config.transcription().custom_url.trim() {
+            self.destination.candidate = None;
         }
         if let Some(typed) = self.texts.settle(rows::CUSTOM_URL, &saved, focused, submitted) {
             self.save_text(rows::CUSTOM_URL, &typed, config, link);
@@ -924,12 +888,12 @@ impl TranscriptionPage {
             options.insert(0, (saved.clone(), saved.clone()));
         }
         if options.is_empty() {
-            options.push((String::new(), String::new()));
+            let state = self.writes.list_state(service.key_row, false, link.is_some_and(|link| link.exit_code().is_some()));
+            options.push((String::new(), state.to_string()));
         }
-        let pending = self.writes.is_pending(service.model_row);
         let refusal = self.writes.refusal(service.model_row).map(str::to_owned);
-        let disabled = !ready || pending || blocked.is_some() || options.iter().all(|(name, _)| name.is_empty());
-        let row = ChoiceRow { id: service.model_row, label: service.model_label, description: None, value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
+        let disabled = !ready || self.writes.is_pending(service.key_row) || blocked.is_some() || options.iter().all(|(name, _)| name.is_empty());
+        let row = ChoiceRow { blocked: None, id: service.model_row, label: service.model_label, description: None, value: &saved, options: &options, disabled, refusal: refusal.as_deref() };
         let chosen = choice_row(ui, theme, page, row);
         if let Some(blocked) = &blocked {
             note(ui, theme, blocked, true);
@@ -945,10 +909,10 @@ impl TranscriptionPage {
     /// One threshold of the Whisper filter, saved when its slider is let go.
     #[allow(clippy::too_many_arguments)]
     fn show_threshold(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, threshold: &Threshold) {
-        let pending = self.writes.is_pending(threshold.row);
         let refusal = self.writes.refusal(threshold.row).map(str::to_owned);
         let said = |value: i64| said_hundredths(value);
         let row = SliderRow {
+            blocked: None,
             id: threshold.row,
             label: threshold.label,
             description: Some(threshold.description),
@@ -957,7 +921,7 @@ impl TranscriptionPage {
             max: threshold.max,
             step: 5,
             said: &said,
-            disabled: !ready || pending,
+            disabled: !ready,
             refusal: refusal.as_deref(),
         };
         if let Some(value) = slider_row(ui, theme, page, &mut self.sliders, row)
@@ -997,7 +961,7 @@ impl TranscriptionPage {
                     focused |= button.focused();
                 }
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
+                    let spec = TextSpec { blocked: None, range: None, id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
                     let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused |= field_focused;
                     submitted = field_submitted;
@@ -1058,7 +1022,7 @@ impl TranscriptionPage {
         let refusal = self.writes.refusal(count.row).map(str::to_owned);
         let problem = self.count_problem.as_ref().filter(|(row, _)| *row == count.row).map(|(_, words)| words.clone());
         let shown = saved.to_string();
-        let row = ChoiceRow { id: count.row, label: count.label, description: Some(count.description), value: &shown, options: &options, disabled: !ready || pending, refusal: problem.as_deref().or(refusal.as_deref()) };
+        let row = ChoiceRow { blocked: None, id: count.row, label: count.label, description: Some(count.description), value: &shown, options: &options, disabled: !ready || pending, refusal: problem.as_deref().or(refusal.as_deref()) };
         let Some(chosen) = choice_row(ui, theme, page, row).and_then(|chosen| chosen.parse::<i64>().ok()) else { return };
         // The record timeout and the phrase timeout of the same input are checked together.
         let (record, phrase) = ((together[0].saved)(config), (together[1].saved)(config));
