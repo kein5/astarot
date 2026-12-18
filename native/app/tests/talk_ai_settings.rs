@@ -232,12 +232,14 @@ fn review_cancel_and_consent_wait_for_a_painted_band() {
 #[test]
 fn changing_the_address_while_reviewing_revokes_the_confirmation() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start_with(|settings, _| {
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
         settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
     });
     let mut stage = mount(&run, 720.);
     stage.click(Role::Button, "Start conversation");
     stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
+    assert!(stage.says("Microphone · Mic A"));
     run.link.backend().core().config().write(keys::TALK_AI_LOCAL_URL, "ws://127.0.0.1:19347/v1/realtime".to_owned()).unwrap();
     stage.frames_until("revoked", |s| s.find(Role::Button, "Agree and start").is_none());
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
