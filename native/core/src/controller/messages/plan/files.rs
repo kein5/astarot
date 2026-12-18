@@ -60,14 +60,16 @@ impl Batch {
 struct Warnings {
     id: u64,
     gaps: Vec<(String, u64)>,
+    partial: Vec<String>,
     cleanup: Vec<String>,
     relocated: Vec<PathBuf>,
 }
 
 impl Warnings {
     fn read(batch: &Batch) -> Self {
-        let mut warnings = Self { id: batch.id, gaps: Vec::new(), cleanup: Vec::new(), relocated: Vec::new() };
+        let mut warnings = Self { id: batch.id, gaps: Vec::new(), partial: Vec::new(), cleanup: Vec::new(), relocated: Vec::new() };
         for (_, progress) in &batch.workers {
+            warnings.partial.extend(progress.partial.lock().unwrap().iter().cloned());
             warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
             warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
         }
@@ -81,6 +83,7 @@ impl Warnings {
     }
 
     fn show(&self, status: &mut FileStatus) {
+        status.partial.extend(self.partial.iter().cloned());
         status.gaps.extend(self.gaps.iter().cloned());
         status.cleanup.extend(self.cleanup.iter().cloned());
         status.relocated.extend(self.relocated.iter().map(|path| (self.id, path.clone())));
@@ -117,6 +120,7 @@ pub struct FileStatus {
     pub finished: Vec<u64>,
     pub warning_ids: Vec<u64>,
     pub gaps: Vec<(String, u64)>,
+    pub partial: Vec<String>,
     pub cleanup: Vec<String>,
     pub relocated: Vec<(u64, PathBuf)>,
 }
@@ -136,6 +140,8 @@ struct Progress {
     cleanup: Mutex<Vec<String>>,
     relocated: Mutex<Vec<PathBuf>>,
     missing: Arc<AtomicU64>,
+    interrupted: AtomicU64,
+    partial: Mutex<Option<String>>,
     audio_us: AtomicU64,
 }
 struct Packet {
@@ -154,6 +160,8 @@ impl Progress {
             cleanup: Mutex::default(),
             relocated: Mutex::default(),
             missing: Arc::new(AtomicU64::new(GOOD)),
+            interrupted: AtomicU64::new(GOOD),
+            partial: Mutex::default(),
             audio_us: AtomicU64::new(0),
         }
     }
@@ -360,7 +368,9 @@ impl Core {
         for out in run.outputs.iter().filter(|o| o.source == source && o.kind == WAV && o.progress.live()) {
             let at = run.start.elapsed().as_millis() as u64;
             let Some(frame) = frame else {
-                out.progress.fail(at);
+                // The producer stopped. Disconnect it, but let the writer drain
+                // queued PCM and publish just as it does on an explicit stop.
+                out.progress.interrupted.store(at, Relaxed);
                 continue;
             };
             let us = (frame.pcm().len() as u64 * 500_000)
@@ -371,8 +381,7 @@ impl Core {
             }
             out.send(Packet { at, end: at, data: Data::Audio(frame.clone(), us) });
         }
-        // Disconnect a failed branch even if the worker is waiting for its first packet.
-        run.outputs.retain(|out| out.progress.live());
+        run.outputs.retain(|out| out.progress.live() && out.progress.interrupted.load(Relaxed) == GOOD);
     }
 
     pub(crate) fn file_text(
@@ -551,6 +560,13 @@ fn write_stream(
         let _confirmed = folder.open()?;
         publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)?;
         segment += 1;
+    }
+    let interrupted = progress.interrupted.load(Relaxed);
+    if interrupted != GOOD {
+        if segment > 0 {
+            *progress.partial.lock().unwrap() = Some(path.to_string_lossy().into_owned());
+        }
+        progress.fail(interrupted);
     }
     Ok(())
 }
@@ -873,6 +889,46 @@ mod tests {
         core.stop_files();
         assert_eq!(&wait_for(second.path(), "chat.wav")[44..], audio.pcm());
         assert!(core.incomplete_files().is_empty());
+    }
+
+    #[test]
+    fn interrupted_speech_publishes_only_the_received_pcm_and_keeps_text_live() {
+        for received in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path(), Services::default());
+            let mut p = core.default_project().duplicate("copy".into());
+            p.files[1] = TXT | WAV;
+            let p = core.save_project(p).unwrap();
+            assert!(core.select_project(p.clone(), core.delivery_epoch()));
+            core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+            let id = core.file_status().active;
+            let audio = AudioFrame::mono(vec![42; 800], 8000).unwrap();
+            if received {
+                for _ in 0..3 {
+                    core.file_audio("chat", i64::MAX, id, Some(&audio));
+                }
+            }
+            core.file_audio("chat", i64::MAX, id, None);
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+            core.file_text("chat", Instant::now(), None, Some("next"), false);
+            core.stop_files();
+            core.finish_files();
+            let status = core.file_status();
+            assert_eq!(status.gaps.len(), 1);
+            assert!(status.finished.is_empty());
+            assert_eq!(status.partial.len(), usize::from(received));
+            assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");
+            assert!(unfinished(dir.path()).unwrap().names.is_empty());
+            if received {
+                assert_eq!(status.partial[0], status.gaps[0].0);
+                let wav = wait_for(dir.path(), "chat.wav");
+                assert_eq!(&wav[44..], audio.pcm().repeat(3));
+                assert_eq!(&wav[4..8], &2436u32.to_le_bytes());
+                assert_eq!(&wav[40..44], &2400u32.to_le_bytes());
+            } else {
+                assert!(!dir.path().join(&status.gaps[0].0).exists());
+            }
+        }
     }
 
     #[test]

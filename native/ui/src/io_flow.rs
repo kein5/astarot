@@ -747,7 +747,11 @@ impl IoFlow {
         let gaps = status.gaps;
         let incomplete = !gaps.is_empty();
         for (name, ms) in gaps {
-            problems.push(tr!(text::FILE_GAP, file = name, ms = ms).to_string());
+            if status.partial.contains(&name) {
+                problems.push(tr!(text::FILE_PARTIAL_WAV, file = name).to_string());
+            } else {
+                problems.push(tr!(text::FILE_GAP, file = name, ms = ms).to_string());
+            }
         }
         Projects {
             saving: status.active,

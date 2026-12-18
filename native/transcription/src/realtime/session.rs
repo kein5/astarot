@@ -204,7 +204,7 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
-    /// whole from before the connection to `session.updated` (2 s).
+    /// whole from the start of networking (after worker creation) to `session.updated` (2 s).
     pub setup: Duration,
     /// The first utterance's result, while a GPU builds its kernels (120 s).
     pub first_result: Duration,
@@ -781,7 +781,7 @@ impl Session {
         }
     }
 
-    fn connect(&self) -> Result<Link, Failure> {
+    fn connect(&self) -> Result<(Link, Instant), Failure> {
         let options = &self.inner.options;
         let socket = Link::open(self.caption_worker, &options.base_url, &options.model.id, options.limits.setup, &self.inner.cancel, &self.inner.worker);
         match socket {
@@ -837,8 +837,7 @@ impl Session {
         if let Some(old) = previous {
             (self.inner.replaced)(&old);
         }
-        let deadline = Instant::now() + self.inner.options.limits.setup;
-        let mut socket = self.connect()?;
+        let (mut socket, deadline) = self.connect()?;
         let created = self.recv_setup(&mut socket, deadline)?;
         if created["type"] != "session.created" {
             return Err(Failure::session("session_not_created"));

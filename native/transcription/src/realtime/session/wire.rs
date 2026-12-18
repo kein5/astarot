@@ -191,9 +191,10 @@ impl Link {
         wait: Duration,
         cancel: &Cancel,
         owner: &Worker,
-    ) -> Option<Self> {
+    ) -> Option<(Self, Instant)> {
         let Some(executable) = worker else {
-            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| Self::Direct(Box::new(s)));
+            let deadline = Instant::now() + wait;
+            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
         };
         if !caption_address(url) {
             return None;
@@ -207,6 +208,10 @@ impl Link {
             return None;
         }
         let child = OwnedChild::spawn(command).ok()?;
+        // Windows can spend seconds creating a new executable. The session
+        // budget covers the handshake and setup only. Stop can already
+        // cancel the launch and we check it before sending the child a URL.
+        let deadline = Instant::now() + wait;
         let mut input = child.take_stdin()?;
         let mut out = child.take_stdout()?;
         let (tx, q) = sync_channel::<Vec<u8>>(32);
@@ -239,7 +244,7 @@ impl Link {
         if pipe.answer().ok()? != hello().to_string().as_bytes() {
             return None;
         }
-        Some(Self::Via(pipe))
+        Some((Self::Via(pipe), deadline))
     }
     pub fn send(&mut self, m: Message) -> Result<()> {
         match self {
