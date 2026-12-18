@@ -1960,8 +1960,12 @@ fn check_second_device_lookup(stop: bool) {
 }
 
 fn caption_child_run() -> Run {
+    caption_child_with(|| Ok(std::process::Command::new(env!("CARGO_BIN_EXE_fake-speech-core"))))
+}
+
+fn caption_child_with(worker: fn() -> std::io::Result<std::process::Command>) -> Run {
     let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |services| {
-        services.transcription.caption_worker = || Ok(std::process::Command::new(env!("CARGO_BIN_EXE_fake-speech-core")));
+        services.transcription.caption_worker = worker;
     });
     let core = run.ui.backend.core();
     let shown = core.caption_permission();
@@ -1971,6 +1975,19 @@ fn caption_child_run() -> Run {
     assert!(core.caption_permission().approved);
     assert!(run.capture.opened().is_empty());
     run
+}
+
+#[test]
+fn caption_child_launch_does_not_consume_the_connection_budget() {
+    let run = caption_child_with(|| {
+        // Simulate a slow OS launch before the child has a socket to configure.
+        std::thread::sleep(Duration::from_millis(2100));
+        Ok(std::process::Command::new(env!("CARGO_BIN_EXE_fake-speech-core")))
+    });
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("mic ready", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.asr.requested("GET /v1/realtime?model=haas-ja"), 1);
+    run.ui.stop();
 }
 
 #[test]
