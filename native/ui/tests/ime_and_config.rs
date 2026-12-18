@@ -452,6 +452,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
 
     let write_err = format_save_failure_message("permission_denied");
     assert!(write_err.contains("自動で再試行"));
+    assert!(write_err.contains("権限") && write_err.contains("終了"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
     assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
     assert_eq!(app.snapshot().save_count, 0);
@@ -1283,7 +1284,10 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     assert!(fonts.contains(&"BIZ UDGothic (Windows UD)"), "{fonts:?}");
 
     assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
-    assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
+    let message = format_save_failure_message("permission_denied");
+    assert!(!message.contains("permission_denied"));
+    assert!(message.contains("permissions") && message.contains("quit"));
+    assert!(!format_save_failure_message("unknown_io_code").contains("unknown_io_code"));
 
     // Over-long instructions say why in English too.
     open_page(&mut ctx, &mut target, &mut app, PageId::Translation);

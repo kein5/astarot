@@ -7,7 +7,7 @@ use astarot_i18n::{
     tr,
 };
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint, talk_ai::Phase};
@@ -24,6 +24,7 @@ use proxy::Proxy;
 mod avatar;
 mod replies;
 
+const REVIEW_DIALOG: &str = "conversation-output-review";
 const PROVIDER: &str = "talk_ai_provider";
 const VOICE: &str = "talk_ai_voice";
 const INSTRUCTIONS: &str = "talk_ai_instructions";
@@ -366,11 +367,14 @@ impl TalkAiPage {
         if blocked || (!unchanged && !show_fresh) {
             self.review = None;
             self.acknowledged = false;
-            let live = link.talk_ai();
-            let mic_already_explained = review.microphone.is_none()
-                && matches!(live.error.as_deref(), Some("talk_microphone_failed" | "talk_microphone_missing"));
-            if !mic_already_explained && live.phase == Phase::Failed && live.mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
-                let reason = failure_reason(live.error.as_deref(), live.provider_id.as_deref());
+            if ui.is_dialog_open(REVIEW_DIALOG) {
+                ui.close_dialog(REVIEW_DIALOG);
+            }
+            if let Some(live) = link.talk_failure_for(&review.provider, &review.destination)
+                && !(review.microphone.is_none()
+                    && matches!(live.error.as_deref(), Some("talk_microphone_failed" | "talk_microphone_missing")))
+            {
+                let reason = failure_reason(live.error.as_deref(), Some(&review.provider));
                 status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
             }
             let start = ui.button(text::START.to_string()).disabled(blocked || pending).response();
@@ -388,12 +392,14 @@ impl TalkAiPage {
             return;
         }
         if show_fresh {
+            if self.review.is_none() { ui.open_dialog(REVIEW_DIALOG); }
             self.review = Some(review);
         }
         let review = self.review.as_ref().unwrap();
         let Some(microphone) = &review.microphone else { return };
         let (mut cancelled, mut agreed) = (false, false);
-        setting_group(ui, theme, &consent::TITLE.to_string(), |ui| {
+        dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
+            if pending { status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string()); }
             ui.text(output::SENDS.to_string()).w_fill();
             ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
@@ -408,7 +414,7 @@ impl TalkAiPage {
                 }
             }
             let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
-            page.tab_stop(&cancel);
+            focus_when_shown(ui, &cancel);
             if cancel.clicked() {
                 cancelled = true;
                 return;
@@ -421,23 +427,28 @@ impl TalkAiPage {
                     ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
                 });
                 if !self.acknowledged {
-                    page.tab_stop(&ack);
                     self.acknowledged = ack.clicked();
                     return;
                 }
                 ui.text(output::START_STEP.to_string()).w_fill();
             }
             let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
-            if !pending { page.tab_stop(&agree); }
             agreed = !pending && agree.clicked();
         });
-        if cancelled {
+        if !ui.is_dialog_open(REVIEW_DIALOG) {
+            // Dismissal also wins over a device refresh reply arriving in the same frame.
+            self.review = None;
+            self.acknowledged = false;
+            self.refreshing = None;
+        } else if cancelled {
+            ui.close_dialog(REVIEW_DIALOG);
             self.reset_answers();
         } else if agreed && !show_fresh {
             self.read_outputs(link, Refresh::Connect);
         } else if (!public || self.acknowledged)
             && unchanged && refreshed == Some(Refresh::Connect)
         {
+            ui.close_dialog(REVIEW_DIALOG);
             link.start_talk_ai(Consent::Planned {
                 provider: &review.provider,
                 destination: &review.destination,

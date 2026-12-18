@@ -218,6 +218,7 @@ fn review_cancel_and_consent_wait_for_a_painted_band() {
     stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
     assert!(stage.says("Game"));
     assert!(stage.says("Microphone · Mic A"));
+    assert!(stage.focused().is_some_and(|(role, name)| role == Role::Button && name == "Cancel"));
     stage.click(Role::Button, "Cancel");
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
     stage.click(Role::Button, "Start conversation");
@@ -225,6 +226,23 @@ fn review_cancel_and_consent_wait_for_a_painted_band() {
     stage.click(Role::Button, "Agree and start");
     stage.frames_until("microphone checked", |_| run.link.talk_ai().phase == Phase::Starting);
     assert_eq!(run.link.talk_ai().phase, Phase::Starting);
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}
+
+#[test]
+fn changing_the_address_while_reviewing_revokes_the_confirmation() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+    });
+    let mut stage = mount(&run, 720.);
+    stage.click(Role::Button, "Start conversation");
+    stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
+    assert!(stage.says("Microphone · Mic A"));
+    run.link.backend().core().config().write(keys::TALK_AI_LOCAL_URL, "ws://127.0.0.1:19347/v1/realtime".to_owned()).unwrap();
+    stage.frames_until("revoked", |s| s.find(Role::Button, "Agree and start").is_none());
+    assert_eq!(run.link.talk_ai().phase, Phase::Idle);
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }
 
@@ -265,6 +283,8 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         assert!(stage.find(Role::Button, share).is_none());
         assert!(stage.find(Role::Button, agree).is_some());
         for shared in ["vrct.managed.mix", "vrct.managed.tts", "VB-Audio-Virtual-Cable", "Unidentified", "CABLE Input (VB-Audio Virtual Cable)"] {
+            stage.key(Key::Escape);
+            assert!(stage.find(Role::Button, agree).is_none());
             stage.tab_to(Role::ComboBox, device);
             stage.key(Key::Down);
             assert!(stage.find(Role::Button, agree).is_none());
@@ -285,6 +305,8 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
             assert!(stage.node(Role::Button, share).is_disabled());
             assert_eq!(run.link.talk_ai().phase, Phase::Idle);
         }
+        stage.key(Key::Escape);
+        assert!(stage.find(Role::Button, agree).is_none());
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         assert!(stage.find(Role::Button, agree).is_none());
@@ -297,6 +319,8 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         assert!(stage.find(Role::Button, agree).is_some());
         assert_eq!(run.link.talk_ai().phase, Phase::Idle);
         if down == 2 {
+            stage.key(Key::Escape);
+            assert!(stage.find(Role::Button, agree).is_none());
             stage.tab_to(Role::ComboBox, "Stream output");
             stage.key(Key::Down);
             assert!(stage.find(Role::Button, agree).is_none());

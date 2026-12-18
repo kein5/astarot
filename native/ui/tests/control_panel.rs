@@ -933,7 +933,7 @@ fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
     // All off, and no caption overlay on this PC: its switch is not offered.
     stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None, foreground: false });
     stage.frames(3);
-    assert!(stage.find(Role::Button, "Quick settings · All off").is_some(), "{:?}", stage.names());
+    assert!(stage.find(Role::Button, "Quick settings · 0 on").is_some(), "{:?}", stage.names());
     assert!(stage.find(Role::Switch, "Caption overlay").is_none());
     assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
 

@@ -1243,6 +1243,11 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         assert!(ctx.frame(&mut target, &mut app).drawn);
         let _ = ctx.frame(&mut target, &mut app);
         let nodes = ctx.accessibility().nodes;
+        let start = nodes.iter().map(|(_, node)| node)
+            .find(|node| node.role() == cpui::accesskit::Role::Button && node.label() == Some(expected[5]))
+            .expect("speech recognition start");
+        assert!(start.is_disabled(), "{language}: an unset engine must block start");
+        assert!(start.description().is_some_and(|desc| desc.contains("Silero VAD")), "{language}: {:?}", start.description());
         let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
@@ -1980,7 +1985,16 @@ fn talk_ai_reports_the_microphone_when_the_server_answered_but_capture_cannot_op
     check_talk_bands(false, true);
 }
 
+#[test]
+fn capture_failure_without_an_avatar_still_names_the_microphone() {
+    check_talk_with_avatar(false, true, false);
+}
+
 fn check_talk_bands(share: bool, refuse_open: bool) {
+    check_talk_with_avatar(share, refuse_open, true);
+}
+
+fn check_talk_with_avatar(share: bool, refuse_open: bool, avatar: bool) {
     use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     use cpui::accesskit::Role;
@@ -2005,7 +2019,7 @@ fn check_talk_bands(share: bool, refuse_open: bool) {
     let platform = if share { CorePlatform::Linux } else { CorePlatform::Windows };
     let run = Run::start_on(platform, |settings, services| {
         settings["EXPERIMENTAL_FEATURES"] = json!({"talk_ai_conversation": true});
-        settings["TALK_AI_AVATAR_OVERLAY"] = true.into();
+        settings["TALK_AI_AVATAR_OVERLAY"] = avatar.into();
         settings["TALK_AI_AVATAR_MODEL"] = json!(broken);
         settings["TALK_AI_LOCAL_VISION"] = share.into();
         services.talk_ai.screen = Arc::new(|source, _| {
@@ -2066,9 +2080,17 @@ fn check_talk_bands(share: bool, refuse_open: bool) {
     assert!(capture.opened().is_empty());
     stage.frames(1);
     assert!(stage.says("vLLM-Omni"));
+    let sync_start = Instant::now();
     stage.app.sync_talk_band(true);
     if refuse_open {
-        eventually("failed microphone", || link.talk_ai().phase == Phase::Failed);
+        let sync_time = sync_start.elapsed();
+        eventually("failed microphone", || {
+            let view = link.talk_ai();
+            assert!(!matches!(view.phase, Phase::Stopping | Phase::Idle),
+                "stopped before reporting the microphone failure: avatar={avatar}, sync={sync_time:?}, opened={:?}, phase={:?}",
+                capture.opened(), view.phase);
+            view.phase == Phase::Failed
+        });
         assert_eq!(link.talk_ai().error.as_deref(), Some("talk_microphone_failed"));
         assert_eq!(capture.opened().len(), 1);
         let mut page = talk_page::mount(&run, 720.);
