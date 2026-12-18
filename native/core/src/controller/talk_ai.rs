@@ -249,7 +249,19 @@ fn invalid(code: &str) -> Reply {
 
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     // Never wait for PipeWire while holding the delivery or session lock.
-    let local_outputs = core.services().audio.local_playback();
+    use super::messages::plan::conversation;
+    let graph = if data["consent"].get("answers").is_some() {
+        match core.services().audio.talk_graph() {
+            Ok(graph) => graph,
+            Err(_) => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
+        }
+    } else {
+        None
+    };
+    let local_outputs = match &graph {
+        Some(data) => conversation::local_outputs(data),
+        None => core.services().audio.local_playback(),
+    };
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() || !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
@@ -284,6 +296,11 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         Ok(plan) => plan,
         Err(code) => return invalid(code.as_str()),
     };
+    if let (Some(plan), Some(data)) = (&answers, &graph)
+        && let Err(code) = plan.check_graph(data)
+    {
+        return invalid(code.as_str());
+    }
     let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
     if is_gemini && model.is_empty() {
         return Reply::conflict(UiErrorCode::TalkModelRequired.as_str());

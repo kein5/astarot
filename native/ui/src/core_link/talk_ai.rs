@@ -118,6 +118,7 @@ pub enum Consent<'a> {
         game: Option<&'a str>,
         stream: Option<&'a str>,
         confirmed: Vec<&'a str>,
+        bindings: &'a [Value],
         local: &'a [String],
         epoch: u64,
     },
@@ -375,16 +376,17 @@ impl State {
             return false;
         }
         let (mode, provider, endpoint, data) = match consent {
-            Consent::Planned { provider, destination, game, stream, confirmed, local, epoch }
+            Consent::Planned { provider, destination, game, stream, confirmed, local, bindings, epoch }
                 if (game.is_some() || stream.is_some()) && game.into_iter().chain(stream)
                     .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id, local))
-                    .eq(confirmed.iter().copied()) => (
-                Mode::Direct,
-                provider,
-                "/set/enable/talk_ai",
-                json!({"provider": provider, "destination": destination, "consent": {"audio": true,
-                    "answers": {"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch}}}),
-            ),
+                    .eq(confirmed.iter().copied()) => {
+                let mut answers = json!({"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch});
+                if !bindings.is_empty() {
+                    answers["bindings"] = json!(bindings);
+                }
+                (Mode::Direct, provider, "/set/enable/talk_ai",
+                    json!({"provider": provider, "destination": destination, "consent": {"audio": true, "answers": answers}}))
+            }
             Consent::Audio { provider, destination } => (
                 Mode::Direct,
                 provider,

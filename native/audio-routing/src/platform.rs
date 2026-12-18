@@ -19,6 +19,10 @@ pub trait AudioPlatform: Send + Sync {
     /// The outputs speech can play to. On Windows, `keep` holds saved choices from other
     /// hosts, listed while a WASAPI device of the same name exists.
     fn outputs(&self, keep: &[String]) -> Result<Vec<OutputOption>>;
+    /// A new PipeWire observation for consent. Other platforms use their own device lists.
+    fn talk_graph(&self) -> Result<Option<Arc<crate::graph::Graph>>> {
+        Ok(None)
+    }
     /// Resolve the system choice to an explicit device for the consent review.
     fn default_playback(&self) -> Option<String> {
         None
@@ -59,6 +63,13 @@ impl AudioPlatform for NativePlatform {
             let _ = keep;
             Err(crate::error::Error::new(crate::code::Code::UnsupportedPlatform))
         }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    fn talk_graph(&self) -> Result<Option<Arc<crate::graph::Graph>>> {
+        crate::pipewire::read_graph_data(true, Some(crate::sync::monotonic()))
+            .map(Some)
+            .map_err(|_| crate::error::Error::new(crate::code::Code::PipewireUnavailable))
     }
 
     #[cfg(windows)]

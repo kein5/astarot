@@ -414,3 +414,54 @@ fn choosing_an_avatar_saves_only_the_file_and_keeps_conversation_off() {
     stage.frames_until("large", |_| config.read(keys::TALK_AI_AVATAR_SIZE) == 60);
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
 }
+
+// CT-17: a click on an old confirmation cannot authorize a replacement, even by the same name.
+#[test]
+fn system_output_is_read_on_review_and_again_on_agreement() {
+    use astarot_audio_routing::{Code, Error, Result, graph, manager::DeviceBackend, platform::AudioPlatform,
+        report::Reporter, virtual_mic::CableDevices};
+    use serde_json::json;
+    use std::sync::Mutex;
+
+    struct Outputs(Mutex<Option<graph::Graph>>);
+    impl AudioPlatform for Outputs {
+        fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+            Arc::new(support::TwoOfEach)
+        }
+        fn outputs(&self, _: &[String]) -> Result<Vec<graph::OutputOption>> { Ok(Vec::new()) }
+        fn cables(&self) -> Option<Arc<dyn CableDevices>> { None }
+        fn talk_graph(&self) -> Result<Option<Arc<graph::Graph>>> {
+            self.0.lock().unwrap().clone().map(|data| Some(Arc::new(data))).ok_or(Error::new(Code::PipewireUnavailable))
+        }
+    }
+    let snapshot = |name: &str, serial: u64| Some(vec![
+        json!({"type":graph::CORE,"info":{"cookie":42}}),
+        json!({"type":graph::METADATA,"props":{"metadata.name":"default"},
+            "metadata":[{"subject":0,"key":"default.audio.sink","value":{"name":name}}]}),
+        json!({"type":graph::NODE,"info":{"props":{"node.name":"First","media.class":"Audio/Sink","object.serial":1}}}),
+        json!({"type":graph::NODE,"info":{"props":{"node.name":"Second","media.class":"Audio/Sink","object.serial":serial}}}),
+    ]);
+    let _language = astarot_i18n::testing::use_language("en");
+    let outputs = Arc::new(Outputs(Mutex::new(snapshot("First", 2))));
+    let run = Run::start_with(|settings, services| {
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+        services.audio = outputs.clone();
+    });
+    let mut stage = mount(&run, 900.);
+    let start = "Start conversation";
+    let share = "Allow others to hear answers through these outputs";
+    let agree = "Agree and start";
+    stage.frames_until("initial outputs", |s| !s.node(Role::Button, start).is_disabled());
+    *outputs.0.lock().unwrap() = snapshot("Second", 2);
+    stage.click(Role::Button, start);
+    stage.frames_until("new default", |s| s.says("Game · Others may hear answers · Second"));
+    for change in [snapshot("Second", 3), snapshot("First", 3), None] {
+        stage.click(Role::Button, share);
+        *outputs.0.lock().unwrap() = change;
+        stage.click(Role::Button, agree);
+        stage.frames_until("old approval cleared", |s| s.find(Role::Button, agree).is_none());
+        assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+    }
+    assert!(stage.node(Role::Button, start).is_disabled());
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}

@@ -113,6 +113,7 @@ fn default_output_reads_subject_zero_and_falls_back_to_configured() {
         json!([{"subject": 5, "key": "default.audio.sink", "value": {"name": "other"}}, {"subject": 0, "key": "default.configured.audio.sink", "value": "{\"name\":\"speakers\"}"}]),
     );
     assert_eq!(default_output(&data).unwrap(), "speakers");
+    assert_eq!(current_sink(&data), None, "a configured preference cannot authorize playback");
     assert_eq!(default_output(&graph()).unwrap_err(), Error::new(Code::OutputMissing));
 }
 
