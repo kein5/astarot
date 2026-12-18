@@ -21,6 +21,7 @@ use astarot_i18n::keys::companion::LIST_SEPARATOR;
 use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
 use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS};
@@ -269,7 +270,7 @@ impl AppearancePage {
                         theme,
                         page,
                         &mut self.texts,
-                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
+                        TextRow { id, label, description: Some(description), saved: &color, placeholder: Some(placeholder_text::HEX_COLOR.to_string()), width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
                     );
                     if let Some(typed) = typed {
                         self.save_color(id, &typed, config, link);

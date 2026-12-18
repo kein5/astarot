@@ -1599,6 +1599,10 @@ fn extract_error_text(status: u16, result: &Value) -> String {
         let code = obj.get("error_code").and_then(Value::as_str);
         match result["details"]["reason"].as_str().or(code) {
             Some("mic_caption_permission_required") => return text::CAPTION_PERMISSION_REQUIRED.to_string(),
+            Some("asr_capture_start_timeout") => return astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT.to_string(),
+            Some("realtime_capture_failed") => return astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED.to_string(),
+            Some("realtime_capture_stop_failed") => return text::MIC_STOP_UNCONFIRMED.to_string(),
+            Some("asr_capture_stream_create_failed") => return text::MIC_OPEN_FAILED.to_string(),
             Some("mic_caption_worker_failed") => return text::CAPTION_WORKER_FAILED.to_string(),
             _ => {}
         }
@@ -2835,6 +2839,10 @@ mod tests {
     fn microphone_caption_failures_tell_the_user_what_to_do() {
         for (reason, message) in [
             ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED),
+            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT),
+            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED),
+            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED),
+            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED),
             ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED),
         ] {
             let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "details":{"reason":reason}});

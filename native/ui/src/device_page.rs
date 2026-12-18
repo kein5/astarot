@@ -36,7 +36,7 @@ use crate::core_link::output::OutputMute;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{
-    ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, choice_row, land, page_pointer, refusal_words, said_under, slider_field, text_field,
+    ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field,
 };
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -1049,6 +1049,9 @@ impl DevicePage {
         let pending = self.writes.is_pending(row);
         // While the slider is held, the field shows the value being set, as the meter does.
         let saved_text = self.sliders.held(row).unwrap_or(saved).to_string();
+        // An empty field quietly goes back to the saved threshold, so what it says while it
+        // is being retyped is the range, with the core's own maximum for this source.
+        let placeholder = range_placeholder(0, max);
         let (mut slid, mut typed) = (None, None);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
@@ -1071,7 +1074,7 @@ impl DevicePage {
                     let slider = slider_field(ui, page, &mut self.sliders, spec);
                     focused |= slider.focused;
                     slid = slider.save;
-                    let spec = TextSpec { id: entry, name: &label, description: None, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
+                    let spec = TextSpec { id: entry, name: &label, description: None, saved: &saved_text, placeholder: Some(&placeholder), width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
                     (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                 });
                 focused |= field_focused;

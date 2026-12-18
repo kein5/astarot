@@ -2010,6 +2010,15 @@ fn caption_child_publishes_only_captions_and_revocation_stops_capture() {
 }
 
 #[test]
+fn caption_child_reports_a_microphone_open_failure_separately() {
+    let run = caption_child_run();
+    run.capture.refuse_with("alsa.mic", astarot_audio_routing::Error::new(astarot_audio_routing::Code::AsrCaptureStreamCreateFailed));
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    assert_eq!(switch_failure(&run, mark), "asr_capture_stream_create_failed");
+    run.ui.stop();
+}
+
+#[test]
 fn caption_child_failure_leaves_listening_on_and_requires_manual_restart() {
     let run = caption_child_run();
     run.ui.ok("/set/enable/transcription_receive", None);

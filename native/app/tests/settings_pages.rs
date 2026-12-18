@@ -560,8 +560,8 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     large["opacity"] = serde_json::json!(0.5);
     stage.app.config().write(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
     assert_ne!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
-    stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset to default settings: Reset to default").is_disabled());
-    stage.click(Role::Button, "Reset to default settings: Reset to default");
+    stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset both single-line and multi-line captions: Reset to default").is_disabled());
+    stage.click(Role::Button, "Reset both single-line and multi-line captions: Reset to default");
     stage.frames_until("the core saves both defaults", |stage| {
         stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
     });

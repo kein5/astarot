@@ -14,11 +14,11 @@
 //! - The second step says what was found (the microphone, the virtual microphone, speech
 //!   recognition) and, for each feature the uses need, leads to its page. This screen downloads
 //!   nothing here: the pages show each model's license, size and hardware warning, and download
-//!   only after the consent there. Going to a page closes the setup.
-//! - "Later" and Escape close it and write nothing. "Done" ends the suggestion
+//!   only after the consent there. Each page offers a way back to this step.
+//! - "Later" and Escape close it and write nothing. "End setup guide" ends the suggestion
 //!   (`/set/disable/first_run_setup`); nothing is turned on.
 //! - It opens again from the Speech recognition page while speech recognition is not set up,
-//!   and from there only by a press.
+//!   or from the return button after visiting a setup page.
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::page_link;
@@ -29,6 +29,8 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
 use serde_json::{Value, json};
 
+use astarot_i18n::keys::cpui::safeguard;
+use crate::feature_switches::{Block, Feature};
 use crate::appearance_page::LANGUAGES;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
@@ -236,6 +238,10 @@ pub struct FirstRun {
     step: Step,
     display_ticked: bool,
     was_ready: bool,
+    returning: bool,
+    readiness: RequestSlot,
+    states: Value,
+    checked: Option<std::time::Instant>,
 }
 
 impl FirstRun {
@@ -261,11 +267,55 @@ impl FirstRun {
         self.opened = true;
         self.shown = false;
         self.step = Step::Uses;
+        self.returning = false;
         self.display_ticked = false;
+    }
+
+    /// A detour to a page keeps the checklist one press away.
+    pub fn return_button(&mut self, ui: &mut Ui<'_>) {
+        if self.returning && ui.button(safeguard::RETURN_SETUP.to_string()).outline().clicked() {
+            self.open();
+            self.step = Step::Prepare;
+        }
+    }
+
+    fn refresh_states(&mut self, ui: &mut Ui<'_>, link: Option<&CoreLink>) {
+        use std::time::{Duration, Instant};
+        let Some(link) = link.filter(|link| link.is_ready()) else { return };
+        if let Some(reply) = self.readiness.poll(link) {
+            self.states = reply.outcome.unwrap_or(Value::Null);
+        }
+        if !self.readiness.is_pending() && self.checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            self.readiness.send(link, &endpoint::get_data("feature_readiness"), None);
+            self.checked = Some(Instant::now());
+        }
+        ui.request_repaint_after(if self.readiness.is_pending() { Duration::from_millis(100) } else { Duration::from_secs(1) });
+    }
+
+    fn status_or_hint(&self, feature: Feature, hint: astarot_i18n::Key) -> String {
+        if self.states[feature.id()]["ready"].is_boolean() {
+            self.status(feature)
+        } else {
+            format!("{} {}", safeguard::UNKNOWN, hint)
+        }
+    }
+
+    fn status(&self, feature: Feature) -> String {
+        let state = &self.states[feature.id()];
+        if let Some(block) = Block::parse(state) {
+            block.words()
+        } else if state["ready"] == true {
+            safeguard::NO_BLOCK.to_string()
+        } else {
+            safeguard::UNKNOWN.to_string()
+        }
     }
 
     /// Closes the setup without writing anything ("Later", Escape, going to a page).
     pub fn close(&mut self) {
+        self.readiness.cancel();
+        self.checked = None;
+        self.states = Value::Null;
         self.opened = false;
         self.shown = false;
     }
@@ -284,7 +334,7 @@ impl FirstRun {
         let ready = link.is_ready();
         if ready != self.was_ready {
             // Asked again of a core that came anew; what is open stays open.
-            *self = Self { was_ready: ready, opened: self.opened, shown: self.shown, step: self.step, display_ticked: self.display_ticked, ..Self::default() };
+            *self = Self { was_ready: ready, returning: self.returning, opened: self.opened, shown: self.shown, step: self.step, display_ticked: self.display_ticked, ..Self::default() };
         }
         if !ready {
             return;
@@ -356,6 +406,7 @@ impl FirstRun {
             });
         });
         if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide {
+            self.returning = outcome.open_page.is_some() || outcome.open_virtual_mic_guide;
             self.close();
             ui.close_dialog(SETUP_DIALOG);
         }
@@ -495,6 +546,7 @@ impl FirstRun {
         let small = theme.typography.description;
         let picked = picked_purposes(&config.read(keys::USAGE_PRESETS));
         let focus = focus_of(picked.as_deref());
+        self.refresh_states(ui, link);
         let recognition = recognition_of(config);
 
         let mut first_focus: Option<cpui::Response> = None;
@@ -564,16 +616,16 @@ impl FirstRun {
             lead_to(ui, tr!(text::recognition::HEADING).to_string(), what, PageId::Transcription, None);
         }
         if focus.translation {
-            lead_to(ui, tr!(text::translation::HEADING).to_string(), None, PageId::Translation, None);
+            lead_to(ui, tr!(text::translation::HEADING).to_string(), Some(self.status(Feature::Translation)), PageId::Translation, None);
         }
         if focus.rvc {
-            lead_to(ui, tr!(text::rvc::HEADING).to_string(), Some(tr!(own_text::RVC_SETUP).to_string()), PageId::Rvc, Some(tr!(text::rvc::ACTION).to_string()));
+            lead_to(ui, tr!(text::rvc::HEADING).to_string(), Some(self.status_or_hint(Feature::Rvc, own_text::RVC_SETUP)), PageId::Rvc, Some(tr!(text::rvc::ACTION).to_string()));
         }
         if focus.ocr {
-            lead_to(ui, tr!(text::ocr::HEADING).to_string(), Some(tr!(text::ocr::WHAT).to_string()), PageId::Ocr, Some(tr!(text::ocr::ACTION).to_string()));
+            lead_to(ui, tr!(text::ocr::HEADING).to_string(), Some(self.status_or_hint(Feature::ChatReading, text::ocr::WHAT)), PageId::Ocr, Some(tr!(text::ocr::ACTION).to_string()));
         }
         if focus.speech {
-            lead_to(ui, tr!(text::speech::HEADING).to_string(), None, PageId::Tts, None);
+            lead_to(ui, tr!(text::speech::HEADING).to_string(), Some(self.status(Feature::Tts)), PageId::Tts, None);
         }
 
         ui.text(tr!(own_text::DONE_HINT)).text_size(small).text_color(theme.palette.description_text);
@@ -583,7 +635,7 @@ impl FirstRun {
             if later.clicked() {
                 *close = true;
             }
-            let done = ui.button(tr!(text::DONE)).primary().response();
+            let done = ui.button(tr!(text::DONE)).outline().response();
             if done.clicked() {
                 // Ends the suggestion; nothing is turned on.
                 if let Some(link) = link.filter(|link| link.is_ready()) {
@@ -629,6 +681,15 @@ pub(crate) fn wrapped_checkbox(ui: &mut Ui<'_>, theme: &SegalTheme, checked: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_distinguishes_missing_models_from_unknown_and_unblocked_features() {
+        let mut guide = FirstRun::new();
+        assert_eq!(guide.status(Feature::Tts), safeguard::UNKNOWN.to_string());
+        guide.states = json!({"tts":{"ready":true},"translation":{"ready":false,"reason":"translation_model_missing"}});
+        assert_eq!(guide.status(Feature::Tts), safeguard::NO_BLOCK.to_string());
+        assert_eq!(guide.status(Feature::Translation), Block::parse(&guide.states["translation"]).unwrap().words());
+    }
 
     #[test]
     fn the_uses_say_what_the_second_step_looks_at() {
