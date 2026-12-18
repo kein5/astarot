@@ -138,6 +138,8 @@ struct State {
     id: u64,
     provider: Provider,
     answers: Option<super::messages::plan::conversation::Conversation>,
+    // Pin the microphone across the handshake, including manual starts without an answer plan.
+    reviewed_mic: Option<(String, String)>,
     /// The address the user consented to: the screen's consent names it again.
     destination: String,
     local: bool,
@@ -262,6 +264,14 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         Some(data) => conversation::local_outputs(data),
         None => core.services().audio.local_playback(),
     };
+    let reviewed = data["consent"]["answers"].get("microphone").is_some();
+    let manual = !core.config().read(keys::AUTO_MIC_SELECT);
+    let microphone = if reviewed || manual {
+        core.audio_devices().refresh();
+        core.audio_devices().review_microphone()
+    } else {
+        None
+    };
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() || !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
@@ -301,6 +311,11 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     {
         return invalid(code.as_str());
     }
+    if (reviewed || manual) && (microphone.is_none()
+        || (reviewed && answers.as_ref().and_then(|plan| plan.microphone.as_ref()) != microphone.as_ref()))
+    {
+        return invalid(UiErrorCode::TalkMicrophoneMissing.as_str());
+    }
     let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
     if is_gemini && model.is_empty() {
         return Reply::conflict(UiErrorCode::TalkModelRequired.as_str());
@@ -322,6 +337,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         review: review.clone(),
         id,
         answers,
+        reviewed_mic: microphone,
         provider: if local { VLLM_OMNI } else if is_gemini { GEMINI } else { OPENAI },
         destination: url.as_str().unwrap_or_default().to_owned(),
         local,

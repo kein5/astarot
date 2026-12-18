@@ -127,6 +127,7 @@ struct Review {
     destination: String,
     route: Route,
     bindings: Vec<Value>,
+    microphone: Option<(String, String)>,
     shared: Vec<String>,
     game: Option<String>,
     stream: Option<String>,
@@ -335,6 +336,7 @@ impl TalkAiPage {
             destination,
             route: self.route,
             bindings,
+            microphone: link.backend().core().audio_devices().review_microphone(),
             shared: shared.iter().map(|id| (*id).to_owned()).collect(),
             game: game.map(str::to_owned),
             stream: stream.map(str::to_owned),
@@ -343,6 +345,10 @@ impl TalkAiPage {
             voice: config.read(keys::TALK_AI_VOICE),
             model: config.read(keys::TALK_AI_GEMINI_MODEL),
         };
+        if review.microphone.is_none() {
+            blocked = true;
+            status_readout(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string());
+        }
         if let Some(reason) = self.start_problem(&review) {
             blocked = true;
             status_readout(ui, theme, ReadoutTone::Info, &reason);
@@ -361,7 +367,9 @@ impl TalkAiPage {
             self.review = None;
             self.acknowledged = false;
             let live = link.talk_ai();
-            if live.phase == Phase::Failed && live.mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
+            let mic_already_explained = review.microphone.is_none()
+                && matches!(live.error.as_deref(), Some("talk_microphone_failed" | "talk_microphone_missing"));
+            if !mic_already_explained && live.phase == Phase::Failed && live.mode != Some(crate::core_link::talk_ai::Mode::Proxy) {
                 let reason = failure_reason(live.error.as_deref(), live.provider_id.as_deref());
                 status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
             }
@@ -374,11 +382,7 @@ impl TalkAiPage {
             if !blocked && !pending {
                 page.tab_stop(&start);
                 if start.clicked() {
-                    if pipewire {
-                        self.read_outputs(link, Refresh::Review);
-                    } else {
-                        self.review = Some(review);
-                    }
+                    self.read_outputs(link, Refresh::Review);
                 }
             }
             return;
@@ -387,9 +391,11 @@ impl TalkAiPage {
             self.review = Some(review);
         }
         let review = self.review.as_ref().unwrap();
+        let Some(microphone) = &review.microphone else { return };
         let (mut cancelled, mut agreed) = (false, false);
         setting_group(ui, theme, &consent::TITLE.to_string(), |ui| {
             ui.text(output::SENDS.to_string()).w_fill();
+            ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
             ui.text(format!("{name} · {}", review.destination)).w_fill();
             if entry["cloud"] == true {
@@ -427,15 +433,15 @@ impl TalkAiPage {
         });
         if cancelled {
             self.reset_answers();
-        } else if agreed && pipewire && !show_fresh {
+        } else if agreed && !show_fresh {
             self.read_outputs(link, Refresh::Connect);
         } else if (!public || self.acknowledged)
-            && ((!pipewire && agreed) || (unchanged && refreshed == Some(Refresh::Connect)))
+            && unchanged && refreshed == Some(Refresh::Connect)
         {
             link.start_talk_ai(Consent::Planned {
                 provider: &review.provider,
                 destination: &review.destination,
-                game, stream, confirmed: shared, local: &local, bindings: &review.bindings,
+                game, stream, confirmed: shared, local: &local, bindings: &review.bindings, microphone,
                 epoch: review.epoch,
             });
             self.reset_answers();

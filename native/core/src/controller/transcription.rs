@@ -555,7 +555,7 @@ impl Core {
 
     /// The devices to try: the chosen one, the default, then the others (`_start`).
     fn candidate_devices(&self, source: Source, chosen: &Device) -> Vec<Device> {
-        if source == Source::Speaker && chosen.node_name.is_some() {
+        if (source == Source::Mic && !self.audio_devices().saved(source).auto) || chosen.node_name.is_some() {
             return vec![chosen.clone()];
         }
         let snapshot = self.audio_devices().snapshot();

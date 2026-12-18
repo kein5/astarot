@@ -4165,6 +4165,7 @@ talk_ai:
         live_stream: "配信用の応答は共有の可能性あり"
         live_both: "両方の応答に共有の可能性あり"
         purpose: "対話の用途"
+        microphone: "マイク"
         sends: "マイクの音声と指示文を次の接続先に送ります。"
         failed: "対話を開始できませんでした。接続先とキー、音声機器を確認してください。"
         label: "応答の声の出し先"
@@ -4467,7 +4468,7 @@ talk_ai:
         talk_output_invalid: "応答の声の出し先が正しくありません。"
         talk_output_failed: "応答の声を流せませんでした。再生先の装置を確かめてください。"
         talk_microphone_in_use: "おしゃべりAIと話している間は、マイクの文字起こしを使えません。対話を終えてからオンにしてください。"
-        talk_microphone_missing: "マイクが見つかりません。設定の「デバイス」でマイクを選んでください。"
+        talk_microphone_missing: "選んだマイクが使えません。設定の「デバイス」でマイクを選び直してください。"
         # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
         talk_microphone_feedback: "マイクが、応答の声を流す先の仮想マイクです。おしゃべりAIが自分の答えを聞いてしまうので、設定の「デバイス」で実際のマイクを選ぶか、「応答の声の出し先」を「自分のイヤホン」にしてください。"
         talk_microphone_failed: "マイクから声を取り込めませんでした。設定の「デバイス」でマイクを確かめてください。"

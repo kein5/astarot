@@ -283,7 +283,12 @@ fn default_for(entries: &[(String, String)], key: &str) -> Option<String> {
 pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     let found = sources(graph);
     let devices: Vec<Device> =
-        found.iter().zip(microphone_names(&found)).enumerate().map(|(index, (item, name))| Device { index: index as i64, name, node_name: Some(item.id.name.clone()), ..Device::default() }).collect();
+        found.iter().zip(microphone_names(&found)).enumerate().map(|(index, (item, name))| Device {
+            index: index as i64, name, node_name: Some(item.id.name.clone()),
+            object_serial: item.id.serial.parse().ok(),
+            endpoint_id: Some(format!("{}:{}:{}", item.id.cookie, item.id.serial, item.id.name)),
+            ..Device::default()
+        }).collect();
     let defaults = default_names(graph, false);
     for key in ["default.audio.source", "default.configured.audio.source"] {
         let wanted = default_for(&defaults, key);
@@ -382,13 +387,19 @@ pub fn speaker_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
 
 /// Rebuild the exact monitor selected in a device snapshot. A node name alone is insufficient.
 pub fn speaker_endpoint(device: &Device) -> Option<Endpoint> {
+    if device.is_loopback != Some(true) { return None; }
+    node_endpoint(device)
+}
+
+/// Both sources and monitors are bound to one PipeWire server and node lifetime.
+pub fn node_endpoint(device: &Device) -> Option<Endpoint> {
     let (cookie, rest) = device.endpoint_id.as_deref()?.split_once(':')?;
     let (serial, name) = rest.split_once(':')?;
     let serial = serial.parse().ok()?;
-    if device.node_name.as_deref() != Some(name) || device.object_serial != Some(serial) || device.is_loopback != Some(true) {
+    if device.node_name.as_deref() != Some(name) || device.object_serial != Some(serial) {
         return None;
     }
-    Some(Endpoint { cookie: cookie.parse().ok()?, serial, name: name.to_owned(), media_class: "Audio/Sink".into() })
+    Some(Endpoint { cookie: cookie.parse().ok()?, serial, name: name.to_owned(), media_class: if device.is_loopback == Some(true) { "Audio/Sink" } else { "Audio/Source" }.into() })
 }
 
 fn routed_or_virtual(item: &Value) -> bool {

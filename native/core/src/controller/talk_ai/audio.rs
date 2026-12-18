@@ -152,11 +152,20 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             if state.audio.is_some() {
                 return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
             }
+            if data["indicator_visible"] != true {
+                return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
+            }
+            if let Some(expected) = &state.reviewed_mic {
+                let actual = match &microphone {
+                    Some(Target::Device(device)) => super::super::audio_devices::AudioDevices::mic_binding(device),
+                    _ => None,
+                };
+                if actual.as_ref() != Some(expected) {
+                    return invalid(UiErrorCode::TalkMicrophoneMissing.as_str());
+                }
+            }
             state.answers.clone()
         };
-        if data["indicator_visible"] != true {
-            return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
-        }
         let epoch = answers.as_ref().map(|plan| plan.epoch);
         let destination = if let Some(plan) = answers {
             if plan.epoch != core.delivery_epoch() || data.get("output").is_some() || data.get("share_output").is_some() {
@@ -396,13 +405,16 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
 }
 
 /// The microphone the conversation records: the one of the Device page (the chosen one, or the
-/// default it follows), else the system's default endpoint. `None` when there is none.
+/// default it follows). Only Auto Select may use the system's default endpoint. `None` when there is none.
 pub(super) fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
     core.audio_devices()
         .target(Source::Mic, true)
         .filter(|device| !device.is_no_device())
         .map(Target::Device)
-        .or_else(|| capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint))
+        .or_else(|| {
+            if !core.audio_devices().saved(Source::Mic).auto { return None; }
+            capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint)
+        })
 }
 
 /// Keep the device label for feedback checks, then open the PipeWire node by
@@ -456,6 +468,7 @@ fn run(
     }
     let mic_fault = Arc::new(AtomicBool::new(false));
     let fault = Arc::clone(&mic_fault);
+    let capture_failed = Arc::clone(&mic_fault);
     let mut resample = None;
     let mut pending = Vec::new();
     let mut microphone = capture
@@ -466,7 +479,7 @@ fn run(
             Box::new({
                 let (talk, core, audio) = (talk.clone(), core.clone(), audio.clone());
                 move |samples, rate, channels, _| {
-                    if audio.stopped.load(Ordering::Acquire) {
+                    if capture_failed.load(Ordering::Acquire) || audio.stopped.load(Ordering::Acquire) {
                         return false;
                     }
                     let Some(app) = core.upgrade() else { return false };
@@ -498,7 +511,7 @@ fn run(
                     };
                     const FRAME: usize = RATE as usize / 50;
                     for block in pending.chunks_exact(FRAME) {
-                        if audio.stopped.load(Ordering::Acquire) || audio.epoch.is_some_and(|e| app.delivery_epoch() != e) {
+                        if capture_failed.load(Ordering::Acquire) || audio.stopped.load(Ordering::Acquire) || audio.epoch.is_some_and(|e| app.delivery_epoch() != e) {
                             return false;
                         }
                         let bytes = pcm::bytes(block);
