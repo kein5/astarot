@@ -4990,7 +4990,7 @@
     },
     {
       "key": "AUTH_KEYS",
-      "kind": "saved",
+      "kind": "credential",
       "default": {
         "DeepL_API": null,
         "Plamo_API": null,
@@ -5015,7 +5015,7 @@
     },
     {
       "key": "PAPAGO_CLIENT_ID",
-      "kind": "saved",
+      "kind": "credential",
       "default": ""
     },
     {
@@ -5025,7 +5025,7 @@
     },
     {
       "key": "TRANSCRIPTION_AUTH_KEYS",
-      "kind": "saved",
+      "kind": "credential",
       "default": {
         "Groq_Whisper": null,
         "OpenAI_Whisper": null,
