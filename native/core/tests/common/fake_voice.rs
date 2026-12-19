@@ -85,6 +85,10 @@ impl FakeVoice {
         *self.0.sources.lock().unwrap() = names.map(|names| names.iter().map(|name| source(name)).collect());
     }
 
+    pub fn set_pipewire_sources(&self, sources: Vec<Source>) {
+        *self.0.sources.lock().unwrap() = Some(sources);
+    }
+
     pub fn set_default_mic(&self, name: Option<&str>) {
         *self.0.default_mic.lock().unwrap() = name.map(wasapi);
     }

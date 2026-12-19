@@ -1463,7 +1463,7 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
 #[test]
 fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_starting_capture() {
     let _language = astarot_i18n::testing::use_language("en");
-    let saved = "speaker:PipeWire:7:11:usb";
+    let saved = "pipewire:gone";
     let run = Run::start_on(astarot_core::config::Platform::Linux, |config, services| {
         services.audio = Arc::new(support::TestAudio::PipeWireSpeaker);
         config["AUTO_SPEAKER_SELECT"] = serde_json::json!(false);
@@ -1491,7 +1491,7 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     stage.tab_to(Role::ComboBox, device);
     stage.key(Key::Down);
     stage.frames_until("the replacement is saved", |s| {
-        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "speaker:PipeWire:7:12:usb" && !s.node(Role::ComboBox, device).is_disabled()
+        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "pipewire:usb" && !s.node(Role::ComboBox, device).is_disabled()
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Headset"));
     assert!(!stage.says(warning));

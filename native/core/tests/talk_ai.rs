@@ -1769,3 +1769,53 @@ fn a_same_label_microphone_change_refuses_the_connection() {
     assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle");
     ui.stop();
 }
+
+#[test]
+fn talk_ai_pins_pipewire_serial_across_consent_and_rebinds_when_restarted() {
+    use astarot_audio_routing::{identity::Device, snapshot::RawLists};
+    use common::fake_audio::FakeAudio;
+
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let lists = |cookie: u32, serial: u64| {
+        let mut lists = RawLists::none();
+        lists.mic_devices.push((
+            "PipeWire".into(),
+            vec![Device {
+                name: "HyperX SoloCast Analog Stereo".into(),
+                node_name: Some(solocast.into()),
+                object_serial: Some(serial),
+                endpoint_id: Some(format!("{cookie}:{serial}:{solocast}")),
+                ..Device::default()
+            }],
+        ));
+        lists
+    };
+    let fake = FakeAudio::with(lists(3648287801, 70));
+    let mut setup = Setup::default();
+    setup.services.audio = fake.platform();
+    setup.saved = Some(json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{solocast}"),
+    }));
+    let ui = enabled(setup);
+    ui.ready();
+    let reviewed = ui.backend.core().audio_devices().review_microphone().unwrap();
+    assert_eq!(reviewed.0, format!("3648287801:70:{solocast}"));
+
+    // If PipeWire changes serial 70 -> 478 AFTER consent review and BEFORE connecting,
+    // consent pinning MUST still refuse the stale review (CT-17 / #2452).
+    fake.set(lists(3648287801, 478));
+    let destination = ui.ok("/get/data/talk_ai_catalog", None)[0]["destination"].clone();
+    let refused = ui.request("/set/enable/talk_ai", Some(json!({
+        "provider": "openai", "destination": destination, "indicator_visible": true,
+        "consent": {"audio": true, "answers": {"game": "", "epoch": 0, "microphone": [reviewed.0, reviewed.1]}}
+    })));
+    assert_eq!(common::error_code(&refused), "talk_microphone_missing");
+
+    // Reviewing again now sees the fresh serial=478 with the unchanged stable saved ID.
+    let refreshed = ui.backend.core().audio_devices().review_microphone().unwrap();
+    assert_eq!(refreshed.0, format!("3648287801:478:{solocast}"));
+    ui.stop();
+}

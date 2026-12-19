@@ -741,6 +741,14 @@ impl ControlPanel {
                 self.stops.add(&details);
                 if self.setup_open {
                     for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
+                    if !projects.setup.is_empty() {
+                        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
+                        let open = ui.button(open).small().outline().response();
+                        self.stops.add(&open);
+                        if open.clicked() {
+                            actions.push(PanelAction::OpenSettingsPage(PageId::Device));
+                        }
+                    }
                     for block in cx.switches.iter().filter_map(|switch| switch.block.as_ref()) {
                         status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                     }

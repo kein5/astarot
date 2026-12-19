@@ -34,7 +34,7 @@ use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
-use crate::config::{Setting, SettingValue, keys};
+use crate::config::{Platform, Setting, SettingValue, keys};
 use crate::voice_settings::{RealtimeAsrSettings, RealtimeInput, RealtimeServer};
 
 /// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
@@ -299,11 +299,13 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
 /// without native identities use a unique label (#1510).
 pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
+        let mut matches = listed.iter().filter(|(endpoint, _)| endpoint.name == node);
+        let (found, None) = (matches.next()?, matches.next()) else { return None };
         if device.is_loopback == Some(true) || device.endpoint_id.is_some() {
             let wanted = astarot_audio_routing::graph::node_endpoint(device)?;
-            return listed.iter().any(|(endpoint, _)| *endpoint == wanted).then_some(wanted);
+            return (found.0 == wanted).then_some(wanted);
         }
-        return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+        return Some(found.0.clone());
     }
     if device.is_loopback == Some(false) && let Some(id) = &device.endpoint_id {
         let exact = astarot_audio_routing::naming::microphone_identity(id, &device.name);
@@ -1216,6 +1218,9 @@ impl Core {
         let devices = self.audio_devices();
         let endpoint = loop {
             let choice = selected_input.follow_devices.then(|| devices.saved(source));
+            if choice.as_ref().is_some_and(|saved| !saved.auto) {
+                devices.refresh();
+            }
             let found = self.capture_endpoint_for(selected_input, source, platform.as_ref(), choice.as_ref());
             if !self.realtime_start_current(source, expected) {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
@@ -1415,26 +1420,73 @@ impl Core {
     fn follow_device_choice(self: &Arc<Self>, source: Source) {
         let i = index(source);
         let _one = self.realtime().following[i].lock().unwrap_or_else(|e| e.into_inner());
-        let (settings, recorded) = {
+        let (settings, observed, recorded) = {
             let state = self.realtime().state();
             if state.closed || !Self::realtime_active(&state, source) {
                 return;
             }
             let Some(owner) = &state.owners[i] else { return };
-            (input(&state.settings, source).clone(), owner.endpoint.clone())
+            (input(&state.settings, source).clone(), owner.id, owner.endpoint.clone())
         };
         if !settings.follow_devices {
             return;
         }
+        let saved = self.audio_devices().saved(source);
         let platform = (self.services().transcription.capture)(self.config().environment());
-        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| {
-            wanted == recorded
-        }) {
+        let wanted = self.capture_endpoint_for(&settings, source, platform.as_ref(), Some(&saved));
+        if wanted.as_ref().is_ok_and(|wanted| *wanted == recorded) {
             return;
         }
         // Talk AI holds the microphone: the session it left running stays as it is.
         let Ok(microphone) = self.microphone.recognition(source) else { return };
+        // Keep the pinned (cookie, serial, name) endpoint while capture runs:
+        // - If another incarnation appeared under the same node.name, stop instead of migrating.
+        // - On Linux, if a manual selection still targeting the recorded node fails to resolve
+        //   (`Err`), stop instead of entering `restart_realtime` (whose `prepare_realtime`
+        //   refreshes devices and could silently reopen a replacement serial under the same name).
+        // - Auto select and explicit switches to a different device still restart as before.
+        let switched_to_other_node = selection::pipewire_node_name(source, &saved.id)
+            .is_some_and(|node| node != recorded.name);
+        let stop_reason = match &wanted {
+            Ok(endpoint) if endpoint.name == recorded.name => Some(UiErrorCode::RealtimeDeviceMissing.as_str()),
+            Err(code)
+                if !saved.auto
+                    && self.config().environment().platform == Platform::Linux
+                    && !switched_to_other_node =>
+            {
+                Some(code.as_str())
+            }
+            _ => None,
+        };
+        if let Some(code) = stop_reason {
+            self.stop_realtime_for_endpoint_loss(source, observed, code);
+            return;
+        }
         self.restart_realtime(source, &microphone);
+    }
+
+    fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
+        let i = index(source);
+        let stopped = {
+            let mut state = self.realtime().state();
+            if state.closed
+                || !Self::realtime_active(&state, source)
+                || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
+            {
+                false
+            } else {
+                self.invalidate_locked(&mut state, source);
+                state.errors[i] = Some(code.to_owned());
+                true
+            }
+        };
+        if stopped {
+            let toggles = self.realtime_toggles();
+            let mut toggle = self.realtime().toggle();
+            self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code.to_owned()));
+            drop(toggle);
+            self.release_asr_server();
+        }
     }
 
     /// Stops a running session and starts it again, as its switch or its page started it, keeping
@@ -2488,6 +2540,9 @@ mod tests {
         assert!(endpoint_of_device(&listed(7, 11, "usb"), &device).is_some());
         assert_eq!(endpoint_of_device(&listed(7, 12, "usb"), &device), None);
         assert_eq!(endpoint_of_device(&listed(8, 11, "usb"), &device), None);
+        // Duplicate node.name entries are ambiguous and must not bind.
+        let dup = [listed(7, 11, "usb")[0].clone(), listed(7, 12, "usb")[0].clone()];
+        assert_eq!(endpoint_of_device(&dup, &device), None);
         device.node_name = None;
         device.is_loopback = Some(false);
         device.endpoint_id = Some("{a}".into());

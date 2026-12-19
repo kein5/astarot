@@ -732,6 +732,7 @@ config_page:
             label: "Microphone device"
             desc: "Speech recognition listens to this mic, whichever engine you use. If another mic is chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", speech recognition on your PC (speech.cpp) listens to that one instead. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch)."
             desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch)."
+            disconnected: "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select."
         mic_dynamic_energy_threshold:
             label: "Microphone sensitivity mode"
             desc_for_automatic: "Adjusts the mic input sensitivity automatically."

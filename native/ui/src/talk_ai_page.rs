@@ -213,9 +213,10 @@ impl TalkAiPage {
         self.acknowledged = false;
     }
 
-    fn answers(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: &CoreLink) {
+    fn answers(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: &CoreLink) -> Option<PageId> {
         use crate::core_link::talk_ai::Consent;
         use text::{consent, output};
+        let mut open = None;
         let provider = config.read(keys::TALK_AI_PROVIDER);
         let Some(entry) = self
             .catalog
@@ -224,7 +225,7 @@ impl TalkAiPage {
             .and_then(|entries| entries.iter().find(|e| e["id"] == provider))
             .cloned()
         else {
-            return;
+            return None;
         };
         let destination = if provider == "vllm_omni" {
             config.read(keys::TALK_AI_LOCAL_URL)
@@ -349,6 +350,12 @@ impl TalkAiPage {
         if review.microphone.is_none() {
             blocked = true;
             status_readout(ui, theme, ReadoutTone::Warning, &text::errors::TALK_MICROPHONE_MISSING.to_string());
+            let label = tr!(astarot_i18n::keys::main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
+            let device = ui.button(label).small().outline().response();
+            page.tab_stop(&device);
+            if device.clicked() {
+                open = Some(PageId::Device);
+            }
         }
         if let Some(reason) = self.start_problem(&review) {
             blocked = true;
@@ -389,14 +396,14 @@ impl TalkAiPage {
                     self.read_outputs(link, Refresh::Review);
                 }
             }
-            return;
+            return open;
         }
         if show_fresh {
             if self.review.is_none() { ui.open_dialog(REVIEW_DIALOG); }
             self.review = Some(review);
         }
         let review = self.review.as_ref().unwrap();
-        let Some(microphone) = &review.microphone else { return };
+        let Some(microphone) = &review.microphone else { return open };
         let (mut cancelled, mut agreed) = (false, false);
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
             if pending { status_readout(ui, theme, ReadoutTone::Info, &output::CHECKING.to_string()); }
@@ -457,6 +464,7 @@ impl TalkAiPage {
             });
             self.reset_answers();
         }
+        open
     }
 
     pub fn waits(&mut self, link: &CoreLink) -> bool {
@@ -674,7 +682,7 @@ impl TalkAiPage {
                 );
             });
             if let Some(link) = edit {
-                self.answers(ui, theme, page, config, link);
+                open = open.or(self.answers(ui, theme, page, config, link));
             } else if let Some(link) = link {
                 use astarot_platform::TalkAction;
                 let live = link.talk_ai();
@@ -714,7 +722,7 @@ impl TalkAiPage {
                         status_readout(ui, theme, ReadoutTone::Info, &text::proxy::OTHER_OPEN.to_string());
                     }
                     if !locked(view.phase) {
-                        open = self.proxy_settings(ui, theme, page, config, link);
+                        open = open.or(self.proxy_settings(ui, theme, page, config, link));
                     }
                 });
                 self.transcript.show(ui, theme, page, link);

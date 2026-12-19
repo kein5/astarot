@@ -1247,7 +1247,7 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_recreated_speaker_is_disconnected_until_selected_again() {
+fn a_missing_pipewire_speaker_shows_disconnected_while_same_node_name_stays_connected() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Device);
     let choice = "Speaker device: Device";
@@ -1255,18 +1255,56 @@ fn a_recreated_speaker_is_disconnected_until_selected_again() {
     stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
     stage.frames(3);
     assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+
+    // A legacy beta.1 ephemeral ID matches the stable PipeWire node.name without disconnecting.
     stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
     stage.app.config.store_json(keys::SELECTED_SPEAKER_DEVICE, serde_json::json!("Headset"));
     stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "speaker:PipeWire:7:11:usb".into()).unwrap();
-    let replacement = "speaker:PipeWire:7:12:usb";
-    stage.app.device.set_for_test(&["PipeWire"], &[], &[(replacement, "Headset")], false, None);
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[("pipewire:usb", "Headset")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Headset"));
+    assert!(!stage.says(warning));
+
+    // A genuinely missing manual speaker stays disconnected with guidance until another is picked.
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "pipewire:gone".into()).unwrap();
     stage.frames(3);
     assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Disconnected · Headset"));
     assert!(stage.says(warning));
     assert!(!stage.app.device.is_checking(Source::Speaker));
-    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, replacement.to_owned()).unwrap();
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "pipewire:usb".into()).unwrap();
     stage.frames(3);
     assert!(!stage.says(warning));
+}
+
+#[test]
+fn disconnected_manual_microphone_shows_guidance_and_legacy_pipewire_id_matches() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    let choice = "Microphone device: Device";
+    let guidance = "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select.";
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    stage.app.config.write(keys::AUTO_MIC_SELECT, false).unwrap();
+    stage.app.config.store_json(keys::SELECTED_MIC_HOST, serde_json::json!("PipeWire"));
+    stage.app.config.store_json(keys::SELECTED_MIC_DEVICE, serde_json::json!("HyperX SoloCast Analog Stereo"));
+
+    // Legacy 0.10.0-beta.1 ID with old cookie/serial matches the stable option without disconnecting.
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, format!("mic:PipeWire:3648287801:70:{solocast}")).unwrap();
+    stage.app.device.set_for_test(&["PipeWire"], &[(format!("pipewire:{solocast}").as_str(), "HyperX SoloCast Analog Stereo")], &[], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("HyperX SoloCast Analog Stereo"));
+    assert!(!stage.says(guidance));
+
+    // A genuinely missing manual microphone shows both disconnected status and actionable guidance.
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, "pipewire:alsa_input.gone".into()).unwrap();
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("HyperX SoloCast Analog Stereo · Disconnected"));
+    assert!(stage.says(guidance));
+
+    // Japanese guidance also states both what happened and what the user can do next.
+    drop(_language);
+    let _ja = astarot_i18n::testing::use_language("ja");
+    stage.frames(3);
+    assert!(stage.says("選んだマイクが切断されているか特定できません。マイクをつなぎ直すか、別のマイクを選ぶか、「自動選択」をオンにしてください。"));
 }
 
 #[test]
