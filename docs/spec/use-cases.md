@@ -217,10 +217,10 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 ## UC-18 Prepare the basic features in First-run setup
 
-- The CPUI guide opens once after the usage data notice on a new installation. Language, environment and use choices are saved as they change. Optional display defaults apply only when selected.
-- The second step shows the selected inputs and feature requirements. Translation, text to speech, chat reading and voice conversion use `/get/data/feature_readiness`. An unknown state is distinct from a check that found no issue.
-- A feature page handles model selection and consent. “Back to setup” returns to the second step and checks again. “Later” and Escape close the guide. “End setup guide” ends the suggestion without starting a feature.
-- Related: `/get/data/first_run_setup`, `/set/disable/first_run_setup`, `/get/data/first_run_setup_auto_open`, `/set/disable/first_run_setup_auto_open`, `/set/data/usage_presets`, `/set/data/usage_environment`, `native/ui/src/first_run.rs`.
+- The CPUI guide opens once after the usage data notice on a new installation. On Linux, when no saved config exists yet, the initial UI language is inferred from `LC_MESSAGES` and then `LANG` (falling back to English for unsupported or unset values); existing profiles are not overwritten. Language, environment and use choices are saved as they change. Optional display defaults apply only when selected.
+- The second step shows four setup stages (Models, Device, VRChat and Captions & start) evaluated by the page-independent progress model (`native/ui/src/setup_progress.rs`). Speech recognition, translation, text to speech, chat reading and voice conversion all use `/get/data/feature_readiness` directly without duplicating readiness rules in the UI; an unknown or failed state is distinct from ready and offers a manual retry. VRChat OSC presence keeps its own 5-second polling cadence while setup or the VRChat page is open.
+- A feature page handles model selection and consent. Contextual links on unconfigured pages lead to Device, VRChat, Captions & VR and the control panel. "Back to setup" in the banner, the permanent "First-run setup" entry in the sidebar and "Open First-run setup" in the top bar reopen the guide at any time, including after completion. "Back", "Later" and Escape leave the guide without starting a feature, and "End setup guide" ends the suggestion without interrupting existing profiles.
+- Related: `/get/data/first_run_setup`, `/set/disable/first_run_setup`, `/get/data/first_run_setup_auto_open`, `/set/disable/first_run_setup_auto_open`, `/set/data/usage_presets`, `/set/data/usage_environment`, `/get/data/feature_readiness`, `native/ui/src/setup_progress.rs`, `native/ui/src/first_run.rs`.
 
 ## UC-19 Listen to a sample of the text-to-speech voice
 
@@ -505,10 +505,10 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-18 初期設定で基本機能を準備する
 
-- 新規インストール時は利用状況の送信に関する案内のあとで初期設定が一度開く。言語と利用環境と用途は選ぶたびに保存する。表示の推奨設定は選択した場合のみ適用する。
-- 次の画面で入力と機能の準備状況を確認する。翻訳と読み上げとチャット読み取りとボイスチェンジャーには `/get/data/feature_readiness` を使う。確認できない場合と不足が見つからなかった場合を区別する。
-- モデルの選択と取得への同意は各機能のページで行う。「初回の準備に戻る」で準備状況を再確認する。「後で」とEscで案内を閉じる。「案内を終了」で初期設定の提案を終える。機能は起動しない。
-- 関係: `/get/data/first_run_setup`、`/set/disable/first_run_setup`、`/get/data/first_run_setup_auto_open`、`/set/disable/first_run_setup_auto_open`、`/set/data/usage_presets`、`/set/data/usage_environment`、`native/ui/src/first_run.rs`。
+- 新規インストール時は利用状況の送信に関する案内のあとでCPUIの初期設定が一度開く。Linuxで保存済みの設定ファイルがまだないときは、`LC_MESSAGES`、続いて`LANG`から初期の表示言語を推定し（未対応または未設定のときは英語）、既存プロファイルは上書きしない。言語と利用環境と用途は選ぶたびに保存する。表示の推奨設定は選択した場合のみ適用する。
+- 2番目の画面では、画面から独立した進捗モデル（`native/ui/src/setup_progress.rs`）が判定した4段階（モデル取得、デバイス選択、VRChat連携、字幕と開始）を示す。音声認識、翻訳、テキスト読み上げ、チャット読み取り、ボイスチェンジャーはいずれも `/get/data/feature_readiness` を直接参照し、UI側に準備判定を重複させない。確認中・確認失敗と準備完了を区別し、失敗時は手動で再確認できる。VRChatのOSC接続確認は、初期設定またはVRChatページが開いている間だけ既存の5秒間隔のポーリングを維持する。
+- モデルの選択と取得への同意は各機能のページで行う。未設定のページからデバイス、VRChat、字幕とVR、コントロールパネルへ進める導線を置く。バナーの「初回の準備に戻る」、サイドバーの常設「初期設定」、上部バーの「初期設定を開く」から完了後もいつでも再オープンできる。「戻る」「後で」とEscで機能を起動せずに案内を閉じ、「案内を終了」で既存利用者への割り込みを起こさずに初期設定の提案を終える。
+- 関係: `/get/data/first_run_setup`、`/set/disable/first_run_setup`、`/get/data/first_run_setup_auto_open`、`/set/disable/first_run_setup_auto_open`、`/set/data/usage_presets`、`/set/data/usage_environment`、`/get/data/feature_readiness`、`native/ui/src/setup_progress.rs`、`native/ui/src/first_run.rs`。
 
 ## UC-19 読み上げの声を試聴する
 
