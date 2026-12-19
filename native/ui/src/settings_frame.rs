@@ -85,8 +85,8 @@ use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Ui, Widget};
 use segal_cpui::{
-    ReadoutTone, SegalTheme, SidebarEntry, fold, sidebar_action, sidebar_compact_width, sidebar_entry,
-    sidebar_group, sidebar_group_rule, sidebar_width, status_readout,
+    ReadoutTone, SegalTheme, SidebarEntry, fold, setting_content_max_width, sidebar_action, sidebar_compact_width,
+    sidebar_entry, sidebar_group, sidebar_group_rule, sidebar_width, status_readout,
 };
 
 use crate::core_link::{CoreLink, Watch};
@@ -859,6 +859,7 @@ impl SettingsFrame {
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
+        let last_page_w = self.layout.page.w;
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {
             if show_usage_panel {
@@ -913,12 +914,39 @@ impl SettingsFrame {
                 self.reveal = None;
             }
         };
+        let max_w = setting_content_max_width(theme);
+        let side = if usage_in_page || cx.width <= NARROW_WIDTH_BASE * scale(theme) {
+            sidebar_compact_width(theme)
+        } else {
+            sidebar_width(theme)
+        };
+        let estimated_page_w = (cx.width - side - theme.spacing.small - 24.0).max(0.0);
+        let page_w = if last_page_w > 0.0 {
+            last_page_w.min(estimated_page_w)
+        } else {
+            estimated_page_w
+        };
+        let centered_pad = if page_w > max_w + 2.0 * theme.spacing.medium {
+            ((page_w - max_w) * 0.5).floor()
+        } else {
+            0.0
+        };
         if cx.in_scroll {
-            let (_, response) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(&mut body);
+            let mut col = ui.column().w_fill().gap(theme.spacing.medium);
+            if centered_pad > 0.0 {
+                col = col.pl(centered_pad).pr(centered_pad);
+            }
+            let (_, response) = col.children_with_response(&mut body);
             return response.rect();
         }
         let (area, outer) = ui.column().fill().children_with_response(|ui| {
-            ui.scroll().fill().gap(theme.spacing.small).children_with_response(&mut body).1
+            ui.scroll().fill().children_with_response(|ui| {
+                let mut col = ui.column().w_fill().gap(theme.spacing.medium);
+                if centered_pad > 0.0 {
+                    col = col.pl(centered_pad).pr(centered_pad).py(theme.spacing.small);
+                }
+                col.children(&mut body);
+            }).1
         });
         self.page_stops.end_in(ui, &area);
         if to_top {
@@ -995,7 +1023,7 @@ impl<'f> PageUi<'f> {
         });
         let container = ui.column().w_fill();
         let container = if marked {
-            container.rounded(theme.radii.group).ring(2.0, theme.palette.focus)
+            container.p(theme.spacing.xsmall).rounded(theme.radii.group).ring(2.0, theme.palette.focus)
         } else {
             container
         };
@@ -1056,7 +1084,9 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let title = tr!(common_text::ADVANCED_SECTION).to_string();
         let mut open = self.advanced_open.contains(&self.id);
-        let result = fold(ui, &theme, &title, &mut open, |ui| body(ui, self));
+        let result = fold(ui, &theme, &title, &mut open, |ui| {
+            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
+        });
         if open {
             self.advanced_open.insert(self.id);
         } else {
@@ -1078,7 +1108,11 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let place = (self.id, key);
         let mut open = self.folds_open.contains(&place);
-        let result = ui.key(("settings-fold", key), |ui| fold(ui, &theme, title, &mut open, |ui| body(ui, self)));
+        let result = ui.key(("settings-fold", key), |ui| {
+            fold(ui, &theme, title, &mut open, |ui| {
+                ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
+            })
+        });
         if open {
             self.folds_open.insert(place);
         } else {

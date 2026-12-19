@@ -31,8 +31,8 @@ use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
-    packaged_font, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
+    TitleBarState, TrailingControl, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
+    packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, lead_description,
     ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -3843,14 +3843,28 @@ impl SettingsApp {
             let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
-                setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
-                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() });
-                    page.reveal_target(ui, id, &response);
-                    if response.changed() {
-                        *changed = true;
-                    }
-                    response.focused()
-                });
+                setting_row_trailing(
+                    ui,
+                    theme,
+                    &label,
+                    desc.as_deref(),
+                    TrailingControl::Switch,
+                    |ui| {
+                        let response = scaled_switch(
+                            ui,
+                            theme,
+                            value,
+                            "",
+                            SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
+                        );
+                        page.reveal_target(ui, id, &response);
+                        if response.changed() {
+                            *changed = true;
+                        }
+                        response.focused()
+                    },
+                    |_| {},
+                );
             };
             switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
@@ -4103,11 +4117,23 @@ impl SettingsApp {
                     let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
                     let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
                     let described = lead_description(lead, details);
-                    setting_row_with_lead(ui, theme, label, lead, details, |ui| {
-                        // The switch is a stop of Tab also where it has scrolled out of view,
-                        // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), &described, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
-                    });
+                    setting_row_trailing_with_lead(
+                        ui,
+                        theme,
+                        label,
+                        lead,
+                        details,
+                        TrailingControl::Switch,
+                        |ui| {
+                            // The switch is a stop of Tab also where it has scrolled out of view,
+                            // and what a search result leads to.
+                            self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
+                                page.reveal_target(ui, "usage_data.send", switch);
+                            })
+                        },
+                        |_| {},
+                    );
+                    self.telemetry.show_setting_details(ui, theme, link.as_deref());
                 });
             });
         }

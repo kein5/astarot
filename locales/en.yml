@@ -1259,6 +1259,7 @@ config_page:
                 translated_only_multi: "Translation only (multi-language)"
                 translated_only: "Translation only"
                 original_only: "Original only"
+                affixes: "Separators & affixes"
             settings:
                 title: "Settings"
                 original: "Original"

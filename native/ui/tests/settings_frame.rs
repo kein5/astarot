@@ -1263,6 +1263,179 @@ fn the_frame_is_drawn_for_a_look() {
     }
 }
 
+/// Writes pictures of VRChat, Appearance, and other settings pages across maximized, normal,
+/// narrow, and VR-panel widths when `ASTAROT_CPUI_LAYOUT_SHOTS_DIR` names a folder. Drawn with
+/// the packaged `fonts/NotoSansJP[wght].ttf` alone (no OS fallback) at 1.0 DPI.
+#[test]
+#[ignore = "requires ASTAROT_CPUI_LAYOUT_SHOTS_DIR"]
+fn the_settings_layout_is_drawn_for_a_look() {
+    let folder = std::env::var("ASTAROT_CPUI_LAYOUT_SHOTS_DIR").expect("set ASTAROT_CPUI_LAYOUT_SHOTS_DIR");
+    let folder = PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).expect("the folder for the pictures");
+    let font = repo_root().join("fonts").join("NotoSansJP[wght].ttf");
+    assert!(font.is_file(), "the packaged font: {}", font.display());
+
+    let shot = |name: &str, language: &str, width: f32, height: f32, setup: &dyn Fn(&mut Context, &mut Offscreen, &mut SettingsApp)| {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        show_every_page(&config);
+        let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
+        let font_set = font_config.to_cpui_font_set();
+        let mut target = Offscreen::with_fonts(width, height, 1.0, &font_set).expect("offscreen");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        setup(&mut ctx, &mut target, &mut app);
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let picture = target.snapshot();
+        let path = folder.join(format!("{name}.png"));
+        std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+        println!("wrote {}", path.display());
+        config.close();
+    };
+
+    let open_vrchat_more = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        assert!(app.settings_frame_mut().open_setting("vrchat.notification_vrc_sfx"));
+        for _ in 0..4 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let open_vrchat_format = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        assert!(app.settings_frame_mut().open_setting("vrchat.send_message_format"));
+        for _ in 0..4 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+
+    for (tag, w, h) in [
+        ("maximized", 1920.0_f32, 1080.0_f32),
+        ("normal", 1080.0, 760.0),
+        ("narrow", 640.0, 720.0),
+        ("vr", 960.0, 560.0),
+    ] {
+        shot(&format!("vrchat-ja-{tag}"), "ja", w, h, &open_vrchat_more);
+        shot(&format!("vrchat-format-ja-{tag}"), "ja", w, h, &open_vrchat_format);
+        shot(&format!("appearance-ja-{tag}"), "ja", w, h, &|_, _, app| app.settings_frame_mut().open_page(PageId::Appearance));
+    }
+    shot("vrchat-en-maximized", "en", 1920.0, 1080.0, &open_vrchat_more);
+    shot("vrchat-format-en-maximized", "en", 1920.0, 1080.0, &open_vrchat_format);
+    shot("appearance-en-maximized", "en", 1920.0, 1080.0, &|_, _, app| app.settings_frame_mut().open_page(PageId::Appearance));
+    shot("ocr-ja-maximized", "ja", 1920.0, 1080.0, &|_, _, app| app.settings_frame_mut().open_page(PageId::Ocr));
+    shot("ocr-en-maximized", "en", 1920.0, 1080.0, &|_, _, app| app.settings_frame_mut().open_page(PageId::Ocr));
+    shot("hotkeys-ja-maximized", "ja", 1920.0, 1080.0, &|_, _, app| app.settings_frame_mut().open_page(PageId::Hotkeys));
+    shot("hotkeys-en-maximized", "en", 1920.0, 1080.0, &|_, _, app| app.settings_frame_mut().open_page(PageId::Hotkeys));
+
+    // Message format with non-empty affixes & separators so color-coded original/translation/affix
+    // tokens are all visible in one frame.
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    let mut custom = config.read(keys::SEND_MESSAGE_FORMAT_PARTS);
+    custom.message.prefix = "「".into();
+    custom.message.suffix = "」".into();
+    custom.separator = "\n".into();
+    custom.translation.prefix = "(".into();
+    custom.translation.separator = " / ".into();
+    custom.translation.suffix = ")".into();
+    config.write(keys::SEND_MESSAGE_FORMAT_PARTS, custom).expect("saved custom format");
+    let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
+    let font_set = font_config.to_cpui_font_set();
+    let mut target = Offscreen::with_fonts(1920.0, 1080.0, 1.0, &font_set).expect("offscreen");
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    assert!(app.settings_frame_mut().open_setting("vrchat.send_message_format"));
+    for _ in 0..5 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let picture = target.snapshot();
+    let path = folder.join("vrchat-format-custom-ja-maximized.png");
+    std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+    println!("wrote {}", path.display());
+    config.close();
+}
+
+#[test]
+fn settings_content_caps_width_on_wide_windows_and_keeps_long_switch_labels_on_one_line() {
+    let font = repo_root().join("fonts").join("NotoSansJP[wght].ttf");
+    assert!(font.is_file(), "the packaged font: {}", font.display());
+    for (language, label) in [
+        ("ja", "チャット送信時にチャットボックスの通知音を鳴らす"),
+        ("en", "Enable notification sound when sending chat"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for (tag, width, height) in [
+            ("maximized", 1920.0_f32, 1080.0_f32),
+            ("normal", 1080.0, 760.0),
+            ("vr", 960.0, 560.0),
+            ("narrow", 640.0, 720.0),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let config = open_config(dir.path());
+            show_every_page(&config);
+            let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
+            let font_set = font_config.to_cpui_font_set();
+            let mut target = Offscreen::with_fonts(width, height, 1.0, &font_set).expect("offscreen");
+            let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-cpui-test", true), font_config)
+                .with_close_config_on_exit(false)
+                .with_bench_disabled();
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            ctx.set_window_focused(true);
+            assert!(app.settings_frame_mut().open_setting("vrchat.notification_vrc_sfx"));
+            for _ in 0..5 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let label_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{language} {tag}: missing label {label}"));
+            let switch_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{language} {tag}: missing switch {label}"));
+            // Single line: height must stay under 1.6x body font size (14px -> < 22.4px).
+            let label_h = label_bounds.y1 - label_bounds.y0;
+            assert!(
+                label_h < f64::from(app.theme().typography.body) * 1.6,
+                "{language} {tag}: label wrapped onto multiple lines: h={label_h:.1} bounds={label_bounds:?}"
+            );
+            // Switch stays on the same horizontal row and never flies across a 1920px void.
+            assert!(
+                (label_bounds.y0 - switch_bounds.y0).abs() < 24.0,
+                "{language} {tag}: switch stacked away from label: label={label_bounds:?} switch={switch_bounds:?}"
+            );
+            assert!(
+                switch_bounds.x1 <= f64::from(width),
+                "{language} {tag}: switch overflowed viewport: {switch_bounds:?}"
+            );
+            if width >= 1200.0 {
+                let row_span = switch_bounds.x1 - label_bounds.x0;
+                assert!(
+                    row_span <= f64::from(segal_cpui::setting_content_max_width(app.theme())),
+                    "{language} {tag}: row stretched past max content width: span={row_span:.1}"
+                );
+            }
+            config.close();
+        }
+    }
+}
+
 #[test]
 fn resting_the_pointer_over_a_result_does_not_pull_keyboard_selection_back() {
     let _language = astarot_i18n::testing::use_language("en");

@@ -23,7 +23,7 @@ use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::keys::cpui::settings::desktop_captions as own_text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus};
+use segal_cpui::{SegalTheme, SwitchOptions, TrailingControl, scaled_switch, setting_group, setting_row_trailing};
 use serde_json::{Value, json};
 
 use crate::caption_look::with_part;
@@ -78,13 +78,27 @@ impl DesktopCaptions {
                 let description = own_text::SWITCH_DESC.to_string();
                 let disabled = !ready;
                 let mut pressed = false;
-                setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                    let mut shown = on;
-                    let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&description), ..SwitchOptions::default() });
-                    land(ui, page, "vr.desktop_overlay", &response, disabled);
-                    pressed = response.changed() && !disabled;
-                    response.focused()
-                });
+                setting_row_trailing(
+                    ui,
+                    theme,
+                    &label,
+                    Some(&description),
+                    TrailingControl::Switch,
+                    |ui| {
+                        let mut shown = on;
+                        let response = scaled_switch(
+                            ui,
+                            theme,
+                            &mut shown,
+                            "",
+                            SwitchOptions { disabled, name: Some(&label), description: Some(&description), at_row_end: true },
+                        );
+                        land(ui, page, "vr.desktop_overlay", &response, disabled);
+                        pressed = response.changed() && !disabled;
+                        response.focused()
+                    },
+                    |_| {},
+                );
                 if pressed {
                     self.toggled = Some(!on);
                     ui.request_repaint();

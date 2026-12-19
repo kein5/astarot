@@ -6,6 +6,8 @@
 //! - Domain layout shells (`setting_group`, `setting_row`, `status_readout`, `section_header`)
 //!   live here so ASTAROT's spacing, borders, and narrow-width stacking rules stay consistent.
 
+use std::cell::RefCell;
+
 use cpui::accesskit::Role;
 use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
 
@@ -15,10 +17,71 @@ use crate::tokens::{SegalTheme, tint_over};
 /// (`DESIGN.md`: "Field labels stack below 700px").
 pub const NARROW_BREAKPOINT: f32 = 700.0;
 
+/// Maximum width (logical px at 100% UI scaling) of a settings page body column so labels and
+/// controls stay close and scannable even on wide or maximized windows.
+pub const SETTING_CONTENT_MAX_WIDTH_BASE: f32 = 800.0;
+
+/// Computes the readable maximum width (logical px) of a settings page body column at `theme`'s
+/// UI scaling.
+pub fn setting_content_max_width(theme: &SegalTheme) -> f32 {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    (SETTING_CONTENT_MAX_WIDTH_BASE * scale).round()
+}
+
+/// Control footprint for a trailing-control settings row so compact controls do not steal
+/// horizontal room from the label column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrailingControl {
+    /// A toggle switch at the end of the row.
+    Switch,
+    /// A compact action button at the end of the row.
+    Button,
+}
+
 const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
-const MAX_LABEL_WIDTH_AT_100: f32 = 280.0;
+const MAX_LABEL_WIDTH_AT_100: f32 = 380.0;
 const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
-const LABEL_WIDTH_RATIO: f32 = 0.34;
+const LABEL_WIDTH_RATIO: f32 = 0.48;
+
+const MIN_COMPACT_LABEL_AT_100: f32 = 160.0;
+const SWITCH_RESERVE_AT_100: f32 = 56.0;
+const BUTTON_RESERVE_AT_100: f32 = 220.0;
+
+thread_local! {
+    /// Counts setting rows emitted inside each active [`setting_group`] so sibling rows get a
+    /// quiet hairline divider without requiring callers to place separators by hand.
+    static GROUP_ROW_COUNTS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+struct GroupRowScope;
+
+impl GroupRowScope {
+    fn enter() -> Self {
+        GROUP_ROW_COUNTS.with(|stack| stack.borrow_mut().push(0));
+        Self
+    }
+}
+
+impl Drop for GroupRowScope {
+    fn drop(&mut self) {
+        GROUP_ROW_COUNTS.with(|stack| {
+            let _ = stack.borrow_mut().pop();
+        });
+    }
+}
+
+fn next_group_row_index() -> usize {
+    GROUP_ROW_COUNTS.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        if let Some(count) = stack.last_mut() {
+            let index = *count;
+            *count += 1;
+            index
+        } else {
+            0
+        }
+    })
+}
 
 /// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
 /// `None` when the row should stack vertically.
@@ -61,6 +124,45 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
             .clamp(min_label, max_for_row)
             .round(),
     )
+}
+
+/// Computes the maximum label width (logical px) for a trailing-control row (`Switch` or compact
+/// `Button`), or `None` when the row must stack vertically.
+///
+/// Unlike two-column field rows, trailing rows do not force the label box to fill this width:
+/// short labels keep their natural width so shrinking a window never locks a card wide.
+pub fn trailing_row_label_width(
+    window_width: f32,
+    available_width: f32,
+    kind: TrailingControl,
+    theme: &SegalTheme,
+) -> Option<f32> {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    let gap = theme.spacing.medium;
+    // Clamp against the window width so a stale pre-resize `available_width()` cannot keep a
+    // trailing row wider than a narrowed viewport.
+    let bounded = available_width.min((window_width - 2.0 * theme.spacing.medium).max(0.0));
+    match kind {
+        TrailingControl::Switch => {
+            let min_label = (MIN_COMPACT_LABEL_AT_100 * scale).round();
+            let reserve = (SWITCH_RESERVE_AT_100 * scale).round();
+            if bounded < min_label + gap + reserve {
+                return None;
+            }
+            Some((bounded - gap - reserve).round())
+        }
+        TrailingControl::Button => {
+            if window_width < NARROW_BREAKPOINT {
+                return None;
+            }
+            let min_label = (MIN_LABEL_WIDTH_AT_100 * scale).round();
+            let reserve = (BUTTON_RESERVE_AT_100 * scale).round();
+            if bounded < min_label + gap + reserve {
+                return None;
+            }
+            Some((bounded - gap - reserve).round())
+        }
+    }
 }
 
 /// Semantic tone for [`status_readout`].
@@ -153,7 +255,11 @@ struct TooltipLabel<'a> {
     text_size: f32,
     font_weight: FontWeight,
     text_color: Color,
+    /// Width cap for wrapping text; when `fix_box_width` is true the container also takes this
+    /// exact width (for two-column field alignment). When `fix_box_width` is false the container
+    /// shrinks to the text's natural width up to this cap (for trailing-control rows).
     fixed_width: Option<f32>,
+    fix_box_width: bool,
     fill_width: bool,
     icon_size: f32,
     icon_color: Color,
@@ -176,7 +282,11 @@ impl Widget for TooltipLabel<'_> {
         // Let the text shaper keep the mark with the last word of a wrapped lead.
         // The whole sentence owns the tooltip. The control describes it without the mark.
         if self.mark_after_last_line && !self.focusable_icon && constrained_width.is_some() {
-            let (_, response) = ui.row().w_fill().children_with_response(|ui| {
+            let row = match self.fixed_width {
+                Some(width) if !self.fix_box_width => ui.row().w(width),
+                _ => ui.row().w_fill(),
+            };
+            let (_, response) = row.children_with_response(|ui| {
                 ui.text(format!("{}\u{a0}ⓘ", self.text))
                     .w_fill()
                     .text_size(self.text_size)
@@ -187,7 +297,8 @@ impl Widget for TooltipLabel<'_> {
             return response;
         }
         let row = match self.fixed_width {
-            Some(width) => ui.row().w(width).overflow_hidden(),
+            Some(width) if self.fix_box_width => ui.row().w(width).overflow_hidden(),
+            Some(width) => ui.row().max_w(width).overflow_hidden(),
             None if self.fill_width => ui.row().w_fill(),
             None => ui.row(),
         }
@@ -265,6 +376,7 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
                 font_weight: FontWeight::SEMIBOLD,
                 text_color: theme.palette.text,
                 fixed_width: None,
+                fix_box_width: false,
                 fill_width: false,
                 icon_size: theme.typography.body,
                 icon_color: theme.palette.description_text,
@@ -286,7 +398,8 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
     });
 }
 
-/// Raised Dark Studio setting group card with a section title and hairline border.
+/// Raised Dark Studio setting group card with a quiet section heading above it and a hairline
+/// border around its rows.
 pub fn setting_group(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -295,18 +408,31 @@ pub fn setting_group(
 ) {
     ui.column()
         .w_fill()
-        .px(theme.spacing.medium)
-        .py(theme.spacing.small + 2.0)
-        .gap(theme.spacing.xsmall)
-        .bg(theme.palette.surface)
-        .border(1.0, theme.palette.border)
-        .rounded(theme.radii.group)
+        .gap(theme.spacing.small)
         .children(|ui| {
-            ui.text(title).aria_role(Role::Heading).aria_label(title)
-                .text_size(theme.typography.subheading)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.palette.secondary_text);
-            body(ui);
+            ui.row()
+                .w_fill()
+                .px(theme.spacing.small)
+                .children(|ui| {
+                    ui.text(title)
+                        .aria_role(Role::Heading)
+                        .aria_label(title)
+                        .text_size(theme.typography.subheading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.palette.secondary_text);
+                });
+            ui.column()
+                .w_fill()
+                .px(theme.spacing.medium)
+                .py(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .bg(theme.palette.surface)
+                .border(1.0, theme.palette.border)
+                .rounded(theme.radii.group)
+                .children(|ui| {
+                    let _scope = GroupRowScope::enter();
+                    body(ui);
+                });
         });
 }
 
@@ -347,10 +473,18 @@ pub fn setting_row(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
-    render_setting_row(ui, theme, RowWords::Label { label, description }, true, |ui| {
-        control(ui);
-        false
-    });
+    render_setting_row(
+        ui,
+        theme,
+        RowWords::Label { label, description },
+        RowMode::Standard,
+        true,
+        |ui| {
+            control(ui);
+            false
+        },
+        |_| {},
+    );
 }
 
 /// One settings row whose optional tooltip description opens on pointer hover over the label AND
@@ -368,7 +502,15 @@ pub fn setting_row_with_focus(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    render_setting_row(ui, theme, RowWords::Label { label, description }, false, control);
+    render_setting_row(
+        ui,
+        theme,
+        RowWords::Label { label, description },
+        RowMode::Standard,
+        false,
+        control,
+        |_| {},
+    );
 }
 
 /// One settings row whose name is followed by a sentence that stays on screen, with the row's
@@ -392,7 +534,68 @@ pub fn setting_row_with_lead(
     details: &str,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    render_setting_row(ui, theme, RowWords::Lead { label, lead, details }, false, control);
+    render_setting_row(
+        ui,
+        theme,
+        RowWords::Lead { label, lead, details },
+        RowMode::Standard,
+        false,
+        control,
+        |_| {},
+    );
+}
+
+/// One settings row with a compact trailing control (`Switch` or action `Button`) right-aligned
+/// at the end of the row so the label keeps generous single-line room. Any full-width status or
+/// refusal message is rendered cleanly beneath the row by `under`.
+pub fn setting_row_trailing(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    description: Option<&str>,
+    kind: TrailingControl,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+    under: impl FnOnce(&mut Ui<'_>),
+) {
+    render_setting_row(
+        ui,
+        theme,
+        RowWords::Label { label, description },
+        RowMode::Trailing(kind),
+        false,
+        control,
+        under,
+    );
+}
+
+/// [`setting_row_trailing`] with a persistent lead sentence under the label and its `details` as
+/// the sentence's tooltip.
+#[allow(clippy::too_many_arguments)]
+pub fn setting_row_trailing_with_lead(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    lead: &str,
+    details: &str,
+    kind: TrailingControl,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+    under: impl FnOnce(&mut Ui<'_>),
+) {
+    render_setting_row(
+        ui,
+        theme,
+        RowWords::Lead { label, lead, details },
+        RowMode::Trailing(kind),
+        false,
+        control,
+        under,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum RowMode {
+    Standard,
+    Trailing(TrailingControl),
 }
 
 /// The accessible description of a control of a [`setting_row_with_lead`]: the sentence, then the
@@ -424,39 +627,64 @@ fn render_setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     words: RowWords<'_>,
+    mode: RowMode,
     focusable_info: bool,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
+    under: impl FnOnce(&mut Ui<'_>),
 ) {
+    let row_index = next_group_row_index();
+    if row_index > 0 {
+        ui.row()
+            .w_fill()
+            .h(1.0)
+            .bg(theme.palette.border.alpha(0.6))
+            .children(|_| {});
+    }
+
     let (window_width, _) = ui.window_size();
-    let label_width = row_label_width(window_width, ui.available_width(), theme);
+    let available = ui.available_width();
+    let label_width = match mode {
+        RowMode::Standard => row_label_width(window_width, available, theme),
+        RowMode::Trailing(kind) => trailing_row_label_width(window_width, available, kind, theme),
+    };
     let stacked = label_width.is_none();
+    let trailing = matches!(mode, RowMode::Trailing(_));
     let mut info = None;
     let mut label_resp: Option<Response> = None;
     let mut control_focused = false;
 
-    match label_width {
-        None => {
-            ui.column()
-                .w_fill()
-                .py(theme.spacing.xsmall)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    label_resp = row_words(ui, theme, words, None, focusable_info, &mut info);
-                    control_focused = control(ui);
-                });
-        }
-        Some(width) => {
-            ui.row()
-                .w_fill()
-                .py(theme.spacing.xsmall)
-                .gap(theme.spacing.medium)
-                .items_center()
-                .children(|ui| {
-                    label_resp = row_words(ui, theme, words, Some(width), focusable_info, &mut info);
-                    control_focused = control(ui);
-                });
-        }
-    }
+    ui.column()
+        .w_fill()
+        .py(theme.spacing.small)
+        .gap(theme.spacing.xsmall)
+        .children(|ui| {
+            match label_width {
+                None => {
+                    ui.column()
+                        .w_fill()
+                        .gap(theme.spacing.xsmall)
+                        .children(|ui| {
+                            label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
+                            control_focused = control(ui);
+                        });
+                }
+                Some(width) => {
+                    let row = ui.row().w_fill().gap(theme.spacing.medium).items_center();
+                    let row = if trailing { row.justify_between() } else { row };
+                    row.children(|ui| {
+                        label_resp = row_words(ui, theme, words, Some(width), !trailing, focusable_info, &mut info);
+                        if trailing {
+                            ui.row().items_center().children(|ui| {
+                                control_focused = control(ui);
+                            });
+                        } else {
+                            control_focused = control(ui);
+                        }
+                    });
+                }
+            }
+            under(ui);
+        });
 
     // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
     let description = words.hint();
@@ -467,12 +695,16 @@ fn render_setting_row(
         && control_focused
         && !resp.hovered()
     {
-        // Cap width to the label column in two-column layouts so a long focus tooltip never
-        // extends over an adjacent open Select dropdown menu.
-        let max_w = label_width.or_else(|| {
-            let avail = ui.available_width();
-            (avail > 0.0).then_some(avail)
-        });
+        // Cap focus tooltip width to a compact readable measure (never wider than the label column
+        // or 280 px at 100% scale) so it never sprawls over open dropdowns or rows below.
+        let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let tip_cap = (280.0 * scale).round();
+        let max_w = label_width
+            .map(|w| w.min(tip_cap))
+            .or_else(|| {
+                let avail = ui.available_width();
+                (avail > 0.0).then_some(avail.min(tip_cap))
+            });
         show_focus_tooltip(ui, resp.rect(), desc, max_w, stacked);
     }
 }
@@ -494,22 +726,24 @@ fn row_words(
     theme: &SegalTheme,
     words: RowWords<'_>,
     fixed_width: Option<f32>,
+    fix_box_width: bool,
     focusable_icon: bool,
     info: &mut Option<Response>,
 ) -> Option<Response> {
     let (label, lead, details) = match words {
         RowWords::Label { label, description } => {
-            return row_label(ui, theme, label, description, fixed_width, focusable_icon, info);
+            return row_label(ui, theme, label, description, fixed_width, fix_box_width, focusable_icon, info);
         }
         RowWords::Lead { label, lead, details } => (label, lead, details),
     };
     let mut sentence = None;
     let column = match fixed_width {
-        Some(width) => ui.column().w(width),
+        Some(width) if fix_box_width => ui.column().w(width),
+        Some(width) => ui.column().max_w(width),
         None => ui.column().w_fill(),
     };
     column.gap(2.0).children(|ui| {
-        row_label(ui, theme, label, None, fixed_width, focusable_icon, &mut None);
+        row_label(ui, theme, label, None, fixed_width, fix_box_width, focusable_icon, &mut None);
         // The description's look: what the row is said to do, not its name.
         let widget = TooltipLabel {
             text: lead,
@@ -518,6 +752,7 @@ fn row_words(
             font_weight: FontWeight::NORMAL,
             text_color: theme.palette.description_text,
             fixed_width,
+            fix_box_width,
             fill_width: fixed_width.is_none(),
             icon_size: row_mark_size(theme),
             icon_color: theme.palette.description_text,
@@ -532,12 +767,14 @@ fn row_words(
     sentence
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_label(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     label: &str,
     description: Option<&str>,
     fixed_width: Option<f32>,
+    fix_box_width: bool,
     focusable_icon: bool,
     info: &mut Option<Response>,
 ) -> Option<Response> {
@@ -552,6 +789,7 @@ fn row_label(
                 font_weight: FontWeight::MEDIUM,
                 text_color: theme.palette.text,
                 fixed_width,
+                fix_box_width,
                 fill_width: fixed_width.is_none(),
                 icon_size,
                 icon_color: theme.palette.description_text,
@@ -571,7 +809,8 @@ fn row_label(
             let font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
             let wrap_width = label_wrap_width(ui, fixed_width, 0.0, font, label);
             let row = match fixed_width {
-                Some(width) => ui.row().w(width).overflow_hidden(),
+                Some(width) if fix_box_width => ui.row().w(width).overflow_hidden(),
+                Some(width) => ui.row().max_w(width).overflow_hidden(),
                 None => ui.row().w_fill(),
             };
             row.items_center().children(|ui| {
@@ -706,7 +945,7 @@ mod tests {
     fn the_window_decides_whether_a_row_stacks_and_the_row_whether_two_columns_fit() {
         let theme = SegalTheme::dark_studio();
         // Beside a 208 px rail in the default window, a row has some 600 px: two columns.
-        assert_eq!(row_label_width(870.0, 606.0, &theme), Some(220.0));
+        assert_eq!(row_label_width(870.0, 606.0, &theme), Some(291.0));
         // The same row in a window under the breakpoint stacks.
         assert_eq!(row_label_width(699.0, 606.0, &theme), None);
         // A wide window does not help a row too narrow for a label and a usable control.
@@ -726,13 +965,21 @@ mod tests {
         assert_eq!(setting_row_label_width(699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
         let at_860_inner = setting_row_label_width(802.0, &normal).expect("two-column at 802px");
-        assert!((220.0..=280.0).contains(&at_860_inner));
-        // Wide window caps label width so the control keeps generous horizontal room.
-        assert_eq!(setting_row_label_width(1400.0, &normal), Some(280.0));
+        assert!((220.0..=380.0).contains(&at_860_inner));
+        // Wide window caps label width at 380 px so long Japanese/English labels stay on one line
+        // while the control keeps generous horizontal room.
+        assert_eq!(setting_row_label_width(1400.0, &normal), Some(380.0));
         // High UI scaling on a compact window stacks rather than crushing label/control.
         let high_scale = SegalTheme::dark_studio().with_ui_scaling(150);
         assert_eq!(setting_row_label_width(720.0, &high_scale), None);
         assert!(setting_row_label_width(1280.0, &high_scale).is_some());
+        // Trailing switch rows stay two-column on narrow windows where label + switch comfortably
+        // fit, and stack only when width is genuinely too tight.
+        assert_eq!(trailing_row_label_width(640.0, 520.0, TrailingControl::Switch, &normal), Some(448.0));
+        assert_eq!(trailing_row_label_width(400.0, 200.0, TrailingControl::Switch, &normal), None);
+        // Content max width scales proportionally with UI scaling.
+        assert_eq!(setting_content_max_width(&normal), 800.0);
+        assert_eq!(setting_content_max_width(&high_scale), 1200.0);
     }
 
     #[test]
