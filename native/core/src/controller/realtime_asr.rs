@@ -288,7 +288,7 @@ fn input(settings: &RealtimeAsrSettings, source: Source) -> &RealtimeInput {
 }
 
 /// `realtime_endpoint`: the pinned endpoint, `Ok(None)` to resolve the system default.
-fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static str> {
+pub(crate) fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static str> {
     match &input.endpoint {
         Some(endpoint) => Ok(Some(endpoint.clone())),
         None if input.follow_default => Ok(None),

@@ -167,7 +167,13 @@ impl Core {
         }
         drop(_settings);
         self.publish_realtime_toggle(Source::Mic, None);
+        self.readiness_watch().poke();
         true
+    }
+
+    /// Whether `prepare_realtime` would refuse `source` for missing or unreadable caption permission.
+    pub(crate) fn realtime_caption_permission_required(&self, source: Source) -> bool {
+        self.realtime().state().external(self.config().environment(), source).is_err()
     }
 }
 

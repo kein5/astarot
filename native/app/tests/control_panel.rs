@@ -447,11 +447,17 @@ fn safe_mode_stops_a_listening_press_before_the_model_starts() {
         // Leave 512 MiB after the default 4 GiB deduction. Only the paths are needed for the forecast.
         services.machine_memory = Arc::new(|| Machine { gpu: Some(4608 * MIB), ram: Some(16384 * MIB) });
         let models = dir.join("downloaded_models");
+        let asr_model = models.join("qwen3-asr-06b-q8/rev/Qwen3-ASR-0.6B-Q8_0.gguf");
+        let vad_model = models.join("silero-vad-v62/rev/v.gguf");
+        for path in [&asr_model, &vad_model] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"GGUFtest").unwrap();
+        }
         settings["SELECTED_TRANSCRIPTION_ENGINE"] = json!("SpeechCpp");
         settings["REALTIME_ASR_SETTINGS"] = json!({ "server": "bundled" });
         settings["SPEECH_SERVER_SETTINGS"] = json!({ "version": 1, "profiles": { "asr": {
-            "model": models.join("qwen3-asr-06b-q8/rev/Qwen3-ASR-0.6B-Q8_0.gguf"),
-            "vad_model": models.join("silero-vad-v62/rev/v.gguf")
+            "model": asr_model,
+            "vad_model": vad_model
         } } });
     });
     run.ready();

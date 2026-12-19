@@ -777,8 +777,8 @@ impl Voice {
     }
 
     /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role.
-    fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
+    /// selected tab that the modes read, each as its server's role, before checking playback output.
+    pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
@@ -810,6 +810,13 @@ impl Voice {
                 roles.push(role);
             }
         }
+        Ok(roles)
+    }
+
+    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
+    /// selected tab that the modes read, each as its server's role.
+    pub(crate) fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
+        let roles = Self::speech_roles(core, settings, translating)?;
         // Checked before any server starts, so this never costs a model load.
         if settings.playback_device().chars().all(char::is_whitespace) {
             return Err(UiErrorCode::TtsOutputMissing.as_str());
