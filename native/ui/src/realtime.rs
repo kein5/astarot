@@ -199,6 +199,9 @@ pub struct RealtimeSnapshot {
     pub translation_enabled: bool,
     pub send_to_chatbox: bool,
     pub tts_enabled: bool,
+    pub tts_start_error: Option<Key>,
+    /// Count repeated refusals too, so each one releases its pending switch.
+    pub tts_start_refusals: u64,
     pub tts_generation: u64,
     pub caption_overlay_enabled: bool,
     pub caption_overlay_open: bool,
@@ -854,6 +857,8 @@ impl RealtimeController {
             send_to_chatbox: false,
             tts_enabled: false,
             tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
             caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: overlay_available,
@@ -1594,6 +1599,10 @@ fn extract_error_text(status: u16, result: &Value) -> String {
         let code = obj.get("error_code").and_then(Value::as_str);
         match result["details"]["reason"].as_str().or(code) {
             Some("mic_caption_permission_required") => return text::CAPTION_PERMISSION_REQUIRED.to_string(),
+            Some("asr_capture_start_timeout") => return astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT.to_string(),
+            Some("realtime_capture_failed") => return astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED.to_string(),
+            Some("realtime_capture_stop_failed") => return text::MIC_STOP_UNCONFIRMED.to_string(),
+            Some("asr_capture_stream_create_failed") => return text::MIC_OPEN_FAILED.to_string(),
             Some("mic_caption_worker_failed") => return text::CAPTION_WORKER_FAILED.to_string(),
             _ => {}
         }
@@ -2234,6 +2243,14 @@ fn handle_backend_line(
             | "/run/stop_voice" => {
                 if status == 200 {
                     apply_voice_status(&mut guard.snapshot, result);
+                } else if status >= 400 && endpoint == "/run/enable_tts" {
+                    let code = result.get("error_code").and_then(Value::as_str).unwrap_or_default();
+                    guard.snapshot.tts_start_refusals += 1;
+                    guard.snapshot.tts_start_error = (code != "tts_enable_cancelled").then(|| {
+                        Key::find(&format!("voice_ui.errors.{code}"))
+                            .filter(|key| key.variables().is_empty())
+                            .unwrap_or(astarot_i18n::keys::voice_ui::errors::VOICE_REQUEST_FAILED)
+                    });
                 } else if status >= 400 {
                     guard.snapshot.last_error = Some(extract_error_text(status, result));
                 }
@@ -2460,6 +2477,9 @@ fn apply_voice_status(snap: &mut RealtimeSnapshot, value: &Value) {
     }
     if let Some(enabled) = value.get("tts_enabled").and_then(Value::as_bool) {
         snap.tts_enabled = enabled;
+        if enabled {
+            snap.tts_start_error = None;
+        }
     }
 }
 
@@ -2575,6 +2595,8 @@ mod tests {
             send_to_chatbox: true,
             tts_enabled: false,
             tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
             caption_overlay_enabled: overlay_enabled,
             caption_overlay_open: false,
             caption_overlay_available: true,
@@ -2817,6 +2839,10 @@ mod tests {
     fn microphone_caption_failures_tell_the_user_what_to_do() {
         for (reason, message) in [
             ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED),
+            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT),
+            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED),
+            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED),
+            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED),
             ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED),
         ] {
             let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "details":{"reason":reason}});
@@ -2881,6 +2907,37 @@ mod tests {
         assert_eq!(after.tts_enabled, before.tts_enabled);
         assert_eq!(after.phase, before.phase);
         assert_eq!(after.last_error, before.last_error);
+    }
+
+    #[test]
+    fn tts_refusal_is_localized_until_current_status_confirms_recovery() {
+        use astarot_i18n::keys::voice_ui::errors;
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        let mut guard = state.lock().unwrap();
+        guard.snapshot.tts_generation = 5;
+        guard.snapshot.last_error = Some("microphone".into());
+        drop(guard);
+        for (code, expected) in [
+            ("tts_enable_cancelled", None),
+            ("unknown", Some(errors::VOICE_REQUEST_FAILED)),
+            ("speech_server_not_ready", Some(errors::SPEECH_SERVER_NOT_READY)),
+            ("speech_server_not_ready", Some(errors::SPEECH_SERVER_NOT_READY)),
+        ] {
+            hear(&state, &overlay, &shutting_down, json!({
+                "status":409, "endpoint":"/run/enable_tts", "result":{"error_code":code}
+            }));
+            assert_eq!(state.lock().unwrap().snapshot.tts_start_error, expected);
+        }
+        for (generation, enabled) in [(5, false), (4, true), (6, true)] {
+            hear(&state, &overlay, &shutting_down, json!({
+                "status":200, "endpoint":"/get/data/voice_status",
+                "result":{"tts_enabled":enabled,"tts_generation":generation}
+            }));
+            let snap = state.lock().unwrap().snapshot.clone();
+            assert_eq!(snap.tts_start_refusals, 4);
+            assert_eq!(snap.tts_start_error.is_none(), generation == 6);
+            assert_eq!(snap.last_error.as_deref(), Some("microphone"));
+        }
     }
 
     #[test]

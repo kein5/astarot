@@ -63,6 +63,9 @@ impl DeviceBackend for NoAudio {
 }
 
 impl AudioPlatform for NoAudio {
+    fn default_playback(&self) -> Option<String> { Some("Speakers".into()) }
+    fn local_playback(&self) -> Vec<String> { vec!["Speakers".into()] }
+
     fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
         Arc::new(self.clone())
     }
@@ -74,22 +77,33 @@ impl AudioPlatform for NoAudio {
     }
 }
 
-/// A PC with two microphones under one audio system and two speakers. None can be opened: the
-/// lists are all there is.
+/// Listed devices only. None can be opened.
 #[derive(Clone)]
-pub struct TwoOfEach;
+pub enum TestAudio {
+    TwoOfEach,
+    PipeWireSpeaker,
+}
+pub use TestAudio::TwoOfEach;
 
 /// The audio system the microphones of [`TwoOfEach`] are listed under.
 pub const AUDIO_SYSTEM: &str = "Windows WASAPI";
 
-impl TwoOfEach {
+impl TestAudio {
     fn device(index: i64, name: &str) -> Device {
         Device { index, name: name.to_owned(), host_api: Some("0".to_owned()), endpoint_id: Some(format!("endpoint-{name}")), ..Device::default() }
     }
 }
 
-impl DeviceBackend for TwoOfEach {
+impl DeviceBackend for TestAudio {
     fn enumerate(&self) -> RawLists {
+        if matches!(self, Self::PipeWireSpeaker) {
+            let speaker = Device {
+                name: "Headset".into(), host_api: Some("PipeWire".into()), node_name: Some("usb".into()),
+                endpoint_id: Some("7:12:usb".into()), object_serial: Some(12), is_loopback: Some(true),
+                ..Device::default()
+            };
+            return RawLists { speaker_devices: vec![speaker.clone()], default_speaker_device: speaker, ..RawLists::none() };
+        }
         let mics = vec![Self::device(0, "Mic A"), Self::device(1, "Mic B")];
         let speakers = vec![Self::device(2, "Speaker A"), Self::device(3, "Speaker B")];
         RawLists {
@@ -110,7 +124,7 @@ impl DeviceBackend for TwoOfEach {
     }
 }
 
-impl AudioPlatform for TwoOfEach {
+impl AudioPlatform for TestAudio {
     fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
         Arc::new(self.clone())
     }
@@ -154,6 +168,10 @@ impl Run {
     /// A core whose saved settings and services a test changed before it started: `change` is
     /// given the settings as `config.json` holds them, and the stand-in services.
     pub fn start_with(change: impl FnOnce(&mut Value, &mut Services)) -> Self {
+        Self::start_on(CorePlatform::Windows, change)
+    }
+
+    pub fn start_on(platform: CorePlatform, change: impl FnOnce(&mut Value, &mut Services)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
         let mut settings = json!({
@@ -165,16 +183,16 @@ impl Run {
         let mut services = services();
         change(&mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
-        Self::open(dir, services)
+        Self::open(dir, services, platform)
     }
 
-    fn open(dir: tempfile::TempDir, services: Services) -> Self {
+    fn open(dir: tempfile::TempDir, services: Services, platform: CorePlatform) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
             app_dir: dir.path().to_path_buf(),
             data_dir: dir.path().to_path_buf(),
-            platform: CorePlatform::Windows,
+            platform,
             compute_devices: vec![Environment::cpu_device()],
             devices: None,
             websocket_token: None,
@@ -186,10 +204,12 @@ impl Run {
     }
 
     pub fn restart(mut self) -> Self {
+        let platform = self.link.backend().core().config().environment().platform;
         assert!(self.link.shutdown(TIMEOUT));
         let dir = self.dir.take().unwrap();
+        let platform = self.link.backend().core().config().environment().platform;
         drop(self);
-        let reopened = Self::open(dir, services());
+        let reopened = Self::open(dir, services(), platform);
         reopened.ready();
         reopened
     }

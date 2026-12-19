@@ -80,7 +80,7 @@ impl Transcript {
         let summary = tr!(words::STATUS, count = entries.len(), silent = silent).to_string();
         ui.text(&summary).w_fill();
         let lines: Vec<_> = entries.iter().map(line).collect();
-        if actions(ui, &lines, silent, |button| page.tab_stop(button)) {
+        if actions(ui, theme, &lines, silent, |button| page.tab_stop(button)) && !self.clear.is_pending() {
             self.read = Read::default();
             self.clear.send(link, CLEAR, None);
             return;
@@ -102,7 +102,7 @@ impl Transcript {
     }
 }
 
-fn actions(ui: &mut Ui<'_>, lines: &[String], silent: u64, mut tab: impl FnMut(&cpui::Response)) -> bool {
+fn actions(ui: &mut Ui<'_>, theme: &SegalTheme, lines: &[String], silent: u64, mut tab: impl FnMut(&cpui::Response)) -> bool {
     let mut clear = false;
     ui.row().w_fill().flex_wrap().gap(6.).children(|ui| {
         let mut clicked = |ui: &mut Ui<'_>, label: Key, disabled: bool| {
@@ -117,7 +117,14 @@ fn actions(ui: &mut Ui<'_>, lines: &[String], silent: u64, mut tab: impl FnMut(&
         }
         clear = clicked(ui, words::CLEAR, lines.is_empty() && silent == 0);
     });
-    clear
+    use astarot_i18n::keys::cpui::safeguard;
+    if clear {
+        ui.open_dialog(CLEAR);
+    }
+    crate::confirm::ask(
+        ui, theme, CLEAR, &safeguard::CLEAR.to_string(),
+        Some(&safeguard::CLEAR_SCOPE.to_string()), &words::CLEAR.to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -132,7 +139,7 @@ mod tests {
 
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            self.cleared |= actions(ui, &self.lines, 1, |_| {});
+            self.cleared |= actions(ui, &SegalTheme::dark_studio(), &self.lines, 1, |_| {});
         }
     }
 
@@ -160,6 +167,14 @@ mod tests {
             let who = tr!(words::HEARD_SPEAKER, speaker = "A").to_string();
             assert_eq!(copied, format!("{who} — one\n{} · {} — two", words::PROXY, words::outcome::YIELDED));
             assert!(!host.cleared);
+            for key in [cpui::Key::Tab, cpui::Key::Enter] {
+                ctx.input.keys.push(key);
+                assert!(ctx.frame(&mut target, &mut host).clipboard.is_none());
+            }
+            assert!(!host.cleared);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
             for key in [cpui::Key::Tab, cpui::Key::Enter] {
                 ctx.input.keys.push(key);
                 assert!(ctx.frame(&mut target, &mut host).clipboard.is_none());

@@ -278,6 +278,9 @@ fn a_translation_model_comes_only_through_the_consent_catalog_and_is_then_found(
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     assert_eq!(job["phase"], "ready", "{job}");
+    let readiness = ui.ok("/get/data/feature_readiness", None);
+    assert_eq!(readiness["translation"]["ready"], true, "{readiness}");
+    assert_eq!(ui.ok("/get/data/selectable_ctranslate2_weight_type_dict", None)["m2m100_418M-ct2-int8"], true);
     // A translation entry writes no setting: `expected` is empty, as for chat reading.
     let bad = ui.request("/run/apply_model_download", Some(json!({ "id": entry.id, "job_id": job["job_id"], "expected": {"model": ""} })));
     assert_eq!(bad["result"]["error_code"], "download_request_invalid");

@@ -254,6 +254,23 @@ fn settings_errors_never_show_their_message() {
 }
 
 #[test]
+fn speechcpp_has_its_own_whole_request_deadline() {
+    let release = Event::new();
+    let gate = release.clone();
+    let server = PcmServer::start(ServerOptions {
+        before_chunk: Some(Arc::new(move |_| { gate.wait(Some(Duration::from_secs(1))); })),
+        ..Default::default()
+    });
+    let settings = VoiceSettings { japanese_url: server.url.clone(), ..original() };
+    let bus = bus(settings, &Sink::default(), |o| o.speechcpp_timeout = Some(ms(50)));
+    bus.publish(chat("one"), None, None);
+    until2(|| bus.status().errors == 1);
+    assert_eq!(bus.status().last_error.as_deref(), Some("request_timeout"));
+    release.set();
+    close(&bus);
+}
+
+#[test]
 fn whole_request_deadline() {
     let release = Event::new();
     let gate = release.clone();

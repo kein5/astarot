@@ -3148,3 +3148,17 @@ fn saving_speech_is_explicit_and_a_lost_folder_does_not_interrupt_the_device() {
     say(4);
     run.ui.stop();
 }
+
+#[test]
+fn the_voice_changer_does_not_prefer_a_substitute_for_a_missing_manual_mic() {
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Headset"]));
+    voice.set_default_mic(Some("Headset"));
+    let saved = json!({"AUTO_MIC_SELECT":false, "SELECTED_MIC_HOST":"Windows WASAPI",
+        "SELECTED_MIC_DEVICE":"Headset", "SELECTED_MIC_DEVICE_ID":"mic:Windows WASAPI:{gone}"});
+    let run = start_with(saved, Platform::Windows, voice, FakeAudio::new(), false);
+    let sources = run.ui.ok("/get/data/direct_voice_sources", None);
+    assert_eq!(sources["sources"].as_array().unwrap().len(), 1);
+    assert!(sources["preferred"].is_null());
+    run.ui.stop();
+}

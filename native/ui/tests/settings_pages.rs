@@ -1245,6 +1245,30 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
 }
 // ------------------------------------------------------------------------- the Device page
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_recreated_speaker_is_disconnected_until_selected_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    let choice = "Speaker device: Device";
+    let warning = "Select a speaker again or turn on Auto select.";
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.app.config.store_json(keys::SELECTED_SPEAKER_DEVICE, serde_json::json!("Headset"));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "speaker:PipeWire:7:11:usb".into()).unwrap();
+    let replacement = "speaker:PipeWire:7:12:usb";
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[(replacement, "Headset")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Disconnected · Headset"));
+    assert!(stage.says(warning));
+    assert!(!stage.app.device.is_checking(Source::Speaker));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, replacement.to_owned()).unwrap();
+    stage.frames(3);
+    assert!(!stage.says(warning));
+}
+
 #[test]
 fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -1364,7 +1388,7 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device."));
+    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
@@ -2024,6 +2048,103 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 fn the_search_catalog_lists_every_experimental_switch() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
     assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+}
+
+#[test]
+fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_consent_details() {
+    use astarot_i18n::keys::config_page::experimental_features as text;
+    let theme = SegalTheme::dark_studio();
+    let strategy = segal_cpui::FontStrategy::discover_bundled_in(&[std::path::Path::new("../.."), std::path::Path::new(".")]);
+    let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for width in [870.0_f32, 600.0] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let config = open_config(dir.path());
+            config
+                .set(
+                    "EXPERIMENTAL_FEATURES",
+                    serde_json::json!({
+                        "saved_phrases": false,
+                        "talk_ai_conversation": true,
+                        "talk_ai_proxy": false,
+                        "avatar_parameters": false
+                    }),
+                )
+                .expect("saved");
+            let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-ui-test", true), segal_cpui::FontConfig::default())
+                .with_close_config_on_exit(false)
+                .with_bench_disabled();
+            app.settings_frame_mut().open_page(PageId::ExperimentalFeatures);
+            let mut target = Offscreen::with_fonts(width, 654.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let start = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(start + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            for (label, lead) in [
+                (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
+                (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
+                (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
+                (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+            ] {
+                let label_s = label.to_string();
+                let lead_s = lead.to_string();
+                let heading = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label_s.as_str()))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("{language} {width}: missing heading {label_s}"));
+                let sentence = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Label && n.value() == Some(lead_s.as_str()))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("{language} {width}: missing lead {lead_s}"));
+                let (_, switch) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(label_s.as_str()))
+                    .unwrap_or_else(|| panic!("{language} {width}: missing switch {label_s}"));
+                let switch_bounds = switch.bounds().expect("switch bounds");
+                assert!(
+                    heading.y1 - heading.y0 <= f64::from(theme.typography.body) * 1.8,
+                    "{language} {width}: heading wrapped: {label_s:?} {heading:?}"
+                );
+                assert!(
+                    sentence.y1 - sentence.y0 <= f64::from(theme.typography.description) * 1.9,
+                    "{language} {width}: lead wrapped: {lead_s:?} {sentence:?}"
+                );
+                assert!(
+                    switch_bounds.x0 > heading.x1 && switch_bounds.x1 <= f64::from(width),
+                    "{language} {width}: switch placement: {switch_bounds:?} vs {heading:?}"
+                );
+            }
+            // Talk AI switch's accessible description keeps service names, screen sharing, charges and no-auto-start.
+            let talk_label = text::items::talk_ai_conversation::LABEL.to_string();
+            let talk_desc = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(talk_label.as_str()))
+                .and_then(|(_, n)| n.description())
+                .expect("talk ai switch description");
+            for needle in ["OpenAI Realtime", "Gemini Live", "vLLM-Omni"] {
+                assert!(talk_desc.contains(needle), "{language}: Talk AI description missing {needle}: {talk_desc}");
+            }
+            let expected_safety = if language == "ja" {
+                ["画面", "料金", "確認"]
+            } else {
+                ["Screen", "charges", "confirm"]
+            };
+            for needle in expected_safety {
+                assert!(talk_desc.contains(needle), "{language}: Talk AI description missing {needle}: {talk_desc}");
+            }
+        }
+    }
 }
 // ------------------------------------------------------------------------- the Voice changer page
 

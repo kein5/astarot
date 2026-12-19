@@ -505,6 +505,7 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         incomplete: false,
         epoch: 1,
         problems: Vec::new(),
+        setup: Vec::new(),
         preview: None,
         prepared: None,
         busy: false,

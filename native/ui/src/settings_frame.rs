@@ -90,6 +90,7 @@ use segal_cpui::{
 };
 
 use crate::core_link::{CoreLink, Watch};
+use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
 use crate::tab_stops::TabStops;
 
 pub use pages::{PAGES, PageGroup, PageId, PageSpec, split_feature_label};
@@ -197,6 +198,10 @@ pub struct SettingsFrame {
     last_key: Option<Duration>,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
+    /// Keeps the visible section or card pinned when banners above it change height.
+    page_anchor: ScrollAnchor,
+    /// Set when the page's scroll position was explicitly moved (page switch or search reveal).
+    anchor_reset: bool,
     /// The page whose row the menu last brought into view.
     menu_page: Option<PageId>,
     /// The row of the page open is to take the keyboard.
@@ -834,9 +839,11 @@ impl SettingsFrame {
         }
     }
 
-    /// Finish Tab navigation after the host has drawn its shared scroll area.
+    /// Finish Tab navigation and scroll anchoring after the host has drawn its shared scroll area.
     pub fn end_host_scroll(&mut self, ui: &mut Ui<'_>, area: &Response) {
         self.page_stops.end_in(ui, area);
+        let reset = std::mem::take(&mut self.anchor_reset);
+        self.page_anchor.end_in(ui, area, reset);
     }
 
     /// The page open now: its heading and what `content` draws. Returns where it is.
@@ -859,6 +866,7 @@ impl SettingsFrame {
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
+        self.anchor_reset = to_top;
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {
             if show_usage_panel {
@@ -902,9 +910,12 @@ impl SettingsFrame {
                     folds_open: &mut self.folds_open,
                     reveal: &mut self.reveal,
                     stops: &mut self.page_stops,
+                    anchors: &mut self.page_anchor,
+                    anchor_reset: &mut self.anchor_reset,
                     has_content: false,
                 };
                 page_ui.stops.begin();
+                page_ui.anchors.begin();
                 content(ui, &mut page_ui);
             });
             // If the page did not draw the target section (e.g. an absent or unimplemented
@@ -921,6 +932,8 @@ impl SettingsFrame {
             ui.scroll().fill().gap(theme.spacing.small).children_with_response(&mut body).1
         });
         self.page_stops.end_in(ui, &area);
+        let reset = std::mem::take(&mut self.anchor_reset);
+        self.page_anchor.end_in(ui, &area, reset);
         if to_top {
             // A page opens from its top, as the Tauri UI resets the scroll position.
             ui.set_scroll_offset(&area, 0.0);
@@ -940,6 +953,8 @@ pub struct PageUi<'f> {
     folds_open: &'f mut HashSet<(PageId, &'static str)>,
     reveal: &'f mut Option<Reveal>,
     stops: &'f mut TabStops,
+    anchors: &'f mut ScrollAnchor,
+    anchor_reset: &'f mut bool,
     has_content: bool,
 }
 
@@ -993,15 +1008,19 @@ impl<'f> PageUi<'f> {
                 ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
             })
         });
-        let container = ui.column().w_fill();
-        let container = if marked {
-            container.rounded(theme.radii.group).ring(2.0, theme.palette.focus)
-        } else {
-            container
-        };
-        let (result, response) = container.children_with_response(|ui| body(ui, self));
+        let (result, response) = ui.key(("settings-section", name), |ui| {
+            let container = ui.column().w_fill();
+            let container = if marked {
+                container.rounded(theme.radii.group).ring(2.0, theme.palette.focus)
+            } else {
+                container
+            };
+            container.children_with_response(|ui| body(ui, self))
+        });
+        self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
             if std::mem::take(&mut reveal.scroll) {
+                *self.anchor_reset = true;
                 ui.scroll_into_view(&response);
             }
             // Unless a control of the part took the keyboard itself ([`PageUi::reveal_target`]).
@@ -1025,6 +1044,13 @@ impl<'f> PageUi<'f> {
         self.stops.add(control);
     }
 
+    /// Registers a stable item container inside the page as a scroll anchor so banners or status
+    /// readouts appearing/disappearing above it do not shift it on screen. Set `active` for an
+    /// item the user is actively downloading or applying.
+    pub fn scroll_anchor(&mut self, item: &Response, active: bool) {
+        self.anchors.add(item, if active { AnchorKind::ActiveItem } else { AnchorKind::Item });
+    }
+
     /// Tells the frame which control sets a setting of [`SETTINGS`]: when a search result leads
     /// to the setting, this control takes the keyboard and comes into view, as the first field
     /// of a setting does in the Tauri UI. Call it inside the setting's [section](Self::section),
@@ -1038,6 +1064,7 @@ impl<'f> PageUi<'f> {
             ui.focus(control);
         }
         if std::mem::take(&mut reveal.scroll) {
+            *self.anchor_reset = true;
             ui.scroll_into_view(control);
         }
         reveal.landing = false;

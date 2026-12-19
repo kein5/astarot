@@ -159,6 +159,11 @@ impl Project {
         self.engines.engine(&self.tab) == default.engines.engine(&self.tab)
     }
 
+    /// Include disabled slots in the preview because they are exported too.
+    pub fn shared_preset(&self, tab: &str) -> (&crate::config::TabSlots, &crate::config::TabSlots, &str) {
+        (self.own.tab(tab), self.targets.tab(tab), self.engines.engine(tab))
+    }
+
     pub fn languages(&self) -> String {
         let from = self.own.tab(&self.tab).first().map_or("", |v| v.language.as_str());
         let to = self.targets.tab(&self.tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();

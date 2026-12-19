@@ -162,6 +162,11 @@ impl VoiceState {
         self.active || self.queued > 0 || self.auditioning || self.checking || self.stop != StopPhase::Idle
     }
 
+    /// The worker stays active while waiting for the first sound and between batches.
+    pub fn speech_active(&self) -> bool {
+        self.active && self.stop == StopPhase::Idle
+    }
+
     pub fn stop_phase(&self) -> StopPhase {
         self.stop
     }
