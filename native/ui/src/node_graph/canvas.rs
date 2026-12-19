@@ -1840,7 +1840,7 @@ fn point_to_segment_distance(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> 
 
 fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Option<EdgeKey> {
     const HIT_DIST: f32 = 10.0;
-    const SAMPLES: usize = 24;
+    const MAX_ERROR: f32 = 0.5;
     let mut best: Option<(f32, EdgeKey)> = None;
     for edge in edges {
         let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
@@ -1848,8 +1848,15 @@ fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Op
         let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
         let mut min_d = f32::INFINITY;
         let mut prev = p0;
-        for step in 1..=SAMPLES {
-            let t = step as f32 / SAMPLES as f32;
+        // A chord over 1/n has error <= max |B''| / (8 n²). The cubic's
+        // second derivative is linear, so the endpoint norms bound it in screen pixels.
+        let second = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+            6.0 * (a.0 - 2.0 * b.0 + c.0).hypot(a.1 - 2.0 * b.1 + c.1)
+        };
+        let bound = second(p0, p1, p2).max(second(p1, p2, p3));
+        let samples = (bound / (8.0 * MAX_ERROR)).sqrt().ceil().max(1.0) as usize;
+        for step in 1..=samples {
+            let t = step as f32 / samples as f32;
             let cur = eval_cubic(p0, p1, p2, p3, t);
             min_d = min_d.min(point_to_segment_distance(lx, ly, prev, cur));
             prev = cur;
@@ -2131,6 +2138,28 @@ mod tests {
             "must include text output candidates: {:?}",
             kw.candidates
         );
+    }
+
+    #[test]
+    fn hit_test_edges_detects_long_diagonal_edge_midway_between_samples() {
+        let edge = PaintedEdge {
+            key: EdgeKey {
+                from_node: "a".into(),
+                from_port: "text".into(),
+                to_node: "b".into(),
+                to_port: "text".into(),
+            },
+            from: (0.0, 100.0),
+            to: (10000.0, 10100.0),
+            color: Color::hex(0xffffff),
+            flowing: true,
+            selected: false,
+            highlighted: false,
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        let (a, b) = bezier_controls(0.0, 100.0, 10000.0, 10100.0, cam.zoom);
+        let (x, y) = eval_cubic(edge.from, a, b, edge.to, 0.5 / 24.0);
+        assert!(hit_test_edges(&[edge], cam, x, y).is_some());
     }
 
     #[test]
