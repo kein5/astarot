@@ -9019,10 +9019,14 @@
         "action": "translation"
       },
       "transcription_send": {
-        "ready": true
+        "ready": false,
+        "reason": "asr_engine",
+        "action": "transcription"
       },
       "transcription_receive": {
-        "ready": true
+        "ready": false,
+        "reason": "asr_engine",
+        "action": "transcription"
       },
       "ocr": {
         "ready": false,

@@ -1501,6 +1501,254 @@ fn a_missing_voice_is_removed_from_the_choices_after_the_check_is_refused() {
 }
 
 #[test]
+fn asr_apply_proposes_bundled_switch_only_when_external_and_updates_readiness() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let core = run.link.backend().core();
+
+    // Start in external server mode with empty model name (exact beta.1 migration state),
+    // and ensure a valid VAD file exists so switching to bundled makes readiness ready:true.
+    let mut set_ext = astarot_ui::RequestSlot::new();
+    set_ext.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
+    );
+    eventually("external server saved", || set_ext.poll(&run.link).is_some());
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    let mut downloads = read_catalog(&run);
+
+    // 1. Applying a non-ASR model (VAD, then Japanese TTS) while external must NOT propose.
+    for non_asr in ["test-vad", "test-japanese"] {
+        assert!(downloads.prepare_review(non_asr, Some(config)));
+        downloads.tick_for_test(true, &[]);
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        eventually("non-asr applied", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy() && downloads.job(non_asr).is_some_and(|job| job.phase == "applied")
+        });
+        assert_eq!(downloads.bundled_proposal().phase(), None, "{non_asr} must not propose bundled switch");
+    }
+
+    // 2. Failed ASR apply (settings_changed) while external must NOT propose.
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("stale.gguf");
+        next
+    });
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("failed asr apply settles", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.refusal().is_some()
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None, "failed apply must not propose");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    // 3. Successful ASR apply while external opens the proposal without auto-switching.
+    assert!(downloads.use_model(&run.link, "test-asr", false, config, Instant::now()));
+    eventually("asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external", "must never auto-switch");
+    assert_eq!(core.feature_readiness()["transcription_send"]["ready"], false);
+    assert_eq!(core.feature_readiness()["transcription_send"]["reason"], "asr_external_model");
+
+    // 4. Declining keeps external untouched and records KeptExternal.
+    downloads.bundled_proposal_mut().decline();
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(downloads.bundled_proposal().outcome(), Some(Outcome::KeptExternal));
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    // 5. Applying ASR for Listening while still external opens the proposal again;
+    // accepting twice back-to-back sends only one save request, switches to bundled while
+    // preserving base_url, and flips feature_readiness to ready:true.
+    let before_sets = run.received().iter().filter(|ep| *ep == "/set/data/realtime_asr_settings").count();
+    assert!(downloads.use_model(&run.link, "test-asr", true, config, Instant::now()));
+    eventually("listening asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    assert_eq!(downloads.bundled_proposal().phase(), Some(&Phase::Switching));
+    assert!(!downloads.bundled_proposal_mut().accept(&run.link), "double-press while switching must be ignored");
+    eventually("switched to bundled and readiness unblocked", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.bundled_proposal().outcome() == Some(Outcome::Switched)
+            && core.feature_readiness()["transcription_send"]["ready"] == true
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["base_url"], "http://127.0.0.1:8080", "external URL preserved");
+    let after_sets = run.received().iter().filter(|ep| *ep == "/set/data/realtime_asr_settings").count();
+    assert_eq!(after_sets - before_sets, 1, "exactly one switch save sent");
+
+    // 6. Applying an ASR model when already on bundled must NOT open the proposal.
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("");
+        next
+    });
+    assert!(downloads.use_model(&run.link, "test-asr", false, config, Instant::now()));
+    eventually("asr re-applied on bundled", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap_or("").is_empty()
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None, "already bundled must not propose");
+}
+
+#[test]
+fn asr_bundled_switch_failure_never_claims_switched_and_allows_retry() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+
+    // Put core into external mode with a saved caption permission file, then alter the file on disk
+    // so `expire_caption_permission` refuses switching server with 409 `realtime_settings_invalid`.
+    let core = run.link.backend().core();
+    let mut slot = astarot_ui::RequestSlot::new();
+    slot.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "haas-ja" })),
+    );
+    eventually("external saved", || slot.poll(&run.link).is_some());
+    assert!(core.set_caption_permission(&core.caption_permission(), true));
+
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    let applied_path = config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap().to_owned();
+    assert!(!applied_path.is_empty());
+
+    // Tamper with the saved permission project file so the server switch write fails cleanly.
+    let perm_path = run.dir.path().join("mic-caption-worker.json");
+    let original_perm = std::fs::read_to_string(&perm_path).expect("permission file exists");
+    std::fs::write(&perm_path, r#"{"changed": true}"#).expect("tamper permission file");
+
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    eventually("switch fails without claiming switched", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        matches!(downloads.bundled_proposal().phase(), Some(Phase::Failed { .. }))
+    });
+    assert_eq!(downloads.bundled_proposal().outcome(), None, "must never report Switched on failure");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external", "server stayed external");
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], applied_path, "model apply stayed intact");
+    if let Some(Phase::Failed { message }) = downloads.bundled_proposal().phase() {
+        assert!(!message.is_empty());
+        assert!(!message.contains("realtime_settings_invalid"), "error must be localized: {message}");
+    }
+
+    // Restore the file and retry: now switching succeeds cleanly.
+    std::fs::write(&perm_path, &original_perm).expect("restore permission file");
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    eventually("retry succeeds", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.bundled_proposal().outcome() == Some(Outcome::Switched)
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+}
+
+#[test]
+fn user_registered_asr_model_apply_proposes_bundled_switch_only_when_external() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+    use astarot_ui::user_models::{UserModels, expected_of};
+
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let dialogs = astarot_platform::Platform::noop("0.10.0-test", true).dialogs;
+
+    let mut set_ext = astarot_ui::RequestSlot::new();
+    set_ext.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
+    );
+    eventually("external saved", || set_ext.poll(&run.link).is_some());
+
+    let downloads = read_catalog(&run);
+    let uses = downloads.uses().to_vec();
+    let asr_file = run.dir.path().join("custom-asr.gguf");
+    let tts_file = run.dir.path().join("custom-tts.gguf");
+    std::fs::write(&asr_file, [b"GGUF".as_slice(), &[b'a'; 60]].concat()).unwrap();
+    std::fs::write(&tts_file, [b"GGUF".as_slice(), &[b't'; 60]].concat()).unwrap();
+
+    let mut user_models = UserModels::new();
+    eventually("user models initialized", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy()
+    });
+
+    // Register a custom TTS model and a custom ASR model.
+    user_models.fill_for_test("japanese", "My TTS", &[("model", tts_file.to_str().unwrap())]);
+    assert!(user_models.register(&run.link, &uses, Instant::now()));
+    eventually("tts registered", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.models().iter().any(|m| m.target == "japanese")
+    });
+    let tts_id = user_models.models().iter().find(|m| m.target == "japanese").unwrap().id.clone();
+
+    user_models.fill_for_test("asr", "My ASR", &[("model", asr_file.to_str().unwrap())]);
+    assert!(user_models.register(&run.link, &uses, Instant::now()));
+    eventually("asr registered", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.models().iter().any(|m| m.target == "asr")
+    });
+    let asr_id = user_models.models().iter().find(|m| m.target == "asr").unwrap().id.clone();
+
+    // Applying custom TTS while external must NOT propose.
+    let tts_expected = expected_of(config, "japanese").unwrap();
+    assert!(user_models.apply(&run.link, &tts_id, &tts_expected, Instant::now()));
+    eventually("custom tts applied", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy()
+    });
+    assert_eq!(user_models.bundled_proposal().phase(), None);
+
+    // Applying custom ASR while external opens the proposal; accepting switches to bundled.
+    let asr_expected = expected_of(config, "asr").unwrap();
+    assert!(user_models.apply(&run.link, &asr_id, &asr_expected, Instant::now()));
+    eventually("custom asr applied and proposal opened", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy() && user_models.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+    assert!(user_models.bundled_proposal_mut().accept(&run.link));
+    eventually("custom asr switched to bundled", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.bundled_proposal().outcome() == Some(Outcome::Switched)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+
+    // Re-applying custom ASR once already bundled must NOT open the proposal.
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("");
+        next
+    });
+    let asr_expected = expected_of(config, "asr").unwrap();
+    assert!(user_models.apply(&run.link, &asr_id, &asr_expected, Instant::now()));
+    eventually("custom asr re-applied on bundled", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy() && !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap_or("").is_empty()
+    });
+    assert_eq!(user_models.bundled_proposal().phase(), None);
+}
+
+#[test]
 fn settings_app_transcription_review_click_and_vad_download_keep_card_pinned() {
     use astarot_core::config::keys;
     use astarot_i18n::keys::{model_catalog, model_downloads as dl_text};

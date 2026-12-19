@@ -9,6 +9,7 @@ pub mod advanced_page;
 pub mod appearance_page;
 pub mod avatar_controls;
 pub mod bench;
+pub mod bundled_asr_proposal;
 pub mod caption_look;
 pub mod captions_page;
 pub mod desktop_captions;

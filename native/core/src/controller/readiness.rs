@@ -13,11 +13,17 @@
 //! does not answer), and that refusal says why. What is not known blocks nothing.
 
 use super::Core;
+use super::audio_devices::Source;
+use super::realtime_asr::pinned_endpoint;
 use super::resource_budget::{self, Budget, OverBudget};
+use super::voice::Voice;
 use crate::config::keys;
+use crate::errors::UiErrorCode;
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
-use astarot_speech_server::settings::{ProfileSettings, Settings as SpeechServerSettings};
+use astarot_speech_server::settings::Settings as SpeechServerSettings;
+use astarot_transcription::speechcpp;
+use astarot_tts::client::SpeechCppTts;
 use astarot_tts::settings::VoiceSettings;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -76,8 +82,20 @@ pub enum Reason {
     TranslationUnavailable,
     /// ...and is being downloaded.
     TranslationDownloading,
+    /// No speech recognition engine is chosen (non-realtime transcription on Windows).
+    AsrEngine,
     /// The bundled speech recognition server lacks its model or its voice activity model.
     AsrModels,
+    /// A model file configured for the bundled speech recognition server is missing or not GGUF.
+    AsrModelInvalid,
+    /// The external speech recognition server URL is empty or not a local address.
+    AsrExternalServer,
+    /// The external speech recognition server has no model name selected.
+    AsrExternalModel,
+    /// Realtime speech recognition has no input device chosen and does not follow the system default.
+    AsrEndpoint,
+    /// Mic input's external caption worker needs local permission approval or repair.
+    AsrCaptionPermission,
     /// Chat reading's language is not one it reads.
     OcrLanguage,
     /// The models of chat reading's language are not on this PC.
@@ -86,6 +104,10 @@ pub enum Reason {
     TtsSource,
     /// Text to speech has no output device on a route other than the managed one.
     TtsOutputDevice,
+    /// Text to speech reads only translated text while Translation is off or the target slot is disabled.
+    TtsTranslation,
+    /// Japanese text to speech uses a non-speech.cpp engine with no voice selected.
+    TtsEngineVoice,
     /// No language has a voice to read with.
     TtsModel,
     /// The voice changer's model or runtime is not chosen.
@@ -164,6 +186,44 @@ pub enum ChatReading {
     ModelsMissing,
 }
 
+/// One speech recognition switch's static readiness, aligned with `set_enable_transcription` and
+/// `prepare_realtime`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Recognition {
+    /// Static preconditions are satisfied.
+    #[default]
+    Ready,
+    /// Non-realtime recognition with no engine chosen (`TRANSCRIPTION_ENGINE_NOT_SELECTED`).
+    EngineUnset,
+    /// Local caption worker permission approval or repair is required (`mic_caption_permission_required`).
+    CaptionPermission,
+    /// No device selected and not following the system default (`realtime_endpoint_required`).
+    EndpointMissing,
+    /// Bundled server lacks its recognition model or VAD model (`realtime_asr_model_missing` / `realtime_vad_model_missing`).
+    BundledModelsMissing,
+    /// Bundled server's model/VAD/diarization file is missing or not a valid GGUF (`speech_server_model_invalid`).
+    BundledModelInvalid,
+    /// External server URL is empty or not a local address (`realtime_base_url_invalid` / `realtime_models_unavailable`).
+    ExternalServerInvalid,
+    /// External server has no model selected (`realtime_model_required`).
+    ExternalModelMissing,
+}
+
+impl Recognition {
+    fn block(self) -> Option<Block> {
+        match self {
+            Recognition::Ready => None,
+            Recognition::EngineUnset => Some(Block::one(Reason::AsrEngine, Some(Action::Transcription))),
+            Recognition::CaptionPermission => Some(Block::one(Reason::AsrCaptionPermission, Some(Action::Transcription))),
+            Recognition::EndpointMissing => Some(Block::one(Reason::AsrEndpoint, Some(Action::Transcription))),
+            Recognition::BundledModelsMissing => Some(Block::one(Reason::AsrModels, Some(Action::RecognitionSetup))),
+            Recognition::BundledModelInvalid => Some(Block::one(Reason::AsrModelInvalid, Some(Action::Transcription))),
+            Recognition::ExternalServerInvalid => Some(Block::one(Reason::AsrExternalServer, Some(Action::Transcription))),
+            Recognition::ExternalModelMissing => Some(Block::one(Reason::AsrExternalModel, Some(Action::Transcription))),
+        }
+    }
+}
+
 /// Text to speech's saved settings, as far as the rule reads them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Speech {
@@ -171,7 +231,11 @@ pub struct Speech {
     pub reads_nothing: bool,
     /// The route is not the managed one and no output device is chosen.
     pub output_missing: bool,
-    /// Whether some language has a voice to read with; `None` while the speech servers'
+    /// Reads only translated text while Translation is off or the target slot is disabled.
+    pub translation_off: bool,
+    /// Japanese reads through an engine other than speech.cpp with no voice chosen.
+    pub engine_voice_missing: bool,
+    /// Whether the needed language(s) have a voice to read with; `None` while the speech servers'
     /// settings are not known.
     pub voice_ready: Option<bool>,
 }
@@ -191,8 +255,8 @@ pub struct VoiceChanger {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Inputs {
     pub translation: LocalTranslation,
-    /// The bundled speech recognition server lacks a model it needs.
-    pub recognition_models_missing: bool,
+    /// Static readiness for `[Mic input, Listening]`.
+    pub recognition: [Recognition; 2],
     pub chat_reading: Option<ChatReading>,
     pub speech: Option<Speech>,
     pub voice_changer: Option<VoiceChanger>,
@@ -219,10 +283,9 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
         blocks.insert(Feature::Translation, block);
     }
 
-    if inputs.recognition_models_missing {
-        // The models are fixed where the switch is (#1225): the first-run setup reviews them.
-        for feature in [Feature::TranscriptionSend, Feature::TranscriptionReceive] {
-            blocks.insert(feature, Block::one(Reason::AsrModels, Some(Action::RecognitionSetup)));
+    for (feature, state) in [Feature::TranscriptionSend, Feature::TranscriptionReceive].into_iter().zip(inputs.recognition) {
+        if let Some(block) = state.block() {
+            blocks.insert(feature, block);
         }
     }
 
@@ -240,6 +303,8 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
         let missing: Vec<Reason> = [
             (speech.reads_nothing, Reason::TtsSource),
             (speech.output_missing, Reason::TtsOutputDevice),
+            (speech.translation_off, Reason::TtsTranslation),
+            (speech.engine_voice_missing, Reason::TtsEngineVoice),
             (speech.voice_ready == Some(false), Reason::TtsModel),
         ]
         .into_iter()
@@ -336,15 +401,20 @@ impl Core {
         let config = self.config();
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
         let voice = config.read(keys::VOICE_SETTINGS);
+        let realtime_toggles = self.realtime_toggles();
+        let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        let recognition = [Source::Mic, Source::Speaker].map(|source| {
+            let profile = self.recognition_profile(source);
+            let permission_required = realtime_toggles && self.realtime_caption_permission_required(source);
+            let bundled_files_valid = speech_servers.start_options(profile).is_ok();
+            recognition_readiness(realtime_toggles, &engine, &realtime, &speech_servers, source, profile, permission_required, bundled_files_valid)
+        });
         Inputs {
             translation: self.local_translation_readiness(),
-            recognition_models_missing: recognition_models_missing(
-                &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
-                &config.read(keys::REALTIME_ASR_SETTINGS),
-                speech_servers.profile(Profile::Asr),
-            ),
+            recognition,
             chat_reading: Some(self.chat_reading_readiness()),
-            speech: Some(speech_readiness(&voice, Some(&speech_servers))),
+            speech: Some(self.speech_readiness_now(&voice, &speech_servers)),
             voice_changer: Some(voice_changer_readiness(
                 &config.read(keys::DIRECT_VOICE_SETTINGS),
                 Some(&voice),
@@ -362,7 +432,7 @@ impl Core {
     /// The local translation model the selected translator needs, if it is missing.
     fn local_translation_readiness(&self) -> LocalTranslation {
         let config = self.config();
-        if self.delivery_inputs().engine != super::languages::LOCAL_ENGINE {
+        if !self.translation_loads_local() {
             return LocalTranslation::Ready;
         }
         let weight = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
@@ -372,6 +442,45 @@ impl Core {
         }
         let (downloading, downloadable) = self.translation_download_state(&weight);
         LocalTranslation::Missing { downloading, downloadable }
+    }
+
+    /// Text to speech's static readiness using the same language-to-role resolution as `enable_tts`.
+    fn speech_readiness_now(&self, voice: &VoiceSettings, servers: &SpeechServerSettings) -> Speech {
+        let reads_nothing = voice.mode == "off" && voice.mic_mode == "off";
+        let output_missing = voice.playback_device().trim().is_empty();
+        if reads_nothing {
+            return speech_readiness(voice, Some(servers));
+        }
+        let translating = self.config().read(keys::ENABLE_TRANSLATION);
+        match Voice::speech_roles(self, voice, translating) {
+            Err(code) if code == UiErrorCode::TtsTranslationNotReady.as_str() => Speech {
+                reads_nothing: false,
+                output_missing,
+                translation_off: true,
+                engine_voice_missing: false,
+                voice_ready: Some(true),
+            },
+            Ok(roles) if !roles.is_empty() => {
+                let japanese_needed = roles.contains(&"japanese");
+                let multilingual_needed = roles.contains(&"multilingual");
+                let engine_voice_missing = japanese_needed
+                    && voice.japanese_engine != astarot_tts::settings::SPEECHCPP
+                    && !filled(&voice.engine_voice_id);
+                let japanese_ok = !japanese_needed
+                    || voice.japanese_engine != astarot_tts::settings::SPEECHCPP
+                    || speechcpp_tts_role_ready(Profile::Japanese, &voice.japanese_server, &voice.japanese_url, servers, true);
+                let multilingual_ok = !multilingual_needed
+                    || speechcpp_tts_role_ready(Profile::Multilingual, &voice.multilingual_server, &voice.multilingual_url, servers, true);
+                Speech {
+                    reads_nothing: false,
+                    output_missing,
+                    translation_off: false,
+                    engine_voice_missing,
+                    voice_ready: Some(japanese_ok && multilingual_ok),
+                }
+            }
+            _ => speech_readiness(voice, Some(servers)),
+        }
     }
 
     /// Chat reading's language and models (`/get/data/ocr_model_readiness`).
@@ -387,20 +496,71 @@ impl Core {
     }
 }
 
-/// The local speech recognition on the bundled server needs the asr profile's model and its voice
-/// activity model. Unknown realtime settings ask for nothing.
-fn recognition_models_missing(engine: &Value, realtime: &RealtimeAsrSettings, asr: &ProfileSettings) -> bool {
-    if engine.as_str() != Some(crate::languages::LOCAL_SPEECH_ENGINE) || !realtime.bundled() {
-        return false;
+/// Static readiness for one speech recognition switch (`Mic input` or `Listening`), using the
+/// same checks as `set_enable_transcription`, `prepare_realtime` and `start_asr_server`.
+#[allow(clippy::too_many_arguments)]
+fn recognition_readiness(
+    realtime_toggles: bool,
+    engine: &Value,
+    realtime: &RealtimeAsrSettings,
+    servers: &SpeechServerSettings,
+    source: Source,
+    profile: Profile,
+    permission_required: bool,
+    bundled_files_valid: bool,
+) -> Recognition {
+    if !realtime_toggles {
+        return if engine.as_str().is_none_or(|value| !filled(value)) {
+            Recognition::EngineUnset
+        } else {
+            Recognition::Ready
+        };
     }
-    !filled(&asr.model) || !filled(&asr.vad_model)
+    if permission_required {
+        return Recognition::CaptionPermission;
+    }
+    let input = match source {
+        Source::Mic => &realtime.mic,
+        Source::Speaker => &realtime.speaker,
+    };
+    if !input.follow_devices && pinned_endpoint(input).is_err() {
+        return Recognition::EndpointMissing;
+    }
+    if realtime.bundled() {
+        let asr = servers.profile(Profile::Asr);
+        let model = if profile == Profile::AsrListening { &asr.listening_model } else { &asr.model };
+        if !filled(model) || !filled(&asr.vad_model) {
+            return Recognition::BundledModelsMissing;
+        }
+        if !bundled_files_valid {
+            return Recognition::BundledModelInvalid;
+        }
+        return Recognition::Ready;
+    }
+    if speechcpp::local_url(&realtime.base_url).is_none() {
+        return Recognition::ExternalServerInvalid;
+    }
+    if !filled(&realtime.model) {
+        return Recognition::ExternalModelMissing;
+    }
+    Recognition::Ready
+}
+
+fn speechcpp_tts_role_ready(profile: Profile, server: &str, url: &str, servers: &SpeechServerSettings, check_files: bool) -> bool {
+    if server == "bundled" {
+        filled(&servers.profile(profile).model) && (!check_files || servers.start_options(profile).is_ok())
+    } else {
+        SpeechCppTts::new(url).is_ok()
+    }
 }
 
 /// What text to speech misses, from its saved settings and the speech servers' profiles.
 fn speech_readiness(voice: &VoiceSettings, servers: Option<&SpeechServerSettings>) -> Speech {
     Speech {
         reads_nothing: voice.mode == "off" && voice.mic_mode == "off",
-        output_missing: voice.routing != "managed" && !filled(&voice.output_device),
+        output_missing: voice.playback_device().trim().is_empty(),
+        translation_off: false,
+        engine_voice_missing: false,
         voice_ready: servers.map(|servers| {
             // A language reads through the bundled speech.cpp server unless its server is the
             // user's own; there it needs the profile's model. Japanese may also be read by an
@@ -559,7 +719,7 @@ mod tests {
 
     #[test]
     fn missing_recognition_models_block_both_speech_recognition_switches() {
-        let inputs = Inputs { recognition_models_missing: true, ..Inputs::default() };
+        let inputs = Inputs { recognition: [Recognition::BundledModelsMissing; 2], ..Inputs::default() };
         assert_eq!(reasons(&inputs), [("transcription_send", Reason::AsrModels), ("transcription_receive", Reason::AsrModels)]);
         assert!(blocks(&inputs).values().all(|block| block.action == Some(Action::RecognitionSetup)));
     }
@@ -580,10 +740,12 @@ mod tests {
         assert_eq!(tts(Speech { reads_nothing: true, voice_ready: Some(true), ..Speech::default() }), Some(Block::one(Reason::TtsSource, Some(Action::Tts))));
         assert_eq!(tts(Speech { output_missing: true, voice_ready: Some(true), ..Speech::default() }), Some(Block::one(Reason::TtsOutputDevice, Some(Action::Tts))));
         assert_eq!(tts(Speech { voice_ready: Some(false), ..Speech::default() }), Some(Block::one(Reason::TtsModel, Some(Action::TtsModels))));
-        let all = tts(Speech { reads_nothing: true, output_missing: true, voice_ready: Some(false) }).unwrap();
+        let all = tts(Speech { reads_nothing: true, output_missing: true, voice_ready: Some(false), ..Speech::default() }).unwrap();
         assert_eq!(all, Block { reason: Reason::TtsSource, action: Some(Action::Tts), missing: vec![Reason::TtsSource, Reason::TtsOutputDevice, Reason::TtsModel], over_budget: None });
         let two = tts(Speech { output_missing: true, voice_ready: Some(false), ..Speech::default() }).unwrap();
         assert_eq!((two.reason, two.action, two.missing), (Reason::TtsOutputDevice, Some(Action::Tts), vec![Reason::TtsOutputDevice, Reason::TtsModel]));
+        assert_eq!(tts(Speech { translation_off: true, voice_ready: Some(true), ..Speech::default() }), Some(Block::one(Reason::TtsTranslation, Some(Action::Tts))));
+        assert_eq!(tts(Speech { engine_voice_missing: true, voice_ready: Some(true), ..Speech::default() }), Some(Block::one(Reason::TtsEngineVoice, Some(Action::Tts))));
     }
 
     #[test]
@@ -601,7 +763,7 @@ mod tests {
     fn the_answer_names_each_switch_with_its_block() {
         let inputs = Inputs {
             translation: LocalTranslation::Missing { downloading: true, downloadable: None },
-            speech: Some(Speech { reads_nothing: true, output_missing: true, voice_ready: Some(true) }),
+            speech: Some(Speech { reads_nothing: true, output_missing: true, voice_ready: Some(true), ..Speech::default() }),
             ..Inputs::default()
         };
         assert_eq!(
@@ -642,17 +804,31 @@ mod tests {
     }
 
     #[test]
-    fn recognition_needs_both_models_of_the_bundled_server_only() {
-        let asr = |model: &str, vad: &str| servers(json!({ "asr": { "model": model, "vad_model": vad } })).profile(Profile::Asr).clone();
+    fn recognition_checks_both_bundled_and_external_servers_and_engine_selection() {
+        let asr = |model: &str, vad: &str| servers(json!({ "asr": { "model": model, "vad_model": vad } }));
         let realtime = |value: Value| RealtimeAsrSettings::from_stored(&value);
         let bundled = realtime(json!({ "server": "bundled" }));
         let engine = json!("SpeechCpp");
-        assert!(!recognition_models_missing(&engine, &bundled, &asr("a.bin", "v.bin")));
-        assert!(recognition_models_missing(&engine, &bundled, &asr("", "v.bin")));
-        assert!(recognition_models_missing(&engine, &bundled, &asr("a.bin", "  ")));
-        assert!(!recognition_models_missing(&engine, &realtime(json!({ "server": "external" })), &asr("", "")));
-        assert!(!recognition_models_missing(&json!("Whisper"), &bundled, &asr("", "")));
-        assert!(!recognition_models_missing(&engine, &realtime(json!(null)), &asr("", "")), "unknown realtime settings ask for nothing");
+        let check = |rt_toggles, eng: &Value, rt: &RealtimeAsrSettings, srv: &SpeechServerSettings, perm, files_ok| {
+            recognition_readiness(rt_toggles, eng, rt, srv, Source::Mic, Profile::Asr, perm, files_ok)
+        };
+        assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), false, true), Recognition::Ready);
+        assert_eq!(check(true, &engine, &bundled, &asr("", "v.gguf"), false, false), Recognition::BundledModelsMissing);
+        assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "  "), false, false), Recognition::BundledModelsMissing);
+        assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), false, false), Recognition::BundledModelInvalid);
+        // Linux (realtime_toggles == true) still checks bundled models even when engine is null or cloud.
+        assert_eq!(check(true, &json!(null), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
+        assert_eq!(check(true, &json!("Google"), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
+        // External server needs both a valid local base_url and a non-empty model name.
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })), &asr("a.gguf", "v.gguf"), false, true), Recognition::ExternalModelMissing);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "https://example.invalid", "model": "qwen" })), &asr("", ""), false, false), Recognition::ExternalServerInvalid);
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "qwen" })), &asr("", ""), false, false), Recognition::Ready);
+        // Missing pinned endpoint and missing caption permission block before start.
+        assert_eq!(check(true, &engine, &realtime(json!({ "server": "bundled", "mic": { "follow_devices": false, "follow_default": false, "endpoint": null } })), &asr("a.gguf", "v.gguf"), false, true), Recognition::EndpointMissing);
+        assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), true, true), Recognition::CaptionPermission);
+        // Non-realtime (Windows without SpeechCpp): requires an engine to be selected.
+        assert_eq!(check(false, &json!(null), &bundled, &asr("", ""), false, false), Recognition::EngineUnset);
+        assert_eq!(check(false, &json!("Google"), &bundled, &asr("", ""), false, false), Recognition::Ready);
     }
 
     /// The speech servers' settings with these profiles, as their check keeps them.

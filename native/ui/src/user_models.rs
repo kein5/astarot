@@ -33,6 +33,7 @@ use cpui::{FontWeight, Ui};
 use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, separator, setting_group, status_readout};
 use serde_json::{Value, json};
 
+use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{error_words as download_error_words, file_size};
 use crate::settings_frame::{PageUi, sections};
@@ -219,7 +220,7 @@ enum Sent {
     /// A registration of this name for this use, and the ids that had it before.
     Register { target: String, name: String, before: Vec<String> },
     Remove,
-    Apply,
+    Apply { target: String },
 }
 
 /// The registrations over a [`CoreLink`], and the form that adds one.
@@ -249,6 +250,8 @@ pub struct UserModels {
     /// Why the form was not sent, by its problem's name.
     problem: Option<&'static str>,
     picker_problem: bool,
+    /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
+    bundled_proposal: BundledAsrProposal,
 }
 
 /// The picker of a file of the form, by the file's role.
@@ -268,6 +271,16 @@ impl UserModels {
     /// Whether a request waits for its answer.
     pub fn is_busy(&self) -> bool {
         self.request.is_pending()
+    }
+
+    /// Proposal to switch to the bundled ASR server after applying a user ASR model while external.
+    pub fn bundled_proposal(&self) -> &BundledAsrProposal {
+        &self.bundled_proposal
+    }
+
+    /// Mutable access to the bundled ASR server proposal state.
+    pub fn bundled_proposal_mut(&mut self) -> &mut BundledAsrProposal {
+        &mut self.bundled_proposal
     }
 
     fn take_state(&mut self, state: &Value) {
@@ -292,6 +305,7 @@ impl UserModels {
         if !ready {
             return None;
         }
+        let switching = self.bundled_proposal.poll(link, Some(link.backend().core().config()));
         // A read sent before a change that went through tells the list from before it.
         if let Some(reply) = self.read.poll(link)
             && !std::mem::take(&mut self.read_stale)
@@ -309,12 +323,20 @@ impl UserModels {
                     self.refusal = None;
                     // The form is cleared once the list holds a new model with the name sent;
                     // a duplicate refused must not read as the model just registered.
-                    if let Some(Sent::Register { target, name, before }) = sent
-                        && self.models.iter().any(|model| model.target == target && model.name == name && !before.contains(&model.id))
-                    {
-                        self.name.clear();
-                        self.paths.clear();
-                        self.problem = None;
+                    match sent {
+                        Some(Sent::Register { target, name, before })
+                            if self.models.iter().any(|model| model.target == target && model.name == name && !before.contains(&model.id)) =>
+                        {
+                            self.name.clear();
+                            self.paths.clear();
+                            self.problem = None;
+                        }
+                        Some(Sent::Apply { target })
+                            if target == "asr" && is_external_asr_server(Some(link.backend().core().config())) =>
+                        {
+                            self.bundled_proposal.propose();
+                        }
+                        _ => {}
                     }
                 }
                 Err(error) => {
@@ -352,7 +374,7 @@ impl UserModels {
             self.read_at = Some(now);
             self.read.send(link, &endpoint::get_data("user_models"), None);
         }
-        (self.read.is_pending() || self.request.is_pending()).then_some(Duration::from_millis(250))
+        (self.read.is_pending() || self.request.is_pending() || switching).then_some(Duration::from_millis(250))
     }
 
     fn send(&mut self, link: &CoreLink, name: &str, request: &Value, sent: Sent, now: Instant) {
@@ -389,7 +411,8 @@ impl UserModels {
         if self.is_busy() || !link.is_ready() {
             return false;
         }
-        self.send(link, "apply_user_model", &json!({ "id": id, "expected": expected }), Sent::Apply, now);
+        let target = self.models.iter().find(|model| model.id == id).map(|model| model.target.clone()).unwrap_or_default();
+        self.send(link, "apply_user_model", &json!({ "id": id, "expected": expected }), Sent::Apply { target }, now);
         true
     }
 
@@ -444,6 +467,24 @@ impl UserModels {
         dialogs: &dyn DialogService,
         now: Instant,
     ) {
+        self.show_with_navigation(ui, theme, page, config, link, uses, dialogs, now, None);
+    }
+
+    /// Same as [`Self::show`], with an optional callback to open Settings → Speech recognition
+    /// (ASR) when switching to the bundled server fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_navigation(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        uses: &[Use],
+        dialogs: &dyn DialogService,
+        now: Instant,
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let busy = self.is_busy();
         let small = theme.typography.description;
@@ -462,6 +503,7 @@ impl UserModels {
                     if let Some(code) = &self.refusal {
                         status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
                     }
+                    self.bundled_proposal.show_outcome(ui, theme);
                     if self.models.is_empty() {
                         ui.text(tr!(own::NONE)).text_size(small).text_color(quiet);
                     }
@@ -633,6 +675,7 @@ impl UserModels {
             });
         });
 
+        self.show_bundled_proposal(ui, theme, link, Some(config), on_open_transcription);
         let Some(link) = link.filter(|link| link.is_ready()) else { return };
         if let Some((id, expected)) = apply {
             self.apply(link, &id, &expected, now);
@@ -649,6 +692,18 @@ impl UserModels {
                 self.picker_problem = true;
             }
         }
+    }
+
+    /// Draws the post-ASR-apply bundled-server proposal dialog when active.
+    pub fn show_bundled_proposal(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        config: Option<&Config>,
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
+        self.bundled_proposal.show(ui, theme, link, config, on_open_transcription);
     }
 }
 

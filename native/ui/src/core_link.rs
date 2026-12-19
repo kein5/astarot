@@ -274,6 +274,18 @@ impl CoreError {
             Self::RunEnded { .. } => None,
         }
     }
+
+    /// The detailed refusal reason (`details.reason`), when the core gave one.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Refused { result, .. } => result
+                .get("details")
+                .and_then(|details| details.get("reason"))
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty()),
+            Self::RunEnded { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for CoreError {

@@ -224,6 +224,8 @@ pub struct RealtimeSnapshot {
     pub utterance_count: u64,
     pub mute_sync_notice: Option<String>,
     pub last_error: Option<String>,
+    pub last_error_code: Option<String>,
+    pub last_error_page: Option<crate::settings_frame::PageId>,
     pub backend_exit_code: Option<i32>,
 }
 
@@ -262,6 +264,9 @@ struct SharedState {
     /// Key of the current VRChat mute-sync notice, resolved lazily on snapshot/draw so a notice
     /// arriving before `astarot_i18n::install` still shows in the UI language.
     mute_sync_notice_key: Option<Key>,
+    /// Last core refusal payload (`endpoint`, `status`, `result`), resolved lazily on snapshot/draw
+    /// so language changes update the error text immediately.
+    last_error_source: Option<(String, u16, Value)>,
     waker: Option<Waker>,
 }
 
@@ -271,11 +276,40 @@ impl SharedState {
         snap.mic_request_pending = self.mic_request_pending();
         if let Some(code) = self.backend_exit_error_code {
             snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
+            snap.last_error_code = Some("backend_exited".to_owned());
+            snap.last_error_page = None;
+        } else if let Some((endpoint, status, result)) = &self.last_error_source {
+            let (text, code, page) = extract_error(endpoint, *status, result);
+            snap.last_error = Some(text);
+            snap.last_error_code = code;
+            snap.last_error_page = page;
         }
         if let Some(key) = self.mute_sync_notice_key {
             snap.mute_sync_notice = Some(key.to_string());
         }
         snap
+    }
+
+    fn set_error(&mut self, endpoint: &str, status: u16, result: &Value) {
+        let (text, code, page) = extract_error(endpoint, status, result);
+        self.snapshot.last_error = Some(text);
+        self.snapshot.last_error_code = code;
+        self.snapshot.last_error_page = page;
+        self.last_error_source = Some((endpoint.to_owned(), status, result.clone()));
+    }
+
+    fn set_local_error(&mut self, text: String, page: Option<crate::settings_frame::PageId>) {
+        self.snapshot.last_error = Some(text);
+        self.snapshot.last_error_code = None;
+        self.snapshot.last_error_page = page;
+        self.last_error_source = None;
+    }
+
+    fn clear_error(&mut self) {
+        self.snapshot.last_error = None;
+        self.snapshot.last_error_code = None;
+        self.snapshot.last_error_page = None;
+        self.last_error_source = None;
     }
     /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
     /// the backend has ended: it answers nothing any more, so there is nothing left to take back,
@@ -297,7 +331,7 @@ impl SharedState {
         self.accepting_speech = false;
         if code != 0 && !shutting_down {
             self.snapshot.phase = RealtimePhase::Error;
-            self.snapshot.last_error = None;
+            self.clear_error();
             self.backend_exit_error_code = Some(code);
         } else if matches!(self.snapshot.phase, RealtimePhase::Starting | RealtimePhase::Stopping) {
             self.snapshot.phase = RealtimePhase::Stopped;
@@ -877,6 +911,8 @@ impl RealtimeController {
             utterance_count: 0,
             mute_sync_notice: None,
             last_error: None,
+            last_error_code: None,
+            last_error_page: None,
             backend_exit_code: None,
         };
 
@@ -900,6 +936,7 @@ impl RealtimeController {
             accepting_speech: false,
             backend_exit_error_code: None,
             mute_sync_notice_key: None,
+            last_error_source: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -1117,7 +1154,7 @@ impl RealtimeController {
         let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.phase = RealtimePhase::Starting;
-            guard.snapshot.last_error = None;
+            guard.clear_error();
             if guard.mic_op_in_flight || guard.pending_mic_op.is_some() {
                 guard.pending_start = true;
             } else {
@@ -1594,32 +1631,45 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn extract_error_text(status: u16, result: &Value) -> String {
-    if let Some(obj) = result.as_object() {
-        let code = obj.get("error_code").and_then(Value::as_str);
-        match result["details"]["reason"].as_str().or(code) {
-            Some("mic_caption_permission_required") => return text::CAPTION_PERMISSION_REQUIRED.to_string(),
-            Some("asr_capture_start_timeout") => return astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT.to_string(),
-            Some("realtime_capture_failed") => return astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED.to_string(),
-            Some("realtime_capture_stop_failed") => return text::MIC_STOP_UNCONFIRMED.to_string(),
-            Some("asr_capture_stream_create_failed") => return text::MIC_OPEN_FAILED.to_string(),
-            Some("mic_caption_worker_failed") => return text::CAPTION_WORKER_FAILED.to_string(),
-            _ => {}
-        }
-        let msg = obj.get("message").and_then(Value::as_str);
-        match (code, msg) {
-            (Some(c), Some(m)) if !m.is_empty() => return format!("{c}: {m}"),
-            (Some(c), _) => return c.to_string(),
-            (None, Some(m)) if !m.is_empty() => return m.to_string(),
-            _ => {}
-        }
+fn default_page_for_endpoint(endpoint: &str) -> Option<crate::settings_frame::PageId> {
+    use crate::settings_frame::PageId;
+    match endpoint {
+        "/set/enable/transcription_send"
+        | "/set/disable/transcription_send"
+        | "/run/transcription_recognition_error" => Some(PageId::Transcription),
+        "/set/data/selected_mic_device"
+        | "/set/data/selected_mic_device_id"
+        | "/set/enable/auto_mic_select"
+        | "/set/disable/auto_mic_select"
+        | "/run/error_device" => Some(PageId::Device),
+        "/run/enable_tts" | "/run/disable_tts" | "/run/stop_voice" => Some(PageId::Tts),
+        "/set/enable/translation"
+        | "/set/disable/translation"
+        | "/run/error_translation_mic_vram_overflow" => Some(PageId::Translation),
+        _ => None,
     }
-    if let Some(s) = result.as_str()
-        && !s.is_empty()
-    {
-        return s.to_string();
-    }
-    format!("HTTP {status}")
+}
+
+fn extract_error(endpoint: &str, status: u16, result: &Value) -> (String, Option<String>, Option<crate::settings_frame::PageId>) {
+    let code = result
+        .as_object()
+        .and_then(|obj| obj.get("error_code").or_else(|| obj.get("code")))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let reason = result
+        .get("details")
+        .and_then(|details| details.get("reason"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let fallback_code = if code.is_none() && reason.is_none() {
+        format!("HTTP {status}")
+    } else {
+        endpoint.to_owned()
+    };
+    let (text, _) = crate::notices::resolve_error_text(code, reason, result, &fallback_code);
+    let key_code = reason.or(code).map(str::to_owned);
+    let page = crate::notices::refusal_page(code, reason, default_page_for_endpoint(endpoint));
+    (text, key_code, page)
 }
 
 fn is_realtime_stale_start(result: &Value) -> bool {
@@ -1951,7 +2001,7 @@ fn handle_backend_line(
                     // Superseded by a newer user selection: proceed to the latest choice.
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
                     if !guard.snapshot.mic_active {
@@ -1969,7 +2019,7 @@ fn handle_backend_line(
                 } else if guard.pending_mic_op.is_some() {
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
                     guard.sync_mic_selection_pending();
@@ -1983,11 +2033,11 @@ fn handle_backend_line(
                     // User switched back to Auto while disabling failed: honor the latest intent.
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(if status >= 400 {
-                        extract_error_text(status, result)
+                    if status >= 400 {
+                        guard.set_error(endpoint, status, result);
                     } else {
-                        tr!(text::AUTO_MIC_OFF_FAILED).to_string()
-                    });
+                        guard.set_local_error(tr!(text::AUTO_MIC_OFF_FAILED).to_string(), Some(crate::settings_frame::PageId::Device));
+                    }
                     guard.pending_mic_op = None;
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
@@ -2023,7 +2073,7 @@ fn handle_backend_line(
                     } else {
                         guard.snapshot.mic_active = true;
                         guard.snapshot.phase = RealtimePhase::Listening;
-                        guard.snapshot.last_error = None;
+                        guard.clear_error();
                         guard.accepting_speech = true;
                         guard.session_epoch += 1;
                         if let Some(core_gen) = started_core_mic_gen {
@@ -2052,11 +2102,11 @@ fn handle_backend_line(
                     if guard.pending_stop_request_id.is_none() {
                         guard.snapshot.phase = RealtimePhase::Error;
                     }
-                    guard.snapshot.last_error = Some(if status >= 400 {
-                        extract_error_text(status, result)
+                    if status >= 400 {
+                        guard.set_error(endpoint, status, result);
                     } else {
-                        tr!(text::MIC_START_FAILED).to_string()
-                    });
+                        guard.set_local_error(tr!(text::MIC_START_FAILED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                    }
                 }
             }
             "/set/disable/transcription_send" => {
@@ -2099,11 +2149,11 @@ fn handle_backend_line(
                         }
                     } else {
                         guard.snapshot.phase = RealtimePhase::Error;
-                        guard.snapshot.last_error = Some(if status >= 400 {
-                            extract_error_text(status, result)
+                        if status >= 400 {
+                            guard.set_error(endpoint, status, result);
                         } else {
-                            tr!(text::MIC_STOP_UNCONFIRMED).to_string()
-                        });
+                            guard.set_local_error(tr!(text::MIC_STOP_UNCONFIRMED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                        }
                     }
                 }
             }
@@ -2252,7 +2302,7 @@ fn handle_backend_line(
                             .unwrap_or(astarot_i18n::keys::voice_ui::errors::VOICE_REQUEST_FAILED)
                     });
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             "/set/enable/translation" | "/set/disable/translation" => {
@@ -2261,7 +2311,7 @@ fn handle_backend_line(
                 {
                     guard.snapshot.translation_enabled = val;
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             // The core turned translation off by itself (the GPU ran out of memory): it says so
@@ -2277,7 +2327,7 @@ fn handle_backend_line(
                 {
                     guard.snapshot.send_to_chatbox = val;
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             "/set/enable/overlay_desktop" | "/set/disable/overlay_desktop" => {
@@ -2299,7 +2349,7 @@ fn handle_backend_line(
                         guard.snapshot.caption_overlay_enabled = val;
                         sync_caption_overlay_enabled = Some((val, guard.caption_overlay_request_seq));
                     } else if status >= 400 {
-                        guard.snapshot.last_error = Some(extract_error_text(status, result));
+                        guard.set_error(endpoint, status, result);
                     }
                 }
             }
@@ -2349,8 +2399,7 @@ fn handle_backend_line(
             "/run/error_device"
             | "/run/message_output_error"
             | "/run/error_translation_mic_vram_overflow" => {
-                let err_text = extract_error_text(status, result);
-                guard.snapshot.last_error = Some(err_text);
+                guard.set_error(endpoint, status, result);
                 if endpoint != "/run/message_output_error" {
                     guard.snapshot.phase = RealtimePhase::Error;
                 }
@@ -2359,7 +2408,7 @@ fn handle_backend_line(
             // refused (its status is 200), and names the source: only the microphone's failure
             // is this controller's phase; the listening side's is said and nothing more.
             "/run/transcription_recognition_error" => {
-                guard.snapshot.last_error = Some(extract_error_text(status, result));
+                guard.set_error(endpoint, status, result);
                 if result.get("source").and_then(Value::as_str) != Some("speaker") {
                     guard.snapshot.phase = RealtimePhase::Error;
                 }
@@ -2615,6 +2664,8 @@ mod tests {
             utterance_count: 0,
             mute_sync_notice: None,
             last_error: None,
+            last_error_code: None,
+            last_error_page: None,
             backend_exit_code: None,
         };
         let state = Arc::new(Mutex::new(SharedState {
@@ -2637,6 +2688,7 @@ mod tests {
             accepting_speech: true,
             backend_exit_error_code: None,
             mute_sync_notice_key: None,
+            last_error_source: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2837,21 +2889,29 @@ mod tests {
 
     #[test]
     fn microphone_caption_failures_tell_the_user_what_to_do() {
-        for (reason, message) in [
-            ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED),
-            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT),
-            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED),
-            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED),
-            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED),
-            ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED),
+        use crate::settings_frame::PageId;
+        let _language = astarot_i18n::testing::use_language("ja");
+        for (reason, message, expected_page) in [
+            ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED, PageId::Transcription),
+            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT, PageId::Device),
+            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED, PageId::Device),
+            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED, PageId::Device),
+            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED, PageId::Device),
+            ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED, PageId::Transcription),
+            ("realtime_models_unavailable", astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE, PageId::Transcription),
+            ("realtime_model_required", astarot_i18n::keys::realtime_toggle::REALTIME_MODEL_REQUIRED, PageId::Transcription),
         ] {
-            let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "details":{"reason":reason}});
-            assert_eq!(extract_error_text(400, &result), message.to_string());
+            let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "message": "Realtime microphone recognition is not ready", "details":{"reason":reason}});
+            let (shown, code, page) = extract_error("/set/enable/transcription_send", 400, &result);
+            assert_eq!(shown, message.to_string());
+            assert_eq!(code.as_deref(), Some(reason));
+            assert_eq!(page, Some(expected_page), "{reason}");
         }
     }
 
     #[test]
     fn a_failure_of_speech_recognition_is_said_and_only_the_microphones_is_the_routes_error() {
+        let _language = astarot_i18n::testing::use_language("en");
         let failure = |source: &str| {
             json!({
                 "status": 200,
@@ -2873,7 +2933,8 @@ mod tests {
         hear(&state, &overlay, &shutting_down, failure("speaker"));
         {
             let guard = state.lock().unwrap();
-            assert_eq!(guard.snapshot.last_error.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST: The device went away."));
+            assert_eq!(guard.snapshot.last_error_code.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST"));
+            assert!(guard.snapshot.last_error.as_deref().is_some_and(|e| e.contains("TRANSCRIPTION_DEVICE_LOST") && !e.contains("The device went away.")));
             assert_eq!(guard.snapshot.phase, RealtimePhase::Listening, "the listening side is not the microphone's route");
         }
 
@@ -3197,6 +3258,7 @@ mod tests {
 
     #[test]
     fn rejected_stop_and_mute_sync_loss_are_surfaced_truthfully() {
+        let _language = astarot_i18n::testing::use_language("en");
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();
@@ -3251,6 +3313,7 @@ mod tests {
 
     #[test]
     fn failed_auto_mic_disable_surfaces_error_and_aborts_pending_selection_and_start() {
+        let _language = astarot_i18n::testing::use_language("en");
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();

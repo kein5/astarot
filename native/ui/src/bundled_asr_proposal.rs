@@ -1,0 +1,304 @@
+//! Proposal to switch real-time speech recognition to the bundled server after applying an ASR
+//! model while `REALTIME_ASR_SETTINGS.server` is `"external"` (Decision 417-3).
+//!
+//! Applying a catalog or user-registered ASR model never switches `server` on its own. Instead,
+//! when an ASR model apply succeeds while `server == "external"`, this dialog explains the current
+//! external-server setting, reassures the user that their external URL and model stay saved, and
+//! offers to switch to `"bundled"` or keep `"external"`.
+//!
+//! - Accepting sends `/set/data/realtime_asr_settings` `{ "server": "bundled" }` once (double
+//!   presses while in flight are ignored) and closes only once the core confirms `"bundled"`.
+//! - Declining, clicking outside the dialog, or pressing Escape keeps `"external"` untouched.
+//! - If saving `"bundled"` fails, the dialog stays open in a failed state that distinguishes the
+//!   completed model apply from the failed server switch and offers retry, keeping external, or
+//!   jumping to Settings → Speech recognition (ASR).
+
+use std::time::Duration;
+
+use astarot_core::config::Config;
+use astarot_i18n::keys::main_page;
+use astarot_i18n::keys::model_downloads::bundled_asr_proposal as text;
+use astarot_i18n::tr;
+use cpui::Ui;
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
+use serde_json::{Value, json};
+
+use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
+use crate::notices;
+use crate::settings_frame::PageId;
+
+/// Dialog key for [`BundledAsrProposal`].
+pub const DIALOG_KEY: &str = "asr-bundled-server-proposal";
+
+/// Returns whether real-time speech recognition is currently configured to use an external server.
+pub fn is_external_asr_server(config: Option<&Config>) -> bool {
+    config.is_some_and(|cfg| cfg.get("REALTIME_ASR_SETTINGS")["server"].as_str() == Some("external"))
+}
+
+/// Active phase of the bundled-server proposal dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Proposal open, waiting for the user to accept or keep external.
+    Ask,
+    /// `/set/data/realtime_asr_settings` `{ "server": "bundled" }` is in flight.
+    Switching,
+    /// Switching failed while the model apply itself succeeded.
+    Failed { message: String },
+}
+
+/// Last settled outcome shown as an inline status banner after the dialog closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Switched,
+    KeptExternal,
+}
+
+/// State and rendering for the post-ASR-apply bundled-server proposal dialog.
+#[derive(Default)]
+pub struct BundledAsrProposal {
+    phase: Option<Phase>,
+    pending_open: bool,
+    slot: RequestSlot,
+    outcome: Option<Outcome>,
+    ready_override: Option<bool>,
+}
+
+impl BundledAsrProposal {
+    /// Opens the proposal after an ASR model apply succeeds while `server == "external"`.
+    /// Does nothing if a switch request is already in flight.
+    pub fn propose(&mut self) {
+        if self.slot.is_pending() {
+            return;
+        }
+        self.outcome = None;
+        self.phase = Some(Phase::Ask);
+        self.pending_open = true;
+    }
+
+    /// Clears all state (e.g. when the core link resets or disconnects).
+    pub fn reset(&mut self) {
+        self.slot.cancel();
+        self.phase = None;
+        self.pending_open = false;
+        self.outcome = None;
+    }
+
+    /// Whether the dialog is open or queued to open on the next frame.
+    pub fn is_open_or_pending(&self) -> bool {
+        self.phase.is_some() || self.pending_open
+    }
+
+    /// Whether a `/set/data/realtime_asr_settings` switch request is currently in flight.
+    pub fn is_switching(&self) -> bool {
+        self.slot.is_pending()
+    }
+
+    /// Current active dialog phase, if any.
+    pub fn phase(&self) -> Option<&Phase> {
+        self.phase.as_ref()
+    }
+
+    /// Last settled outcome banner, if any.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
+    /// Starts switching `REALTIME_ASR_SETTINGS.server` to `"bundled"`.
+    /// Ignores duplicate calls while a request is already in flight or the core is not ready.
+    pub fn accept(&mut self, link: &CoreLink) -> bool {
+        if self.slot.is_pending() || !link.is_ready() {
+            return false;
+        }
+        self.outcome = None;
+        self.phase = Some(Phase::Switching);
+        self.slot.send(link, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "server": "bundled" })));
+        true
+    }
+
+    /// Declines switching and keeps the external server untouched.
+    /// Does nothing while a switch request is already in flight.
+    pub fn decline(&mut self) {
+        if self.slot.is_pending() {
+            return;
+        }
+        self.phase = None;
+        self.pending_open = false;
+        self.outcome = Some(Outcome::KeptExternal);
+    }
+
+    /// Polls any in-flight switch request and reconciles with live config.
+    /// Returns `true` while the switch request is still in flight.
+    pub fn poll(&mut self, link: &CoreLink, config: Option<&Config>) -> bool {
+        let ep = endpoint::set_data("realtime_asr_settings");
+        if let Some(reply) = self.slot.poll(link) {
+            match reply.outcome {
+                Ok(value) if value.get("server").and_then(Value::as_str) == Some("bundled") => {
+                    self.phase = None;
+                    self.pending_open = false;
+                    self.outcome = Some(Outcome::Switched);
+                }
+                Ok(_) => {
+                    let (message, _) = notices::resolve_error_text(Some("realtime_settings_invalid"), None, &Value::Null, &ep);
+                    self.phase = Some(Phase::Failed { message });
+                    self.pending_open = true;
+                    self.outcome = None;
+                }
+                Err(error) => {
+                    let result = match &error {
+                        CoreError::Refused { result, .. } => result,
+                        _ => &Value::Null,
+                    };
+                    let (message, _) = notices::resolve_error_text(error.error_code(), error.reason(), result, &ep);
+                    self.phase = Some(Phase::Failed { message });
+                    self.pending_open = true;
+                    self.outcome = None;
+                }
+            }
+        }
+        if !self.slot.is_pending()
+            && matches!(self.phase, Some(Phase::Ask))
+            && config.is_some_and(|cfg| !is_external_asr_server(Some(cfg)))
+        {
+            self.phase = None;
+            self.pending_open = false;
+        }
+        self.slot.is_pending()
+    }
+
+    /// Draws the settled outcome banner (switched or kept external) inline on the page.
+    pub fn show_outcome(&self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        match self.outcome {
+            Some(Outcome::Switched) => {
+                status_readout(ui, theme, ReadoutTone::Active, &tr!(text::SWITCHED).to_string());
+            }
+            Some(Outcome::KeptExternal) => {
+                status_readout(ui, theme, ReadoutTone::Info, &tr!(text::KEPT_EXTERNAL).to_string());
+            }
+            None => {}
+        }
+    }
+
+    /// Draws the modal proposal dialog while active and handles accept, decline, retry, close,
+    /// Escape, and optional navigation to Settings → Speech recognition (ASR).
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        config: Option<&Config>,
+        mut on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
+        if let Some(link) = link
+            && self.poll(link, config)
+        {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
+
+        if self.pending_open && self.phase.is_some() {
+            ui.open_dialog(DIALOG_KEY);
+            self.pending_open = false;
+        }
+
+        let Some(phase) = self.phase.clone() else {
+            if ui.is_dialog_open(DIALOG_KEY) {
+                ui.close_dialog(DIALOG_KEY);
+            }
+            return;
+        };
+
+        if !ui.is_dialog_open(DIALOG_KEY) {
+            // Dismissed via Escape or backdrop click.
+            if !self.slot.is_pending() {
+                self.decline();
+            }
+            return;
+        }
+
+        let ready = self.ready_override.unwrap_or_else(|| link.is_some_and(CoreLink::is_ready));
+        let has_open_page = on_open_transcription.is_some();
+        let mut accept_clicked = false;
+        let mut decline_clicked = false;
+        let mut open_page_clicked = false;
+
+        let title = tr!(text::TITLE).to_string();
+        dialog(ui, theme, DIALOG_KEY, &title, |ui| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| match &phase {
+                Phase::Ask => {
+                    ui.text(tr!(text::BODY)).w_fill();
+                    ui.text(tr!(text::NOTE))
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
+                        let decline = ui.button(tr!(text::DECLINE)).outline().response();
+                        focus_when_shown(ui, &decline);
+                        decline_clicked = decline.clicked();
+                        let accept = ui.button(tr!(text::ACCEPT)).primary().disabled(!ready).response();
+                        accept_clicked = accept.clicked() && ready;
+                    });
+                }
+                Phase::Switching => {
+                    ui.text(tr!(text::BODY)).w_fill();
+                    status_readout(ui, theme, ReadoutTone::Info, &tr!(text::SWITCHING).to_string());
+                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
+                        let _ = ui.button(tr!(text::DECLINE)).outline().disabled(true).response();
+                        let _ = ui.button(tr!(text::ACCEPT)).primary().disabled(true).response();
+                    });
+                }
+                Phase::Failed { message } => {
+                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::FAILED).to_string());
+                    ui.text(message)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
+                        let decline = ui.button(tr!(text::DECLINE)).outline().response();
+                        if !ready {
+                            focus_when_shown(ui, &decline);
+                        }
+                        decline_clicked = decline.clicked();
+                        if has_open_page {
+                            let label = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Transcription.label().to_string()).to_string();
+                            open_page_clicked = ui.button(label).outline().clicked();
+                        }
+                        let retry = ui.button(tr!(text::RETRY)).primary().disabled(!ready).response();
+                        if ready {
+                            focus_when_shown(ui, &retry);
+                        }
+                        accept_clicked = retry.clicked() && ready;
+                    });
+                }
+            });
+        });
+
+        if accept_clicked && let Some(link) = link {
+            self.accept(link);
+            ui.request_repaint();
+        } else if open_page_clicked {
+            self.decline();
+            ui.close_dialog(DIALOG_KEY);
+            if let Some(open) = on_open_transcription.as_mut() {
+                open();
+            }
+            ui.request_repaint();
+        } else if decline_clicked {
+            self.decline();
+            ui.close_dialog(DIALOG_KEY);
+            ui.request_repaint();
+        }
+    }
+
+    /// Sets a phase directly for headless visual/layout testing without a core.
+    #[doc(hidden)]
+    pub fn set_state_for_test(&mut self, phase: Option<Phase>, outcome: Option<Outcome>) {
+        self.pending_open = phase.is_some();
+        self.phase = phase;
+        self.outcome = outcome;
+    }
+
+    /// Overrides core readiness for headless UI tests drawn without a live `CoreLink`.
+    #[doc(hidden)]
+    pub fn set_ready_for_test(&mut self, ready: bool) {
+        self.ready_override = Some(ready);
+    }
+}
