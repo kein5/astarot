@@ -4135,6 +4135,7 @@ impl SettingsApp {
                     }
                     self.downloads.use_devices(&self.config);
                     self.downloads.show_with_config(ui, theme, Some(&self.config), link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    self.downloads.register_scroll_anchors(page);
                 });
             });
             // The models of one's own: registered under a name, used next to the catalog's.
@@ -4154,6 +4155,7 @@ impl SettingsApp {
             page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
                 setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
                     self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    self.runtimes.register_scroll_anchors(page);
                 });
             });
         }

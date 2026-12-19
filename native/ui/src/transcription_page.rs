@@ -523,6 +523,7 @@ impl TranscriptionPage {
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
                 }
+                self.downloads.register_scroll_anchors(page);
                 self.pressed = action;
             });
         });

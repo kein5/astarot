@@ -520,6 +520,7 @@ impl TranslationPage {
                     ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                 }
                 let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&ids));
+                self.downloads.register_scroll_anchors(page);
                 self.pressed = pressed;
             });
         });
