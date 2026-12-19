@@ -18,7 +18,7 @@
 //!   messages sent one after another are spoken however long the earlier ones
 //!   are, and only one left waiting while nothing speaks expires. Python
 //!   counted that time for chat too.
-//! - Every utterance ends within `request_timeout` (`request_timeout`).
+//! - The request timer limits the whole utterance, including waits between PCM batches.
 //! - Stop, mute, unmute, disable, reconfigure and close cancel the utterance
 //!   in progress, empty the queue, silence speech monitors and advance the
 //!   generation, so requests made against an older state are refused.
@@ -121,6 +121,8 @@ pub struct BusOptions {
     pub capacity: usize,
     pub max_age: Duration,
     pub request_timeout: Duration,
+    /// Optional whole-utterance limit for streamed speech.cpp requests only.
+    pub speechcpp_timeout: Option<Duration>,
     pub resolve_server: Option<ResolveServer>,
     /// Speech starts disabled in the app; the user turns it on.
     pub enabled: bool,
@@ -144,6 +146,7 @@ impl BusOptions {
             capacity: 4,
             max_age: Duration::from_secs(5),
             request_timeout: Duration::from_secs(30),
+            speechcpp_timeout: None,
             resolve_server: None,
             enabled: true,
             monitor_factory: None,
@@ -291,6 +294,7 @@ struct Inner {
     capacity: usize,
     max_age: Duration,
     request_timeout: Duration,
+    speechcpp_timeout: Option<Duration>,
     resolve_server: Option<ResolveServer>,
     on_monitor_error: Option<Notice>,
     on_failure: Option<Notice>,
@@ -370,6 +374,7 @@ impl VoiceEventBus {
                 capacity: options.capacity,
                 max_age: options.max_age,
                 request_timeout: options.request_timeout,
+                speechcpp_timeout: options.speechcpp_timeout,
                 resolve_server: options.resolve_server,
                 on_monitor_error: options.on_monitor_error,
                 on_failure: options.on_failure,
@@ -914,7 +919,16 @@ fn work(inner: &Arc<Inner>) {
     while let Some((job, token, deadline)) = next_job(inner) {
         let start_expiry = deadline.map(|deadline| StartExpiry::start(token.clone(), deadline));
         // A clip plays for as long as it lasts, however long a synthesis may take.
-        let timeout = job.clip.as_ref().map_or(inner.request_timeout, |clip| inner.request_timeout.max(clip.play_time()));
+        let timeout = if let Some(clip) = &job.clip {
+            inner.request_timeout.max(clip.play_time())
+        } else if let Some(limit) = inner.speechcpp_timeout
+            && let Ok((_, language)) = job.settings.speech_input(&job.event)
+            && job.settings.engine_for(language) == Ok(SPEECHCPP)
+        {
+            limit
+        } else {
+            inner.request_timeout
+        };
         let timer = RequestTimer::start(token.clone(), timeout);
         let mut first_write: Option<(i64, u32)> = None;
         let mut monitor: Option<Arc<dyn Monitor>> = None;

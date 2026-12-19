@@ -245,7 +245,7 @@ impl Core {
         Some((model, path("index").unwrap_or_default()))
     }
 
-    /// A translation model of the catalog was applied: its weight is marked as downloaded, as
+    /// A catalog translation model was downloaded or applied: its weight is marked as downloaded, as
     /// the CTranslate2 download told the UI (`downloaded_ctranslate2_weight`). The manager has
     /// verified every file in its folder before this runs.
     fn translation_model_downloaded(&self, id: &str) {
@@ -349,7 +349,17 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }
     });
     b.with("/get/data/model_download_state", OPEN, |core, _| ok(to_value(core.ops().downloads.state())));
-    b.with("/run/start_model_download", OPEN, |core, data| answer(core.ops().downloads.start(data), UiErrorCode::DownloadFailed.as_str()));
+    b.with("/run/start_model_download", OPEN, |core, data| {
+        // Translation has no path setting to apply. The model picker and the
+        // control panel need the verified weight even if the review page closed.
+        let owner = Arc::downgrade(core);
+        let result = core.ops().downloads.start_with(data, move |entry| {
+            if entry.target == catalog::TRANSLATION_TARGET && let Some(core) = owner.upgrade() {
+                core.translation_model_downloaded(&entry.id);
+            }
+        });
+        answer(result, UiErrorCode::DownloadFailed.as_str())
+    });
     // A model already on the PC (#1263): its files are checked, never downloaded, and no consent is
     // asked. The job then applies as a download's does.
     b.with("/run/check_model_download", OPEN, |core, data| answer(core.ops().downloads.check(data), UiErrorCode::DownloadFailed.as_str()));

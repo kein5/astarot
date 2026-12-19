@@ -14,6 +14,8 @@ You can also press **Stop all** above the log in VR.
 
 In a copy, select the input and format under **Save copies to files**. TXT saves the original text. SRT saves the original subtitles or the first translation. WAV saves speech before voice conversion. WAV for typed messages excludes Talk AI proxy replies. Turn on text to speech for WAV.
 
+If speech stops unexpectedly, you can play the WAV file to hear the audio saved up to that point. If no speech audio arrives, ASTAROT does not create a WAV file.
+
 Save and apply the plan. Enter the full path to an existing folder and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop saving** on the desktop or in VR to keep using the device without saving.
 
 Choose a drive that supports hard links. Otherwise, files keep their .part suffix and the app reports them as incomplete. After you stop saving, wait for the save to finish before closing the app or disconnecting the drive. The app still needs to write the last data and finish the files.

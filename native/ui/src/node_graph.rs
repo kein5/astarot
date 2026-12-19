@@ -1306,8 +1306,18 @@ impl NodeGraphView {
         };
 
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            if let Some(notice) = &cx.projects.notice {
-                status_readout(ui, theme, ReadoutTone::Info, notice);
+            if let Some(notice) = cx.projects.notice {
+                let tone = match notice {
+                    flow_text::STOP_FAILED
+                    | flow_text::SAVE_FAILED
+                    | flow_text::INVALID_PROJECT
+                    | flow_text::FILE_ERROR
+                    | flow_text::SHARE_FAILED
+                    | flow_text::IMPORT_FAILED
+                    | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
+                    _ => ReadoutTone::Info,
+                };
+                status_readout(ui, theme, tone, &notice.to_string());
             }
             if !project.provider_matches(&cx.projects.default) {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());

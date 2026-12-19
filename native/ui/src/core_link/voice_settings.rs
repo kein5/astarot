@@ -2,7 +2,7 @@
 use astarot_core::protocol::input::{FromRequest, VoiceSettingsChange};
 use serde_json::{Value, json};
 
-use super::{CoreError, CoreLink, RequestSlot};
+use super::CoreLink;
 use crate::setting_rows::Writes;
 
 const ENDPOINT: &str = "/set/data/voice_settings";
@@ -49,23 +49,10 @@ impl TtsPatch {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct TtsWrite(RequestSlot);
-
-impl TtsWrite {
-    pub fn is_pending(&self) -> bool {
-        self.0.is_pending()
+impl TtsPatch {
+    pub fn write(self, link: &CoreLink, writes: &mut Writes) -> bool {
+        writes.send(link, "tts.voice", ENDPOINT, Some(&self.0))
     }
-
-    pub fn send(&mut self, link: &CoreLink, patch: TtsPatch) {
-        self.0.send(link, ENDPOINT, Some(&patch.0));
-    }
-
-    pub fn poll(&mut self, link: &CoreLink) -> Option<Result<(), CoreError>> {
-        Some(self.0.poll(link)?.outcome.map(|_| ()))
-    }
-
-    pub const ENDPOINT: &'static str = ENDPOINT;
 }
 
 #[cfg(test)]

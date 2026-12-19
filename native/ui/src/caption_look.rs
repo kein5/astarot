@@ -317,9 +317,10 @@ impl CaptionLook {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: "vr.overlay_look",
                         label: text::SECTION_LABEL_OVERLAY,
-                        description: Some(text::position_rotation::DESC),
+                        description: None,
                         value: log.id(),
                         options: &logs,
                         disabled: false,
@@ -328,6 +329,7 @@ impl CaptionLook {
                 );
                 edit_other = chosen.and_then(|id| Log::ALL.into_iter().find(|log| log.id() == id));
 
+                ui.text(text::position_rotation::DESC.to_string()).w_fill().text_size(theme.typography.description);
                 for part in PARTS {
                     let said = |shown: i64| part.unit.said(shown);
                     let value = part.unit.of_saved(&look[part.field]);
@@ -336,7 +338,7 @@ impl CaptionLook {
                         theme,
                         page,
                         sliders,
-                        SliderRow { id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
+                        SliderRow { blocked: None, id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
                     );
                     if let Some(shown) = let_go {
                         changed = Some((part.field, part.unit.to_saved(shown)));
@@ -349,7 +351,7 @@ impl CaptionLook {
                     ui,
                     theme,
                     page,
-                    ChoiceRow { id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
+                    ChoiceRow { blocked: None, id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
                 );
                 if let Some(tracker) = chosen {
                     changed = Some(("tracker", json!(tracker)));

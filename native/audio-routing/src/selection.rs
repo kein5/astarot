@@ -53,18 +53,38 @@ pub fn candidates(snapshot: &DeviceSnapshot, source: Source, host: &str) -> Vec<
     rows(snapshot, source).into_iter().filter(|(h, _)| source == Source::Speaker || *h == Some(host)).map(|(_, d)| d.clone()).collect()
 }
 
+impl Saved {
+    /// Retain a disconnected manual monitor until the user picks another or enables Auto.
+    pub fn pinned_monitor(&self) -> bool {
+        !self.auto && self.id.starts_with("speaker:PipeWire:")
+    }
+}
+
 /// The row the saved choice names, if exactly one does (`_selectedAudioDevice`).
 pub fn selected(snapshot: &DeviceSnapshot, source: Source, saved: &Saved) -> Option<Device> {
     let devices = candidates(snapshot, source, &saved.host);
-    resolve_device(&devices, &saved.id, Some(&saved.name)).cloned()
+    resolve_device(&devices, &saved.id, Some(&saved.name))
+        .filter(|row| source != Source::Speaker || row.node_name.is_none() || !saved.id.is_empty())
+        .cloned()
 }
 
 /// What to open (`_audioTarget`): the saved choice unless Auto Select follows the OS
-/// default, then the default, then the first row. `None` when nothing is listed, or when
+/// default, then the default, then the first row. A manual microphone never falls back. `None` also when
 /// an old name-only choice matches two rows and Auto Select is off (no guessing which).
 pub fn target(snapshot: &DeviceSnapshot, source: Source, saved: &Saved, follow_default: bool) -> Option<Device> {
     if let Some(chosen) = selected(snapshot, source, saved).filter(|_| !(saved.auto && follow_default)) {
         return Some(chosen);
+    }
+    if source == Source::Mic && !saved.auto {
+        return None;
+    }
+    if source == Source::Speaker {
+        if saved.pinned_monitor() {
+            return None;
+        }
+        if snapshot.speaker_devices.iter().any(|d| d.node_name.is_some()) {
+            return (!snapshot.default_speaker_device.is_no_device()).then(|| snapshot.default_speaker_device.clone());
+        }
     }
     let available: Vec<Device> = rows(snapshot, source).into_iter().map(|(_, d)| d).filter(|d| !d.is_no_device()).cloned().collect();
     if !saved.auto && saved.id.is_empty() && available.iter().filter(|d| d.name == saved.name).count() > 1 {
@@ -175,7 +195,9 @@ mod tests {
         assert_eq!(target(&s, Source::Mic, &auto, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
         assert_eq!(target(&s, Source::Mic, &auto, false).unwrap().name, "Mic A");
         let gone = saved("Windows WASAPI", "Gone", "mic:Windows WASAPI:{gone}", false);
-        assert_eq!(target(&s, Source::Mic, &gone, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)", "the default replaces a missing device");
+        assert_eq!(target(&s, Source::Mic, &gone, true), None);
+        assert_eq!(target(&s, Source::Mic, &gone, false), None);
+        assert_eq!(target(&s, Source::Mic, &Saved { auto: true, ..gone }, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
     }
 
     #[test]

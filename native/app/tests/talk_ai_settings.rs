@@ -12,10 +12,40 @@ use support::Run;
 mod talk_page;
 use talk_page::mount;
 
+struct Headset;
+
+impl astarot_audio_routing::platform::AudioPlatform for Headset {
+    fn default_playback(&self) -> Option<String> { Some("Speakers".into()) }
+    fn local_playback(&self) -> Vec<String> { vec!["Speakers".into()] }
+    fn backend(&self, _: Arc<dyn astarot_audio_routing::report::Reporter>) -> Arc<dyn astarot_audio_routing::manager::DeviceBackend> {
+        Arc::new(support::TwoOfEach)
+    }
+    fn outputs(&self, _: &[String]) -> astarot_audio_routing::Result<Vec<astarot_audio_routing::graph::OutputOption>> { Ok(Vec::new()) }
+    fn cables(&self) -> Option<Arc<dyn astarot_audio_routing::virtual_mic::CableDevices>> { None }
+}
+
+#[test]
+fn missing_manual_microphone_blocks_review_even_with_a_default() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+        settings["AUTO_MIC_SELECT"] = false.into();
+        settings["SELECTED_MIC_HOST"] = support::AUDIO_SYSTEM.into();
+        settings["SELECTED_MIC_DEVICE_ID"] = "mic:Windows WASAPI:gone".into();
+        settings["SELECTED_MIC_DEVICE"] = "Mic A".into();
+    });
+    let mut stage = mount(&run, 720.);
+    stage.frames_until("why the microphone cannot start", |s| s.says("The selected microphone is unavailable"));
+    assert!(stage.node(Role::Button, "Start conversation").is_disabled());
+    assert!(stage.find(Role::Button, "Agree and start").is_none());
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}
+
 #[test]
 fn changing_partner_clears_the_voice_and_never_starts_a_session() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start();
+    let run = Run::start_on(astarot_core::config::Platform::Linux, |_, _| {});
     let mut stage = mount(&run, 900.);
     let config = run.link.backend().core().config();
     stage.click(Role::TextInput, "AI voice name");
@@ -90,7 +120,15 @@ fn keys_are_separate_masked_and_removed_without_echo() {
         stage.frames_until("key saved", |s| s.find(Role::Button, &remove).is_some());
         assert_eq!(run.read(id)["configured"], true);
         assert!(!stage.says("synthetic-entry"));
+        stage.click(Role::PasswordInput, label);
+        stage.key(Key::Enter);
+        assert_eq!(run.read(id)["configured"], true);
         stage.click(Role::Button, &remove);
+        assert_eq!(run.read(id)["configured"], true);
+        stage.click(Role::Button, &format!("{label}: Cancel"));
+        assert_eq!(run.read(id)["configured"], true);
+        stage.click(Role::Button, &remove);
+        stage.click(Role::Button, &format!("{label}: Confirm deletion"));
         stage.frames_until("key removed", |s| s.find(Role::Button, &remove).is_none());
         assert_eq!(run.read(id)["configured"], false);
     }
@@ -120,7 +158,9 @@ fn waiting_for_the_band_locks_the_page_and_drops_an_uncommitted_edit() {
     }
     assert!(stage.node(Role::Button, "接続確認").is_disabled());
     assert_eq!(run.read("talk_ai_voice"), "");
-    assert!(run.link.stop_talk_ai());
+    assert!(stage.find(Role::Button, "対話を始める").is_none());
+    assert!(stage.says("との対話を始めています"));
+    stage.click(Role::Button, "対話を終える");
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
     assert!(!run.received().iter().any(|name| name == "/set/enable/talk_ai"));
     drop(listener);
@@ -168,7 +208,8 @@ fn instructions_count_unicode_characters_and_save_on_leaving_the_field() {
 #[test]
 fn review_cancel_and_consent_wait_for_a_painted_band() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start_with(|settings, _| {
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
         settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
     });
     let mut stage = mount(&run, 720.);
@@ -176,11 +217,32 @@ fn review_cancel_and_consent_wait_for_a_painted_band() {
     stage.key(Key::Enter);
     stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
     assert!(stage.says("Game"));
+    assert!(stage.says("Microphone · Mic A"));
+    assert!(stage.focused().is_some_and(|(role, name)| role == Role::Button && name == "Cancel"));
     stage.click(Role::Button, "Cancel");
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
     stage.click(Role::Button, "Start conversation");
+    stage.frames_until("second review", |s| s.find(Role::Button, "Agree and start").is_some());
     stage.click(Role::Button, "Agree and start");
+    stage.frames_until("microphone checked", |_| run.link.talk_ai().phase == Phase::Starting);
     assert_eq!(run.link.talk_ai().phase, Phase::Starting);
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}
+
+#[test]
+fn changing_the_address_while_reviewing_revokes_the_confirmation() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+    });
+    let mut stage = mount(&run, 720.);
+    stage.click(Role::Button, "Start conversation");
+    stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
+    assert!(stage.says("Microphone · Mic A"));
+    run.link.backend().core().config().write(keys::TALK_AI_LOCAL_URL, "ws://127.0.0.1:19347/v1/realtime".to_owned()).unwrap();
+    stage.frames_until("revoked", |s| s.find(Role::Button, "Agree and start").is_none());
+    assert_eq!(run.link.talk_ai().phase, Phase::Idle);
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }
 
@@ -190,11 +252,13 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         report::Reporter, virtual_mic::CableDevices};
     struct WithCable;
     impl AudioPlatform for WithCable {
+        fn default_playback(&self) -> Option<String> { Some("Speakers".into()) }
+        fn local_playback(&self) -> Vec<String> { vec!["Speakers".into()] }
         fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
             Arc::new(support::TwoOfEach)
         }
         fn outputs(&self, _: &[String]) -> Result<Vec<OutputOption>> {
-            Ok(["Speakers", "astarot.managed.tts"].map(|id| OutputOption {
+            Ok(["Speakers", "vrct.managed.mix", "vrct.managed.tts", "VB-Audio-Virtual-Cable", "Unidentified", "CABLE Input (VB-Audio Virtual Cable)", "astarot.managed.tts"].map(|id| OutputOption {
                 id: id.into(), label: id.into(),
             }).to_vec())
         }
@@ -207,7 +271,7 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
     });
     let mut stage = mount(&run, 720.);
     let agree = "Agree and start";
-    let share = "Share answers through the selected virtual mics";
+    let share = "Allow others to hear answers through these outputs";
     for (down, device) in [(0, "Game output"), (1, "Stream output"), (2, "Game output")] {
         stage.tab_to(Role::ComboBox, "Conversation use");
         for _ in 0..down { stage.key(Key::Down); }
@@ -215,23 +279,56 @@ fn sharing_depends_on_the_selected_devices_for_each_use() {
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         stage.click(Role::Button, "Start conversation");
+        stage.frames_until("checked devices", |s| s.find(Role::Button, agree).is_some());
         assert!(stage.find(Role::Button, share).is_none());
         assert!(stage.find(Role::Button, agree).is_some());
+        for shared in ["vrct.managed.mix", "vrct.managed.tts", "VB-Audio-Virtual-Cable", "Unidentified", "CABLE Input (VB-Audio Virtual Cable)"] {
+            stage.key(Key::Escape);
+            assert!(stage.find(Role::Button, agree).is_none());
+            stage.tab_to(Role::ComboBox, device);
+            stage.key(Key::Down);
+            assert!(stage.find(Role::Button, agree).is_none());
+            stage.click(Role::Button, "Start conversation");
+            stage.frames_until("checked devices", |s| s.find(Role::Button, share).is_some());
+            assert!(stage.says(&format!("Others may hear answers · {shared}")));
+            assert!(stage.find(Role::Button, agree).is_none());
+            stage.tab_to(Role::Button, share);
+            assert!(stage.says("Step 1 of 2"));
+            let before = stage.node(Role::Button, share).bounds().unwrap();
+            stage.key(Key::Enter);
+            assert!(stage.says("Step 2 of 2"));
+            let after = stage.node(Role::Button, agree).bounds().unwrap();
+            assert!(before.y1 <= after.y0, "sharing and starting must have separate targets");
+            stage.key(Key::Enter);
+            stage.key(Key::Enter);
+            assert!(stage.find(Role::Button, agree).is_some());
+            assert!(stage.node(Role::Button, share).is_disabled());
+            assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+        }
+        stage.key(Key::Escape);
+        assert!(stage.find(Role::Button, agree).is_none());
         stage.tab_to(Role::ComboBox, device);
         stage.key(Key::Down);
         assert!(stage.find(Role::Button, agree).is_none());
-        assert!(stage.says("Virtual mic · astarot.managed.tts"));
+        assert!(stage.says("Others may hear answers · astarot.managed.tts"));
         stage.click(Role::Button, "Start conversation");
+        stage.frames_until("checked devices", |s| s.find(Role::Button, share).is_some());
         assert!(stage.find(Role::Button, agree).is_none());
         stage.click(Role::Button, share);
+        stage.click(Role::Button, share);
+        assert!(stage.find(Role::Button, agree).is_some());
         assert_eq!(run.link.talk_ai().phase, Phase::Idle);
         if down == 2 {
+            stage.key(Key::Escape);
+            assert!(stage.find(Role::Button, agree).is_none());
             stage.tab_to(Role::ComboBox, "Stream output");
             stage.key(Key::Down);
             assert!(stage.find(Role::Button, agree).is_none());
             stage.click(Role::Button, "Start conversation");
+            stage.frames_until("checked devices", |s| s.find(Role::Button, share).is_some());
             stage.click(Role::Button, share);
             stage.click(Role::Button, agree);
+            stage.frames_until("microphone checked", |_| run.link.talk_ai().phase == Phase::Starting);
         } else {
             stage.click(Role::Button, "Cancel");
             assert!(stage.says("Game"));
@@ -343,7 +440,8 @@ fn leaving_before_the_band_cancels_both_kinds_of_start_without_sending() {
 #[test]
 fn restoring_a_saved_voice_clears_the_refusal_without_another_write() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start_with(|settings, _| {
+    let run = Run::start_with(|settings, services| {
+        services.audio = Arc::new(Headset);
         settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
         settings["TALK_AI_VOICE"] = "echo".into();
     });
@@ -352,8 +450,10 @@ fn restoring_a_saved_voice_clears_the_refusal_without_another_write() {
     stage.click(Role::TextInput, "AI voice name");
     stage.key(Key::End);
     stage.type_text("?");
+    assert!(stage.says("Save or undo your changes"));
     stage.key(Key::Enter);
     stage.frames_until("voice refused", |s| s.says(&error));
+    assert!(stage.says("Check “AI voice name” before starting"));
     assert!(stage.node(Role::Button, "Start conversation").is_disabled());
     stage.click(Role::TextInput, "AI voice name");
     stage.key(Key::Escape);
@@ -391,4 +491,156 @@ fn choosing_an_avatar_saves_only_the_file_and_keeps_conversation_off() {
     stage.key(Key::Down);
     stage.frames_until("large", |_| config.read(keys::TALK_AI_AVATAR_SIZE) == 60);
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+}
+
+// CT-17: a click on an old confirmation cannot authorize a replacement, even by the same name.
+#[test]
+fn system_output_is_read_on_review_and_again_on_agreement() {
+    use astarot_audio_routing::{Code, Error, Result, graph, manager::DeviceBackend, platform::AudioPlatform,
+        report::Reporter, virtual_mic::CableDevices};
+    use serde_json::json;
+    use std::sync::Mutex;
+
+    struct Outputs(Mutex<Option<graph::Graph>>);
+    impl AudioPlatform for Outputs {
+        fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+            Arc::new(support::TwoOfEach)
+        }
+        fn outputs(&self, _: &[String]) -> Result<Vec<graph::OutputOption>> { Ok(Vec::new()) }
+        fn cables(&self) -> Option<Arc<dyn CableDevices>> { None }
+        fn talk_graph(&self) -> Result<Option<Arc<graph::Graph>>> {
+            self.0.lock().unwrap().clone().map(|data| Some(Arc::new(data))).ok_or(Error::new(Code::PipewireUnavailable))
+        }
+    }
+    let snapshot = |name: &str, serial: u64| Some(vec![
+        json!({"type":graph::CORE,"info":{"cookie":42}}),
+        json!({"type":graph::METADATA,"props":{"metadata.name":"default"},
+            "metadata":[{"subject":0,"key":"default.audio.sink","value":{"name":name}}]}),
+        json!({"type":graph::NODE,"info":{"props":{"node.name":"First","media.class":"Audio/Sink","object.serial":1}}}),
+        json!({"type":graph::NODE,"info":{"props":{"node.name":"Second","media.class":"Audio/Sink","object.serial":serial}}}),
+    ]);
+    let _language = astarot_i18n::testing::use_language("en");
+    // Remove the selected node while leaving the system default intact,
+    // then remove the default while leaving the other node intact.
+    for explicit in [true, false] {
+        let outputs = Arc::new(Outputs(Mutex::new(snapshot("Second", 2))));
+        let run = Run::start_on(astarot_core::config::Platform::Linux, |settings, services| {
+            settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+            services.audio = outputs.clone();
+        });
+        let mut stage = mount(&run, 720.);
+        let start = "Start conversation";
+        stage.frames_until("outputs", |s| !s.node(Role::Button, start).is_disabled());
+        if explicit {
+            stage.tab_to(Role::ComboBox, "Game output");
+            stage.key(Key::Down);
+        }
+        stage.click(Role::Button, start);
+        let share = "Allow others to hear answers through these outputs";
+        stage.frames_until("review", |s| s.find(Role::Button, share).is_some());
+        stage.click(Role::Button, share);
+        outputs.0.lock().unwrap().as_mut().unwrap().remove(if explicit { 2 } else { 3 });
+        stage.click(Role::Button, "Agree and start");
+        stage.frames_until("missing output", |s| s.find(Role::Button, start).is_some());
+        assert_eq!(stage.says("selected for “Game output”"), explicit);
+        assert_eq!(stage.says("system output is unavailable"), !explicit);
+        assert!(stage.node(Role::Button, start).is_disabled());
+        stage.click(Role::Button, start);
+        stage.click(Role::Button, start);
+        assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+        assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+    }
+    let outputs = Arc::new(Outputs(Mutex::new(snapshot("First", 2))));
+    let run = Run::start_on(astarot_core::config::Platform::Linux, |settings, services| {
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+        services.audio = outputs.clone();
+    });
+    let mut stage = mount(&run, 900.);
+    let start = "Start conversation";
+    let share = "Allow others to hear answers through these outputs";
+    let agree = "Agree and start";
+    stage.frames_until("initial outputs", |s| !s.node(Role::Button, start).is_disabled());
+    // Hold the device read across repeated clicks. A reply arriving after
+    // cancellation must not re-open the review or start the conversation.
+    for final_check in [false, true] {
+        if final_check {
+            stage.click(Role::Button, start);
+            stage.frames_until("sharing", |s| s.find(Role::Button, share).is_some());
+            stage.click(Role::Button, share);
+        }
+        let graph = outputs.0.lock().unwrap();
+        let button = if final_check { agree } else { start };
+        stage.click(Role::Button, button);
+        assert!(stage.says("Checking output devices"));
+        assert!(stage.node(Role::Button, button).is_disabled());
+        stage.click(Role::Button, button);
+        stage.click(Role::Button, "Cancel");
+        drop(graph);
+        stage.frames_until("cancelled", |s| s.find(Role::Button, start).is_some_and(|n| !n.is_disabled()));
+        assert!(stage.find(Role::Button, agree).is_none());
+        assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+    }
+    *outputs.0.lock().unwrap() = snapshot("Second", 2);
+    stage.click(Role::Button, start);
+    stage.frames_until("new default", |s| s.says("Game · Others may hear answers · Second"));
+    for change in [snapshot("Second", 3), snapshot("First", 3), None] {
+        stage.click(Role::Button, share);
+        *outputs.0.lock().unwrap() = change;
+        stage.click(Role::Button, agree);
+        stage.frames_until("old approval cleared", |s| s.find(Role::Button, agree).is_none());
+        assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+    }
+    assert!(stage.says("Could not check the output devices"));
+    assert!(stage.node(Role::Button, start).is_disabled());
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}
+
+#[test]
+fn windows_explains_why_screen_choices_are_unavailable_before_start() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_on(astarot_core::config::Platform::Windows, |settings, _| {
+        settings["TALK_AI_LOCAL_VISION"] = true.into();
+        settings["TALK_AI_PROVIDER"] = "vllm_omni".into();
+    });
+    let mut stage = mount(&run, 600.);
+    let vision = "Allow screen sharing with this server";
+    assert!(stage.node(Role::Switch, vision).is_disabled());
+    assert!(stage.says("Screen sharing is unavailable on Windows because"));
+    stage.click(Role::Switch, vision);
+    assert!(stage.find(Role::ComboBox, "Screen to show").is_none());
+    assert!(stage.find(Role::Button, "Start screen sharing").is_none());
+    assert!(run.link.backend().core().config().read(keys::TALK_AI_LOCAL_VISION));
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/") && e.contains("talk_ai")));
+}
+
+#[test]
+fn missing_keys_model_and_blank_address_explain_the_disabled_start() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|_, services| services.audio = Arc::new(Headset));
+    let mut stage = mount(&run, 720.);
+    let start = "Start conversation";
+    stage.frames_until("missing key", |s| s.says("OpenAI Realtime needs an API key"));
+    assert!(stage.node(Role::Button, start).is_disabled());
+    stage.tab_to(Role::ComboBox, "AI service");
+    stage.key(Key::Down);
+    stage.frames_until("local server", |s| !s.node(Role::Button, start).is_disabled());
+    stage.click(Role::TextInput, "Server address");
+    stage.key(Key::End);
+    for _ in "ws://127.0.0.1:8000/v1/realtime".chars() {
+        stage.ctx.input.keys.push(Key::Backspace);
+    }
+    stage.frames(3);
+    assert!(stage.says("Enter a server address before starting"));
+    assert!(stage.node(Role::Button, start).is_disabled());
+    stage.key(Key::Escape);
+    stage.tab_to(Role::ComboBox, "AI service");
+    stage.key(Key::Down);
+    stage.frames_until("missing Gemini key", |s| s.says("Gemini Live needs a Gemini API key"));
+    stage.click(Role::PasswordInput, "Gemini API key");
+    stage.type_text("synthetic-entry");
+    assert!(stage.says("Press Enter to save API keys"));
+    stage.key(Key::Enter);
+    stage.frames_until("missing model", |s| s.says("Gemini Live needs a model name"));
+    assert!(stage.node(Role::Button, start).is_disabled());
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }

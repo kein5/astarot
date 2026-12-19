@@ -34,6 +34,7 @@ use astarot_i18n::keys::config_page::notifications::OPENED_FOLDER;
 use astarot_i18n::keys::config_page::others::auto_export_message_logs as log_text;
 use astarot_i18n::keys::config_page::vrchat::osc_pointer;
 use astarot_i18n::keys::cpui::settings::advanced as own_text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::tr;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest, UrlOpener};
 use cpui::Ui;
@@ -43,7 +44,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::gpu_report::GpuReport;
 use crate::io_flow::format_bytes;
-use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, TextSpec, Texts, Writes, choice_row, land, path_text_field, said_under, switch_row, text_row};
+use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, TextSpec, Texts, Writes, choice_row, land, path_text_field, range_placeholder, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 use crate::stream_servers::StreamServers;
 
@@ -572,10 +573,13 @@ impl AdvancedPage {
                     },
                 );
                 let label = log_text::DESTINATION_LABEL.to_string();
+                // The field always holds the folder in use and an empty one is refused:
+                // going back to the default is its own button, not an empty field.
+                let placeholder = placeholder_text::LOG_FOLDER.to_string();
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let spec = TextSpec { id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, width: None, disabled: !ready, pending: log_pending };
+                        let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
                         (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
                         let disabled = !ready || log_pending;
                         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
@@ -695,10 +699,13 @@ impl AdvancedPage {
                 ui.text(tr!(osc_pointer::DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 let address: String = config.read(keys::OSC_IP_ADDRESS);
                 let row = TextRow {
+                    blocked: None,
+                    range: None,
                     id: rows::OSC_IP,
                     label: text::osc_ip_address::LABEL,
                     description: None,
                     saved: &address,
+                    placeholder: Some(placeholder_text::OSC_IP.to_string()),
                     width: 200.0,
                     disabled: !ready,
                     pending: self.writes.is_pending(rows::OSC_IP),
@@ -707,10 +714,13 @@ impl AdvancedPage {
                 typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
                 let port = config.read(keys::OSC_PORT).to_string();
                 let row = TextRow {
+                    blocked: None,
+                    range: Some((1, 65535)),
                     id: rows::OSC_PORT,
                     label: text::osc_port::LABEL,
                     description: None,
                     saved: &port,
+                    placeholder: Some(range_placeholder(1, 65535)),
                     width: 140.0,
                     disabled: !ready,
                     pending: self.writes.is_pending(rows::OSC_PORT),
@@ -803,6 +813,7 @@ impl AdvancedPage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: rows::BUDGET_DEDUCTION,
                         label: text::resource_budget_deduction::LABEL,
                         description: Some(text::resource_budget_deduction::DESC),

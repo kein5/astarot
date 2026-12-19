@@ -21,6 +21,7 @@ use astarot_i18n::keys::companion::LIST_SEPARATOR;
 use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
 use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS};
@@ -140,7 +141,7 @@ impl AppearancePage {
     pub fn poll(&mut self, link: &CoreLink, captions: bool) {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return;
@@ -211,12 +212,13 @@ impl AppearancePage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: rows::LANGUAGE,
                         label: text::ui_language::LABEL,
                         description: None,
                         value: &saved,
                         options: &options,
-                        disabled: !ready || self.writes.is_pending(rows::LANGUAGE),
+                        disabled: !ready,
                         refusal: refusal.as_deref(),
                     },
                 );
@@ -242,6 +244,7 @@ impl AppearancePage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: rows::THEME,
                         label: text::theme::LABEL,
                         description: Some(text::theme::DESC),
@@ -269,7 +272,7 @@ impl AppearancePage {
                         theme,
                         page,
                         &mut self.texts,
-                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
+                        TextRow { blocked: None, range: None, id, label, description: Some(description), saved: &color, placeholder: Some(placeholder_text::HEX_COLOR.to_string()), width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
                     );
                     if let Some(typed) = typed {
                         self.save_color(id, &typed, config, link);
@@ -302,12 +305,13 @@ impl AppearancePage {
                         theme,
                         page,
                         ChoiceRow {
+                            blocked: None,
                             id: rows::SEND_BUTTON,
                             label: text::send_message_button_type::LABEL,
                             description: None,
                             value: &saved,
                             options: &options,
-                            disabled: !ready || self.writes.is_pending(rows::SEND_BUTTON),
+                            disabled: !ready,
                             refusal: refusal.as_deref(),
                         },
                     );
@@ -344,12 +348,13 @@ impl AppearancePage {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: rows::CAPTION_FONT,
                         label: font_text::LABEL,
                         description: Some(font_text::DESC),
                         value: &saved,
                         options: &options,
-                        disabled: !ready || self.writes.is_pending(rows::CAPTION_FONT),
+                        disabled: !ready,
                         refusal: refusal.as_deref(),
                     },
                 );
