@@ -18,6 +18,9 @@ pub const NARROW_BREAKPOINT: f32 = 700.0;
 const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
 const MAX_LABEL_WIDTH_AT_100: f32 = 280.0;
 const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+/// Unscaled intrinsic layout width of CPUI's `Switch` (36 px track + 8 px label gap), which does
+/// not shrink below 100% UI scaling.
+const COMPACT_CONTROL_MIN_WIDTH: f32 = 44.0;
 const COMPACT_CONTROL_WIDTH_AT_100: f32 = 48.0;
 const LABEL_WIDTH_RATIO: f32 = 0.34;
 
@@ -64,11 +67,13 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
     )
 }
 
-/// Minimum width needed to keep a toggle-only row's label and switch side by side, plus the
-/// compact control slot width (`COMPACT_CONTROL_WIDTH_AT_100` scaled by UI scaling).
+/// Compact control slot width (`COMPACT_CONTROL_WIDTH_AT_100` scaled by UI scaling, floored at
+/// [`COMPACT_CONTROL_MIN_WIDTH`] so CPUI's unscaled switch never overflows at low UI scaling).
 fn compact_control_slot_width(theme: &SegalTheme) -> f32 {
     let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
-    (COMPACT_CONTROL_WIDTH_AT_100 * scale).round()
+    (COMPACT_CONTROL_WIDTH_AT_100 * scale)
+        .round()
+        .max(COMPACT_CONTROL_MIN_WIDTH)
 }
 
 /// Whether a toggle-only row with `available_width` can hold its label and compact switch
@@ -1508,6 +1513,7 @@ mod tests {
         struct ToggleHarness {
             theme: SegalTheme,
             on: bool,
+            row_rect: Rect,
         }
 
         impl App for ToggleHarness {
@@ -1515,13 +1521,16 @@ mod tests {
                 ui.column().fill().p(12.0).gap(6.0).children(|ui| {
                     setting_group(ui, &self.theme, "試せる機能", |ui| {
                         let described = lead_description(LEAD, DETAILS);
-                        setting_toggle_row_with_lead(ui, &self.theme, HEADING, LEAD, DETAILS, |ui| {
-                            ui.switch(&mut self.on, "")
-                                .aria_label(HEADING)
-                                .row_description(Some(&described))
-                                .response()
-                                .focused()
+                        let (_, row) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_toggle_row_with_lead(ui, &self.theme, HEADING, LEAD, DETAILS, |ui| {
+                                ui.switch(&mut self.on, "")
+                                    .aria_label(HEADING)
+                                    .row_description(Some(&described))
+                                    .response()
+                                    .focused()
+                            });
                         });
+                        self.row_rect = row.rect();
                     });
                 });
             }
@@ -1540,7 +1549,7 @@ mod tests {
             let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
-            let mut app = ToggleHarness { theme, on: false };
+            let mut app = ToggleHarness { theme, on: false, row_rect: Rect::default() };
             let t0 = Instant::now();
             for step in 1..=4_u64 {
                 ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
@@ -1550,6 +1559,8 @@ mod tests {
             let heading = bounds(&ctx, Role::Label, &|n| n.value() == Some(HEADING)).expect("heading");
             let lead = bounds(&ctx, Role::Label, &|n| n.value() == Some(LEAD)).expect("lead");
             let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
+            let row_right = f64::from(app.row_rect.x + app.row_rect.w);
+            assert!(switch.x1 <= row_right + 0.5, "{width}: switch overflowed row: {switch:?} vs row_right={row_right}");
             assert!(switch.x1 <= f64::from(width), "{width}: switch overflowed viewport: {switch:?}");
             if expect_stacked {
                 assert!(switch.y0 >= lead.y1 - 0.5, "{width}: switch should stack under lead: {switch:?} {lead:?}");
@@ -1577,6 +1588,26 @@ mod tests {
             } else {
                 assert!(bubble.x1 <= switch.x0 + 0.5, "{width}: tooltip overlaps switch: {bubble:?} {switch:?}");
             }
+        }
+
+        // Below 75% UI scaling, CPUI's unscaled switch must still stay inside the row's right edge.
+        for scale in [40_i64, 60, 75, 100, 150] {
+            let scaled = SegalTheme::dark_studio().with_ui_scaling(scale);
+            assert!(compact_control_slot_width(&scaled) >= COMPACT_CONTROL_MIN_WIDTH);
+            let mut target = Offscreen::with_fonts(870.0, 400.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(scaled.to_cpui_theme());
+            let mut app = ToggleHarness { theme: scaled, on: false, row_rect: Rect::default() };
+            let t0 = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
+            let row_right = f64::from(app.row_rect.x + app.row_rect.w);
+            assert!(
+                switch.x1 <= row_right + 0.5,
+                "scale={scale}: switch overflowed row right edge: {switch:?} vs row_right={row_right}"
+            );
         }
     }
 }
