@@ -2344,6 +2344,7 @@ voice_ui:
             invalid: "範囲内の数値を入れてください。"
             reset: "初期値に戻す"
         voicevox_core: "VOICEVOX（アプリ内）"
+        voicevox_external: "VOICEVOX（外部）"
         description_voicevox_core: "VOICEVOXがASTAROTの中で日本語を読み上げます。エンジンを入れたり起動したりする必要はありません。下の「モデルとサーバー」で実行環境を準備して声のパックを取得してから、ここで声を選んでください。"
     check_needs_url: "サーバーURLを入力すると確認できます"
     check_needs_server: "同梱サーバーが起動すると確認できます"
