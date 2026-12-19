@@ -4844,6 +4844,10 @@ cpui:
             scaling_reset: "100%に戻す"
             foreground: "常に手前に表示"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
+            preview_title: "プレビュー"
+            preview_heading: "会話ログと字幕の表示"
+            preview_sample: "こんにちは。VRChatの字幕と翻訳はこの大きさで表示されます。12:34"
+            preview_pending_font: "再起動後に反映"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:
             default: "既定（OS の日本語フォント）"

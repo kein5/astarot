@@ -1364,6 +1364,71 @@ fn the_settings_layout_is_drawn_for_a_look() {
     std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
     println!("wrote {}", path.display());
     config.close();
+    drop(_language);
+
+    // Appearance page with Custom theme selected (shows custom preview card + Base/Accent inputs)
+    // and UI size at 120% (shows live Display preview at scaled typography).
+    {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        show_every_page(&config);
+        config
+            .write(keys::THEME, json!({ "preset": "custom", "custom": { "base": "#142736", "accent": "#4fd1c5" } }))
+            .expect("custom theme");
+        config.write(keys::UI_SCALING, 120).expect("scaling");
+        let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
+        let font_set = font_config.to_cpui_font_set();
+        let mut target = Offscreen::with_fonts(1920.0, 1080.0, 1.0, &font_set).expect("offscreen");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        app.settings_frame_mut().open_page(PageId::Appearance);
+        for _ in 0..5 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let picture = target.snapshot();
+        let path = folder.join("appearance-custom-scaled-ja-maximized.png");
+        std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+        println!("wrote {}", path.display());
+        config.close();
+    }
+}
+
+#[test]
+fn appearance_display_preview_shows_font_and_live_scaling_percentage() {
+    for (language, expected_sample) in [
+        ("ja", "こんにちは。VRChatの字幕と翻訳はこの大きさで表示されます。12:34"),
+        ("en", "Hello. VRChat captions and translations appear at this size. 12:34"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        show_every_page(&config);
+        config.write(keys::UI_SCALING, 130).expect("scaling");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::new(1080.0, 900.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        app.settings_frame_mut().open_page(PageId::Appearance);
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let tree = ctx.accessibility();
+        assert!(
+            tree.nodes.iter().any(|(_, n)| n.value() == Some(expected_sample)),
+            "{language}: preview sample text is rendered",
+        );
+        assert!(
+            tree.nodes.iter().any(|(_, n)| n.value().is_some_and(|v| v.contains("130%"))),
+            "{language}: preview meta shows 130%",
+        );
+        config.close();
+    }
 }
 
 #[test]

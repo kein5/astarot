@@ -22,13 +22,15 @@ use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
 use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::{Key, tr};
-use cpui::Ui;
-use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS};
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
+use cpui::{FontWeight, IconName, Rect, Ui};
+use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors};
+use segal_cpui::{
+    ReadoutTone, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, status_readout, theme_preview_card,
+};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, switch_row, text_row};
+use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows, by their ids among the settings the search finds.
@@ -224,38 +226,102 @@ impl AppearancePage {
                     self.writes.send(link, rows::LANGUAGE, &endpoint::set_data("ui_language"), Some(&json!(language)));
                 }
 
-                // The theme: a preset, or the user's own two colors.
+                // The theme: a visual preview grid of every preset plus the user's own two colors.
                 let saved = config.read(keys::THEME);
-                let preset = preset_choice(saved.get("preset").and_then(Value::as_str).unwrap_or_default()).to_owned();
-                let mut options: Vec<(String, String)> = PRESETS
-                    .iter()
-                    .map(|preset| {
-                        let name = Key::find(&format!("config_page.appearance.theme.presets.{}", preset.id)).map_or_else(|| preset.id.to_owned(), |key| key.to_string());
-                        (preset.id.to_owned(), name)
-                    })
-                    .collect();
-                options.push((CUSTOM_PRESET.to_owned(), text::theme::CUSTOM.to_string()));
+                let active_preset = preset_choice(saved.get("preset").and_then(Value::as_str).unwrap_or_default()).to_owned();
                 let colors_pending = self.writes.is_pending(rows::THEME_BASE) || self.writes.is_pending(rows::THEME_ACCENT);
+                let theme_disabled = !ready || self.writes.is_pending(rows::THEME) || colors_pending;
                 let refusal = self.writes.refusal(rows::THEME).map(str::to_owned);
-                let chosen = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow {
-                        id: rows::THEME,
-                        label: text::theme::LABEL,
-                        description: Some(text::theme::DESC),
-                        value: &preset,
-                        options: &options,
-                        disabled: !ready || self.writes.is_pending(rows::THEME) || colors_pending,
-                        refusal: refusal.as_deref(),
-                    },
-                );
+                let theme_label = text::theme::LABEL.to_string();
+                let theme_desc = text::theme::DESC.to_string();
+
+                let custom_base = saved.get("custom").and_then(|c| c.get("base")).and_then(Value::as_str).unwrap_or_default();
+                let custom_accent = saved.get("custom").and_then(|c| c.get("accent")).and_then(Value::as_str).unwrap_or_default();
+                let custom_colors = ThemeColors::from_hex(custom_base, custom_accent).unwrap_or(ThemeColors::DEFAULT);
+
+                let mut chosen: Option<String> = None;
+
+                // Hairline divider separating UI language from the full-width Theme preview grid.
+                ui.row().w_fill().h(1.0).bg(theme.palette.border.alpha(0.6)).children(|_| {});
+
+                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+                    let icon_size = (theme.typography.description + 2.0).max(12.0);
+                    let (_, label_resp) = ui
+                        .row()
+                        .gap(theme.spacing.xsmall + 2.0)
+                        .items_center()
+                        .children_with_response(|ui| {
+                            ui.text(&theme_label)
+                                .text_size(theme.typography.body)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.palette.text);
+                            ui.canvas(icon_size, icon_size).paint(|p| {
+                                p.icon(
+                                    IconName::Info,
+                                    Rect::new(0.0, 0.0, icon_size, icon_size),
+                                    theme.palette.description_text,
+                                );
+                            });
+                        });
+                    ui.tooltip(&label_resp, &theme_desc);
+
+                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().children(|ui| {
+                        for item in PRESETS {
+                            let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
+                                .map_or_else(|| item.id.to_owned(), |key| key.to_string());
+                            let selected = active_preset == item.id;
+                            let card = theme_preview_card(
+                                ui,
+                                theme,
+                                ThemePreviewCard {
+                                    name: &name,
+                                    palette: SegalPalette::from_colors(item.colors),
+                                    selected,
+                                    disabled: theme_disabled,
+                                    description: Some(&theme_desc),
+                                },
+                            );
+                            if selected {
+                                land(ui, page, rows::THEME, &card.button, theme_disabled);
+                            } else if !theme_disabled {
+                                page.tab_stop(&card.button);
+                            }
+                            if card.activated && !selected {
+                                chosen = Some(item.id.to_owned());
+                            }
+                        }
+
+                        let custom_name = text::theme::CUSTOM.to_string();
+                        let custom_selected = active_preset == CUSTOM_PRESET;
+                        let custom_card = theme_preview_card(
+                            ui,
+                            theme,
+                            ThemePreviewCard {
+                                name: &custom_name,
+                                palette: SegalPalette::from_colors(custom_colors),
+                                selected: custom_selected,
+                                disabled: theme_disabled,
+                                description: Some(&theme_desc),
+                            },
+                        );
+                        if custom_selected {
+                            land(ui, page, rows::THEME, &custom_card.button, theme_disabled);
+                        } else if !theme_disabled {
+                            page.tab_stop(&custom_card.button);
+                        }
+                        if custom_card.activated && !custom_selected {
+                            chosen = Some(CUSTOM_PRESET.to_owned());
+                        }
+                    });
+
+                    said_under(ui, theme, None, refusal.as_deref());
+                });
+
                 if let (Some(preset), Some(link)) = (chosen, link) {
                     self.writes.send(link, rows::THEME, &endpoint::set_data("theme"), Some(&theme_with_preset(&saved, &preset)));
                     ui.request_repaint();
                 }
-                if preset != CUSTOM_PRESET {
+                if active_preset != CUSTOM_PRESET {
                     return;
                 }
                 let pending = colors_pending || self.writes.is_pending(rows::THEME);
