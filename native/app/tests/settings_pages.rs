@@ -2301,6 +2301,112 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
 }
 
 #[test]
+fn in_app_voicevox_lists_downloaded_pack_voices_and_saves_choice_through_core() {
+    use astarot_core::controller::voice::{NativeVoice, VoicePlatform};
+    use astarot_voice_conversion::runtime::{Target, voicevox_runtime};
+
+    struct ShippedVoicevox(std::path::PathBuf);
+    impl VoicePlatform for ShippedVoicevox {
+        fn direct_sources(&self) -> astarot_audio_routing::Result<Vec<astarot_audio_routing::graph::Source>> {
+            NativeVoice.direct_sources()
+        }
+        fn default_microphone(&self) -> Option<String> {
+            None
+        }
+        fn speech_output(&self, device: &str, rate: u32, channels: u16) -> astarot_audio_routing::Result<Box<dyn astarot_audio_routing::router::Output>> {
+            NativeVoice.speech_output(device, rate, channels)
+        }
+        fn monitor_output(&self) -> astarot_audio_routing::monitor::MonitorFactory {
+            NativeVoice.monitor_output()
+        }
+        fn gate(&self, app_dir: &std::path::Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> {
+            NativeVoice.gate(app_dir)
+        }
+        fn passthrough(&self, app_dir: &std::path::Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> {
+            NativeVoice.passthrough(app_dir, output)
+        }
+        fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> {
+            NativeVoice.route_devices()
+        }
+        fn rvc_worker(&self, app_dir: &std::path::Path) -> std::path::PathBuf {
+            NativeVoice.rvc_worker(app_dir)
+        }
+        fn voicevox_worker(&self, _app_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            Some(self.0.clone())
+        }
+        fn runtime_transport(&self) -> Arc<dyn astarot_ops::downloads::transport::Transport> {
+            NativeVoice.runtime_transport()
+        }
+        fn nvidia_driver(&self) -> bool {
+            false
+        }
+        fn runtime_target(&self) -> Option<Target> {
+            Some(Target::Linux)
+        }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let worker_dir = tempfile::tempdir().expect("worker dir");
+    let worker = worker_dir.path().join("astarot-voicevox-worker");
+    std::fs::write(&worker, b"stub-worker").expect("write stub worker");
+
+    let run = Run::start_with(move |_, services| {
+        services.voice = Arc::new(ShippedVoicevox(worker));
+    });
+    run.ready();
+
+    // Place a downloaded 0.vvm (from the catalog's own destination) and the VOICEVOX runtime
+    // files into the test core's state_dir.
+    let state_dir = run.link.backend().core().config().path().parent().expect("state dir").to_path_buf();
+    let catalog = run.read("model_download_catalog");
+    let pack = catalog["models"].as_array().expect("models").iter().find(|m| m["id"] == "voicevox-vvm-0").expect("0.vvm in catalog");
+    let model_dir = state_dir.join(pack["destination"].as_str().expect("destination"));
+    std::fs::create_dir_all(&model_dir).expect("mkdir model");
+    let filename = pack["artifacts"][0]["filename"].as_str().expect("filename");
+    std::fs::write(model_dir.join(filename), b"vvm").expect("write 0.vvm");
+    let runtime = voicevox_runtime(Target::Linux);
+    let rt_catalog = run.read("vc_runtime_catalog");
+    let rt_entry = rt_catalog["runtimes"].as_array().expect("runtimes").iter().find(|r| r["id"] == "voicevox").expect("voicevox runtime in catalog");
+    let rt_dir = state_dir.join("vc_runtimes").join(runtime.id);
+    let lib_dir = rt_dir.join("lib");
+    std::fs::create_dir_all(&lib_dir).expect("mkdir runtime");
+    std::fs::write(rt_dir.join("receipt.json"), serde_json::json!({ "version": rt_entry["version"] }).to_string()).expect("write receipt");
+    for lib in &runtime.libraries {
+        for (_, dst) in &lib.members {
+            std::fs::write(lib_dir.join(dst), b"stub").expect("write runtime member");
+        }
+    }
+
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+
+    // Wait for the runtime catalog to arrive so in-app VOICEVOX is offered.
+    stage.frames_until("VOICEVOX runtime catalog arrives", |stage| stage.app.tts.runtimes_mut().has("voicevox"));
+    assert!(stage.says("VOICEVOX in the app"));
+
+    // Choosing the first option below AI voice selects VOICEVOX (in the app) and lists 0.vvm voices.
+    assert!(stage.app.frame.open_setting("tts.engine"));
+    stage.frames_until("engine focused", |stage| stage.focused() == Some((Role::ComboBox, "Engine that reads Japanese".to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("core saves voicevox_core", |stage| voice(stage, "japanese_engine") == "voicevox_core");
+    stage.frames_until("in-app VOICEVOX voices listed", |stage| {
+        stage.app.tts.engine_result().is_some_and(|r| r["engine"] == "voicevox_core" && r["connected"] == true)
+    });
+    assert!(stage.says("Ready (VOICEVOX CORE 0.17.1)"));
+    assert!(!stage.node(Role::ComboBox, "Voice").is_disabled());
+
+    // Select Shikoku Metan (first voice, id "2") and verify core persistence + credit display.
+    stage.frames_until("rows free again", |stage| !stage.app.tts.is_saving());
+    stage.tab_to(Role::ComboBox, "Voice");
+    stage.key(Key::Down);
+    stage.frames_until("core saves voice", |stage| voice(stage, "engine_voice_id") == "2");
+    assert_eq!(voice(&stage, "engine_voice_speaker"), "四国めたん");
+    assert_eq!(voice(&stage, "engine_voice_style"), "ノーマル");
+    assert!(stage.says("Credit: VOICEVOX:四国めたん"));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn pdd_decoder_and_voice_caption_save_separately_and_escape_discards_an_edit() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start_with(|settings, _| settings["VOICE_SETTINGS"]["japanese_server"] = serde_json::json!("bundled"));

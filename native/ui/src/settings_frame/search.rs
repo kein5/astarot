@@ -843,7 +843,17 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.
-    SettingEntry { names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"], ..entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]) },
+    SettingEntry {
+        names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
+        ..entry(
+            "tts.engine",
+            PageId::Tts,
+            sections::TTS_ENGINE,
+            voice_ui::engine::LABEL,
+            Some(voice_ui::engine::DESCRIPTION_SPEECHCPP),
+            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
+        )
+    },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
     entry("tts.multilingual_voice", PageId::Tts, sections::TTS_ENGINE, voice::MULTILINGUAL_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::MULTILINGUAL]),
     entry(
@@ -869,8 +879,15 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
     SettingEntry {
-        names: &["speech.cpp"],
-        ..entry("tts.downloads", PageId::Tts, sections::TTS_LOCAL, config_page::tts::local_section::LABEL, Some(config_page::tts::local_section::DESC), &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL])
+        names: &["speech.cpp", "VOICEVOX CORE"],
+        ..entry(
+            "tts.downloads",
+            PageId::Tts,
+            sections::TTS_LOCAL,
+            config_page::tts::local_section::LABEL,
+            Some(config_page::tts::local_section::DESC),
+            &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL, voice_ui::voicevox::TITLE, model_catalog::group::VOICEVOX],
+        )
     },
     SettingEntry { advanced: true, ..entry("tts.monitor", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR, Some(voice::MONITOR_HINT), &[voice_ui::MONITOR_HEADING]) },
     SettingEntry { advanced: true, ..entry("tts.monitor_device", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_DEVICE, None, &[voice_ui::MONITOR_HEADING, voice::MONITOR_DEFAULT]) },

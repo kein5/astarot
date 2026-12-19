@@ -195,6 +195,12 @@ impl RuntimeSetup {
         &self.runtimes
     }
 
+    /// Whether the catalog offers a runtime with `id` (for example `"voicevox"`, offered only
+    /// when the package ships `astarot-voicevox-worker`).
+    pub fn has(&self, id: &str) -> bool {
+        self.runtimes.iter().any(|runtime| runtime.id == id)
+    }
+
     pub fn job(&self, id: &str) -> Option<&Job> {
         self.jobs.get(id)
     }
@@ -207,6 +213,17 @@ impl RuntimeSetup {
     /// Whether a start or a stop waits for its answer, or a setup runs.
     pub fn is_busy(&self) -> bool {
         self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
+    }
+
+    /// Whether a runtime setup is in progress and should keep being polled while the user views
+    /// another page.
+    pub fn has_workflow(&self) -> bool {
+        self.is_busy() || self.fetch.awaiting_late_reply()
+    }
+
+    /// Resets cached catalog and state when the core link changes readiness.
+    pub fn reset_for_link(&mut self) {
+        *self = Self::default();
     }
 
     /// Whether a runtime fetched during this run waits for ASTAROT to start again before it can
@@ -349,6 +366,36 @@ impl RuntimeSetup {
         now: Instant,
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
+        self.show_matching(ui, theme, link, urls, now, stops, None);
+    }
+
+    /// Draws only the single runtime `only_id` (for example `"voicevox"` on the TTS page), with
+    /// its review dialog when open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_only(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        only_id: &str,
+    ) {
+        self.show_matching(ui, theme, link, urls, now, stops, Some(only_id));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_matching(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        only_id: Option<&str>,
+    ) {
         if self.runtimes.is_empty() {
             self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING_LIST, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
@@ -360,7 +407,7 @@ impl RuntimeSetup {
         let mut review = None;
         let mut cancel = None;
         let mut row_anchors: Vec<(cpui::Response, bool)> = Vec::new();
-        for runtime in &self.runtimes {
+        for runtime in self.runtimes.iter().filter(|runtime| only_id.is_none_or(|id| runtime.id == id)) {
             let job = self.jobs.get(&runtime.id);
             let active = job.is_some_and(Job::is_active) || self.asked_of.as_deref() == Some(runtime.id.as_str());
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
