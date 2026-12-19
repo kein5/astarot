@@ -18,6 +18,7 @@ pub const NARROW_BREAKPOINT: f32 = 700.0;
 const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
 const MAX_LABEL_WIDTH_AT_100: f32 = 280.0;
 const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+const COMPACT_CONTROL_WIDTH_AT_100: f32 = 48.0;
 const LABEL_WIDTH_RATIO: f32 = 0.34;
 
 /// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
@@ -61,6 +62,21 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
             .clamp(min_label, max_for_row)
             .round(),
     )
+}
+
+/// Minimum width needed to keep a toggle-only row's label and switch side by side, plus the
+/// compact control slot width (`COMPACT_CONTROL_WIDTH_AT_100` scaled by UI scaling).
+fn compact_control_slot_width(theme: &SegalTheme) -> f32 {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    (COMPACT_CONTROL_WIDTH_AT_100 * scale).round()
+}
+
+/// Whether a toggle-only row with `available_width` can hold its label and compact switch
+/// side by side without squeezing the label below [`MIN_LABEL_WIDTH_AT_100`] (scaled).
+fn compact_row_fits_side_by_side(available_width: f32, theme: &SegalTheme) -> bool {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    let min_label = (MIN_LABEL_WIDTH_AT_100 * scale).round();
+    available_width >= min_label + theme.spacing.medium + compact_control_slot_width(theme)
 }
 
 /// Semantic tone for [`status_readout`].
@@ -347,7 +363,7 @@ pub fn setting_row(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
-    render_setting_row(ui, theme, RowWords::Label { label, description }, true, |ui| {
+    render_setting_row(ui, theme, RowWords::Label { label, description }, true, RowLayout::Standard, |ui| {
         control(ui);
         false
     });
@@ -368,7 +384,7 @@ pub fn setting_row_with_focus(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    render_setting_row(ui, theme, RowWords::Label { label, description }, false, control);
+    render_setting_row(ui, theme, RowWords::Label { label, description }, false, RowLayout::Standard, control);
 }
 
 /// One settings row whose name is followed by a sentence that stays on screen, with the row's
@@ -392,7 +408,38 @@ pub fn setting_row_with_lead(
     details: &str,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    render_setting_row(ui, theme, RowWords::Lead { label, lead, details }, false, control);
+    render_setting_row(ui, theme, RowWords::Lead { label, lead, details }, false, RowLayout::Standard, control);
+}
+
+/// One toggle-only settings row with a compact right-aligned control (such as a switch).
+///
+/// Gives the label all remaining width beside the switch instead of capping it to the field-row
+/// column width, and keeps the same hover, keyboard-focus tooltip and AccessKit rules as
+/// [`setting_row_with_focus`].
+pub fn setting_toggle_row(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+) {
+    render_setting_row(ui, theme, RowWords::Label { label, description }, false, RowLayout::CompactControl, control);
+}
+
+/// One toggle-only settings row with a one-line lead sentence and a compact right-aligned control.
+///
+/// Gives the label and lead all remaining width beside the switch so headings and one-line leads
+/// stay single-line at normal and narrow widths, while keeping the same tooltip and AccessKit
+/// rules as [`setting_row_with_lead`].
+pub fn setting_toggle_row_with_lead(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    lead: &str,
+    details: &str,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+) {
+    render_setting_row(ui, theme, RowWords::Lead { label, lead, details }, false, RowLayout::CompactControl, control);
 }
 
 /// The accessible description of a control of a [`setting_row_with_lead`]: the sentence, then the
@@ -420,42 +467,77 @@ impl<'a> RowWords<'a> {
     }
 }
 
+/// How a settings row divides horizontal space between its words and its control.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowLayout {
+    /// Standard two-column split for fields, selects, sliders and multi-part controls.
+    Standard,
+    /// Wide label/lead column with a compact right-aligned control such as a switch.
+    CompactControl,
+}
+
 fn render_setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     words: RowWords<'_>,
     focusable_info: bool,
+    layout: RowLayout,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
     let (window_width, _) = ui.window_size();
-    let label_width = row_label_width(window_width, ui.available_width(), theme);
-    let stacked = label_width.is_none();
+    let available = ui.available_width();
+    let (label_width, stacked, tooltip_max_w) = match layout {
+        RowLayout::Standard => {
+            let w = row_label_width(window_width, available, theme);
+            (w, w.is_none(), w)
+        }
+        RowLayout::CompactControl => {
+            let fits = compact_row_fits_side_by_side(available, theme);
+            let control_w = compact_control_slot_width(theme);
+            let tip_w = fits.then(|| (available - theme.spacing.medium - control_w).max(0.0));
+            (None, !fits, tip_w)
+        }
+    };
     let mut info = None;
     let mut label_resp: Option<Response> = None;
     let mut control_focused = false;
 
-    match label_width {
-        None => {
-            ui.column()
-                .w_fill()
-                .py(theme.spacing.xsmall)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
+    if stacked {
+        ui.column()
+            .w_fill()
+            .py(theme.spacing.xsmall)
+            .gap(theme.spacing.xsmall)
+            .children(|ui| {
+                label_resp = row_words(ui, theme, words, None, focusable_info, &mut info);
+                control_focused = control(ui);
+            });
+    } else if layout == RowLayout::CompactControl {
+        let control_w = compact_control_slot_width(theme);
+        ui.row()
+            .w_fill()
+            .py(theme.spacing.xsmall)
+            .gap(theme.spacing.medium)
+            .items_center()
+            .children(|ui| {
+                // `w_fill()` + `min_w(0.0)` gives the text column all remaining width beside the
+                // switch without ever forcing the enclosing setting group wider on frame 1.
+                ui.column().w_fill().min_w(0.0).children(|ui| {
                     label_resp = row_words(ui, theme, words, None, focusable_info, &mut info);
+                });
+                ui.row().w(control_w).justify_end().items_center().children(|ui| {
                     control_focused = control(ui);
                 });
-        }
-        Some(width) => {
-            ui.row()
-                .w_fill()
-                .py(theme.spacing.xsmall)
-                .gap(theme.spacing.medium)
-                .items_center()
-                .children(|ui| {
-                    label_resp = row_words(ui, theme, words, Some(width), focusable_info, &mut info);
-                    control_focused = control(ui);
-                });
-        }
+            });
+    } else if let Some(width) = label_width {
+        ui.row()
+            .w_fill()
+            .py(theme.spacing.xsmall)
+            .gap(theme.spacing.medium)
+            .items_center()
+            .children(|ui| {
+                label_resp = row_words(ui, theme, words, Some(width), focusable_info, &mut info);
+                control_focused = control(ui);
+            });
     }
 
     // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
@@ -468,8 +550,8 @@ fn render_setting_row(
         && !resp.hovered()
     {
         // Cap width to the label column in two-column layouts so a long focus tooltip never
-        // extends over an adjacent open Select dropdown menu.
-        let max_w = label_width.or_else(|| {
+        // extends over an adjacent open Select dropdown menu or switch.
+        let max_w = tooltip_max_w.or_else(|| {
             let avail = ui.available_width();
             (avail > 0.0).then_some(avail)
         });
@@ -1409,6 +1491,91 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn toggle_rows_keep_wide_labels_right_aligned_switches_and_stack_when_tight() {
+        use cpui::Key;
+        use cpui::accesskit::Role;
+        use std::time::{Duration, Instant};
+
+        const HEADING: &str = "アバターのパラメーターと連携する";
+        const LEAD: &str = "OSCでアバターへ状態を送り、アバターから操作できます。";
+        const DETAILS: &str = "アバターにASTAROT用のパラメーターが要ります。";
+
+        struct ToggleHarness {
+            theme: SegalTheme,
+            on: bool,
+        }
+
+        impl App for ToggleHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    setting_group(ui, &self.theme, "試せる機能", |ui| {
+                        let described = lead_description(LEAD, DETAILS);
+                        setting_toggle_row_with_lead(ui, &self.theme, HEADING, LEAD, DETAILS, |ui| {
+                            ui.switch(&mut self.on, "")
+                                .aria_label(HEADING)
+                                .row_description(Some(&described))
+                                .response()
+                                .focused()
+                        });
+                    });
+                });
+            }
+        }
+
+        let bounds = |ctx: &Context, role: Role, find: &dyn Fn(&cpui::accesskit::Node) -> bool| {
+            ctx.accessibility()
+                .nodes
+                .into_iter()
+                .find(|(_, n)| n.role() == role && find(n))
+                .and_then(|(_, n)| n.bounds())
+        };
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::dark_studio();
+        for &(width, expect_stacked) in &[(870.0_f32, false), (600.0, false), (280.0, true)] {
+            let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut app = ToggleHarness { theme, on: false };
+            let t0 = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+
+            let heading = bounds(&ctx, Role::Label, &|n| n.value() == Some(HEADING)).expect("heading");
+            let lead = bounds(&ctx, Role::Label, &|n| n.value() == Some(LEAD)).expect("lead");
+            let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
+            assert!(switch.x1 <= f64::from(width), "{width}: switch overflowed viewport: {switch:?}");
+            if expect_stacked {
+                assert!(switch.y0 >= lead.y1 - 0.5, "{width}: switch should stack under lead: {switch:?} {lead:?}");
+            } else {
+                assert!(
+                    heading.y1 - heading.y0 <= f64::from(theme.typography.body) * 1.8,
+                    "{width}: heading wrapped unexpectedly: {heading:?}"
+                );
+                assert!(switch.x0 > heading.x1, "{width}: switch should sit to the right of heading: {switch:?} {heading:?}");
+                assert!(switch.x1 >= f64::from(width) - 48.0, "{width}: switch should align to row right: {switch:?}");
+            }
+
+            // Keyboard focus opens the details tooltip without covering the switch.
+            ctx.input.push_key(Key::Tab);
+            for step in 5..=6_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let (_, tip) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Tooltip).expect("focus tooltip");
+            assert_eq!(tip.value(), Some(DETAILS), "{width}");
+            let bubble = tip.bounds().expect("tooltip bounds");
+            if expect_stacked {
+                assert!(bubble.y1 <= switch.y0 + 0.5, "{width}: stacked tooltip covers switch: {bubble:?} {switch:?}");
+            } else {
+                assert!(bubble.x1 <= switch.x0 + 0.5, "{width}: tooltip overlaps switch: {bubble:?} {switch:?}");
             }
         }
     }
