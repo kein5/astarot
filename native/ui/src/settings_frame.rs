@@ -181,6 +181,8 @@ pub struct SettingsFrame {
     /// `USAGE_PRESETS`), so the host can refresh cached views such as developer tools.
     usage_written: bool,
     more_pages: bool,
+    /// Set when the user clicks the permanent "First-run setup" action at the foot of the menu.
+    open_first_run: bool,
     /// The pages whose "More settings" fold is open.
     advanced_open: HashSet<PageId>,
     /// The other folds that are open, by their page and their key.
@@ -268,6 +270,12 @@ impl SettingsFrame {
     /// Returns whether the frame wrote a usage setting since the last call, clearing the flag.
     pub fn take_config_written(&mut self) -> bool {
         std::mem::take(&mut self.usage_written)
+    }
+
+    /// Returns whether the user clicked the sidebar's "First-run setup" reopen entry since the
+    /// last call, clearing the flag.
+    pub fn take_open_first_run(&mut self) -> bool {
+        std::mem::take(&mut self.open_first_run)
     }
 
     /// The setting a search result led to, while its section is marked or holds the keyboard.
@@ -668,6 +676,17 @@ impl SettingsFrame {
                 let (response, pressed) = sidebar_action(ui, theme, entry, &hint);
                 stops.push(response);
                 toggle_more = pressed;
+            }
+            // Permanent quiet entry to reopen First-run setup from any page, even after closing
+            // or completing it.
+            let setup_words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
+            let setup_hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
+            let setup_entry = SidebarEntry { label: &setup_words, name: &setup_words, icon: Some(IconName::Settings), compact };
+            let (setup_response, setup_pressed) = sidebar_action(ui, theme, setup_entry, &setup_hint);
+            stops.push(setup_response);
+            if setup_pressed {
+                self.open_first_run = true;
+                ui.request_repaint();
             }
         });
         if toggle_more {

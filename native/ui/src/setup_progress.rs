@@ -1,0 +1,682 @@
+//! Page-independent setup progress model and state monitor.
+//!
+//! Decouples onboarding progress evaluation from any specific page or dialog rendering so the
+//! same types and functions drive the first-run dialog today and can be reused directly by a
+//! sidebar resident progress card later.
+//!
+//! Readiness for all six features comes exclusively from the core's `/get/data/feature_readiness`
+//! payload (no UI-side duplicate readiness rules). Microphone, VRChat OSC presence, and captions
+//! progress are composed from existing state sources without mixing VRChat detection into the
+//! core's 100 ms `feature_readiness` watch loop.
+
+use std::time::{Duration, Instant};
+
+use astarot_core::config::{Config, keys};
+use serde_json::Value;
+
+use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::feature_switches::{Block, Feature};
+use crate::settings_frame::PageId;
+use crate::settings_frame::usage::{Environment, Purpose, picked_purposes};
+use crate::vrchat_page::{PRESENCE_EVERY, Presence};
+
+/// Core endpoint that reports readiness for the six feature switches.
+pub const FEATURE_READINESS_ENDPOINT: &str = "/get/data/feature_readiness";
+
+/// What the user's selected uses ask onboarding to prepare (`setupFocus`).
+/// Everything, or uses not known yet, includes every feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Focus {
+    pub recognition: bool,
+    pub translation: bool,
+    pub speech: bool,
+    pub rvc: bool,
+    pub ocr: bool,
+    pub mic: bool,
+    pub virtual_mic: bool,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self {
+            recognition: true,
+            translation: true,
+            speech: true,
+            rvc: true,
+            ocr: true,
+            mic: true,
+            virtual_mic: true,
+        }
+    }
+}
+
+/// Derives [`Focus`] from the saved `USAGE_PRESETS`.
+pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
+    let Some(picked) = picked.filter(|picked| !picked.contains(&Purpose::All)) else {
+        return Focus::default();
+    };
+    let has = |purpose: Purpose| picked.contains(&purpose);
+    // The main switches of each use (`usagePresets.ts`): translation sends, hears and
+    // translates; nonverbal speaks by text, hears and reads; the voice changer changes the
+    // voice; accessibility hears and reads.
+    let send = has(Purpose::Translation);
+    let receive = has(Purpose::Translation) || has(Purpose::Nonverbal) || has(Purpose::Accessibility);
+    let speech = has(Purpose::Nonverbal);
+    let rvc = has(Purpose::VoiceChanger);
+    Focus {
+        recognition: send || receive,
+        translation: has(Purpose::Translation),
+        speech,
+        rvc,
+        ocr: has(Purpose::Nonverbal) || has(Purpose::Accessibility),
+        mic: send || rvc,
+        virtual_mic: speech || rvc,
+    }
+}
+
+/// The four onboarding checklist steps, in user task order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupStepId {
+    Models,
+    Device,
+    Vrchat,
+    Captions,
+}
+
+impl SetupStepId {
+    pub const ALL: [SetupStepId; 4] = [
+        SetupStepId::Models,
+        SetupStepId::Device,
+        SetupStepId::Vrchat,
+        SetupStepId::Captions,
+    ];
+
+    /// The primary settings page associated with this step.
+    pub fn default_page(self) -> PageId {
+        match self {
+            SetupStepId::Models => PageId::Transcription,
+            SetupStepId::Device => PageId::Device,
+            SetupStepId::Vrchat => PageId::Vrchat,
+            SetupStepId::Captions => PageId::Vr,
+        }
+    }
+}
+
+/// Unified status for a checklist step or feature readiness entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepStatus {
+    /// Prerequisite is satisfied.
+    Ready,
+    /// Waiting for initial core readiness, VRChat probe, or an active download.
+    Waiting,
+    /// User configuration or model setup is still needed.
+    NeedsSetup,
+    /// State check failed or the core could not be reached.
+    Failed,
+}
+
+/// Core `/get/data/feature_readiness` payload state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ReadinessSource {
+    /// Core has not answered `/get/data/feature_readiness` yet.
+    #[default]
+    Waiting,
+    /// Readiness could not be fetched (request failed or core stopped).
+    Failed,
+    /// Authoritative `/get/data/feature_readiness` JSON object from the core.
+    Loaded(Value),
+}
+
+impl ReadinessSource {
+    /// Returns the core's [`Block`] for `feature`, if it is currently blocked.
+    pub fn block(&self, feature: Feature) -> Option<Block> {
+        let ReadinessSource::Loaded(value) = self else {
+            return None;
+        };
+        Block::parse(&value[feature.id()])
+    }
+
+    /// Returns `Some(true)` if the core reports `feature` ready, `Some(false)` if blocked,
+    /// or `None` while waiting / failed / missing from the payload.
+    pub fn is_ready(&self, feature: Feature) -> Option<bool> {
+        let ReadinessSource::Loaded(value) = self else {
+            return None;
+        };
+        value[feature.id()]["ready"].as_bool()
+    }
+
+    /// Returns the core's block for speech recognition (`transcription_send`), if any.
+    pub fn recognition_block(&self) -> Option<Block> {
+        self.block(Feature::MicInput)
+    }
+}
+
+/// Action a UI surface (dialog today, sidebar card later) can dispatch for a setup step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupAction {
+    OpenPage(PageId),
+    OpenVirtualMicGuide,
+    OpenControlPanel,
+}
+
+/// Readiness of one feature required by the user's selected uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureProgress {
+    pub feature: Feature,
+    pub status: StepStatus,
+    pub block: Option<Block>,
+    pub target: PageId,
+}
+
+/// Structured state detail for each checklist step, free of UI widgets or formatting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepDetail {
+    Models {
+        ready: usize,
+        total: usize,
+    },
+    Device {
+        mic: Option<String>,
+        mic_required: bool,
+        virtual_mic: Option<bool>,
+        virtual_mic_required: bool,
+    },
+    Vrchat {
+        presence: Presence,
+    },
+    Captions {
+        desktop: Option<bool>,
+        vr_small: bool,
+        vr_large: bool,
+        environment: Environment,
+    },
+}
+
+/// Evaluated state and destination for one checklist step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupStep {
+    pub id: SetupStepId,
+    pub status: StepStatus,
+    pub primary_action: SetupAction,
+    pub secondary_action: Option<SetupAction>,
+    pub detail: StepDetail,
+}
+
+/// Pure inputs composed from existing state sources.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupInputs {
+    pub readiness: ReadinessSource,
+    pub focus: Focus,
+    pub environment: Environment,
+    pub mic: Option<String>,
+    pub virtual_mic: Option<bool>,
+    pub vrchat: Presence,
+    pub vr_small_captions: bool,
+    pub vr_large_captions: bool,
+    pub desktop_captions: Option<bool>,
+}
+
+impl Default for SetupInputs {
+    fn default() -> Self {
+        Self {
+            readiness: ReadinessSource::Waiting,
+            focus: Focus::default(),
+            environment: Environment::Both,
+            mic: None,
+            virtual_mic: None,
+            vrchat: Presence::Checking,
+            vr_small_captions: false,
+            vr_large_captions: false,
+            desktop_captions: None,
+        }
+    }
+}
+
+/// Evaluated setup progress consumed by the first-run dialog and future Plan C sidebar card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupProgress {
+    pub readiness_status: StepStatus,
+    pub steps: [SetupStep; 4],
+    pub features: Vec<FeatureProgress>,
+    pub completed: usize,
+    pub total: usize,
+}
+
+impl SetupProgress {
+    /// Looks up a step by id.
+    pub fn step(&self, id: SetupStepId) -> &SetupStep {
+        &self.steps[id as usize]
+    }
+
+    /// Returns the first step that is not [`StepStatus::Ready`], in user task order.
+    pub fn next_step(&self) -> Option<&SetupStep> {
+        self.steps.iter().find(|step| step.status != StepStatus::Ready)
+    }
+
+    /// Returns `true` when all four checklist steps are [`StepStatus::Ready`].
+    pub fn all_ready(&self) -> bool {
+        self.completed == self.total
+    }
+
+    /// Looks up one evaluated feature entry.
+    pub fn feature(&self, feature: Feature) -> Option<&FeatureProgress> {
+        self.features.iter().find(|item| item.feature == feature)
+    }
+}
+
+/// Pure evaluation of onboarding progress from composed existing state sources.
+pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
+    let needed = needed_features(inputs.focus);
+    let mut features = Vec::with_capacity(needed.len());
+    for feature in needed {
+        let (status, block, target) = match &inputs.readiness {
+            ReadinessSource::Waiting => (StepStatus::Waiting, None, feature.page()),
+            ReadinessSource::Failed => (StepStatus::Failed, None, feature.page()),
+            ReadinessSource::Loaded(value) => {
+                let entry = &value[feature.id()];
+                if let Some(block) = Block::parse(entry) {
+                    let status = if block.reason == "translation_downloading" {
+                        StepStatus::Waiting
+                    } else {
+                        StepStatus::NeedsSetup
+                    };
+                    let target = block.page(feature);
+                    (status, Some(block), target)
+                } else if entry["ready"] == true {
+                    (StepStatus::Ready, None, feature.page())
+                } else {
+                    (StepStatus::Waiting, None, feature.page())
+                }
+            }
+        };
+        features.push(FeatureProgress { feature, status, block, target });
+    }
+
+    let ready_features = features.iter().filter(|item| item.status == StepStatus::Ready).count();
+    let models_status = if features.iter().any(|item| item.status == StepStatus::Failed) {
+        StepStatus::Failed
+    } else if features.iter().any(|item| item.status == StepStatus::NeedsSetup) {
+        StepStatus::NeedsSetup
+    } else if features.iter().any(|item| item.status == StepStatus::Waiting) {
+        StepStatus::Waiting
+    } else {
+        StepStatus::Ready
+    };
+    let models_target = features
+        .iter()
+        .find(|item| item.status != StepStatus::Ready)
+        .map_or(PageId::Transcription, |item| item.target);
+    let models_step = SetupStep {
+        id: SetupStepId::Models,
+        status: models_status,
+        primary_action: SetupAction::OpenPage(models_target),
+        secondary_action: None,
+        detail: StepDetail::Models { ready: ready_features, total: features.len() },
+    };
+
+    let mic_missing = inputs.focus.mic && inputs.mic.is_none();
+    let virtual_mic_missing = inputs.focus.virtual_mic && inputs.virtual_mic == Some(false);
+    let device_status = if mic_missing || virtual_mic_missing {
+        StepStatus::NeedsSetup
+    } else {
+        StepStatus::Ready
+    };
+    let device_step = SetupStep {
+        id: SetupStepId::Device,
+        status: device_status,
+        primary_action: SetupAction::OpenPage(PageId::Device),
+        secondary_action: virtual_mic_missing.then_some(SetupAction::OpenVirtualMicGuide),
+        detail: StepDetail::Device {
+            mic: inputs.mic.clone(),
+            mic_required: inputs.focus.mic,
+            virtual_mic: inputs.virtual_mic,
+            virtual_mic_required: inputs.focus.virtual_mic,
+        },
+    };
+
+    let vrchat_status = match inputs.vrchat {
+        Presence::Found | Presence::CheckOff => StepStatus::Ready,
+        Presence::Checking => StepStatus::Waiting,
+        Presence::SendingOff | Presence::OscQueryOff | Presence::NotFound | Presence::Unknown => StepStatus::NeedsSetup,
+    };
+    let vrchat_step = SetupStep {
+        id: SetupStepId::Vrchat,
+        status: vrchat_status,
+        primary_action: SetupAction::OpenPage(PageId::Vrchat),
+        secondary_action: None,
+        detail: StepDetail::Vrchat { presence: inputs.vrchat },
+    };
+
+    let vr_on = inputs.vr_small_captions || inputs.vr_large_captions;
+    let desktop_on = inputs.desktop_captions == Some(true);
+    let captions_on = match inputs.environment {
+        Environment::Vr => vr_on,
+        Environment::Desktop => desktop_on || vr_on,
+        Environment::Both => vr_on || desktop_on,
+    };
+    let captions_status = if captions_on { StepStatus::Ready } else { StepStatus::NeedsSetup };
+    let captions_step = SetupStep {
+        id: SetupStepId::Captions,
+        status: captions_status,
+        primary_action: SetupAction::OpenPage(PageId::Vr),
+        secondary_action: Some(SetupAction::OpenControlPanel),
+        detail: StepDetail::Captions {
+            desktop: inputs.desktop_captions,
+            vr_small: inputs.vr_small_captions,
+            vr_large: inputs.vr_large_captions,
+            environment: inputs.environment,
+        },
+    };
+
+    let steps = [models_step, device_step, vrchat_step, captions_step];
+    let total = steps.len();
+    let completed = steps.iter().filter(|step| step.status == StepStatus::Ready).count();
+    let readiness_status = match inputs.readiness {
+        ReadinessSource::Waiting => StepStatus::Waiting,
+        ReadinessSource::Failed => StepStatus::Failed,
+        ReadinessSource::Loaded(_) => models_status,
+    };
+
+    SetupProgress {
+        readiness_status,
+        steps,
+        features,
+        completed,
+        total,
+    }
+}
+
+fn needed_features(focus: Focus) -> Vec<Feature> {
+    let mut list = Vec::new();
+    if focus.recognition {
+        list.push(Feature::MicInput);
+    }
+    if focus.translation {
+        list.push(Feature::Translation);
+    }
+    if focus.rvc {
+        list.push(Feature::Rvc);
+    }
+    if focus.ocr {
+        list.push(Feature::ChatReading);
+    }
+    if focus.speech {
+        list.push(Feature::Tts);
+    }
+    list
+}
+
+/// Stateful monitor that combines existing state sources for [`evaluate`].
+///
+/// - Core readiness is updated reactively from `/get/data/feature_readiness` pushes (via
+///   [`CoreLink::latest_push`]) plus an initial request once the core is ready, and an explicit
+///   retry when a request failed.
+/// - VRChat presence is queried via `/get/data/vrchat_osc_presence` only when `poll_vrchat` is
+///   `true` and at the existing [`PRESENCE_EVERY`] (5 s) interval, never mixed into the core's
+///   100 ms `feature_readiness` watch loop.
+#[derive(Default)]
+pub struct SetupMonitor {
+    was_ready: bool,
+    readiness_asked: bool,
+    readiness_seq: u64,
+    readiness_slot: RequestSlot,
+    readiness: ReadinessSource,
+    vrchat_answer: Option<String>,
+    vrchat_slot: RequestSlot,
+    vrchat_asked: Option<Instant>,
+}
+
+impl SetupMonitor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Current core readiness payload state.
+    pub fn readiness(&self) -> &ReadinessSource {
+        &self.readiness
+    }
+
+    /// Current VRChat presence derived from settings and the latest 5 s probe answer.
+    pub fn vrchat_presence(&self, config: &Config) -> Presence {
+        Presence::of(
+            config.read(keys::SEND_MESSAGE_TO_VRC),
+            config.read(keys::VRCHAT_PRESENCE_CHECK),
+            config.read(keys::OSC_QUERY),
+            self.vrchat_answer.as_deref(),
+        )
+    }
+
+    /// Advances readiness and (optionally) VRChat presence polling.
+    /// Returns how long until the next scheduled poll, if any.
+    pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant, poll_vrchat: bool) -> Option<Duration> {
+        let ready = link.is_ready();
+        if ready != self.was_ready {
+            if !ready {
+                // Core disconnected or stopped after previously being ready -> Failed until it reconnects.
+                let was_up = self.was_ready;
+                *self = Self::default();
+                if was_up {
+                    self.readiness = ReadinessSource::Failed;
+                }
+                return None;
+            }
+            *self = Self { was_ready: true, ..Self::default() };
+        }
+        if !ready {
+            return None;
+        }
+
+        // Consume unsolicited `/get/data/feature_readiness` pushes from the core's watch thread.
+        if let Some(push) = link.latest_push(FEATURE_READINESS_ENDPOINT)
+            && push.seq > self.readiness_seq
+        {
+            self.readiness_seq = push.seq;
+            self.readiness = ReadinessSource::Loaded(push.result);
+        }
+
+        if let Some(reply) = self.readiness_slot.poll(link) {
+            match reply.outcome {
+                Ok(value) => self.readiness = ReadinessSource::Loaded(value),
+                Err(_) => self.readiness = ReadinessSource::Failed,
+            }
+        }
+
+        if !self.readiness_asked {
+            self.readiness_asked = true;
+            self.readiness_slot.send(link, &endpoint::get_data("feature_readiness"), None);
+        }
+
+        if let Some(reply) = self.vrchat_slot.poll(link)
+            && let Ok(answer) = reply.outcome
+        {
+            self.vrchat_answer = answer.as_str().map(str::to_owned).or(self.vrchat_answer.take());
+        }
+
+        let mut wait: Option<Duration> = self.readiness_slot.is_pending().then(|| Duration::from_millis(100));
+
+        if !poll_vrchat {
+            return wait;
+        }
+
+        if !self.vrchat_presence(config).is_asked() {
+            self.vrchat_answer = None;
+            self.vrchat_asked = None;
+            self.vrchat_slot.cancel();
+            return wait;
+        }
+
+        let due = self.vrchat_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= PRESENCE_EVERY);
+        if due && !self.vrchat_slot.is_pending() {
+            self.vrchat_asked = Some(now);
+            self.vrchat_slot.send(link, &endpoint::get_data("vrchat_osc_presence"), None);
+        }
+        if let Some(asked) = self.vrchat_asked {
+            let next = (asked + PRESENCE_EVERY).saturating_duration_since(now);
+            wait = Some(wait.map_or(next, |current| current.min(next)));
+        }
+        wait
+    }
+
+    /// Re-requests `/get/data/feature_readiness` after a failure or manual refresh.
+    pub fn retry_readiness(&mut self, link: &CoreLink) {
+        if !link.is_ready() {
+            self.readiness = ReadinessSource::Failed;
+            return;
+        }
+        self.readiness = ReadinessSource::Waiting;
+        self.readiness_asked = true;
+        self.readiness_slot.send(link, &endpoint::get_data("feature_readiness"), None);
+    }
+
+    /// Builds [`SetupInputs`] from saved config, host-supplied device/caption state, and this monitor.
+    pub fn inputs(
+        &self,
+        config: &Config,
+        mic: Option<String>,
+        virtual_mic: Option<bool>,
+        desktop_captions: Option<bool>,
+    ) -> SetupInputs {
+        let picked = picked_purposes(&config.read(keys::USAGE_PRESETS));
+        let environment = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT));
+        SetupInputs {
+            readiness: self.readiness.clone(),
+            focus: focus_of(picked.as_deref()),
+            environment,
+            mic,
+            virtual_mic,
+            vrchat: self.vrchat_presence(config),
+            vr_small_captions: config.read(keys::OVERLAY_SMALL_LOG),
+            vr_large_captions: config.read(keys::OVERLAY_LARGE_LOG),
+            desktop_captions,
+        }
+    }
+
+    /// Evaluates [`SetupProgress`] from saved config, host-supplied device/caption state, and this monitor.
+    pub fn evaluate(
+        &self,
+        config: &Config,
+        mic: Option<String>,
+        virtual_mic: Option<bool>,
+        desktop_captions: Option<bool>,
+    ) -> SetupProgress {
+        evaluate(&self.inputs(config, mic, virtual_mic, desktop_captions))
+    }
+
+    /// Injects readiness and VRChat presence directly for offscreen tests and screenshots.
+    #[doc(hidden)]
+    pub fn set_for_test(&mut self, readiness: ReadinessSource, vrchat_answer: Option<&str>) {
+        self.readiness = readiness;
+        self.readiness_asked = true;
+        self.vrchat_answer = vrchat_answer.map(str::to_owned);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn all_ready_payload() -> Value {
+        json!({
+            "translation": { "ready": true },
+            "transcription_send": { "ready": true },
+            "transcription_receive": { "ready": true },
+            "ocr": { "ready": true },
+            "tts": { "ready": true },
+            "rvc": { "ready": true },
+        })
+    }
+
+    #[test]
+    fn evaluate_tracks_unconfigured_waiting_failed_and_ready_states() {
+        // Waiting before core responds.
+        let waiting = evaluate(&SetupInputs::default());
+        assert_eq!(waiting.readiness_status, StepStatus::Waiting);
+        assert_eq!(waiting.step(SetupStepId::Models).status, StepStatus::Waiting);
+        assert_eq!(waiting.step(SetupStepId::Vrchat).status, StepStatus::Waiting);
+        assert_eq!(waiting.next_step().map(|s| s.id), Some(SetupStepId::Models));
+
+        // Failed readiness request.
+        let failed = evaluate(&SetupInputs {
+            readiness: ReadinessSource::Failed,
+            ..SetupInputs::default()
+        });
+        assert_eq!(failed.readiness_status, StepStatus::Failed);
+        assert_eq!(failed.step(SetupStepId::Models).status, StepStatus::Failed);
+
+        // Unconfigured fresh install (asr_engine + translation_model missing, no mic, VRChat not found, captions off).
+        let unconfigured = evaluate(&SetupInputs {
+            readiness: ReadinessSource::Loaded(json!({
+                "translation": { "ready": false, "reason": "translation_model", "action": "translation" },
+                "transcription_send": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "transcription_receive": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "ocr": { "ready": false, "reason": "ocr_models", "action": "ocr_models" },
+                "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
+                "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
+            })),
+            focus: focus_of(Some(&[Purpose::Translation])),
+            environment: Environment::Both,
+            mic: None,
+            virtual_mic: None,
+            vrchat: Presence::NotFound,
+            vr_small_captions: false,
+            vr_large_captions: false,
+            desktop_captions: Some(false),
+        });
+        assert_eq!(unconfigured.completed, 0);
+        assert_eq!(unconfigured.total, 4);
+        assert_eq!(unconfigured.step(SetupStepId::Models).status, StepStatus::NeedsSetup);
+        assert_eq!(unconfigured.step(SetupStepId::Models).primary_action, SetupAction::OpenPage(PageId::Transcription));
+        assert_eq!(unconfigured.feature(Feature::MicInput).unwrap().block.as_ref().unwrap().reason, "asr_engine");
+        assert_eq!(unconfigured.step(SetupStepId::Device).status, StepStatus::NeedsSetup);
+        assert_eq!(unconfigured.step(SetupStepId::Vrchat).status, StepStatus::NeedsSetup);
+        assert_eq!(unconfigured.step(SetupStepId::Captions).status, StepStatus::NeedsSetup);
+        assert_eq!(unconfigured.step(SetupStepId::Captions).secondary_action, Some(SetupAction::OpenControlPanel));
+
+        // Ready once models, mic, VRChat, and captions are configured.
+        let ready = evaluate(&SetupInputs {
+            readiness: ReadinessSource::Loaded(all_ready_payload()),
+            focus: focus_of(Some(&[Purpose::Translation])),
+            environment: Environment::Both,
+            mic: Some("USB Mic".into()),
+            virtual_mic: None,
+            vrchat: Presence::Found,
+            vr_small_captions: true,
+            vr_large_captions: false,
+            desktop_captions: Some(false),
+        });
+        assert!(ready.all_ready());
+        assert_eq!(ready.completed, 4);
+        assert_eq!(ready.next_step(), None);
+    }
+
+    #[test]
+    fn downloading_translation_model_marks_models_step_waiting_when_other_features_ready() {
+        let downloading = evaluate(&SetupInputs {
+            readiness: ReadinessSource::Loaded(json!({
+                "translation": { "ready": false, "reason": "translation_downloading", "action": null },
+                "transcription_send": { "ready": true },
+                "transcription_receive": { "ready": true },
+            })),
+            focus: focus_of(Some(&[Purpose::Translation])),
+            mic: Some("Mic".into()),
+            vrchat: Presence::Found,
+            desktop_captions: Some(true),
+            ..SetupInputs::default()
+        });
+        assert_eq!(downloading.feature(Feature::Translation).unwrap().status, StepStatus::Waiting);
+        assert_eq!(downloading.step(SetupStepId::Models).status, StepStatus::Waiting);
+        assert_eq!(downloading.completed, 3);
+    }
+
+    #[test]
+    fn focus_of_filters_features_to_selected_uses() {
+        let everything = focus_of(None);
+        assert!(everything.recognition && everything.translation && everything.speech && everything.rvc && everything.ocr && everything.mic && everything.virtual_mic);
+        assert_eq!(focus_of(Some(&[Purpose::All])), everything);
+
+        let translation = focus_of(Some(&[Purpose::Translation]));
+        assert!(translation.recognition && translation.translation && translation.mic);
+        assert!(!translation.speech && !translation.rvc && !translation.ocr && !translation.virtual_mic);
+    }
+}

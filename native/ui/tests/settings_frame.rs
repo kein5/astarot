@@ -808,6 +808,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Experimental",
         "About ASTAROT",
         "More pages (1)",
+        "First-run setup",
         FIELD,
         "More settings",
     ];
@@ -823,6 +824,8 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     // Shift+Tab goes the same way back.
     stage.tab_to(Role::TextInput, FIELD);
     stage.shift_tab();
+    assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
+    stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "More pages (1)"), "{:?}", stage.focused());
     stage.shift_tab();
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "{:?}", stage.focused());
@@ -831,6 +834,12 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::AboutVrct);
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "the keyboard stays on the page's row");
+
+    // Pressing the permanent sidebar entry requests opening First-run setup.
+    assert!(!stage.app.frame.take_open_first_run());
+    stage.click(Role::Button, "First-run setup");
+    assert!(stage.app.frame.take_open_first_run());
+    assert!(!stage.app.frame.take_open_first_run());
 }
 
 #[test]
