@@ -940,6 +940,10 @@ impl SettingsApp {
         let active = if snap.selected_mic_id.is_empty() { snap.selected_mic_name.clone() } else { snap.selected_mic_id.clone() };
         // The core's word for "no microphone" is no microphone to offer or to show.
         let active = if active == NO_MIC_DEVICE { String::new() } else { active };
+        let active = options
+            .iter()
+            .find(|(key, _)| astarot_core::controller::audio_devices::same_device_id(astarot_core::controller::audio_devices::Source::Mic, key, &active))
+            .map_or(active, |(key, _)| key.clone());
         if !active.is_empty() && !options.iter().any(|(key, _)| key == &active) {
             let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
             options.push((active.clone(), label));
@@ -5146,6 +5150,23 @@ mod tests {
         other.sync_realtime_fields(&gone);
         assert!(other.realtime_mic_options.contains(&("mic:z".to_string(), "Mic Z".to_string())));
         assert_eq!(other.selected_mic, "mic:z");
+
+        // A legacy beta.1 PipeWire ID matches the stable option without duplicating it.
+        let legacy_pw = RealtimeSnapshot {
+            selected_mic_id: "mic:PipeWire:3648287801:70:alsa_input.usb".to_string(),
+            selected_mic_name: "HyperX SoloCast Analog Stereo".to_string(),
+            mic_options: vec![MicDeviceOption {
+                id: "pipewire:alsa_input.usb".to_string(),
+                label: "HyperX SoloCast Analog Stereo".to_string(),
+            }],
+            ..gone.clone()
+        };
+        let mut pw_app = SettingsApp::new(app.config.clone(), Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        pw_app.sync_realtime_fields(&legacy_pw);
+        assert_eq!(pw_app.realtime_mic_options.len(), 1);
+        assert_eq!(pw_app.selected_mic, "pipewire:alsa_input.usb");
         // With no microphone at all the select still has an entry to show.
         // As the core says it: one entry and a chosen name that both mean "no device".
         let none = RealtimeSnapshot {
