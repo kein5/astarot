@@ -22,12 +22,15 @@
 
 use std::collections::VecDeque;
 
+use astarot_i18n::errors::{self, ErrorContext};
+use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
-use astarot_i18n::keys::{common_error, common_warning};
-use astarot_i18n::{Key, errors};
+use astarot_i18n::keys::{common_error, common_warning, realtime_toggle};
+use astarot_i18n::{Key, tr};
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, Push};
+use crate::settings_frame::PageId;
 
 /// How many notices wait to be shown at most; older ones give way.
 const WAITING_MAX: usize = 8;
@@ -81,30 +84,119 @@ fn failed(text: String, key: String, sticky: bool) -> Notice {
     Notice { tone: NoticeTone::Failed, text, key, sticky, replaces: None }
 }
 
+/// Look up a localized message for one error code or refusal reason.
+fn lookup_error_text(code: &str, result: &Value) -> Option<String> {
+    match code {
+        "mic_caption_permission_required" => return Some(realtime_text::CAPTION_PERMISSION_REQUIRED.to_string()),
+        "mic_caption_worker_failed" => return Some(realtime_text::CAPTION_WORKER_FAILED.to_string()),
+        "realtime_capture_stop_failed" => return Some(realtime_text::MIC_STOP_UNCONFIRMED.to_string()),
+        "asr_capture_stream_create_failed" => return Some(realtime_text::MIC_OPEN_FAILED.to_string()),
+        _ => {}
+    }
+    if let Some(key) = errors::key_in("realtime_toggle", code).filter(|key| key.variables().is_empty()) {
+        return Some(key.to_string());
+    }
+    if let Some(key) = errors::notice_key(code) {
+        return Some(words(key, result, &[]));
+    }
+    if let Some(key) = errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]).filter(|key| key.variables().is_empty()) {
+        return Some(key.to_string());
+    }
+    if let Some(key) = errors::key_in("voice_ui", code).filter(|key| key.variables().is_empty()) {
+        return Some(key.to_string());
+    }
+    None
+}
+
+/// Resolves a core refusal or failure into localized user-facing text.
+///
+/// Checks `details.reason` first (so `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY`
+/// / `VAD_UNAVAILABLE` surface their specific reason and next step), then `error_code`, and falls
+/// back to a localized generic message rather than raw English core text.
+pub fn resolve_error_text(code: Option<&str>, reason: Option<&str>, result: &Value, endpoint: &str) -> (String, bool) {
+    let code = code.filter(|value| !value.is_empty());
+    let reason = reason.filter(|value| !value.is_empty());
+    if let Some(reason) = reason
+        && let Some(text) = lookup_error_text(reason, result)
+    {
+        return (text, false);
+    }
+    if let Some(code) = code
+        && let Some(text) = lookup_error_text(code, result)
+    {
+        return (text, false);
+    }
+    if matches!(code, Some("TRANSCRIPTION_SEND_NOT_READY" | "TRANSCRIPTION_RECEIVE_NOT_READY"))
+        && let Some(reason) = reason
+    {
+        return (tr!(realtime_toggle::GENERIC, reason = reason).to_string(), false);
+    }
+    let named = reason.or(code).unwrap_or(endpoint).to_owned();
+    (words(errors::unexpected_error_key(), result, &[("code", named)]), true)
+}
+
+/// Maps a refusal code or detailed reason to the Settings page where the user can resolve it.
+pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<PageId>) -> Option<PageId> {
+    for candidate in [reason, code].into_iter().flatten().filter(|value| !value.is_empty()) {
+        let page = match candidate {
+            "realtime_device_missing"
+            | "DEVICE_NO_MIC"
+            | "DEVICE_NO_SPEAKER"
+            | "AUDIO_OPEN_ERROR"
+            | "AUDIO_READ_ERROR"
+            | "realtime_capture_failed"
+            | "realtime_capture_stop_failed"
+            | "asr_capture_stream_create_failed"
+            | "asr_capture_start_timeout"
+            | "rvc_route"
+            | "source_bridge_managed_required" => Some(PageId::Device),
+            "speech_server_model_too_new" => Some(PageId::Updater),
+            "rvc_not_ready_device" | "source_bridge_output_required" => Some(PageId::Tts),
+            "resource_budget" => Some(PageId::AdvancedSettings),
+            c if c.starts_with("realtime_")
+                || c.starts_with("speech_server_")
+                || c == "speech_bundle_missing_or_invalid"
+                || c.starts_with("mic_caption_")
+                || c.starts_with("TRANSCRIPTION_")
+                || c.starts_with("VAD_")
+                || c == "ASR_ERROR"
+                || c == "TRANSCRIBER_INIT_ERROR" =>
+            {
+                Some(PageId::Transcription)
+            }
+            c if c.starts_with("TRANSLATION_")
+                || c.starts_with("WEIGHT_CTRANSLATE2_")
+                || c.starts_with("AUTH_") =>
+            {
+                Some(PageId::Translation)
+            }
+            c if c.starts_with("OCR_") => Some(PageId::Ocr),
+            c if c.starts_with("tts_") || c.starts_with("voice_route_") => Some(PageId::Tts),
+            c if c.starts_with("rvc_") || c.starts_with("vc_") || c.starts_with("source_bridge_") => Some(PageId::Rvc),
+            _ => None,
+        };
+        if page.is_some() {
+            return page;
+        }
+    }
+    fallback
+}
+
 /// The notice of a line the core sent by itself, or none for a line that is no notice.
 pub fn notice_of(push: &Push) -> Option<Notice> {
     let result = &push.result;
     match push.status {
         200 => told(push),
         400 => {
+            let reason = field(result, "reason");
             // A start that a newer press replaced is no failure.
-            if field(result, "reason").as_deref() == Some("realtime_stale_start") {
+            if reason.as_deref() == Some("realtime_stale_start") {
                 return None;
             }
-            let code = field(result, "error_code").or_else(|| field(result, "code")).unwrap_or_default();
-            let text = match errors::notice_key(&code) {
-                Some(key) => words(key, result, &[]),
-                None => match field(result, "message").filter(|message| !message.is_empty()) {
-                    // The core's own words, where this screen has none.
-                    Some(message) => message,
-                    None => {
-                        let named = if code.is_empty() { push.endpoint.clone() } else { code.clone() };
-                        return Some(failed(words(errors::unexpected_error_key(), result, &[("code", named.clone())]), named, true));
-                    }
-                },
-            };
-            let key = if code.is_empty() { push.endpoint.clone() } else { code };
-            Some(failed(text, key, false))
+            let code = field(result, "error_code").or_else(|| field(result, "code"));
+            let (text, sticky) = resolve_error_text(code.as_deref(), reason.as_deref(), result, &push.endpoint);
+            let key = code.filter(|value| !value.is_empty()).unwrap_or_else(|| push.endpoint.clone());
+            Some(failed(text, key, sticky))
         }
         404 => Some(failed(common_error::REQUEST_404.to_string(), "request_404".to_owned(), false)),
         423 => Some(failed(common_error::REQUEST_423.to_string(), "request_423".to_owned(), false)),
@@ -283,10 +375,23 @@ mod tests {
     }
 
     #[test]
-    fn a_code_without_words_says_the_cores_message_or_else_the_code_to_report() {
-        let _language = astarot_i18n::testing::use_language("en");
+    fn a_code_without_words_never_leaks_raw_english_and_resolves_realtime_reason() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let unavailable = notice_of(&push(
+            400,
+            "/set/enable/transcription_send",
+            json!({
+                "error_code": "TRANSCRIPTION_SEND_NOT_READY",
+                "message": "Realtime microphone recognition is not ready",
+                "details": { "reason": "realtime_models_unavailable" }
+            }),
+        ))
+        .unwrap();
+        assert_eq!(unavailable.text, realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string());
+        assert!(!unavailable.sticky);
+
         let message = notice_of(&push(400, "/run/x", json!({ "error_code": "MADE_UP", "message": "The core's own words." }))).unwrap();
-        assert_eq!(message.text, "The core's own words.");
+        assert!(message.text.contains("MADE_UP") && !message.text.contains("The core's own words.") && message.sticky, "{message:?}");
         let bare = notice_of(&push(400, "/run/x", json!({ "error_code": "MADE_UP" }))).unwrap();
         assert!(bare.text.contains("MADE_UP") && bare.sticky, "{bare:?}");
         let nameless = notice_of(&push(400, "/run/x", json!(null))).unwrap();

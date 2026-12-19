@@ -867,6 +867,14 @@ impl Core {
         }
     }
 
+    /// Whether `SELECTED_TRANSCRIPTION_ENGINE` is unset (`null`, empty, or whitespace-only).
+    pub(crate) fn transcription_engine_unselected(&self) -> bool {
+        self.config()
+            .read_json(keys::SELECTED_TRANSCRIPTION_ENGINE)
+            .as_str()
+            .is_none_or(|value| value.trim().is_empty())
+    }
+
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
@@ -896,7 +904,7 @@ impl Core {
         if self.transcription.resume_declined(source, on.settings_resume, losses) {
             return ok(self.config().read_json(key));
         }
-        if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
+        if self.transcription_engine_unselected() {
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
         }
         // Only a start that turned Mic input on counts as its start (#1999). An ON that found it on

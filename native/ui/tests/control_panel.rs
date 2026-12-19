@@ -34,6 +34,7 @@ struct Host {
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
     switch_refusal: Option<String>,
+    switch_refusal_page: Option<PageId>,
     message: Option<MessageView<'static>>,
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
@@ -59,6 +60,7 @@ impl App for Host {
                 switches: &self.switches,
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
+                switch_refusal_page: self.switch_refusal_page,
                 message: self.message,
                 languages: self.languages.as_ref(),
                 language_refusal: None,
@@ -99,6 +101,7 @@ impl Stage {
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
+            switch_refusal_page: None,
             message: None,
             quick: None,
             languages: None,
@@ -1192,6 +1195,7 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
             switches: six(),
             explained: None,
             switch_refusal: None,
+            switch_refusal_page: None,
             message: Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None }),
             quick: None,
             languages: None,
@@ -1457,6 +1461,30 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.tab_to(Role::Button, &words::FILE_ACK.to_string());
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Acknowledge(vec![1, 3]))]);
+}
+
+#[test]
+fn switch_refusal_with_page_shows_localized_reason_and_settings_button_in_narrow_panel() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::sized(VoiceState::default(), 300.0, 560.0, 100);
+        stage.app.switches = six();
+        let reason = astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string();
+        stage.app.switch_refusal = Some(reason.clone());
+        stage.app.switch_refusal_page = Some(PageId::Transcription);
+        stage.frames(3);
+        assert!(stage.says(&reason), "{language}: expected localized refusal");
+        let open_label = astarot_i18n::tr!(
+            main_page_text::feature_settings::OPEN_PAGE,
+            page = PageId::Transcription.label().to_string()
+        )
+        .to_string();
+        stage.tab_to(Role::Button, &open_label);
+        let rect = stage.rect(Role::Button, &open_label);
+        assert!(rect.x >= 0.0 && rect.x + rect.w <= 300.0, "{language}: button clipped horizontally: {rect:?}");
+        stage.key(Key::Space);
+        assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Transcription)]);
+    }
 }
 
 #[test]
