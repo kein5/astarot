@@ -76,7 +76,7 @@ impl Presence {
         !matches!(self, Presence::SendingOff | Presence::CheckOff | Presence::OscQueryOff)
     }
 
-    fn tone(self) -> ReadoutTone {
+    pub fn tone(self) -> ReadoutTone {
         match self {
             Presence::Found => ReadoutTone::Active,
             Presence::NotFound => ReadoutTone::Warning,
@@ -84,7 +84,7 @@ impl Presence {
         }
     }
 
-    fn words(self) -> String {
+    pub fn words(self) -> String {
         match self {
             Presence::SendingOff => presence_text::SENDING_OFF,
             Presence::CheckOff => presence_text::CHECK_OFF,

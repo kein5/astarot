@@ -71,6 +71,7 @@ use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, section
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
+use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, StepStatus};
 use crate::voice_controls::{POLL_EVERY, STOPPED_FOR, StopPhase, VoiceControls, VoiceState};
 
 /// How long the end of the app waits for the core to answer what was typed last.
@@ -309,6 +310,8 @@ pub struct SettingsApp {
     telemetry: Telemetry,
     /// The first-run setup, over the settings while it is open.
     first_run: FirstRun,
+    /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
+    setup_monitor: SetupMonitor,
     ask_quit: bool,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
@@ -647,6 +650,7 @@ impl SettingsApp {
             },
             telemetry: Telemetry::new(),
             first_run: FirstRun::new(),
+            setup_monitor: SetupMonitor::new(),
             ask_quit: false,
             downloads: ModelDownloads::new(),
             user_models: crate::user_models::UserModels::new(),
@@ -1564,10 +1568,7 @@ impl SettingsApp {
             .is_some_and(|device| device.restart_required)
     }
 
-    /// Draws the first-run setup and does what it leaves to this window: a page to open, the
-    /// virtual microphone's guide, and the display settings "Next" turned on here (the desktop
-    /// captions through the realtime controller, the window's size).
-    fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+    fn first_run_found(&self) -> first_run::Found {
         let mic: String = self.config.read(keys::SELECTED_MIC_DEVICE);
         let desktop_captions = self
             .realtime
@@ -1575,18 +1576,52 @@ impl SettingsApp {
             .map(|realtime| realtime.snapshot())
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
-        let found = first_run::Found {
+        first_run::Found {
             mic: (!mic.trim().is_empty() && mic != "NoDevice").then_some(mic),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
-        };
+        }
+    }
+
+    /// Evaluates current onboarding progress from the core's `feature_readiness` and existing state sources.
+    pub fn setup_progress(&self) -> SetupProgress {
+        let found = self.first_run_found();
+        self.setup_monitor.evaluate(&self.config, found.mic, found.virtual_mic, found.desktop_captions)
+    }
+
+    #[doc(hidden)]
+    pub fn setup_monitor_mut(&mut self) -> &mut SetupMonitor {
+        &mut self.setup_monitor
+    }
+
+    #[doc(hidden)]
+    pub fn first_run_mut(&mut self) -> &mut FirstRun {
+        &mut self.first_run
+    }
+
+    /// Draws the first-run setup and does what it leaves to this window: a page to open, the
+    /// virtual microphone's guide, the control panel, readiness retry, and the display settings
+    /// "Next" turned on here (the desktop captions through the realtime controller, the window's
+    /// size).
+    fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        let found = self.first_run_found();
+        let progress = self.setup_monitor.evaluate(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
         let link = self.core_link.clone();
-        let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found);
+        let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found, &progress);
+        if outcome.retry_readiness
+            && let Some(link) = link.as_deref()
+        {
+            self.setup_monitor.retry_readiness(link);
+            ui.request_repaint();
+        }
         if let Some(page) = outcome.open_page {
             self.frame.open_page(page);
         }
         if outcome.open_virtual_mic_guide {
             self.virtual_mic.open_guide(ui);
+        }
+        if outcome.open_control_panel {
+            self.platform.commands.send(AppCommand::OpenControlPanel);
         }
         if outcome.display.contains(&first_run::DisplayDefault::DesktopCaptions)
             && let Some(realtime) = &self.realtime
@@ -1597,6 +1632,96 @@ impl SettingsApp {
         if outcome.display.contains(&first_run::DisplayDefault::LargerText) && i64::from(self.ui_scaling) < first_run::LARGER_TEXT_UI_SCALING {
             self.ui_scaling = first_run::LARGER_TEXT_UI_SCALING as u32;
             self.commit_ui_scaling(ui);
+        }
+    }
+
+    /// Renders minimal contextual bridges from unconfigured pages to Device, VRChat, Captions,
+    /// and the control panel, driven by core `feature_readiness` and [`SetupProgress`].
+    fn render_setup_bridges(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, theme: &SegalTheme) {
+        use astarot_i18n::keys::config_page::page_link;
+        use astarot_i18n::keys::cpui::first_run as fr_text;
+
+        let core_ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
+        if !core_ready {
+            return;
+        }
+        let progress = self.setup_progress();
+        let suggested = self.first_run.is_suggested();
+        let page_bridge = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, target: PageId| -> bool {
+            let label = tr!(page_link::OPEN, page = target.label().to_string()).to_string();
+            let button = ui.button(&label).outline().response();
+            page.tab_stop(&button);
+            button.clicked()
+        };
+
+        match page.id() {
+            PageId::Transcription => {
+                if let Some(block) = self.setup_monitor.readiness().recognition_block() {
+                    status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+                }
+                let device_missing = progress.step(SetupStepId::Device).status == StepStatus::NeedsSetup;
+                let vrchat_missing = suggested && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                if device_missing || vrchat_missing || captions_missing {
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        if device_missing {
+                            status_readout(ui, theme, ReadoutTone::Warning, &tr!(fr_text::BRIDGE_MIC_MISSING).to_string());
+                        }
+                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                            if device_missing && page_bridge(ui, page, PageId::Device) {
+                                self.page_to_open = Some(PageId::Device);
+                            }
+                            if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
+                                self.page_to_open = Some(PageId::Vrchat);
+                            }
+                            if captions_missing && page_bridge(ui, page, PageId::Vr) {
+                                self.page_to_open = Some(PageId::Vr);
+                            }
+                        });
+                    });
+                }
+            }
+            PageId::Device if suggested => {
+                let vrchat_missing = progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let captions_missing = progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
+                if vrchat_missing || captions_missing {
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        if vrchat_missing {
+                            status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_VRCHAT_MISSING).to_string());
+                        } else {
+                            status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
+                        }
+                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                            if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
+                                self.page_to_open = Some(PageId::Vrchat);
+                            }
+                            if captions_missing && page_bridge(ui, page, PageId::Vr) {
+                                self.page_to_open = Some(PageId::Vr);
+                            }
+                        });
+                    });
+                }
+            }
+            PageId::Vrchat if suggested => {
+                if progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup {
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
+                        if page_bridge(ui, page, PageId::Vr) {
+                            self.page_to_open = Some(PageId::Vr);
+                        }
+                    });
+                }
+            }
+            PageId::Vr if suggested => {
+                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                    let open_panel = ui.button(tr!(fr_text::OPEN_CONTROL_PANEL)).outline().response();
+                    page.tab_stop(&open_panel);
+                    if open_panel.clicked() {
+                        self.platform.commands.send(AppCommand::OpenControlPanel);
+                    }
+                });
+            }
+            _ => {}
         }
     }
 
@@ -1858,6 +1983,7 @@ impl App for SettingsApp {
         let wide_mute = win_w > 1100.0 * scale_factor;
         let current_page = frame.page();
         let mut stop_announced = self.stop_announced;
+        let mut open_first_run_clicked = false;
 
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
@@ -1883,6 +2009,7 @@ impl App for SettingsApp {
                             waits_for_restart,
                             &voice_state,
                             &mut stop_announced,
+                            &mut open_first_run_clicked,
                             |_| {},
                         );
                         if developer_tools {
@@ -1952,6 +2079,7 @@ impl App for SettingsApp {
                         waits_for_restart,
                         &voice_state,
                         &mut stop_announced,
+                        &mut open_first_run_clicked,
                         &mut actions,
                     );
 
@@ -2085,6 +2213,10 @@ impl App for SettingsApp {
         }
         if self.frame.take_config_written() {
             self.refresh_config_rows();
+        }
+        if self.frame.take_open_first_run() || open_first_run_clicked {
+            self.first_run.open();
+            ui.request_repaint();
         }
         // A theme the core saved since the last frame is the one to draw with.
         // The theme and the value it is compared with come from one read: a theme saved
@@ -2275,6 +2407,10 @@ impl App for SettingsApp {
             self.telemetry.show_notice(ui, &theme, Some(&link));
             // The first-run setup opens by itself once, after the notice is settled.
             self.first_run.poll(&link, self.telemetry.is_settled());
+            let poll_vrchat = self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare;
+            if let Some(wait) = self.setup_monitor.poll(&link, &self.config, Instant::now(), poll_vrchat) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
         }
         if self.first_run.is_open() {
             self.show_first_run(ui, &theme);
@@ -3435,27 +3571,9 @@ impl SettingsApp {
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
         }
 
-        // What speech recognition still needs on this PC, pointing straight to the model section
-        // below. If first-run setup is still suggested, keep a quiet button to reopen it.
-        let setup = (page.id() == PageId::Transcription && self.core_link.as_ref().is_some_and(|link| link.is_ready()))
-            .then(|| first_run::recognition_of(&self.config));
-        let missing = setup.and_then(recognition_guidance);
-        if let Some(guidance) = missing {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                if guidance != text::transcription::CHOOSE_ENGINE && self.config.transcription().engine.is_none() {
-                    ui.text(tr!(text::transcription::CHOOSE_ENGINE)).text_size(theme.typography.description);
-                }
-                status_readout(ui, theme, ReadoutTone::Warning, &guidance.to_string());
-                if self.first_run.is_suggested() {
-                    let words = tr!(studio::SETUP_FIRST_RUN_OPEN).to_string();
-                    let button = ui.button(&words).outline().response();
-                    page.tab_stop(&button);
-                    if button.clicked() {
-                        self.first_run.open();
-                    }
-                }
-            });
-        }
+        // Contextual setup guidance and bridges, backed exclusively by core `feature_readiness`
+        // and the page-independent `SetupProgress` evaluator (no UI-side duplicate readiness rules).
+        self.render_setup_bridges(ui, page, theme);
 
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
@@ -3545,9 +3663,7 @@ impl SettingsApp {
                     }
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
-                    let desc: &str = &if let Some(reason) = missing.filter(|_| !snap.mic_active) {
-                        reason.to_string()
-                    } else if !known {
+                    let desc: &str = &if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
                         block.words()
@@ -3564,7 +3680,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = snap.ready && known && missing.is_none() && mic.block.is_none() && !mic.pending
+                                let can_start = snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -4430,6 +4546,7 @@ fn render_voice_actions(
 /// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
 /// restart-pending notice beside the page heading.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn render_settings_top_bar(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -4438,6 +4555,7 @@ fn render_settings_top_bar(
     waits_for_restart: bool,
     voice: &VoiceState,
     stop_announced: &mut Option<u64>,
+    open_first_run_clicked: &mut bool,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -4453,6 +4571,16 @@ fn render_settings_top_bar(
                     .text_color(theme.palette.text);
 
                 actions(ui);
+
+                let setup_btn = ui
+                    .button(tr!(studio::SETUP_FIRST_RUN_OPEN))
+                    .small()
+                    .outline()
+                    .tooltip(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)
+                    .response();
+                if setup_btn.clicked() {
+                    *open_first_run_clicked = true;
+                }
 
                 // Keep the credential exception visible even when a restart is pending.
                 if waits_for_restart || current_page != PageId::AboutVrct {
@@ -4644,19 +4772,6 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
         format!("{applied}%")
     } else {
         tr!(text::display::SCALING_CLAMPED, applied = applied, saved = saved).to_string()
-    }
-}
-
-fn recognition_guidance(state: first_run::Recognition) -> Option<Key> {
-    use first_run::Recognition::*;
-    use text::transcription::*;
-    match state {
-        NeedsSetup { model: true, vad: true } => Some(SETUP_NEEDS_BOTH),
-        NeedsSetup { model: true, vad: false } => Some(SETUP_NEEDS_MODEL),
-        NeedsSetup { model: false, vad: true } => Some(SETUP_NEEDS_VAD),
-        NeedsSetup { model: false, vad: false } => Some(CHOOSE_ENGINE),
-        Unknown => Some(text::translation::LOADING),
-        Cloud | OwnServer | Ready => None,
     }
 }
 
@@ -4852,21 +4967,6 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recognition_start_uses_the_setup_banner_until_the_engine_is_ready() {
-        use first_run::Recognition::*;
-        use text::transcription::*;
-        for (model, vad, reason) in [
-            (true, true, SETUP_NEEDS_BOTH), (true, false, SETUP_NEEDS_MODEL),
-            (false, true, SETUP_NEEDS_VAD), (false, false, CHOOSE_ENGINE),
-        ] {
-            assert_eq!(recognition_guidance(NeedsSetup { model, vad }), Some(reason));
-        }
-        for ready in [Cloud, OwnServer, Ready] {
-            assert_eq!(recognition_guidance(ready), None);
-        }
-    }
 
     #[test]
     fn a_model_deadline_wakes_the_app_without_a_window_frame() {
