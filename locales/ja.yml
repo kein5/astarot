@@ -2117,7 +2117,7 @@ realtime_toggle:
   speech_server_device_failed: "選んだ推論デバイスではモデルを動かせませんでした。GPUドライバーを更新するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別の推論デバイスかCPUを選び、もう一度オンにしてください。"
   speech_server_start_timeout: "ASRモデルの読み込みに時間がかかりすぎました。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別の推論デバイスを選び、もう一度オンにしてください。"
   speech_server_not_ready: "同梱ASRサーバーが動いていません。もう一度オンにすると起動します。"
-  realtime_models_unavailable: "ASRサーバーから応答がありません。外部サーバーを起動して設定の「音声認識（ASR）」でURLを確かめるか、同梱サーバーに切り替えてください。"
+  realtime_models_unavailable: "ASRサーバーから応答がありません。設定の「音声認識（ASR）」で同梱サーバーの状態か外部サーバーの起動とURLを確かめてから、もう一度試してください。"
   realtime_base_url_invalid: "外部ASRサーバーのURLが正しくありません。設定の「音声認識（ASR）」でお使いのPCのURLを入力するか、同梱サーバーに切り替えてください。"
   realtime_settings_invalid: "音声認識の設定を保存できませんでした。設定の「音声認識（ASR）」を確かめてからもう一度試してください。"
   realtime_model_required: "外部ASRサーバーのモデルが選ばれていません。設定の「音声認識（ASR）」でモデルを選ぶか、同梱サーバーに切り替えてください。"

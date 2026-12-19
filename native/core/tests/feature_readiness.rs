@@ -767,3 +767,70 @@ fn linux_unselected_engine_progresses_to_next_prerequisite_and_preserves_refusal
     assert_eq!(next["transcription_receive"]["action"], "recognition_setup");
     ui.stop();
 }
+
+/// Regression test (#517): when a catalog-downloaded bundled ASR or TTS GGUF file becomes
+/// corrupted on disk after stopping, `/get/data/feature_readiness` blocks the switch AND marks
+/// that catalog entry `unreadable` so the Settings card still offers to re-download it. Valid
+/// GGUF files must never be marked.
+#[test]
+fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_marking_valid_ones() {
+    use astarot_core::config::Platform;
+    use std::path::Path;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Ui::with(common::Setup {
+        platform: Platform::Linux,
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    ui.ready();
+    let catalog = ui.ok("/get/data/model_download_catalog", None);
+    let models = catalog["models"].as_array().unwrap();
+    let write_catalog = |target: &str, content: &[u8]| -> (String, std::path::PathBuf) {
+        let row = models.iter().find(|row| row["target"] == target).unwrap();
+        let folder = Path::new(row["destination"].as_str().unwrap()).to_path_buf();
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(row["artifacts"][0]["filename"].as_str().unwrap());
+        std::fs::write(&path, content).unwrap();
+        (row["id"].as_str().unwrap().to_owned(), path)
+    };
+    let (asr_id, asr_path) = write_catalog("asr", b"GGUFvalid-asr");
+    let (vad_id, vad_path) = write_catalog("vad", b"GGUFvalid-vad");
+    let (ja_tts_id, ja_tts_path) = write_catalog("japanese", b"GGUFvalid-tts");
+
+    ui.ok("/set/data/selected_transcription_engine", Some(json!("SpeechCpp")));
+    ui.ok("/set/data/realtime_asr_settings", Some(json!({ "server": "bundled" })));
+    ui.ok(
+        "/set/data/voice_settings",
+        Some(json!({ "mode": "original", "routing": "external", "output_device": "Speakers", "japanese_server": "bundled", "japanese_engine": "speechcpp" })),
+    );
+    ui.ok(
+        "/set/data/speech_server_settings",
+        Some(json!({
+            "version": 1,
+            "profiles": {
+                "asr": { "model": asr_path.to_string_lossy(), "vad_model": vad_path.to_string_lossy() },
+                "japanese": { "model": ja_tts_path.to_string_lossy() }
+            }
+        })),
+    );
+
+    // Valid GGUF files: ready and NOTHING marked unreadable.
+    let ok_readiness = ui.ok(ENDPOINT, None);
+    assert_eq!(ok_readiness["transcription_send"], json!({ "ready": true }));
+    assert_eq!(ok_readiness["tts"], json!({ "ready": true }));
+    assert_eq!(ui.ok("/get/data/model_download_state", None)["unreadable"], json!([]));
+
+    // Corrupt both the catalog ASR and Japanese TTS GGUF headers -> readiness blocks AND marks
+    // both downloads unreadable, while the still-valid VAD download is NOT marked.
+    std::fs::write(&asr_path, b"NOTGcorrupted").unwrap();
+    std::fs::write(&ja_tts_path, b"NOTGcorrupted").unwrap();
+    let bad_readiness = ui.ok(ENDPOINT, None);
+    assert_eq!(bad_readiness["transcription_send"]["reason"], "asr_model_invalid");
+    assert_eq!(bad_readiness["tts"]["reason"], "tts_model");
+    let unreadable = ui.ok("/get/data/model_download_state", None)["unreadable"].as_array().unwrap().clone();
+    assert!(unreadable.contains(&json!(asr_id)), "corrupted ASR catalog model must be marked unreadable: {unreadable:?}");
+    assert!(unreadable.contains(&json!(ja_tts_id)), "corrupted TTS catalog model must be marked unreadable: {unreadable:?}");
+    assert!(!unreadable.contains(&json!(vad_id)), "valid VAD catalog model must not be marked unreadable: {unreadable:?}");
+    ui.stop();
+}

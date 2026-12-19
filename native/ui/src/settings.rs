@@ -660,7 +660,7 @@ impl SettingsApp {
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
             ask_quit: false,
-            downloads: ModelDownloads::new(),
+            downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
@@ -2593,9 +2593,7 @@ impl App for SettingsApp {
             let catalog = if self.downloads.has_workflow() {
                 self.downloads.poll_with(&link, Some(&self.config), now)
             } else { None };
-            let user_models = if self.user_models.bundled_proposal().is_switching() {
-                self.user_models.poll(&link, self.platform.dialogs.as_ref(), now)
-            } else { None };
+            let user_models = self.poll_background_user_models(&link, now);
             let talk = self.update_talk(app);
             let switching = self.realtime.as_ref()
                 .is_some_and(|controller| self.io_flow.finish_switch(controller))
@@ -2808,10 +2806,24 @@ impl SettingsApp {
         CommandEffect::None
     }
 
+    /// Polls user-registered models in the background while an apply/register/remove request is
+    /// still waiting for its reply or the post-apply bundled-server proposal is switching, so
+    /// leaving Advanced settings mid-apply still surfaces the switch proposal once the reply lands.
+    fn poll_background_user_models(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        if self.user_models.is_busy() || self.user_models.bundled_proposal().is_switching() {
+            self.user_models.poll(link, self.platform.dialogs.as_ref(), now)
+        } else {
+            None
+        }
+    }
+
     /// Presses a switch, and tells the hotkeys of Translation and Text to speech what was asked:
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
-    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+    ///
+    /// Returns `true` only when a switch request was actually sent (false if blocked by the
+    /// log-folder guard or ignored by [`FeatureSwitches::press`]).
+    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
         if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
             && self.switches.view(feature, inputs, now).starts_capture()
         {
@@ -2822,7 +2834,7 @@ impl SettingsApp {
                 sticky: false,
                 replaces: None,
             });
-            return;
+            return false;
         }
         let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
         // Mic input's start that waited and was taken back, from wherever: the tray no longer
@@ -2834,20 +2846,27 @@ impl SettingsApp {
             self.tray_mic_starting = false;
         }
         if !pressed {
-            return;
+            return false;
         }
         match (feature, self.switches.asked_of(feature)) {
             (Feature::Translation, Some(target)) => self.translation_hotkey.ask(target, now),
             (Feature::Tts, Some(target)) => self.tts_hotkey.ask(target, now),
             _ => {}
         }
+        true
     }
 
     /// Makes the press that waited for the core's first answers, once they are in.
-    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+    /// Returns `true` when a queued Mic input press actually sent a start request.
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
+        let mut mic_sent = false;
         for feature in self.switches.take_queued(inputs, now) {
-            self.press_switch_with(feature, link, inputs, now);
+            let sent = self.press_switch_with(feature, link, inputs, now);
+            if feature == Feature::MicInput && sent {
+                mic_sent = true;
+            }
         }
+        mic_sent
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
@@ -2942,8 +2961,8 @@ impl SettingsApp {
                     tray_mic_starting = true;
                 }
             }
-            self.press_queued_switch(&link, &inputs, now);
-            if tray_mic_starting {
+            let mic_sent = self.press_queued_switch(&link, &inputs, now);
+            if tray_mic_starting && mic_sent {
                 self.tray_mic_starting = true;
             }
             // Said after the other presses that waited: each of them may show its own reason,
@@ -3011,8 +3030,8 @@ impl SettingsApp {
         });
         for target in presses {
             match target {
-                Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
-                Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
+                Target::Translation => { let _ = self.press_switch_with(Feature::Translation, link, &inputs, now); }
+                Target::Tts => { let _ = self.press_switch_with(Feature::Tts, link, &inputs, now); }
                 Target::Captions => {
                     let change = crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on);
                     self.captions.writes_mut().send(link, crate::captions_page::SMALL_LOG_ROW, &change, None);
@@ -3607,10 +3626,10 @@ impl SettingsApp {
                         let view = self.switches.view(Feature::MicInput, &inputs, now);
                         !view.on && !view.pending
                     };
-                    self.press_switch_with(Feature::MicInput, &link, &inputs, now);
+                    let sent = self.press_switch_with(Feature::MicInput, &link, &inputs, now);
                     // A start the tray made wait opens the panel if it turns out blocked.
                     self.tray_mic_asked = !queued && self.switches.is_queued(Feature::MicInput);
-                    if starting {
+                    if starting && sent {
                         self.tray_mic_starting = true;
                     }
                     return CommandEffect::None;
@@ -5426,5 +5445,182 @@ mod tests {
         };
         other.sync_realtime_fields(&none);
         assert_eq!(other.realtime_mic_options, [(String::new(), "マイクが見つかりません".to_string())]);
+    }
+
+    #[test]
+    fn bundled_asr_proposal_owners_use_distinct_dialog_keys() {
+        let (_dir, mut app) = settings_for_test();
+
+        let keys = [
+            app.downloads.bundled_proposal().dialog_key(),
+            app.user_models.bundled_proposal().dialog_key(),
+            app.transcription_page.downloads_mut().bundled_proposal().dialog_key(),
+            app.tts_page.downloads_mut().bundled_proposal().dialog_key(),
+        ];
+        let unique: std::collections::HashSet<&str> = keys.into_iter().collect();
+        assert_eq!(unique.len(), keys.len(), "each proposal owner must have a unique dialog key: {keys:?}");
+
+        // Resetting ModelDownloads for a link reconnect preserves its owner-specific key.
+        let before = app.downloads.bundled_proposal().dialog_key();
+        app.downloads.reset_for_link();
+        assert_eq!(app.downloads.bundled_proposal().dialog_key(), before);
+    }
+
+    #[test]
+    fn tray_toggle_blocked_by_log_folder_guard_does_not_arm_tray_mic_starting() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let mut options = astarot_core::backend::Options::new(env);
+        options.watchdog = None;
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let config = Arc::clone(link.backend().core().config());
+        config.write(keys::LOGGER_FEATURE, true).unwrap();
+        let mut app = SettingsApp::new(config, Platform::noop("0.10.0-ui-test", false), FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // Simulate a pending log-folder change so `advanced.holds_messages(true)` is active.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.advanced.set_folder_check_for_test(rx);
+        assert!(app.advanced.holds_messages(true));
+
+        let now = Instant::now();
+        let snap = RealtimeSnapshot {
+            ready: true,
+            phase: RealtimePhase::Error,
+            mic_active: false,
+            translation_enabled: false,
+            send_to_chatbox: false,
+            tts_enabled: false,
+            tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
+            caption_overlay_enabled: false,
+            caption_overlay_open: false,
+            caption_overlay_available: false,
+            caption_glyph_rendering: false,
+            caption_overlay_note: None,
+            caption_updates: 0,
+            auto_mic_select: true,
+            mic_selection_pending: false,
+            mic_request_pending: false,
+            selected_mic_id: String::new(),
+            selected_mic_name: String::new(),
+            mic_options: Vec::new(),
+            latest_original: String::new(),
+            latest_translation: String::new(),
+            latest_caption: String::new(),
+            utterance_count: 0,
+            mute_sync_notice: None,
+            last_error: Some("stale error".into()),
+            last_error_code: Some("realtime_models_unavailable".into()),
+            last_error_page: Some(PageId::Transcription),
+            backend_exit_code: None,
+        };
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
+        // `press_switch_with` must refuse to send, emit the log-folder warning notice, and return false.
+        let sent = app.press_switch_with(Feature::MicInput, &link, &inputs, now);
+        assert!(!sent, "log-folder guard must return false so callers do not arm tray_mic_starting");
+        assert!(!app.tray_mic_starting);
+        let notices = app.notices.take();
+        assert!(
+            notices.iter().any(|n| n.key == "log_folder_capture_pending"),
+            "expected log_folder_capture_pending notice, got {notices:?}"
+        );
+        let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn user_models_apply_in_flight_is_polled_in_background_and_opens_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let asr_file = dir.path().join("custom-asr.gguf");
+        std::fs::write(&asr_file, b"GGUFtest").unwrap();
+
+        let mut options = astarot_core::backend::Options::new(env);
+        options.watchdog = None;
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !link.is_ready() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(link.is_ready(), "core link ready");
+
+        let config = Arc::clone(link.backend().core().config());
+        config.update("REALTIME_ASR_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["server"] = serde_json::json!("external");
+            next
+        });
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-ui-test", false), FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // Register a user ASR model via the core and load it into `app.user_models`.
+        let mut reg_slot = crate::core_link::RequestSlot::new();
+        reg_slot.send(
+            &link,
+            "/run/register_user_model",
+            Some(&serde_json::json!({
+                "target": "asr",
+                "name": "Bg ASR",
+                "paths": { "model": asr_file.to_string_lossy() }
+            })),
+        );
+        let reg_reply = loop {
+            if let Some(reply) = reg_slot.poll(&link) {
+                break reply;
+            }
+            assert!(Instant::now() < deadline, "register reply");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let asr_id = reg_reply.outcome.unwrap()["models"][0]["id"].as_str().unwrap().to_owned();
+        // Wait until `user_models` has loaded the registered row (as on Advanced settings before clicking Use).
+        while app.user_models.models().is_empty() && Instant::now() < deadline {
+            let _ = app.user_models.poll(&link, app.platform.dialogs.as_ref(), Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.user_models.models().is_empty(), "user models list loaded");
+        assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
+        assert!(app.user_models.is_busy());
+        assert!(!app.user_models.bundled_proposal().is_switching());
+
+        // Navigate away from Advanced settings: only `poll_background_user_models` runs.
+        while Instant::now() < deadline {
+            let _ = app.poll_background_user_models(&link, Instant::now());
+            if !app.user_models.is_busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
+        assert_eq!(
+            app.user_models.bundled_proposal().phase(),
+            Some(&crate::bundled_asr_proposal::Phase::Ask),
+            "background poll must surface the bundled-server proposal even after leaving Advanced settings"
+        );
+        let _ = link.shutdown(Duration::from_secs(5));
     }
 }

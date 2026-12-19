@@ -20,7 +20,7 @@ use super::voice::Voice;
 use crate::config::keys;
 use crate::errors::UiErrorCode;
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
-use astarot_speech_server::Profile;
+use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_transcription::speechcpp;
 use astarot_tts::client::SpeechCppTts;
@@ -404,10 +404,15 @@ impl Core {
         let realtime_toggles = self.realtime_toggles();
         let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        let engine_selected = engine.as_str().is_some_and(filled);
         let recognition = [Source::Mic, Source::Speaker].map(|source| {
             let profile = self.recognition_profile(source);
             let permission_required = realtime_toggles && self.realtime_caption_permission_required(source);
-            let bundled_files_valid = speech_servers.start_options(profile).is_ok();
+            let bundled_files_valid = if engine_selected && realtime_toggles && realtime.bundled() {
+                self.bundled_profile_files_valid(profile, &speech_servers)
+            } else {
+                true
+            };
             recognition_readiness(realtime_toggles, &engine, &realtime, &speech_servers, source, profile, permission_required, bundled_files_valid)
         });
         Inputs {
@@ -468,9 +473,9 @@ impl Core {
                     && !filled(&voice.engine_voice_id);
                 let japanese_ok = !japanese_needed
                     || voice.japanese_engine != astarot_tts::settings::SPEECHCPP
-                    || speechcpp_tts_role_ready(Profile::Japanese, &voice.japanese_server, &voice.japanese_url, servers, true);
+                    || self.speechcpp_tts_role_ready(Profile::Japanese, &voice.japanese_server, &voice.japanese_url, servers, true);
                 let multilingual_ok = !multilingual_needed
-                    || speechcpp_tts_role_ready(Profile::Multilingual, &voice.multilingual_server, &voice.multilingual_url, servers, true);
+                    || self.speechcpp_tts_role_ready(Profile::Multilingual, &voice.multilingual_server, &voice.multilingual_url, servers, true);
                 Speech {
                     reads_nothing: false,
                     output_missing,
@@ -480,6 +485,29 @@ impl Core {
                 }
             }
             _ => speech_readiness(voice, Some(servers)),
+        }
+    }
+
+    /// Checks whether a bundled speech.cpp profile's configured model files are valid GGUF files,
+    /// and marks any unusable catalog download (`#517`) so its Settings card still offers to
+    /// re-download it even when `feature_readiness` blocks the switch before a start attempt.
+    fn bundled_profile_files_valid(&self, profile: Profile, servers: &SpeechServerSettings) -> bool {
+        match servers.start_options(profile) {
+            Ok(_) => true,
+            Err(code) => {
+                if code == SpeechCode::SpeechServerModelInvalid {
+                    self.mark_unusable_downloads(profile, servers);
+                }
+                false
+            }
+        }
+    }
+
+    fn speechcpp_tts_role_ready(&self, profile: Profile, server: &str, url: &str, servers: &SpeechServerSettings, check_files: bool) -> bool {
+        if server == "bundled" {
+            filled(&servers.profile(profile).model) && (!check_files || self.bundled_profile_files_valid(profile, servers))
+        } else {
+            SpeechCppTts::new(url).is_ok()
         }
     }
 
@@ -543,14 +571,6 @@ fn recognition_readiness(
         return Recognition::ExternalModelMissing;
     }
     Recognition::Ready
-}
-
-fn speechcpp_tts_role_ready(profile: Profile, server: &str, url: &str, servers: &SpeechServerSettings, check_files: bool) -> bool {
-    if server == "bundled" {
-        filled(&servers.profile(profile).model) && (!check_files || servers.start_options(profile).is_ok())
-    } else {
-        SpeechCppTts::new(url).is_ok()
-    }
 }
 
 /// What text to speech misses, from its saved settings and the speech servers' profiles.

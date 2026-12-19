@@ -322,7 +322,7 @@ impl Default for TranscriptionPage {
             writes: Writes::default(),
             texts: Texts::default(),
             sliders: Sliders::default(),
-            downloads: ModelDownloads::default(),
+            downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY),
             // Silero VAD and ASR models are open by default so both are immediately reachable;
             // speaker diarization is optional and starts folded.
             vad_open: true,

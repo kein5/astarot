@@ -33,7 +33,7 @@ use cpui::{FontWeight, Ui};
 use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, separator, setting_group, status_readout};
 use serde_json::{Value, json};
 
-use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
+use crate::bundled_asr_proposal::{BundledAsrProposal, USER_MODELS_DIALOG_KEY, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{error_words as download_error_words, file_size};
 use crate::settings_frame::{PageUi, sections};
@@ -224,7 +224,6 @@ enum Sent {
 }
 
 /// The registrations over a [`CoreLink`], and the form that adds one.
-#[derive(Default)]
 pub struct UserModels {
     models: Vec<Registered>,
     /// Why the registrations could not be read, by its code.
@@ -252,6 +251,31 @@ pub struct UserModels {
     picker_problem: bool,
     /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
     bundled_proposal: BundledAsrProposal,
+}
+
+impl Default for UserModels {
+    fn default() -> Self {
+        Self {
+            models: Vec::new(),
+            unreadable: None,
+            read: RequestSlot::default(),
+            read_at: None,
+            polled_at: None,
+            read_stale: false,
+            request: RequestSlot::default(),
+            sent: None,
+            sent_at: None,
+            refusal: None,
+            removing: None,
+            was_ready: false,
+            target: String::new(),
+            name: String::new(),
+            paths: HashMap::new(),
+            problem: None,
+            picker_problem: false,
+            bundled_proposal: BundledAsrProposal::with_key(USER_MODELS_DIALOG_KEY),
+        }
+    }
 }
 
 /// The picker of a file of the form, by the file's role.

@@ -309,6 +309,82 @@ fn keyboard_only_tab_escape_and_decline_work_in_both_languages() {
     }
 }
 
+/// Regression test: on Advanced settings, `ModelDownloads` and `UserModels` both call
+/// `BundledAsrProposal::show` every frame inside the same CPUI root. With distinct per-owner
+/// dialog keys, an idle sibling (`phase == None`) must never close the active owner's dialog.
+#[test]
+fn sibling_proposal_owners_in_same_window_do_not_close_each_other() {
+    use astarot_ui::bundled_asr_proposal::{DOWNLOADS_DIALOG_KEY, USER_MODELS_DIALOG_KEY};
+
+    struct SiblingHost {
+        theme: SegalTheme,
+        downloads: BundledAsrProposal,
+        user_models: BundledAsrProposal,
+    }
+
+    impl App for SiblingHost {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            self.downloads.show(ui, &theme, None, None, None);
+            self.user_models.show(ui, &theme, None, None, None);
+        }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let font_set = FontConfig::default().to_cpui_font_set();
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+
+    // Direction 1: downloads opens proposal, user_models is idle on the same frame.
+    {
+        let mut downloads = BundledAsrProposal::with_key(DOWNLOADS_DIALOG_KEY);
+        downloads.set_ready_for_test(true);
+        downloads.propose();
+        let mut user_models = BundledAsrProposal::with_key(USER_MODELS_DIALOG_KEY);
+        user_models.set_ready_for_test(true);
+
+        let mut app = SiblingHost { theme, downloads, user_models };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::with_fonts(720.0, 480.0, 1.0, &font_set).expect("offscreen");
+        for _ in 0..5 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(app.downloads.phase(), Some(&Phase::Ask), "idle user_models must not close downloads' proposal");
+        assert_eq!(app.downloads.outcome(), None);
+        assert_eq!(app.user_models.phase(), None);
+        assert_eq!(app.user_models.outcome(), None);
+        let texts: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(texts.iter().any(|t| t == &text::ACCEPT.to_string()), "Accept button missing: {texts:?}");
+        assert!(texts.iter().any(|t| t == &text::DECLINE.to_string()), "Decline button missing: {texts:?}");
+    }
+
+    // Direction 2: user_models opens proposal, downloads is idle on the same frame.
+    {
+        let mut downloads = BundledAsrProposal::with_key(DOWNLOADS_DIALOG_KEY);
+        downloads.set_ready_for_test(true);
+        let mut user_models = BundledAsrProposal::with_key(USER_MODELS_DIALOG_KEY);
+        user_models.set_ready_for_test(true);
+        user_models.propose();
+
+        let mut app = SiblingHost { theme, downloads, user_models };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::with_fonts(720.0, 480.0, 1.0, &font_set).expect("offscreen");
+        for _ in 0..5 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(app.user_models.phase(), Some(&Phase::Ask), "idle downloads must not close user_models' proposal");
+        assert_eq!(app.user_models.outcome(), None);
+        assert_eq!(app.downloads.phase(), None);
+        assert_eq!(app.downloads.outcome(), None);
+    }
+}
+
 #[test]
 #[ignore = "requires ASTAROT_PROPOSAL_SHOTS_DIR"]
 fn proposal_five_states_are_drawn_for_visual_review() {

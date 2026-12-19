@@ -203,7 +203,7 @@ impl Default for TtsPage {
             writes: Writes::default(),
             texts: Texts::default(),
             sliders: Sliders::default(),
-            downloads: ModelDownloads::default(),
+            downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TTS_DIALOG_KEY),
             japanese_open: true,
             multilingual_open: true,
             voice_refusal: None,

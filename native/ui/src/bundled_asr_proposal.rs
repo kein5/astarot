@@ -27,8 +27,22 @@ use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::notices;
 use crate::settings_frame::PageId;
 
-/// Dialog key for [`BundledAsrProposal`].
+/// Default dialog key for standalone [`BundledAsrProposal`] instances.
+/// Each owner mounted in the same window uses its own key via [`BundledAsrProposal::with_key`]
+/// because `cpui` keys dialogs from the root rather than the current `Ui` scope.
 pub const DIALOG_KEY: &str = "asr-bundled-server-proposal";
+
+/// Dialog key for the Advanced settings model-downloads catalog owner.
+pub const DOWNLOADS_DIALOG_KEY: &str = "asr-bundled-server-proposal-downloads";
+
+/// Dialog key for the Speech recognition (ASR) page catalog owner.
+pub const TRANSCRIPTION_DIALOG_KEY: &str = "asr-bundled-server-proposal-transcription";
+
+/// Dialog key for the Advanced settings user-registered models owner.
+pub const USER_MODELS_DIALOG_KEY: &str = "asr-bundled-server-proposal-user-models";
+
+/// Dialog key for the Text to speech (TTS) page catalog owner.
+pub const TTS_DIALOG_KEY: &str = "asr-bundled-server-proposal-tts";
 
 /// Returns whether real-time speech recognition is currently configured to use an external server.
 pub fn is_external_asr_server(config: Option<&Config>) -> bool {
@@ -54,8 +68,8 @@ pub enum Outcome {
 }
 
 /// State and rendering for the post-ASR-apply bundled-server proposal dialog.
-#[derive(Default)]
 pub struct BundledAsrProposal {
+    dialog_key: &'static str,
     phase: Option<Phase>,
     pending_open: bool,
     slot: RequestSlot,
@@ -63,7 +77,29 @@ pub struct BundledAsrProposal {
     ready_override: Option<bool>,
 }
 
+impl Default for BundledAsrProposal {
+    fn default() -> Self {
+        Self::with_key(DIALOG_KEY)
+    }
+}
+
 impl BundledAsrProposal {
+    /// Creates a proposal dialog bound to a distinct `cpui` dialog key for its owner.
+    pub fn with_key(dialog_key: &'static str) -> Self {
+        Self {
+            dialog_key,
+            phase: None,
+            pending_open: false,
+            slot: RequestSlot::default(),
+            outcome: None,
+            ready_override: None,
+        }
+    }
+
+    /// The `cpui` dialog key owned by this proposal instance.
+    pub fn dialog_key(&self) -> &'static str {
+        self.dialog_key
+    }
     /// Opens the proposal after an ASR model apply succeeds while `server == "external"`.
     /// Does nothing if a switch request is already in flight.
     pub fn propose(&mut self) {
@@ -194,19 +230,20 @@ impl BundledAsrProposal {
             ui.request_repaint_after(Duration::from_millis(50));
         }
 
+        let key = self.dialog_key;
         if self.pending_open && self.phase.is_some() {
-            ui.open_dialog(DIALOG_KEY);
+            ui.open_dialog(key);
             self.pending_open = false;
         }
 
         let Some(phase) = self.phase.clone() else {
-            if ui.is_dialog_open(DIALOG_KEY) {
-                ui.close_dialog(DIALOG_KEY);
+            if ui.is_dialog_open(key) {
+                ui.close_dialog(key);
             }
             return;
         };
 
-        if !ui.is_dialog_open(DIALOG_KEY) {
+        if !ui.is_dialog_open(key) {
             // Dismissed via Escape or backdrop click.
             if !self.slot.is_pending() {
                 self.decline();
@@ -221,7 +258,7 @@ impl BundledAsrProposal {
         let mut open_page_clicked = false;
 
         let title = tr!(text::TITLE).to_string();
-        dialog(ui, theme, DIALOG_KEY, &title, |ui| {
+        dialog(ui, theme, key, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match &phase {
                 Phase::Ask => {
                     ui.text(tr!(text::BODY)).w_fill();
@@ -276,14 +313,14 @@ impl BundledAsrProposal {
             ui.request_repaint();
         } else if open_page_clicked {
             self.decline();
-            ui.close_dialog(DIALOG_KEY);
+            ui.close_dialog(key);
             if let Some(open) = on_open_transcription.as_mut() {
                 open();
             }
             ui.request_repaint();
         } else if decline_clicked {
             self.decline();
-            ui.close_dialog(DIALOG_KEY);
+            ui.close_dialog(key);
             ui.request_repaint();
         }
     }

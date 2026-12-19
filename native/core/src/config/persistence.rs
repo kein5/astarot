@@ -1221,6 +1221,22 @@ impl Config {
         if self.state.lock().unwrap().file.newer.contains_key("SELECTED_TRANSCRIPTION_ENGINE") {
             return;
         }
+        // Only backfill when the raw saved value itself was absent, null, empty/whitespace, or a
+        // retired engine (`Google` / `Whisper`). Unknown engine names (e.g. from an unmarked
+        // future version or typo) rejected by validation must stay unselected rather than being
+        // overwritten with `SpeechCpp`.
+        let eligible_raw = match saved.get("SELECTED_TRANSCRIPTION_ENGINE") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(value)) => {
+                value.trim().is_empty()
+                    || value == crate::languages::RETIRED_WHISPER_ENGINE
+                    || value == crate::languages::RETIRED_GOOGLE_ENGINE
+            }
+            Some(_) => false,
+        };
+        if !eligible_raw {
+            return;
+        }
         let current = self.get("SELECTED_TRANSCRIPTION_ENGINE");
         if current.as_str().is_some_and(|value| !value.trim().is_empty()) {
             return;
@@ -2067,5 +2083,30 @@ mod persistence_api_tests {
         );
         assert_eq!(engine, Value::Null);
         assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("FutureEngine"));
+
+        // 9. An unknown engine WITHOUT a newer-version marker (rejected by validation to null in
+        //    memory) must also stay unselected rather than being overwritten with SpeechCpp.
+        for saved in [
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            }),
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            }),
+        ] {
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "unmarked unknown engine must stay unselected");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], Value::Null);
+        }
     }
 }

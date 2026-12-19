@@ -743,6 +743,12 @@ impl ModelDownloads {
             || self.bundled_proposal.is_switching()
     }
 
+    /// Assigns a distinct dialog key for this owner's bundled-server proposal dialog.
+    pub fn with_proposal_key(mut self, key: &'static str) -> Self {
+        self.bundled_proposal = BundledAsrProposal::with_key(key);
+        self
+    }
+
     /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
     pub fn bundled_proposal(&self) -> &BundledAsrProposal {
         &self.bundled_proposal
@@ -852,7 +858,13 @@ impl ModelDownloads {
 
     pub(crate) fn reset_for_link(&mut self) {
         let interrupted = self.interrupted || self.has_workflow() || self.review.is_some();
-        *self = Self { interrupted, catalog_visible: self.catalog_visible, ..Self::default() };
+        let proposal_key = self.bundled_proposal.dialog_key();
+        *self = Self {
+            interrupted,
+            catalog_visible: self.catalog_visible,
+            bundled_proposal: BundledAsrProposal::with_key(proposal_key),
+            ..Self::default()
+        };
     }
 
     /// Once a frame while the list is shown: reads what is due and takes the answers

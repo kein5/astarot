@@ -1331,9 +1331,25 @@ impl Core {
         if declined {
             return ok(json!(self.publish_realtime_toggle_shown(source, None)));
         }
+        // Preserve settings_resume decline after a bundled server stop (#1396 / realtime_servers)
+        // before enforcing engine selection for new starts: a session started via the Settings
+        // page can be paused and its server stopped even when no engine is selected, and closing
+        // Settings must still decline cleanly with `200 false`.
+        if !active && blocked.contains(&true) {
+            let bundled = self.realtime().state().settings.bundled();
+            if bundled {
+                let refused = self.select_asr_server(source, blocked).is_none();
+                if !self.realtime_start_current(source, expected) {
+                    return Reply::error(not_ready(source, UiErrorCode::RealtimeStaleStart.as_str()));
+                }
+                if refused {
+                    return ok(json!(self.publish_realtime_toggle_shown(source, None)));
+                }
+            }
+        }
         // Keep the same ordering as the non-realtime path: Talk AI conflict, stale generation,
-        // and mute-sync / manual-start resume decline come first; starting a new toggle without
-        // a selected engine is then refused before opening servers or capture.
+        // and mute-sync / manual-start / stopped-server resume decline come first; starting a new
+        // toggle without a selected engine is then refused before opening servers or capture.
         if !active && self.transcription_engine_unselected() {
             self.publish_realtime_toggle(source, None);
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
