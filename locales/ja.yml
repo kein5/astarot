@@ -1457,6 +1457,9 @@ config_page:
         # ホットキーでの枠の名前（ホットキーのお知らせで使う）と、文のない枠を送ろうとしたときの知らせ。
         hotkey_action: "定型文{{number}}を送る"
         empty_notice: "定型文{{number}}は空です。「設定」→「定型文」で文を書いてください。"
+        saving_notice: "定型文{{number}}を保存しています。少し待ってからもう一度押してください。"
+        save_failed_notice: "定型文{{number}}の変更を保存できなかったため、送っていません。{{reason}}"
+        unsaved_notice: "定型文{{number}}に変更中の文があります。「設定」→「定型文」で保存してから送ってください。"
         # 枠の音声（#1746）: 読み上げの代わりに流すWAVファイル。選んだファイルの写しをASTAROTが持つ。
         audio:
             label: "定型文{{number}}の音声"

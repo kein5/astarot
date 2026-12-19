@@ -240,6 +240,10 @@ impl App for Host {
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::SavedPhrases => {
+                    if !ui.window_focused() {
+                        self.saved_phrases.left(config, Some(&link));
+                        self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                    }
                     self.hotkeys.poll(&link);
                     let _ = self.saved_phrases.poll(&link, self.dialogs.as_ref(), Instant::now());
                     self.saved_phrases.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &mut self.hotkeys, self.keys.as_ref());
@@ -1825,9 +1829,9 @@ fn desktop_hotkeys_show_actual_assignments_and_submit_one_batch_without_trials()
 // CT-13 (docs/spec/contracts.md): the page identifies the action that kept the shortcut.
 #[test]
 fn quick_chat_names_the_action_that_already_uses_its_default() {
-    for (language, more, reason) in [
-        ("en", "More settings", "Ctrl+Shift+Q is already assigned to “Stop speech”."),
-        ("ja", "詳細設定", "Ctrl+Shift+Qは「読み上げを停止」に割り当て済みです。"),
+    for (language, reason) in [
+        ("en", "Ctrl+Shift+Q is already assigned to “Stop speech”."),
+        ("ja", "Ctrl+Shift+Qは「読み上げを停止」に割り当て済みです。"),
     ] {
         let _language = astarot_i18n::testing::use_language(language);
         let run = Run::start_with(|settings, _| {
@@ -1838,11 +1842,85 @@ fn quick_chat_names_the_action_that_already_uses_its_default() {
         let mut stage = stage_on(&run, PageId::Hotkeys);
         stage.target = cpui::Offscreen::new(620.0, 1200.0, 1.0).unwrap();
         stage.frames(3);
-        stage.click(Role::Button, more);
         assert_eq!(saved_hotkey(&stage, "open_quick_chat"), serde_json::Value::Null);
         assert!(stage.says(reason), "{language}");
         assert!(run.link.shutdown(TIMEOUT));
     }
+}
+
+// CT-13 (docs/spec/contracts.md): losing focus on the Hotkeys page resumes hotkeys and cancels recording.
+#[test]
+fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
+    use astarot_platform::hotkey::ShortcutStatus;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+    stage.app.keys = Arc::new(KeysOnRecord {
+        desktop: Some(ShortcutStatus::Active {
+            configurable: true,
+            assigned: std::collections::HashMap::from([("open_quick_chat".into(), "Ctrl+Shift+Q".into())]).into(),
+        }),
+        ..Default::default()
+    });
+    stage.target = cpui::Offscreen::new(620.0, 1200.0, 1.0).unwrap();
+
+    // Opening the Hotkeys page while focused shows Quick Chat directly and pauses desktop hotkeys.
+    stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.find(Role::Button, "Open quick chat: Ctrl + Shift + Q").is_some());
+    assert!(stage.says("Desktop shortcut: Ctrl+Shift+Q"));
+    assert_eq!(stage.app.keys.calls(), ["pause"]);
+
+    // Starting recording and losing focus (switching to desktop shortcut settings, another app,
+    // or minimizing on Wayland) cancels recording and resumes hotkeys.
+    stage.click(Role::Button, "Stop speech: Not set");
+    assert_eq!(stage.app.hotkeys.recording(), Some("stop_voice"));
+    stage.ctx.set_window_focused(false);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    assert_eq!(stage.app.hotkeys.recording(), None);
+    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q"]);
+
+    // Returning focus to the Hotkeys page pauses hotkeys again without re-registering.
+    stage.ctx.set_window_focused(true);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q", "pause"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// CT-13 (docs/spec/contracts.md): losing focus on Saved phrases resumes hotkeys and refocusing pauses them again.
+#[test]
+fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("saved phrases feature enabled", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+
+    stage.app.keys.forget();
+    stage.ctx.set_window_focused(false);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["unregister_all", "register open_quick_chat Ctrl+Shift+Q"]);
+
+    stage.app.keys.forget();
+    stage.ctx.set_window_focused(true);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 // CT-13 (docs/spec/contracts.md): pause shortcuts during recording and restore them on exit.

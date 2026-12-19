@@ -1487,12 +1487,15 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     stage.frames(3);
     assert!(stage.says("Hotkeys are paused while this page is open."));
     assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
-    // The two keys that stop and mute, each with its keys or "Not set", and a Clear button.
+    // The two keys that stop and mute, plus Quick Chat (which carries the default key), are shown
+    // directly without opening "More settings".
     let stop = stage.node(Role::Button, "Stop speech: Not set");
     assert!(stop.is_disabled(), "no core: nothing can be changed");
     assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
     assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
-    // The keys of the window and the switches are behind "More settings".
+    assert!(stage.find(Role::Button, "Open quick chat: Not set").is_some());
+    assert!(stage.find(Role::Button, "Open input window").is_some());
+    // The keys of the window and the switches stay behind "More settings".
     assert!(stage.find(Role::Button, "Toggle Translation: Not set").is_none());
     stage.click(Role::Button, "More settings");
     for name in [
