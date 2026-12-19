@@ -5,19 +5,22 @@
 //! fields during the compatibility window. If an older version edits the legacy fields,
 //! decoding prefers the legacy values while preserving any saved node coordinates.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+use astarot_speech_server::Profile;
+use astarot_tts::settings::Platform as TtsPlatform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::{ROUTE_IDS, RouteSwitches};
+use crate::config::{Config, Platform as CorePlatform, ROUTE_IDS, RouteSwitches};
 
 use super::files;
 
 /// Schema version for free-placement graph plans.
 pub const FREE_GRAPH_SCHEMA: u64 = 3;
 
-/// Built-in node kinds recognized by this version. Any other `kind` marks a plan unresolved
+/// Built-in node kinds recognized by this version. Any other `kind` (including third-party
+/// `external.*` declarations until Proposal A's plugin registry lands) marks a plan unresolved
 /// and keeps the original file read-only.
 pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.mic",
@@ -26,16 +29,87 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.ocr",
     "core.asr",
     "core.translate",
+    "core.glossary",
+    "core.talk_ai",
     "core.tts",
+    "core.tts.voicevox",
+    "core.tts.irodori",
     "core.rvc",
     "core.chatbox",
     "core.caption",
     "core.output",
+    "core.speaker_output",
     "core.file.txt",
     "core.file.srt",
     "core.file.translated_srt",
     "core.file.wav",
+    "core.plugin",
 ];
+
+/// The 16 catalog node kinds offered in the Add Node dialog, ordered by category.
+pub const ADDABLE_NODE_KINDS: &[&str] = &[
+    // Input
+    "core.mic",
+    "core.speaker",
+    "core.chat",
+    // Recognize & Transform
+    "core.asr",
+    "core.translate",
+    "core.glossary",
+    "core.rvc",
+    "core.talk_ai",
+    // Speech (TTS)
+    "core.tts.voicevox",
+    "core.tts.irodori",
+    // Output
+    "core.caption",
+    "core.chatbox",
+    "core.output",
+    "core.speaker_output",
+    "core.file.srt",
+    // Extension
+    "core.plugin",
+];
+
+/// Palette category for the Add Node dialog (5 groups, 2-column grid).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NodeCategory {
+    Input,
+    RecognizeTransform,
+    Speech,
+    Output,
+    Extension,
+}
+
+impl NodeCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Input,
+        Self::RecognizeTransform,
+        Self::Speech,
+        Self::Output,
+        Self::Extension,
+    ];
+}
+
+/// Returns the UI category for a built-in node `kind`.
+pub fn category_for_kind(kind: &str) -> NodeCategory {
+    match kind {
+        "core.mic" | "core.speaker" | "core.chat" | "core.ocr" => NodeCategory::Input,
+        "core.asr" | "core.translate" | "core.glossary" | "core.rvc" | "core.talk_ai" => {
+            NodeCategory::RecognizeTransform
+        }
+        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => NodeCategory::Speech,
+        "core.caption"
+        | "core.chatbox"
+        | "core.output"
+        | "core.speaker_output"
+        | "core.file.txt"
+        | "core.file.srt"
+        | "core.file.translated_srt"
+        | "core.file.wav" => NodeCategory::Output,
+        _ => NodeCategory::Extension,
+    }
+}
 
 /// Data type carried by a node port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -53,6 +127,134 @@ pub struct PortSpec {
     pub kind: PortKind,
 }
 
+/// Snapshot of real ASTAROT settings read from [`Config`] so node cards display live
+/// configured values without fabricating placeholder figures.
+///
+/// This struct is runtime-only (never serialized to plan files and ignored by `Project::eq`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodeConfigSummary {
+    pub populated: bool,
+    pub mic_device: String,
+    pub auto_mic_select: bool,
+    pub speaker_device: String,
+    pub auto_speaker_select: bool,
+    pub quick_chat_hotkey: Option<String>,
+    pub asr_model: String,
+    pub asr_device: String,
+    pub asr_engine: Option<String>,
+    pub vocabulary_builtin: bool,
+    pub vocabulary_builtin_count: usize,
+    pub vocabulary_user_count: usize,
+    pub rvc_pitch: i64,
+    pub rvc_device: String,
+    pub rvc_model: String,
+    pub talk_ai_provider: String,
+    pub talk_ai_avatar_model: String,
+    pub talk_ai_proxy_notice_ack: i64,
+    pub voicevox_speaker: String,
+    pub voicevox_style: String,
+    pub voicevox_device: String,
+    pub irodori_model: String,
+    pub irodori_device: String,
+    pub tts_engine: String,
+    pub caption_vr: bool,
+    pub caption_desktop: bool,
+    pub caption_multiline: bool,
+    pub osc_port: i64,
+    pub osc_query: bool,
+    pub chatbox_confirm: bool,
+    pub chatbox_filter_words: usize,
+    pub virtual_mic_device: String,
+    pub voice_routing: String,
+    pub speaker_output_device: String,
+    pub srt_log_dir: Option<String>,
+    pub safe_mode: bool,
+    pub resource_budget_deduction_gib: i64,
+}
+
+impl NodeConfigSummary {
+    /// Captures real configured values from `config` for all 16 node kinds.
+    pub fn from_config(config: &Config) -> Self {
+        let audio = config.audio();
+        let hotkeys = config.hotkeys();
+        let transcription = config.transcription();
+        let speech_servers = config.speech_servers();
+        let voice = config.voice();
+        let talk_ai = config.talk_ai();
+        let overlay = config.overlay();
+        let adapters = config.adapters();
+        let messages = config.messages();
+        let app = config.app();
+
+        let asr_profile = speech_servers.settings.profile(Profile::Asr);
+        let tts_profile = speech_servers.settings.profile(Profile::Japanese);
+        let quick_chat_hotkey = hotkeys
+            .hotkeys
+            .get("quick_chat")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let builtin_total = astarot_transcription::speechcpp::vrchat_terms().len();
+        let builtin_active = if transcription.realtime.vocabulary.builtin {
+            builtin_total.saturating_sub(transcription.realtime.vocabulary.removed.len())
+        } else {
+            0
+        };
+
+        let tts_platform = match config.environment().platform {
+            CorePlatform::Windows => TtsPlatform::Windows,
+            CorePlatform::Linux => TtsPlatform::Other,
+        };
+        let voicevox_device = match voice.speech.voicevox_device_on(tts_platform) {
+            astarot_tts::settings::Device::Gpu => "GPU",
+            astarot_tts::settings::Device::Cpu => "CPU",
+        }
+        .to_owned();
+
+        Self {
+            populated: true,
+            mic_device: audio.mic_device,
+            auto_mic_select: audio.auto_mic_select,
+            speaker_device: audio.speaker_device,
+            auto_speaker_select: audio.auto_speaker_select,
+            quick_chat_hotkey,
+            asr_model: asr_profile.model.clone(),
+            asr_device: asr_profile.device.clone(),
+            asr_engine: transcription.engine,
+            vocabulary_builtin: transcription.realtime.vocabulary.builtin,
+            vocabulary_builtin_count: builtin_active,
+            vocabulary_user_count: transcription.realtime.vocabulary.terms.len(),
+            rvc_pitch: voice.direct.rvc_pitch.as_i64().unwrap_or(0),
+            rvc_device: voice.direct.rvc_device,
+            rvc_model: voice.direct.rvc_model,
+            talk_ai_provider: talk_ai.provider,
+            talk_ai_avatar_model: talk_ai.avatar_model,
+            talk_ai_proxy_notice_ack: talk_ai.proxy_notice_ack,
+            voicevox_speaker: voice.speech.engine_voice_speaker,
+            voicevox_style: voice.speech.engine_voice_style,
+            voicevox_device,
+            irodori_model: tts_profile.model.clone(),
+            irodori_device: tts_profile.device.clone(),
+            tts_engine: voice.speech.japanese_engine,
+            caption_vr: overlay.small_log || overlay.large_log || overlay.vr_panel,
+            caption_desktop: overlay.desktop,
+            caption_multiline: overlay.large_log,
+            osc_port: adapters.osc_port,
+            osc_query: adapters.osc_query,
+            chatbox_confirm: transcription.mic_confirm_before_send,
+            chatbox_filter_words: transcription.mic_word_filter.len(),
+            virtual_mic_device: voice.speech.output_device,
+            voice_routing: voice.speech.routing,
+            speaker_output_device: voice.speech.monitor_device,
+            srt_log_dir: messages.log_directory,
+            safe_mode: app.safe_mode,
+            resource_budget_deduction_gib: app.resource_budget_deduction_gib,
+        }
+    }
+}
+
 /// A single node on the free-placement canvas.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -64,6 +266,28 @@ pub struct GraphNode {
     pub xy: [i32; 2],
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,
+}
+
+impl GraphNode {
+    /// Custom user-assigned name if non-empty, otherwise `None` (caller falls back to kind name).
+    pub fn custom_name(&self) -> Option<&str> {
+        self.settings
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Explicit node-level on/off toggle stored in `settings["enabled"]`, if present.
+    pub fn explicit_enabled(&self) -> Option<bool> {
+        self.settings.get("enabled").and_then(Value::as_bool)
+    }
+
+    /// Whether this node has been flagged as a required safety guard that cannot be bypassed.
+    pub fn is_required_guard(&self) -> bool {
+        self.settings.get("requiredGuard").and_then(Value::as_bool) == Some(true)
+            || self.settings.get("wordFilterGuard").and_then(Value::as_bool) == Some(true)
+    }
 }
 
 /// A directed edge between `[nodeId, portId]` endpoints.
@@ -130,32 +354,28 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     const AUDIO_OUT: &[PortSpec] = &[PortSpec { id: "audio", kind: PortKind::Audio }];
     const TEXT_IN: &[PortSpec] = &[PortSpec { id: "text", kind: PortKind::Text }];
     const TEXT_OUT: &[PortSpec] = &[PortSpec { id: "text", kind: PortKind::Text }];
-    const AUDIO_TO_TEXT_IN: &[PortSpec] = &[PortSpec { id: "audio", kind: PortKind::Audio }];
-    const AUDIO_TO_TEXT_OUT: &[PortSpec] = &[
-        PortSpec { id: "text", kind: PortKind::Text },
-        PortSpec { id: "event", kind: PortKind::Event },
-    ];
-    const TEXT_EVENT_OUT: &[PortSpec] = &[
-        PortSpec { id: "text", kind: PortKind::Text },
-        PortSpec { id: "event", kind: PortKind::Event },
-    ];
-    const AUDIO_EVENT_OUT: &[PortSpec] = &[
+    const TALK_AI_OUT: &[PortSpec] = &[
         PortSpec { id: "audio", kind: PortKind::Audio },
-        PortSpec { id: "event", kind: PortKind::Event },
+        PortSpec { id: "text", kind: PortKind::Text },
     ];
-    const SINK_EVENT_OUT: &[PortSpec] = &[PortSpec { id: "event", kind: PortKind::Event }];
+    const CAPTION_IN: &[PortSpec] = &[
+        PortSpec { id: "text", kind: PortKind::Text },
+        PortSpec { id: "translated", kind: PortKind::Text },
+    ];
 
     match kind {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
         "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
-        "core.asr" => (AUDIO_TO_TEXT_IN, AUDIO_TO_TEXT_OUT),
-        "core.translate" => (TEXT_IN, TEXT_EVENT_OUT),
-        "core.tts" => (TEXT_IN, AUDIO_EVENT_OUT),
-        "core.rvc" => (AUDIO_IN, AUDIO_EVENT_OUT),
-        "core.chatbox" | "core.caption" | "core.file.txt" | "core.file.srt" | "core.file.translated_srt" => {
-            (TEXT_IN, SINK_EVENT_OUT)
+        "core.asr" => (AUDIO_IN, TEXT_OUT),
+        "core.translate" | "core.glossary" | "core.plugin" => (TEXT_IN, TEXT_OUT),
+        "core.rvc" => (AUDIO_IN, AUDIO_OUT),
+        "core.talk_ai" => (AUDIO_IN, TALK_AI_OUT),
+        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => (TEXT_IN, AUDIO_OUT),
+        "core.caption" => (CAPTION_IN, EMPTY),
+        "core.chatbox" | "core.file.txt" | "core.file.srt" | "core.file.translated_srt" => {
+            (TEXT_IN, EMPTY)
         }
-        "core.output" | "core.file.wav" => (AUDIO_IN, SINK_EVENT_OUT),
+        "core.output" | "core.speaker_output" | "core.file.wav" => (AUDIO_IN, EMPTY),
         _ => (EMPTY, EMPTY),
     }
 }
@@ -170,6 +390,26 @@ pub fn is_safety_guarded_kind(kind: &str) -> bool {
     matches!(kind, "core.chatbox" | "core.output")
 }
 
+/// Server-backed kinds that show "停止中" rather than "オフ" even when toggled off directly.
+pub fn is_server_kind(kind: &str) -> bool {
+    matches!(kind, "core.tts.voicevox" | "core.tts.irodori" | "core.plugin")
+}
+
+/// Kinds that start disabled when placed and require explicit user confirmation before enabling.
+pub fn requires_consent_kind(kind: &str) -> bool {
+    matches!(kind, "core.talk_ai" | "core.chatbox" | "core.plugin")
+}
+
+/// Private / incoming sources whose data must never be routed without authorization into public outputs.
+pub fn is_private_source_kind(kind: &str) -> bool {
+    matches!(kind, "core.speaker" | "core.ocr")
+}
+
+/// Public outputs visible or audible to other players in VRChat.
+pub fn is_public_sink_kind(kind: &str) -> bool {
+    matches!(kind, "core.chatbox" | "core.output")
+}
+
 /// Standard file-output formats mapped to `(format_id, node_kind, file_bit, port_kind)`.
 const FILE_FORMATS: [(&str, &str, u8, PortKind); 4] = [
     ("txt", "core.file.txt", files::TXT, PortKind::Text),
@@ -178,26 +418,27 @@ const FILE_FORMATS: [(&str, &str, u8, PortKind); 4] = [
     ("wav", "core.file.wav", files::WAV, PortKind::Audio),
 ];
 
-/// Default coordinates for the canonical built-in nodes, arranged cleanly left-to-right:
+/// Default coordinates for the canonical built-in nodes, sized for 284 px × 118..144 px cards
+/// with generous horizontal clearance for cubic Bezier edges and zero overlap:
 /// - Upper band (outgoing: Mic & Typed chat -> ASR -> Translate -> Chatbox, plus TTS -> RVC -> Audio output)
 /// - Lower band (incoming: Speaker & OCR -> ASR -> Translate -> Captions)
 pub fn default_xy(id: &str) -> [i32; 2] {
     match id {
         "in.mic" => [32, 32],
-        "asr.mic" => [308, 32],
-        "tx.mic" => [584, 32],
-        "out.chatbox" => [880, 76],
-        "in.chat" => [308, 152],
-        "tx.chat" => [584, 152],
-        "tts.self" => [880, 224],
-        "rvc.self" => [1156, 224],
-        "out.audio" => [1432, 224],
-        "in.speaker" => [32, 384],
-        "asr.speaker" => [308, 384],
-        "tx.speaker" => [584, 384],
-        "out.caption" => [880, 440],
-        "in.ocr" => [308, 504],
-        "tx.ocr" => [584, 504],
+        "asr.mic" => [380, 32],
+        "tx.mic" => [728, 32],
+        "out.chatbox" => [1076, 84],
+        "in.chat" => [380, 188],
+        "tx.chat" => [728, 188],
+        "tts.self" => [1076, 252],
+        "rvc.self" => [1424, 252],
+        "out.audio" => [1772, 252],
+        "in.speaker" => [32, 436],
+        "asr.speaker" => [380, 436],
+        "tx.speaker" => [728, 436],
+        "out.caption" => [1076, 492],
+        "in.ocr" => [380, 592],
+        "tx.ocr" => [728, 592],
         other => {
             if let Some(rest) = other.strip_prefix("out.file.")
                 && let Some((source, fmt)) = rest.split_once('.')
@@ -206,13 +447,13 @@ pub fn default_xy(id: &str) -> [i32; 2] {
                 let fmt_idx = FILE_FORMATS.iter().position(|(f, ..)| *f == fmt).unwrap_or(0) as i32;
                 let base_y = match src_idx {
                     0 => 32,
-                    1 => 152,
-                    2 => 384,
-                    _ => 504,
+                    1 => 188,
+                    2 => 436,
+                    _ => 592,
                 };
-                return [1156 + (fmt_idx / 2) * 268, base_y + (fmt_idx % 2) * 108];
+                return [1424 + (fmt_idx / 2) * 348, base_y + (fmt_idx % 2) * 144];
             }
-            [32, 628]
+            [32, 748]
         }
     }
 }
@@ -233,6 +474,36 @@ fn edge(from_node: &str, from_port: &str, to_node: &str, to_port: &str, enabled:
         to: [to_node.to_owned(), to_port.to_owned()],
         enabled: (!enabled).then_some(false),
     }
+}
+
+/// Outcome of a successful [`FreeGraph::connect_ports`] operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectOutcome {
+    /// Connected to a previously empty input port.
+    Added,
+    /// Replaced one or more existing edges on the input port (single-input rule).
+    Replaced { removed: Vec<GraphEdge> },
+}
+
+/// Outcome of [`FreeGraph::remove_node`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedNode {
+    pub node: GraphNode,
+    pub removed_edges: Vec<GraphEdge>,
+}
+
+/// Failure modes for interactive graph editing operations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GraphEditError {
+    UnknownNodeKind(String),
+    MissingNode(String),
+    UnknownPort { node: String, port: String },
+    SelfConnection,
+    IncompatiblePortTypes { from: PortKind, to: PortKind },
+    CycleDetected,
+    PrivateSourceToPublicSink { source_kind: String, sink_kind: String },
+    SafetyGuardBypass(String),
+    AutoFallbackForbidden,
 }
 
 impl FreeGraph {
@@ -332,7 +603,7 @@ impl FreeGraph {
             edge("asr.speaker", "text", "tx.speaker", "text", speaker.on),
             edge("tx.speaker", "text", "out.caption", "text", speaker.on),
             edge("in.ocr", "text", "tx.ocr", "text", ocr.on),
-            edge("tx.ocr", "text", "out.caption", "text", ocr.on),
+            edge("tx.ocr", "text", "out.caption", "translated", ocr.on),
         ];
 
         for (i, source) in files::SOURCES.iter().enumerate() {
@@ -382,6 +653,382 @@ impl FreeGraph {
         false
     }
 
+    /// Adds a new node of `kind` at `xy` and returns its generated unique ID.
+    ///
+    /// Consent-requiring kinds (`core.talk_ai`, `core.chatbox`, `core.plugin`) always start OFF.
+    /// `core.chatbox` is always initialized with the immutable `confirm_and_filter` core guard.
+    pub fn add_node(&mut self, kind: &str, xy: [i32; 2]) -> Result<String, GraphEditError> {
+        if !is_known_kind(kind) {
+            return Err(GraphEditError::UnknownNodeKind(kind.to_owned()));
+        }
+        let stem = kind.strip_prefix("core.").unwrap_or(kind);
+        let mut seq = 1usize;
+        let id = loop {
+            let candidate = format!("node.{stem}.{seq}");
+            if !self.nodes.iter().any(|n| n.id == candidate) {
+                break candidate;
+            }
+            seq += 1;
+        };
+        let clamped = [xy[0].clamp(-50_000, 50_000), xy[1].clamp(-50_000, 50_000)];
+        let mut settings = BTreeMap::new();
+        if requires_consent_kind(kind) {
+            settings.insert("enabled".into(), json!(false));
+        } else {
+            settings.insert("enabled".into(), json!(true));
+        }
+        if kind == "core.chatbox" {
+            settings.insert("guard".into(), json!("confirm_and_filter"));
+        }
+        self.nodes.push(GraphNode {
+            id: id.clone(),
+            kind: kind.to_owned(),
+            version: 1,
+            xy: clamped,
+            settings,
+        });
+        Ok(id)
+    }
+
+    /// Duplicates an existing node `id` with an offset `[dx, dy]`, starting disabled per screen rules.
+    pub fn duplicate_node(&mut self, id: &str, offset: [i32; 2]) -> Result<String, GraphEditError> {
+        let src = self
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .cloned()
+            .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
+        let new_id = self.add_node(&src.kind, [src.xy[0] + offset[0], src.xy[1] + offset[1]])?;
+        if let Some(dst) = self.nodes.iter_mut().find(|n| n.id == new_id) {
+            dst.settings = src.settings;
+            dst.settings.insert("enabled".into(), json!(false));
+            if dst.kind == "core.chatbox" {
+                dst.settings.insert("guard".into(), json!("confirm_and_filter"));
+            }
+        }
+        Ok(new_id)
+    }
+
+    /// Renames a node inline. Empty / whitespace-only input leaves the current name unchanged.
+    pub fn rename_node(&mut self, id: &str, new_name: &str) -> Result<bool, GraphEditError> {
+        let trimmed = new_name.trim();
+        let node = self
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let capped: String = trimmed.chars().filter(|c| !c.is_control()).take(64).collect();
+        if capped.is_empty() {
+            return Ok(false);
+        }
+        let changed = node.custom_name() != Some(capped.as_str());
+        if changed {
+            node.settings.insert("name".into(), json!(capped));
+        }
+        Ok(changed)
+    }
+
+    /// Sets a node's own on/off switch in the draft.
+    ///
+    /// Turning `core.plugin` ON is refused until Proposal A implements the Rust plugin registry
+    /// and consent store (never invent a fake consent approval).
+    pub fn set_node_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, GraphEditError> {
+        let node = self
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
+        if enabled && node.kind == "core.plugin" {
+            return Err(GraphEditError::SafetyGuardBypass("plugin_consent_required".into()));
+        }
+        let prev = node.explicit_enabled();
+        node.settings.insert("enabled".into(), json!(enabled));
+        Ok(prev != Some(enabled))
+    }
+
+    /// Connects `(from_node, from_port)` -> `(to_node, to_port)` enforcing:
+    /// - typed port matching
+    /// - no self-connection
+    /// - single incoming edge per input port (replaces existing edge on that input)
+    /// - acyclicity
+    /// - safety boundaries (no private source -> public sink path, no guard bypass)
+    pub fn connect_ports(
+        &mut self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+    ) -> Result<ConnectOutcome, GraphEditError> {
+        if from_node == to_node {
+            return Err(GraphEditError::SelfConnection);
+        }
+        let src = self
+            .nodes
+            .iter()
+            .find(|n| n.id == from_node)
+            .ok_or_else(|| GraphEditError::MissingNode(from_node.to_owned()))?;
+        let dst = self
+            .nodes
+            .iter()
+            .find(|n| n.id == to_node)
+            .ok_or_else(|| GraphEditError::MissingNode(to_node.to_owned()))?;
+
+        let (_, out_ports) = ports_for_kind(&src.kind);
+        let (in_ports, _) = ports_for_kind(&dst.kind);
+        let out_spec = out_ports
+            .iter()
+            .find(|p| p.id == from_port)
+            .ok_or_else(|| GraphEditError::UnknownPort {
+                node: from_node.to_owned(),
+                port: from_port.to_owned(),
+            })?;
+        let in_spec = in_ports
+            .iter()
+            .find(|p| p.id == to_port)
+            .ok_or_else(|| GraphEditError::UnknownPort {
+                node: to_node.to_owned(),
+                port: to_port.to_owned(),
+            })?;
+        if out_spec.kind != in_spec.kind {
+            return Err(GraphEditError::IncompatiblePortTypes {
+                from: out_spec.kind,
+                to: in_spec.kind,
+            });
+        }
+
+        // Check chatbox guard integrity on target and bypass flags on endpoints.
+        if dst.kind == "core.chatbox"
+            && dst.settings.get("guard").and_then(Value::as_str) != Some("confirm_and_filter")
+        {
+            return Err(GraphEditError::SafetyGuardBypass("chatbox_guard_missing".into()));
+        }
+        if src.settings.get("bypassGuard").and_then(Value::as_bool) == Some(true)
+            || dst.settings.get("bypassGuard").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(GraphEditError::SafetyGuardBypass("guard_bypass_flag".into()));
+        }
+
+        // Build candidate edge list with single-input replacement on `(to_node, to_port)`.
+        let mut candidate = self.clone();
+        let mut removed = Vec::new();
+        candidate.edges.retain(|e| {
+            let same_input = e.to[0] == to_node && e.to[1] == to_port;
+            if same_input {
+                removed.push(e.clone());
+            }
+            !same_input
+        });
+        candidate.edges.push(edge(from_node, from_port, to_node, to_port, true));
+
+        // Enforce acyclicity and safety boundaries atomically on the candidate graph.
+        if candidate.has_any_cycle() {
+            return Err(GraphEditError::CycleDetected);
+        }
+        if let Some((source_kind, sink_kind)) = candidate.find_private_to_public_path() {
+            return Err(GraphEditError::PrivateSourceToPublicSink {
+                source_kind,
+                sink_kind,
+            });
+        }
+        // Prevent rewiring around an active required guard into a public sink:
+        // if an existing removed edge came from a required guard node feeding a public sink
+        // and the new source is NOT that guard (nor downstream of it), refuse bypass!
+        if is_public_sink_kind(&dst.kind) {
+            for old in &removed {
+                if let Some(old_src) = self.nodes.iter().find(|n| n.id == old.from[0])
+                    && old_src.is_required_guard()
+                    && old_src.id != from_node
+                    && !candidate.is_reachable(&old_src.id, from_node)
+                {
+                    return Err(GraphEditError::SafetyGuardBypass("rewire_bypassed_guard".into()));
+                }
+            }
+        }
+
+        self.edges = candidate.edges;
+        if removed.is_empty() {
+            Ok(ConnectOutcome::Added)
+        } else {
+            Ok(ConnectOutcome::Replaced { removed })
+        }
+    }
+
+    /// Removes one exact edge if present.
+    pub fn disconnect_edge(
+        &mut self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+    ) -> Option<GraphEdge> {
+        let pos = self.edges.iter().position(|e| {
+            e.from[0] == from_node
+                && e.from[1] == from_port
+                && e.to[0] == to_node
+                && e.to[1] == to_port
+        })?;
+        Some(self.edges.remove(pos))
+    }
+
+    /// Removes a node and all incident edges. Never auto-splices upstream inputs into downstream
+    /// public outputs, and refuses to delete nodes marked as required safety guards.
+    pub fn remove_node(&mut self, id: &str) -> Result<RemovedNode, GraphEditError> {
+        let pos = self
+            .nodes
+            .iter()
+            .position(|n| n.id == id)
+            .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
+        if self.nodes[pos].is_required_guard() {
+            return Err(GraphEditError::SafetyGuardBypass("cannot_delete_required_guard".into()));
+        }
+        let node = self.nodes.remove(pos);
+        let mut removed_edges = Vec::new();
+        self.edges.retain(|e| {
+            let incident = e.from[0] == id || e.to[0] == id;
+            if incident {
+                removed_edges.push(e.clone());
+            }
+            !incident
+        });
+        Ok(RemovedNode { node, removed_edges })
+    }
+
+    /// Attempts to remove a node while splicing its upstream inputs directly to its downstream
+    /// outputs. Always refuses if the node is a safety guard or sits on a path into a guarded
+    /// public output (`core.chatbox` / `core.output`), preventing confirmation/filter bypass.
+    pub fn try_splice_remove_node(&mut self, id: &str) -> Result<RemovedNode, GraphEditError> {
+        let target = self
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
+        if target.is_required_guard() || is_safety_guarded_kind(&target.kind) {
+            return Err(GraphEditError::SafetyGuardBypass("splice_bypass_refused".into()));
+        }
+        // If any downstream node reachable from `id` is a public sink (chatbox / virtual mic),
+        // splicing around an intermediate node (filter / glossary / translate / etc.) is forbidden.
+        let feeds_public = self.nodes.iter().any(|n| {
+            n.id != id && is_public_sink_kind(&n.kind) && self.is_reachable(id, &n.id)
+        });
+        if feeds_public {
+            return Err(GraphEditError::SafetyGuardBypass("splice_into_public_sink_refused".into()));
+        }
+        let incoming: Vec<GraphEdge> = self.edges.iter().filter(|e| e.to[0] == id).cloned().collect();
+        let outgoing: Vec<GraphEdge> = self.edges.iter().filter(|e| e.from[0] == id).cloned().collect();
+        let mut candidate = self.clone();
+        let removed = candidate.remove_node(id)?;
+        for inc in &incoming {
+            for out in &outgoing {
+                let _ = candidate.connect_ports(&inc.from[0], &inc.from[1], &out.to[0], &out.to[1]);
+            }
+        }
+        *self = candidate;
+        Ok(removed)
+    }
+
+    /// Returns whether `node_id` has at least one input port and no incoming edge connected.
+    pub fn node_has_missing_input(&self, node_id: &str) -> bool {
+        let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
+            return false;
+        };
+        let (in_ports, _) = ports_for_kind(&node.kind);
+        if in_ports.is_empty() {
+            return false;
+        }
+        !self.edges.iter().any(|e| e.to[0] == node_id)
+    }
+
+    /// Resolves whether a node is enabled in this plan (explicit setting > canonical route > kind default).
+    pub fn node_is_enabled(&self, node_id: &str, routes: &RouteSwitches) -> bool {
+        let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
+            return false;
+        };
+        if let Some(explicit) = node.explicit_enabled() {
+            return explicit;
+        }
+        let route_id = match node.id.as_str() {
+            "in.mic" | "asr.mic" | "tx.mic" => Some("mic_chatbox"),
+            "in.chat" | "tx.chat" => Some("chat_chatbox"),
+            "in.speaker" | "asr.speaker" | "tx.speaker" => Some("speaker_caption"),
+            "in.ocr" | "tx.ocr" => Some("ocr_caption"),
+            _ => None,
+        };
+        if let Some(rid) = route_id {
+            return routes.get(rid).on;
+        }
+        !requires_consent_kind(&node.kind)
+    }
+
+    /// Returns true if `target_id` is reachable from `start_id` following directed edges.
+    pub fn is_reachable(&self, start_id: &str, target_id: &str) -> bool {
+        if start_id == target_id {
+            return true;
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(start_id);
+        queue.push_back(start_id);
+        while let Some(cur) = queue.pop_front() {
+            for e in &self.edges {
+                if e.from[0] == cur {
+                    let next = e.to[0].as_str();
+                    if next == target_id {
+                        return true;
+                    }
+                    if visited.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Detects any directed path from a private/incoming source (`core.speaker`, `core.ocr`)
+    /// to a public VRChat output (`core.chatbox`, `core.output`).
+    pub fn find_private_to_public_path(&self) -> Option<(String, String)> {
+        let by_id: HashMap<&str, &GraphNode> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        for src in self.nodes.iter().filter(|n| is_private_source_kind(&n.kind)) {
+            let mut visited = BTreeSet::new();
+            let mut queue = VecDeque::new();
+            visited.insert(src.id.as_str());
+            queue.push_back(src.id.as_str());
+            while let Some(cur) = queue.pop_front() {
+                for e in &self.edges {
+                    if e.from[0] == cur {
+                        let next = e.to[0].as_str();
+                        if let Some(dst) = by_id.get(next)
+                            && is_public_sink_kind(&dst.kind)
+                        {
+                            return Some((src.kind.clone(), dst.kind.clone()));
+                        }
+                        if visited.insert(next) {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn has_any_cycle(&self) -> bool {
+        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+        for e in &self.edges {
+            adjacency.entry(e.from[0].as_str()).or_default().push(e.to[0].as_str());
+        }
+        let mut color: HashMap<&str, u8> = HashMap::new();
+        for n in &self.nodes {
+            if has_cycle(n.id.as_str(), &adjacency, &mut color) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Extracts route/file state implied by the graph nodes and edges so schema 3 decoding can
     /// detect whether an older version modified the co-written legacy fields.
     pub fn implied_state(&self) -> Option<(RouteSwitches, [u8; 4], String)> {
@@ -418,9 +1065,9 @@ impl FreeGraph {
         Some((routes, file_bits, tab.unwrap_or_else(|| "1".to_owned())))
     }
 
-    /// Validates structural integrity: known node kinds, unique node IDs, valid typed endpoints,
-    /// bounded coordinates, and acyclicity. Returns unknown node kinds separately when present so
-    /// the caller can treat third-party declarations as read-only unresolved plans.
+    /// Validates structural integrity and safety invariants: known node kinds, unique node IDs,
+    /// valid typed endpoints, bounded coordinates, acyclicity, chatbox guard integrity,
+    /// no private-source to public-sink leak, and no automatic cloud/model fallback.
     pub fn validate(&self) -> Result<(), GraphValidationError> {
         let mut unknown = Vec::new();
         let mut seen = BTreeSet::new();
@@ -436,6 +1083,21 @@ impl FreeGraph {
             if node.xy[0].abs() > 50_000 || node.xy[1].abs() > 50_000 {
                 return Err(GraphValidationError::Invalid("node coordinate out of range".into()));
             }
+            if node.kind == "core.chatbox" {
+                if let Some(guard) = node.settings.get("guard")
+                    && guard.as_str() != Some("confirm_and_filter")
+                {
+                    return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
+                }
+            }
+            if node.settings.get("bypassGuard").and_then(Value::as_bool) == Some(true) {
+                return Err(GraphValidationError::Invalid("safety guard bypass is forbidden".into()));
+            }
+            if node.settings.get("autoSwitchCloud").and_then(Value::as_bool) == Some(true)
+                || node.settings.get("autoDownloadModel").and_then(Value::as_bool) == Some(true)
+            {
+                return Err(GraphValidationError::Invalid("automatic cloud or model fallback is forbidden".into()));
+            }
             by_id.insert(node.id.as_str(), node);
         }
         if !unknown.is_empty() {
@@ -443,6 +1105,9 @@ impl FreeGraph {
         }
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
         for edge in &self.edges {
+            if edge.from[0] == edge.to[0] {
+                return Err(GraphValidationError::Invalid("edge cannot connect a node to itself".into()));
+            }
             let from_node = by_id
                 .get(edge.from[0].as_str())
                 .ok_or_else(|| GraphValidationError::Invalid("edge references missing source node".into()))?;
@@ -471,12 +1136,18 @@ impl FreeGraph {
                 return Err(GraphValidationError::Invalid("graph contains a cycle".into()));
             }
         }
+        // Safety invariant: no private/incoming source may feed a public VRChat output.
+        if let Some((src, dst)) = self.find_private_to_public_path() {
+            return Err(GraphValidationError::Invalid(format!(
+                "private source {src} cannot connect to public output {dst}"
+            )));
+        }
         Ok(())
     }
 
     /// Returns node IDs in coordinate-independent logical order (Report C §3):
     /// outgoing inputs (mic, chat), outgoing processing & outputs, then incoming inputs
-    /// (speaker, ocr), incoming processing & outputs, then file outputs.
+    /// (speaker, ocr), incoming processing & outputs, then file outputs, then user-added nodes.
     pub fn logical_order(&self) -> Vec<String> {
         let rank = |id: &str| -> (u8, usize) {
             const FIXED: &[&str] = &[
@@ -535,6 +1206,142 @@ pub enum GraphValidationError {
     Invalid(String),
 }
 
+/// Bundled workflow templates (2026-12-19 decision: 5 templates + Empty workflow).
+///
+/// Templates use the exact same Schema 3 [`FreeGraph`] format as user-created workflows,
+/// never embed machine-specific device names, start with every node OFF, and preserve all
+/// consent and safety-guard invariants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WorkflowTemplate {
+    CaptionOnly,
+    CaptionAndSpeech,
+    Listening,
+    Streaming,
+    TalkAi,
+    Empty,
+}
+
+impl WorkflowTemplate {
+    pub const ALL: [Self; 6] = [
+        Self::CaptionOnly,
+        Self::CaptionAndSpeech,
+        Self::Listening,
+        Self::Streaming,
+        Self::TalkAi,
+        Self::Empty,
+    ];
+
+    /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts OFF
+    /// (`enabled: false`), machine-specific device bindings are omitted (resolving to defaults),
+    /// and consent-requiring nodes never pre-populate `consentConfirmed`.
+    pub fn build_graph(self, tab: &str) -> FreeGraph {
+        let mut g = FreeGraph::default();
+        let make = |id: &str, kind: &str, xy: [i32; 2], extra: &[(&str, Value)]| -> GraphNode {
+            let mut settings = BTreeMap::new();
+            settings.insert("enabled".into(), json!(false));
+            if kind == "core.chatbox" {
+                settings.insert("guard".into(), json!("confirm_and_filter"));
+            }
+            for (k, v) in extra {
+                settings.insert((*k).to_owned(), v.clone());
+            }
+            GraphNode { id: id.to_owned(), kind: kind.to_owned(), version: 1, xy, settings }
+        };
+        let off_edge = |from_n: &str, from_p: &str, to_n: &str, to_p: &str| GraphEdge {
+            from: [from_n.to_owned(), from_p.to_owned()],
+            to: [to_n.to_owned(), to_p.to_owned()],
+            enabled: Some(false),
+        };
+
+        match self {
+            Self::CaptionOnly => {
+                g.nodes = vec![
+                    make("tpl.mic", "core.mic", [40, 80], &[]),
+                    make("tpl.asr", "core.asr", [380, 80], &[]),
+                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
+                    make("tpl.caption", "core.caption", [1060, 80], &[]),
+                ];
+                g.edges = vec![
+                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
+                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
+                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                ];
+            }
+            Self::CaptionAndSpeech => {
+                g.nodes = vec![
+                    make("tpl.mic", "core.mic", [40, 80], &[]),
+                    make("tpl.asr", "core.asr", [380, 80], &[]),
+                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
+                    make("tpl.caption", "core.caption", [1060, 40], &[]),
+                    make("tpl.chatbox", "core.chatbox", [1060, 210], &[]),
+                    make("tpl.voicevox", "core.tts.voicevox", [1060, 360], &[]),
+                    make("tpl.vmic", "core.output", [1400, 360], &[]),
+                ];
+                g.edges = vec![
+                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
+                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
+                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    off_edge("tpl.tx", "text", "tpl.chatbox", "text"),
+                    off_edge("tpl.tx", "text", "tpl.voicevox", "text"),
+                    off_edge("tpl.voicevox", "audio", "tpl.vmic", "audio"),
+                ];
+            }
+            Self::Listening => {
+                g.nodes = vec![
+                    make("tpl.speaker", "core.speaker", [40, 80], &[]),
+                    make("tpl.asr", "core.asr", [380, 80], &[]),
+                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
+                    make("tpl.caption", "core.caption", [1060, 80], &[]),
+                ];
+                g.edges = vec![
+                    off_edge("tpl.speaker", "audio", "tpl.asr", "audio"),
+                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
+                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
+                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                ];
+            }
+            Self::Streaming => {
+                g.nodes = vec![
+                    make("tpl.mic", "core.mic", [40, 60], &[]),
+                    make("tpl.asr", "core.asr", [380, 60], &[]),
+                    make("tpl.tx", "core.translate", [720, 60], &[("tab", json!(tab)), ("translate", json!(true))]),
+                    make("tpl.caption", "core.caption", [1060, 40], &[]),
+                    make("tpl.srt", "core.file.srt", [1060, 210], &[]),
+                    make("tpl.chat", "core.chat", [380, 350], &[]),
+                    make("tpl.irodori", "core.tts.irodori", [720, 350], &[]),
+                    make("tpl.speaker_out", "core.speaker_output", [1060, 350], &[]),
+                ];
+                g.edges = vec![
+                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
+                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
+                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    off_edge("tpl.tx", "text", "tpl.srt", "text"),
+                    off_edge("tpl.chat", "text", "tpl.irodori", "text"),
+                    off_edge("tpl.irodori", "audio", "tpl.speaker_out", "audio"),
+                ];
+            }
+            Self::TalkAi => {
+                g.nodes = vec![
+                    make("tpl.mic", "core.mic", [40, 100], &[]),
+                    make("tpl.talk_ai", "core.talk_ai", [380, 100], &[]),
+                    make("tpl.speaker_out", "core.speaker_output", [740, 60], &[]),
+                    make("tpl.caption", "core.caption", [740, 220], &[]),
+                ];
+                g.edges = vec![
+                    off_edge("tpl.mic", "audio", "tpl.talk_ai", "audio"),
+                    off_edge("tpl.talk_ai", "audio", "tpl.speaker_out", "audio"),
+                    off_edge("tpl.talk_ai", "text", "tpl.caption", "text"),
+                ];
+            }
+            Self::Empty => {}
+        }
+        g
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,5 +1391,152 @@ mod tests {
         let b = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &moved);
         assert_eq!(a.logical_order(), b.logical_order());
         assert_eq!(a.logical_order().first().map(String::as_str), Some("in.mic"));
+    }
+
+    #[test]
+    fn add_connect_replace_and_fanout_follow_single_input_rule() {
+        let mut graph = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+        let g1 = graph.add_node("core.glossary", [500, 300]).unwrap();
+        let g2 = graph.add_node("core.glossary", [820, 300]).unwrap();
+        let srt = graph.add_node("core.file.srt", [1140, 300]).unwrap();
+
+        // Output fan-out: tx.mic feeds both g1 and g2.
+        assert_eq!(graph.connect_ports("tx.mic", "text", &g1, "text"), Ok(ConnectOutcome::Added));
+        assert_eq!(graph.connect_ports("tx.mic", "text", &g2, "text"), Ok(ConnectOutcome::Added));
+        assert_eq!(graph.connect_ports(&g1, "text", &srt, "text"), Ok(ConnectOutcome::Added));
+
+        // Connecting g2 -> srt replaces g1 -> srt (single input rule).
+        let replaced = graph.connect_ports(&g2, "text", &srt, "text").unwrap();
+        match replaced {
+            ConnectOutcome::Replaced { removed } => {
+                assert_eq!(removed.len(), 1);
+                assert_eq!(removed[0].from, [g1.clone(), "text".into()]);
+            }
+            other => panic!("expected Replaced, got {other:?}"),
+        }
+
+        // Self-connection is rejected.
+        assert_eq!(graph.connect_ports(&g1, "text", &g1, "text"), Err(GraphEditError::SelfConnection));
+
+        // Cycle is rejected.
+        assert_eq!(graph.connect_ports(&g1, "text", &g2, "text"), Ok(ConnectOutcome::Replaced { removed: vec![edge("tx.mic", "text", &g2, "text", true)] }));
+        assert_eq!(graph.connect_ports(&g2, "text", &g1, "text"), Err(GraphEditError::CycleDetected));
+
+        // Consent-requiring kinds start disabled; plugin cannot be enabled without Proposal A.
+        let talk = graph.add_node("core.talk_ai", [100, 100]).unwrap();
+        let chatbox = graph.add_node("core.chatbox", [200, 100]).unwrap();
+        let plugin = graph.add_node("core.plugin", [300, 100]).unwrap();
+        assert!(!graph.node_is_enabled(&talk, &RouteSwitches::default()));
+        assert!(!graph.node_is_enabled(&chatbox, &RouteSwitches::default()));
+        assert!(!graph.node_is_enabled(&plugin, &RouteSwitches::default()));
+        assert!(matches!(
+            graph.set_node_enabled(&plugin, true),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+    }
+
+    #[test]
+    fn safety_boundaries_reject_private_to_public_and_guard_bypass_on_delete_or_rewire() {
+        let mut graph = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+
+        // 1. Direct & transitive private source -> public sink wiring is rejected.
+        assert!(matches!(
+            graph.connect_ports("in.speaker", "audio", "out.audio", "audio"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            graph.connect_ports("asr.speaker", "text", "out.chatbox", "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            graph.connect_ports("in.ocr", "text", "out.chatbox", "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            graph.connect_ports("tx.speaker", "text", "tts.self", "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            graph.connect_ports("in.ocr", "text", "tx.mic", "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+
+        // 2. Deleting a required filter/confirmation guard node is rejected, and rewiring around it is rejected.
+        let guard_id = graph.add_node("core.glossary", [900, 40]).unwrap();
+        graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == guard_id)
+            .unwrap()
+            .settings
+            .insert("wordFilterGuard".into(), json!(true));
+        graph.connect_ports("tx.mic", "text", &guard_id, "text").unwrap();
+        graph.connect_ports(&guard_id, "text", "out.chatbox", "text").unwrap();
+
+        // Removing the required guard node is refused.
+        assert!(matches!(
+            graph.remove_node(&guard_id),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+        // Splice-removing any node feeding a public sink (or the guard itself) is refused.
+        assert!(matches!(
+            graph.try_splice_remove_node(&guard_id),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+        assert!(matches!(
+            graph.try_splice_remove_node("tx.mic"),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+        // Rewiring tx.mic directly into out.chatbox to bypass the active guard node is refused.
+        assert!(matches!(
+            graph.connect_ports("tx.mic", "text", "out.chatbox", "text"),
+            Err(GraphEditError::SafetyGuardBypass(_))
+        ));
+
+        // 3. Tampering with chatbox's confirm_and_filter guard or enabling auto-cloud fails validation.
+        let mut tampered = graph.clone();
+        tampered
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "out.chatbox")
+            .unwrap()
+            .settings
+            .insert("guard".into(), json!("none"));
+        assert!(matches!(tampered.validate(), Err(GraphValidationError::Invalid(_))));
+
+        let mut auto_cloud = graph.clone();
+        auto_cloud
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "asr.mic")
+            .unwrap()
+            .settings
+            .insert("autoSwitchCloud".into(), json!(true));
+        assert!(matches!(auto_cloud.validate(), Err(GraphValidationError::Invalid(_))));
+    }
+
+    #[test]
+    fn bundled_templates_validate_start_off_embed_no_devices_and_preserve_consent_and_guards() {
+        for tpl in WorkflowTemplate::ALL {
+            let graph = tpl.build_graph("1");
+            assert!(graph.validate().is_ok(), "template {tpl:?} failed validation");
+            // No private->public leaks in any template.
+            assert!(graph.find_private_to_public_path().is_none());
+            for node in &graph.nodes {
+                // Every node starts OFF when created from a template.
+                assert_eq!(node.explicit_enabled(), Some(false), "node {} in {tpl:?} must start off", node.id);
+                // No machine-specific device name embedded in template nodes.
+                assert!(!node.settings.contains_key("deviceName"));
+                assert!(!node.settings.contains_key("deviceId"));
+                // Consent-requiring nodes must never pre-confirm consent.
+                assert!(!node.settings.contains_key("consentConfirmed"));
+                if node.kind == "core.chatbox" {
+                    assert_eq!(node.settings.get("guard"), Some(&json!("confirm_and_filter")));
+                }
+            }
+        }
+        assert!(WorkflowTemplate::Empty.build_graph("1").nodes.is_empty());
+        assert!(!WorkflowTemplate::CaptionOnly.build_graph("1").nodes.is_empty());
+        assert!(!WorkflowTemplate::TalkAi.build_graph("1").nodes.is_empty());
     }
 }

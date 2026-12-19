@@ -87,7 +87,7 @@ use std::sync::{
 
 /// The editable edges target built-in text, speech and file outputs. No provider,
 /// executable, permission or device is resolved from a project file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct Project {
     pub id: u64,
     pub revision: u64,
@@ -102,12 +102,31 @@ pub struct Project {
     /// Free-placement node graph (schema 3). Kept synchronized with the legacy route/file fields.
     pub graph: free_graph::FreeGraph,
     pub unresolved: Vec<String>,
+    /// Live runtime snapshot of ASTAROT config values for card status summaries (never serialized).
+    pub config_summary: free_graph::NodeConfigSummary,
+}
+
+impl PartialEq for Project {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.revision == other.revision
+            && self.name == other.name
+            && self.tab == other.tab
+            && self.routes == other.routes
+            && self.own == other.own
+            && self.targets == other.targets
+            && self.engines == other.engines
+            && self.files == other.files
+            && self.graph == other.graph
+            && self.unresolved == other.unresolved
+    }
 }
 
 impl Project {
     pub fn from_config(config: &crate::config::Config) -> Project {
         let (routes, tab, own, targets, engines) = config.delivery_settings();
         let graph = free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
+        let config_summary = free_graph::NodeConfigSummary::from_config(config);
         Project {
             id: 0,
             revision: 0,
@@ -120,14 +139,56 @@ impl Project {
             files: [0; 4],
             graph,
             unresolved: vec![],
+            config_summary,
         }
     }
 
-    /// Rebuilds the canonical graph nodes/edges from the current routes, tab, and file outputs
-    /// while preserving all existing `[x, y]` node coordinates.
+    /// Synchronizes canonical route/tab/file fields into the free-placement graph while preserving
+    /// node coordinates, user-added nodes, custom names, and custom edges.
     pub fn sync_graph(&mut self) {
-        let coords = self.graph.coordinates();
-        self.graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &coords);
+        let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        if self.graph.nodes.is_empty() {
+            self.graph = canonical;
+            return;
+        }
+        // Update settings on existing canonical translation/route nodes without discarding custom edits.
+        for cn in &canonical.nodes {
+            if let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == cn.id) {
+                for key in ["tab", "translate", "route"] {
+                    if let Some(val) = cn.settings.get(key) {
+                        existing.settings.insert(key.to_owned(), val.clone());
+                    }
+                }
+            } else if cn.id.starts_with("out.file.") {
+                self.graph.nodes.push(cn.clone());
+            }
+        }
+        // Remove canonical file nodes whose file bits were turned off.
+        let keep_files: std::collections::BTreeSet<&str> = canonical
+            .nodes
+            .iter()
+            .filter(|n| n.id.starts_with("out.file."))
+            .map(|n| n.id.as_str())
+            .collect();
+        self.graph
+            .nodes
+            .retain(|n| !n.id.starts_with("out.file.") || keep_files.contains(n.id.as_str()));
+        self.graph
+            .edges
+            .retain(|e| self.graph.nodes.iter().any(|n| n.id == e.from[0]) && self.graph.nodes.iter().any(|n| n.id == e.to[0]));
+        // Update enabled flags on canonical route edges and add edges for newly enabled file nodes.
+        for ce in &canonical.edges {
+            if let Some(existing) = self
+                .graph
+                .edges
+                .iter_mut()
+                .find(|e| e.from == ce.from && e.to == ce.to)
+            {
+                existing.enabled = ce.enabled;
+            } else if ce.to[0].starts_with("out.file.") {
+                self.graph.edges.push(ce.clone());
+            }
+        }
     }
 
     /// Updates a node's logical canvas coordinates on the draft graph.
@@ -189,7 +250,11 @@ impl Project {
     }
 
     fn encode(&self) -> Value {
-        let graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        let graph = if self.graph.nodes.is_empty() {
+            free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates())
+        } else {
+            self.graph.clone()
+        };
         json!({
             "schema": free_graph::FREE_GRAPH_SCHEMA,
             "projectId": self.id,
@@ -220,6 +285,7 @@ impl Project {
             own: Default::default(),
             targets: Default::default(),
             engines: Default::default(),
+            config_summary: free_graph::NodeConfigSummary::default(),
         })
     }
 
@@ -260,6 +326,7 @@ impl Project {
                 files,
                 graph,
                 unresolved: Vec::new(),
+                config_summary: free_graph::NodeConfigSummary::default(),
             };
             if !project.valid_files()
                 || !TABS.contains(&project.tab.as_str())
@@ -320,7 +387,7 @@ impl Project {
                 }
             }
             // Prefer legacy co-written fields if an older version modified them (Decision 362),
-            // while preserving saved `[x, y]` coordinates for matching node IDs.
+            // while preserving saved `[x, y]` coordinates and custom Stage 2 graph edits.
             let Some(tab) = data["tab"].as_str().map(str::to_owned) else {
                 return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
             };
@@ -329,8 +396,15 @@ impl Project {
             let targets = TargetLanguages::from_stored(&data["targets"]);
             let engines = TabEngines::from_stored(&data["engines"]);
             let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
-            let saved_xy = parsed_graph.coordinates();
-            let reconciled_graph = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+            let reconciled_graph = match parsed_graph.implied_state() {
+                Some((g_routes, g_files, g_tab))
+                    if g_routes != routes || g_files != files || g_tab != tab =>
+                {
+                    let saved_xy = parsed_graph.coordinates();
+                    free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy)
+                }
+                _ => parsed_graph,
+            };
             let mut project = Self {
                 id: data["projectId"].as_u64()?,
                 revision: data["revision"].as_u64()?,
@@ -343,6 +417,7 @@ impl Project {
                 files,
                 graph: reconciled_graph,
                 unresolved: Vec::new(),
+                config_summary: free_graph::NodeConfigSummary::default(),
             };
             // Reject extra top-level fields or invalid core fields; allow legacy/graph divergence
             // because Decision 362 reconciles legacy edits in favor of the legacy fields.
@@ -511,6 +586,9 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
+        if draft.graph.validate().is_err() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
         draft.revision = draft.revision.checked_add(1).ok_or(ErrorKind::InvalidData)?;
         let data = draft.encode();
         if crate::config::to_python_json(&data).len() as u64 > crate::config::project_file::LIMIT {
@@ -783,5 +861,33 @@ mod tests {
         assert!(!core.can_select_project(&copy));
         assert!(core.save_project(copy).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+    }
+
+    #[test]
+    fn schema3_persists_added_renamed_and_rewired_nodes_and_rejects_unsafe_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut draft = core.default_project().duplicate("Custom Graph".into());
+        let glossary = draft.graph.add_node("core.glossary", [520, 120]).unwrap();
+        draft.graph.rename_node(&glossary, "VRChat用語集").unwrap();
+        let srt = draft.graph.add_node("core.file.srt", [860, 120]).unwrap();
+        draft.graph.connect_ports("tx.mic", "text", &glossary, "text").unwrap();
+        draft.graph.connect_ports(&glossary, "text", &srt, "text").unwrap();
+
+        let saved = core.save_project(draft).unwrap();
+        let reloaded = core.saved_projects().pop().unwrap();
+        assert_eq!(reloaded, saved);
+        let reloaded_glossary = reloaded.graph.nodes.iter().find(|n| n.id == glossary).unwrap();
+        assert_eq!(reloaded_glossary.custom_name(), Some("VRChat用語集"));
+        assert!(reloaded.graph.edges.iter().any(|e| e.from[0] == glossary && e.to[0] == srt));
+
+        // Direct private-to-public edge injected into draft must fail save_project validation.
+        let mut unsafe_draft = reloaded.clone();
+        unsafe_draft.graph.edges.push(free_graph::GraphEdge {
+            from: ["in.speaker".into(), "audio".into()],
+            to: ["out.audio".into(), "audio".into()],
+            enabled: None,
+        });
+        assert!(core.save_project(unsafe_draft).is_err());
     }
 }

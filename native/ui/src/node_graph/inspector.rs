@@ -23,10 +23,11 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, danger_theme, scaled_switch, status_readout};
 
 use crate::settings_frame::PageId;
 
+use super::catalog::{NodeCardState, kind_description};
 use super::search::NodeMeta;
 
 /// Base readable maximum width (logical px at 100% UI scale) for node inspector content
@@ -223,6 +224,9 @@ impl<'a> InspectorRowLayout<'a> {
 pub enum InspectorAction {
     Close,
     DuplicateToEdit,
+    ToggleNodeEnabled { id: String, on: bool },
+    DuplicateNode(String),
+    DeleteNode(String),
     SetRouteOn { route: &'static str, on: bool },
     SetRouteTranslate { route: &'static str, translate: bool },
     SetLanguageTab(String),
@@ -255,18 +259,45 @@ pub fn show_inspector(
         .gap(theme.spacing.small)
         .bg(theme.palette.rail)
         .children(|ui| {
-            // 1. Heading row: number + title + Close button (always flush right).
+            // 1. Heading row: title + kind/description subtitle + toggle + Close button (flush right).
             ui.row()
                 .w_fill()
                 .items_center()
                 .gap(theme.spacing.small)
                 .children(|ui| {
-                    let heading = format!("{:02}  {}", meta.number, meta.title);
-                    ui.text(&heading)
-                        .text_size(theme.typography.subheading)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .w_fill()
-                        .truncate();
+                    ui.column().w_fill().gap(2.0).children(|ui| {
+                        let heading = format!("{:02}  {}", meta.number, meta.title);
+                        ui.text(&heading)
+                            .text_size(theme.typography.subheading)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .w_fill()
+                            .truncate();
+                        let sub = format!("{} ・ {}", meta.kind_name, kind_description(&meta.kind));
+                        ui.text(&sub)
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text)
+                            .w_fill()
+                            .truncate();
+                    });
+                    let mut node_on = meta.enabled;
+                    let toggle_resp = scaled_switch(
+                        ui,
+                        theme,
+                        &mut node_on,
+                        "",
+                        SwitchOptions {
+                            disabled: !unlocked || !project.unresolved.is_empty(),
+                            name: Some(&meta.title),
+                            at_row_end: true,
+                            ..SwitchOptions::default()
+                        },
+                    );
+                    if toggle_resp.changed() && unlocked && project.unresolved.is_empty() {
+                        action = Some(InspectorAction::ToggleNodeEnabled {
+                            id: meta.id.clone(),
+                            on: node_on,
+                        });
+                    }
                     let close = ui
                         .button(tr!(ng::INSPECTOR_CLOSE))
                         .small()
@@ -292,7 +323,7 @@ pub fn show_inspector(
                             .max_w(rows.max_width)
                             .gap(theme.spacing.small)
                             .children(|ui| {
-                                // 2. Always-visible emergency stop & safety notices right at top.
+                                // 2. Status band (Emergency stop / Safe mode / Disconnected / Active) + always-visible safety notices right at top.
                                 if emergency_stopped {
                                     status_readout(
                                         ui,
@@ -300,6 +331,39 @@ pub fn show_inspector(
                                         ReadoutTone::Failed,
                                         &ng::EMERGENCY_STOPPED_INSPECTOR.to_string(),
                                     );
+                                } else {
+                                    match meta.card_state {
+                                        NodeCardState::InputDisconnected => {
+                                            status_readout(
+                                                ui,
+                                                theme,
+                                                ReadoutTone::Warning,
+                                                &ng::stage2::INSPECTOR_STATUS_DISCONNECTED.to_string(),
+                                            );
+                                        }
+                                        NodeCardState::EmergencyStopped => {
+                                            status_readout(
+                                                ui,
+                                                theme,
+                                                ReadoutTone::Failed,
+                                                &ng::EMERGENCY_STOPPED_INSPECTOR.to_string(),
+                                            );
+                                        }
+                                        NodeCardState::StoppedBySafeMode => {
+                                            status_readout(
+                                                ui,
+                                                theme,
+                                                ReadoutTone::Warning,
+                                                &ng::stage2::INSPECTOR_STATUS_SAFE_MODE.to_string(),
+                                            );
+                                        }
+                                        NodeCardState::Running => {
+                                            status_readout(ui, theme, ReadoutTone::Active, &meta.status_line);
+                                        }
+                                        NodeCardState::StoppedByWorkflow | NodeCardState::SelfOff => {
+                                            status_readout(ui, theme, ReadoutTone::Info, &meta.status_line);
+                                        }
+                                    }
                                 }
                                 if let Some(n) = node {
                                     if n.kind == "core.chatbox" {
@@ -540,6 +604,34 @@ pub fn show_inspector(
                                         }
                                     });
                                 }
+
+                                // 6. Footer actions: Duplicate (+36 px, starts off) and Delete (danger).
+                                ui.row()
+                                    .w_fill()
+                                    .gap(theme.spacing.small)
+                                    .items_center()
+                                    .children(|ui| {
+                                        let dup_node = ui
+                                            .button(tr!(ng::stage2::INSPECTOR_DUPLICATE_NODE))
+                                            .small()
+                                            .outline()
+                                            .disabled(!unlocked)
+                                            .response();
+                                        if dup_node.clicked() && unlocked {
+                                            action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
+                                        }
+                                        ui.column().w_fill().children(|_| {});
+                                        let del_node = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                                            ui.button(tr!(ng::stage2::INSPECTOR_DELETE_NODE))
+                                                .small()
+                                                .outline()
+                                                .disabled(!unlocked)
+                                                .response()
+                                        });
+                                        if del_node.clicked() && unlocked {
+                                            action = Some(InspectorAction::DeleteNode(meta.id.clone()));
+                                        }
+                                    });
                             });
                     });
             });
