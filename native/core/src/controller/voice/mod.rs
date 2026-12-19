@@ -2195,6 +2195,21 @@ impl Core {
         self.voice().is_some_and(|voice| voice.speaks_into_virtual_mic())
     }
 
+    /// Voice destinations shown in the workflow editor (virtual microphone, local speakers).
+    pub fn voice_output_routes(&self) -> (bool, bool) {
+        let virtual_mic = self.speaks_into_virtual_mic();
+        let monitored = self.voice().is_some_and(|voice| {
+            if voice.muted() || !voice.bus.settings().monitor_choice().is_some_and(|(_, volume)| volume > 0) {
+                return false;
+            }
+            let speech = voice.bus.status();
+            let direct = voice.direct.health();
+            (speech.tts_enabled && !speech.closed && speech.mode != "off" && speech.monitor_error.is_none())
+                || (converts(&direct) && direct.monitor_error.is_none())
+        });
+        (virtual_mic, !virtual_mic || monitored)
+    }
+
     /// Translation being turned off only revokes microphone speech of translations.
     pub(crate) fn cancel_translated_mic_voice(&self) {
         if let Some(voice) = self.voice() {
