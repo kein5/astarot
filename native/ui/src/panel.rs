@@ -110,6 +110,8 @@ pub struct PanelContext<'a> {
     pub explained: Option<Feature>,
     /// What the core refused of the last press of a switch, in words.
     pub switch_refusal: Option<&'a str>,
+    /// The settings page that resolves `switch_refusal`, when one applies.
+    pub switch_refusal_page: Option<PageId>,
     /// The message box; none where the host has no core to send through.
     pub message: Option<MessageView<'a>>,
     /// The language settings; none until the core's choices are in.
@@ -444,6 +446,14 @@ impl ControlPanel {
             }
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);
+                if let Some(page) = cx.switch_refusal_page {
+                    let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
+                    let open = ui.button(open).small().outline().response();
+                    self.stops.add(&open);
+                    if open.clicked() {
+                        actions.push(PanelAction::OpenSettingsPage(page));
+                    }
+                }
             }
             self.language_settings(ui, cx, actions);
             self.quick_settings(ui, cx, actions);

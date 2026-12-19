@@ -211,8 +211,16 @@ impl SwitchRefusal {
         if let Some(key) = names.iter().find_map(|name| Key::find(name)).filter(|key| key.variables().is_empty()) {
             return key.to_string();
         }
-        let page = self.feature.page().label().to_string();
+        if let Some(key) = astarot_i18n::errors::notice_key(&self.code).filter(|key| key.variables().is_empty()) {
+            return key.to_string();
+        }
+        let page = self.page().label().to_string();
         format!("{} · {}", self.code, tr!(voice_ui::CHECK_SETTINGS, page = page))
+    }
+
+    /// The settings page where the user can resolve this refusal.
+    pub fn page(&self) -> PageId {
+        crate::notices::refusal_page(Some(&self.code), None, Some(self.feature.page())).unwrap_or_else(|| self.feature.page())
     }
 }
 
@@ -470,7 +478,7 @@ impl FeatureSwitches {
                         }
                     }
                     Err(error) => {
-                        let code = error.error_code().unwrap_or("request_failed").to_owned();
+                        let code = error.reason().or_else(|| error.error_code()).unwrap_or("request_failed").to_owned();
                         self.refusal = Some(SwitchRefusal { feature, code });
                     }
                 }

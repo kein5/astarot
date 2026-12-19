@@ -1176,14 +1176,19 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     });
     let err_snap = realtime.snapshot();
     assert!(!err_snap.mic_active);
-    assert!(
-        err_snap
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("TRANSCRIPTION_ENGINE_NOT_SELECTED")),
-        "expected TRANSCRIPTION_ENGINE_NOT_SELECTED error, got: {:?}",
+    assert_eq!(
+        err_snap.last_error_code.as_deref(),
+        Some("TRANSCRIPTION_ENGINE_NOT_SELECTED"),
+        "expected TRANSCRIPTION_ENGINE_NOT_SELECTED error code, got: {:?}",
+        err_snap.last_error_code
+    );
+    assert_eq!(
+        err_snap.last_error.as_deref(),
+        Some(astarot_i18n::keys::backend_errors::TRANSCRIPTION_ENGINE_NOT_SELECTED.to_string().as_str()),
+        "expected localized error message, got: {:?}",
         err_snap.last_error
     );
+    assert_eq!(err_snap.last_error_page, Some(astarot_ui::PageId::Transcription));
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,
     // in the language of the UI. A control is named by its item alone: the row's description is
@@ -1242,6 +1247,11 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
         }
+        let localized_err = astarot_i18n::keys::backend_errors::TRANSCRIPTION_ENGINE_NOT_SELECTED.to_string();
+        assert!(
+            texts.iter().any(|text| text.contains(&localized_err)),
+            "{language}: expected localized error {localized_err:?} in {texts:?}"
+        );
     }
 
     realtime.shutdown();
@@ -2098,4 +2108,144 @@ fn check_talk_bands(share: bool) {
     }
     assert_eq!(capture.opened().len(), 1);
     assert_eq!(run.received().iter().filter(|name| *name == "/set/enable/talk_ai_audio").count(), 1);
+}
+
+#[test]
+fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_refusal() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let gone = format!("http://127.0.0.1:{}", listener.local_addr().expect("addr").port());
+    drop(listener);
+
+    let fake_capture = FakeCapture::default();
+    fake_capture.set_endpoints(vec![(
+        Endpoint {
+            cookie: 1,
+            serial: 1,
+            name: "bluez_input.test".to_string(),
+            media_class: "Audio/Source".to_string(),
+        },
+        "Test Mic".to_string(),
+    )]);
+    let capture_for_service = fake_capture.clone();
+
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "OSC_QUERY": false,
+            "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+            "REALTIME_ASR_SETTINGS": {
+                "version": 1,
+                "server": "external",
+                "base_url": gone,
+                "model": "",
+                "mic": {
+                    "language": "ja",
+                    "endpoint": {
+                        "cookie": "1",
+                        "serial": "1",
+                        "name": "bluez_input.test",
+                        "media_class": "Audio/Source"
+                    },
+                    "follow_default": false,
+                    "follow_devices": false
+                },
+                "speaker": { "language": "ja", "endpoint": null, "follow_default": true }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        ..Services::default()
+    };
+    services.transcription.capture = Arc::new(move |_| {
+        Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
+    });
+
+    let env = Environment {
+        version: "0.10.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Linux,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    };
+
+    let realtime = start_realtime_controller(
+        env,
+        true,
+        Some(services),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    assert!(realtime.wait_ready(Duration::from_secs(30)));
+    let link = Arc::clone(realtime.link());
+    wait_until(Duration::from_secs(10), "core ready", || link.is_ready());
+
+    let platform = Platform::noop("0.10.0-cpui-test", true);
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+    // 1. Static block: external server without a model name -> tray opens Control Panel.
+    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    wait_until(Duration::from_secs(10), "tray opens control panel for static block", || {
+        app.sync_voice();
+        opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened
+    });
+    assert!(!realtime.snapshot().mic_active);
+    assert_eq!(realtime.snapshot().last_error, None, "blocked before sending enable");
+
+    // Hotkey on the same blocked switch asks for no window (never steals focus).
+    let hotkey = astarot_platform::AppCommand::Hotkey(astarot_platform::HotkeyId("toggle_transcription_send".to_owned()));
+    assert_eq!(app.apply_command(hotkey), astarot_ui::settings::CommandEffect::None);
+    assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // 2. Runtime refusal: configure a model name on the unreachable external server so static
+    // readiness becomes ready:true, then trigger from the tray. When the core returns 400
+    // realtime_models_unavailable, the app opens the Control Panel and localizes the error with
+    // a direct link to Settings -> Speech recognition (ASR).
+    let mut set_slot = astarot_ui::RequestSlot::new();
+    set_slot.send(
+        &link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": gone, "model": "haas-ja" })),
+    );
+    wait_until(Duration::from_secs(10), "settings updated", || set_slot.poll(&link).is_some());
+    wait_until(Duration::from_secs(10), "readiness unblocked", || {
+        realtime.backend().core().feature_readiness()["transcription_send"]["ready"] == true
+    });
+
+    // Advance past feature_switches POLL_EVERY so ToggleMicInput refreshes readiness to unblocked.
+    std::thread::sleep(astarot_ui::feature_switches::POLL_EVERY + Duration::from_millis(50));
+    let mut started = false;
+    let mut opened_on_error = false;
+    wait_until(Duration::from_secs(10), "tray runtime refusal opens control panel", || {
+        app.sync_voice();
+        if !started {
+            let effect = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+            if effect == astarot_ui::settings::CommandEffect::None {
+                started = true;
+            }
+        }
+        opened_on_error |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened_on_error && realtime.snapshot().phase == RealtimePhase::Error
+    });
+    let snap = realtime.snapshot();
+    assert_eq!(snap.last_error_code.as_deref(), Some("realtime_models_unavailable"));
+    assert_eq!(
+        snap.last_error.as_deref(),
+        Some(astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string().as_str())
+    );
+    assert_eq!(snap.last_error_page, Some(astarot_ui::PageId::Transcription));
+    realtime.shutdown();
 }
