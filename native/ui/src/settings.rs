@@ -42,7 +42,8 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
-use crate::io_flow::{IoFlow, ProjectAction};
+use crate::io_flow::{FileAction, IoFlow, ProjectAction, Projects};
+use crate::node_graph::{LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -373,6 +374,10 @@ pub struct SettingsApp {
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
+    /// Whether the main window currently shows the C-plan node graph canvas instead of Common settings.
+    graph_workspace: bool,
+    /// The C-plan node graph canvas workspace.
+    node_graph: NodeGraphView,
     project_epoch: u64,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
@@ -687,6 +692,8 @@ impl SettingsApp {
             stop_announced: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
+            graph_workspace: false,
+            node_graph: NodeGraphView::new(),
             project_epoch: 0,
             startup_failure_shown: false,
             startup_failure_closed: false,
@@ -723,6 +730,38 @@ impl SettingsApp {
         };
         app.poll_persistence_status();
         app
+    }
+
+    /// Controls whether the main window opens on the C-plan node graph canvas workspace.
+    #[must_use]
+    pub fn with_graph_workspace(mut self, enabled: bool) -> Self {
+        self.graph_workspace = enabled;
+        self
+    }
+
+    /// Switches the main window to the C-plan node graph canvas workspace.
+    pub fn open_graph_workspace(&mut self) {
+        self.graph_workspace = true;
+    }
+
+    /// Switches the main window to Common settings (`SettingsFrame`).
+    pub fn open_common_settings(&mut self) {
+        self.graph_workspace = false;
+    }
+
+    /// Whether the main window is currently displaying the node graph canvas workspace.
+    pub fn is_graph_workspace(&self) -> bool {
+        self.graph_workspace
+    }
+
+    /// Read-only access to the node graph workspace (used by tests and layout checks).
+    pub fn node_graph(&self) -> &NodeGraphView {
+        &self.node_graph
+    }
+
+    /// Mutable access to the node graph workspace (used by tests).
+    pub fn node_graph_mut(&mut self) -> &mut NodeGraphView {
+        &mut self.node_graph
     }
 
     /// Controls whether `Config::close` is invoked on window close (disable in tests that keep
@@ -1582,6 +1621,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
+            self.node_graph.on_saved_project(imported.clone());
             self.panel.saved_project(imported);
         }
         if let Some(controller) = &self.realtime {
@@ -1689,6 +1729,50 @@ impl App for SettingsApp {
         let mut clicked_reload = false;
         let mut stop_speech_clicked = false;
         let mut toggle_mute_clicked = false;
+        let mut open_graph_clicked = false;
+        let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        let graph_workspace = self.graph_workspace;
+        let graph_projects: Option<Projects> = if graph_workspace {
+            let now = Instant::now();
+            let refresh = self.io_flow.refresh_due(now);
+            if let Some(controller) = &self.realtime {
+                let p = self.io_flow.projects(controller, true, refresh);
+                let state = controller.backend().core().graph_view_state();
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            } else {
+                let default = astarot_core::controller::messages::plan::Project::from_config(&self.config);
+                let p = Projects {
+                    default,
+                    active: None,
+                    saved: Vec::new(),
+                    forecast: Vec::new(),
+                    recording: false,
+                    saving: None,
+                    file_updates: Vec::new(),
+                    warning_ids: Vec::new(),
+                    incomplete: false,
+                    epoch: 0,
+                    problems: Vec::new(),
+                    preview: None,
+                    prepared: None,
+                    busy: false,
+                    notice: None,
+                };
+                let state = astarot_core::controller::messages::plan::view_state::GraphViewState::load(
+                    &self.config.environment().state_dir,
+                );
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            }
+        } else {
+            None
+        };
+        let graph_audience = if graph_workspace {
+            self.build_live_audience(graph_projects.as_ref())
+        } else {
+            LiveAudienceSummary::default()
+        };
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
@@ -1810,7 +1894,28 @@ impl App for SettingsApp {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
         let mut content = |ui: &mut Ui<'_>| {
-        if use_unified_scroll {
+        if graph_workspace
+            && let Some(projects) = graph_projects.as_ref()
+        {
+            ui.column()
+                .fill()
+                .p(12.0)
+                .gap(6.0)
+                .bg(backdrop)
+                .children(|ui| {
+                    self.talk_frame(ui, false);
+                    let ng_cx = NodeGraphContext {
+                        theme: &theme,
+                        projects,
+                        voice: &voice_state,
+                        voice_ready,
+                        audience: &graph_audience,
+                        width: (win_w - 24.0).max(200.0),
+                        height: (win_h - 24.0).max(200.0),
+                    };
+                    graph_actions = self.node_graph.show(ui, &ng_cx);
+                });
+        } else if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
                 // Keep both voice actions visible while the rest of the page scrolls.
@@ -1829,6 +1934,7 @@ impl App for SettingsApp {
                             waits_for_restart,
                             &voice_state,
                             &mut stop_announced,
+                            &mut open_graph_clicked,
                             |_| {},
                         );
                         if developer_tools {
@@ -1897,6 +2003,7 @@ impl App for SettingsApp {
                         waits_for_restart,
                         &voice_state,
                         &mut stop_announced,
+                        &mut open_graph_clicked,
                         &mut actions,
                     );
 
@@ -1998,6 +2105,59 @@ impl App for SettingsApp {
         self.title_bar = title_bar;
         self.frame = frame;
         self.stop_announced = stop_announced;
+        if open_graph_clicked {
+            self.graph_workspace = true;
+            ui.request_repaint();
+        }
+        for action in graph_actions {
+            match action {
+                NodeGraphAction::OpenCommonSettings(page) => {
+                    self.graph_workspace = false;
+                    if let Some(p) = page {
+                        self.frame.open_page(p);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::SaveProject(project) => {
+                    if let Some(controller) = &self.realtime
+                        && let Some(saved) = self.io_flow.save(controller, *project)
+                    {
+                        self.node_graph.on_saved_project(saved.clone());
+                        self.panel.saved_project(saved);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ApplyProject(project) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.switch(controller, ProjectAction::Apply(project));
+                        ui.waker().wake();
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::StopAll => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.switch(controller, ProjectAction::StopAll);
+                        ui.waker().wake();
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::StopSpeech => {
+                    stop_speech_clicked = true;
+                }
+                NodeGraphAction::ToggleMute => {
+                    toggle_mute_clicked = true;
+                }
+                NodeGraphAction::StopFiles(run_id) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.files(controller, FileAction::Stop(run_id));
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::PersistViewState(state) => {
+                    let _ = state.save(&self.config.environment().state_dir);
+                }
+            }
+        }
         if stop_speech_clicked {
             if let Some(link) = self.core_link.clone() {
                 self.voice.press_stop(&link, Instant::now());
@@ -2010,14 +2170,16 @@ impl App for SettingsApp {
             ui.request_repaint();
         }
         let frame_layout = self.frame.layout();
-        let rail_width = if frame_layout.menu.w > 0.0 {
+        let rail_width = if self.graph_workspace {
+            0.0
+        } else if frame_layout.menu.w > 0.0 {
             frame_layout.menu.x + frame_layout.menu.w
         } else if frame_layout.compact {
             sidebar_compact_width(&theme)
         } else {
             sidebar_width(&theme)
         };
-        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, frame_layout.page.y.max(0.0));
+        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, if self.graph_workspace { 0.0 } else { frame_layout.page.y.max(0.0) });
         // A row of the page led to another page: it is shown from the next frame, whichever of
         // the two layouts drew the page.
         if let Some(page) = self.page_to_open.take() {
@@ -3092,6 +3254,7 @@ impl SettingsApp {
                 }
                 PanelAction::SaveProject(project) => {
                     if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
+                        self.node_graph.on_saved_project(saved.clone());
                         self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
@@ -3183,7 +3346,12 @@ impl SettingsApp {
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
+                    self.graph_workspace = false;
                     self.frame.open_page(page);
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
+                PanelAction::OpenRouteGraph => {
+                    self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::Talk(control, generation) => {
@@ -3225,6 +3393,52 @@ impl SettingsApp {
 
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
+    /// Builds the always-visible active-routes & audience summary for the node graph status strip.
+    fn build_live_audience(&self, projects: Option<&Projects>) -> LiveAudienceSummary {
+        use astarot_i18n::keys::node_graph as ng;
+        let mut summary = LiveAudienceSummary::default();
+        if let Some(p) = projects {
+            summary.recording_files = p.saving;
+        }
+        let Some(controller) = &self.realtime else {
+            return summary;
+        };
+        let core = controller.backend().core();
+        // Active feature order from `Core::active_features`:
+        // [translation, mic_input, listening, chat_reading, tts, rvc]
+        let active = core.active_features();
+        let mic_on = active[1];
+        let listening_on = active[2];
+        let ocr_on = active[3];
+        let tts_on = active[4];
+        let rvc_on = active[5];
+        if mic_on {
+            summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
+            summary.has_external_audience = true;
+        }
+        if tts_on || rvc_on {
+            let voice_val = self.config.voice().speech.to_value();
+            let output_device = voice_val
+                .get("output_device")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let is_virtual = output_device.to_ascii_lowercase().contains("virtual")
+                || output_device.to_ascii_lowercase().contains("cable")
+                || output_device.to_ascii_lowercase().contains("vb-audio")
+                || output_device.to_ascii_lowercase().contains("pipewire");
+            if is_virtual {
+                summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
+                summary.has_external_audience = true;
+            } else {
+                summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
+            }
+        }
+        if listening_on || ocr_on {
+            summary.active_routes.push(ng::LIVE_AUDIENCE_CAPTIONS.to_string());
+        }
+        summary
+    }
+
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         self.check_project_stop();
         match command {
@@ -4339,6 +4553,7 @@ fn render_settings_top_bar(
     waits_for_restart: bool,
     voice: &VoiceState,
     stop_announced: &mut Option<u64>,
+    open_graph_clicked: &mut bool,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -4354,6 +4569,15 @@ fn render_settings_top_bar(
                     .text_color(theme.palette.text);
 
                 actions(ui);
+
+                let graph_btn = ui
+                    .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
+                    .small()
+                    .outline()
+                    .response();
+                if graph_btn.clicked() {
+                    *open_graph_clicked = true;
+                }
 
                 // Every settings page except About says changes apply at once; while a change waits
                 // for a restart, every page says so instead (`DESIGN.md`).

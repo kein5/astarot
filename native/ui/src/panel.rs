@@ -58,6 +58,8 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Open the node graph canvas in the main window.
+    OpenRouteGraph,
     /// Choose a language preset, 0 to 2.
     SetPreset(usize),
     /// Choose your language, by its key.
@@ -685,6 +687,16 @@ impl ControlPanel {
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         if let Some(projects) = &view.projects {
+            let open_graph = ui
+                .button(tr!(astarot_i18n::keys::node_graph::OPEN_ROUTE_GRAPH))
+                .small()
+                .primary()
+                .self_stretch()
+                .response();
+            self.stops.add(&open_graph);
+            if open_graph.clicked() {
+                actions.push(PanelAction::OpenRouteGraph);
+            }
             for block in cx.switches.iter().filter_map(|switch| switch.block.as_ref()) {
                 ui.text(block.words()).w_fill();
             }
