@@ -115,7 +115,25 @@ fn tenths(share: CpuShare) -> CpuShare {
     CpuShare { speech, conversion, other }
 }
 
+/// Latest cached memory totals read without starting a new OS/GPU measurement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CachedMemoryTotals {
+    pub vram_app_bytes: Option<u64>,
+    pub vram_used_bytes: Option<u64>,
+    pub ram_app_bytes: Option<u64>,
+    pub ram_used_bytes: Option<u64>,
+}
+
 impl ResourceUsage {
+    /// Latest cached process RAM totals, without triggering a new reading.
+    pub(super) fn cached_ram(&self) -> (Option<u64>, Option<u64>) {
+        let state = self.state.lock().unwrap();
+        state
+            .latest
+            .as_ref()
+            .map_or((None, None), |(_, sample)| (Some(sample.ram.total()), sample.ram_used))
+    }
+
     /// Starts the next reading of the processes when the latest is `every` old.
     fn refresh(&self, reader: &Reader, every: Duration) {
         let due = self.state.lock().unwrap().measured.is_none_or(|at| at.elapsed() >= every);
@@ -186,6 +204,17 @@ impl ResourceUsage {
 }
 
 impl Core {
+    /// Latest cached measured memory totals, without triggering a new OS or GPU read.
+    pub(crate) fn cached_memory_totals(&self) -> CachedMemoryTotals {
+        let (ram_app_bytes, ram_used_bytes) = self.resource_usage.cached_ram();
+        let (vram_app_bytes, vram_used_bytes) = self
+            .gpu_memory
+            .cached_gpus()
+            .and_then(|gpus| largest_separate(&gpus).map(|gpu| (Some(gpu.app.total()), gpu.used)))
+            .unwrap_or((None, None));
+        CachedMemoryTotals { vram_app_bytes, vram_used_bytes, ram_app_bytes, ram_used_bytes }
+    }
+
     pub fn resource_usage(&self) -> Value {
         let services = self.services();
         let gpus = self.gpu_memory.latest_gpus(&services.gpu_memory);

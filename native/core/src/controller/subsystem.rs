@@ -313,6 +313,8 @@ impl Core {
             capacity: _,
             // Counters of the starts under way, each brought back by the start's own guard.
             budget_starts: _,
+            // In-memory history of safe-mode holds observed in this session.
+            safe_mode_holds: _,
             // Dictionaries in memory, made from the settings; nothing runs.
             terms: _,
         } = self;

@@ -63,6 +63,7 @@ use crate::transcription_page::TranscriptionPage;
 use crate::tts_page::TtsPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
+use crate::resources_page::{ResourcesAction, ResourcesPage};
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
@@ -332,6 +333,8 @@ pub struct SettingsApp {
     captions: CaptionsPage,
     /// The Updater page of the settings, and what the check at start found.
     updater: UpdaterPage,
+    /// The Resources page: live memory usage, safe-mode budget lines, and holds.
+    resources: ResourcesPage,
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
     advanced: AdvancedPage,
@@ -664,6 +667,7 @@ impl SettingsApp {
             },
             captions: CaptionsPage::new(),
             updater: UpdaterPage::new(),
+            resources: ResourcesPage::new(),
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
@@ -916,6 +920,12 @@ impl SettingsApp {
     /// The frame of the settings: the page open now, the search and the folds.
     pub fn settings_frame(&self) -> &SettingsFrame {
         &self.frame
+    }
+
+    /// The Resources page, for tests injecting deterministic memory snapshots.
+    #[doc(hidden)]
+    pub fn resources_page_mut(&mut self) -> &mut ResourcesPage {
+        &mut self.resources
     }
 
     /// The frame of the settings, for opening a page or a setting from outside the screen.
@@ -2278,6 +2288,7 @@ impl App for SettingsApp {
         // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
         self.downloads.set_catalog_visible(false);
+        self.resources.left();
         self.advanced.left(&self.config, self.core_link.as_deref());
         self.talk_ai.left(self.core_link.as_deref());
         self.ocr.left(&self.config, self.core_link.as_deref());
@@ -3978,6 +3989,23 @@ impl SettingsApp {
         if page.id() == PageId::Updater {
             let link = self.core_link.clone();
             self.updater.show(ui, theme, page, &self.config, link.as_deref(), &self.platform.updater, self.platform.urls.as_ref());
+        }
+
+        // Live memory usage, safe-mode budget lines, per-feature estimates, and holds.
+        let resources_visible =
+            page.id() == PageId::Resources && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
+        if resources_visible {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.resources.poll(link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            if let Some(ResourcesAction::OpenPage(target)) = self.resources.show(ui, theme, page, &self.config, link.as_deref()) {
+                self.page_to_open = Some(target);
+            }
+        } else {
+            self.resources.left();
         }
 
         // What the app is, where it comes from, and the notices it owes.

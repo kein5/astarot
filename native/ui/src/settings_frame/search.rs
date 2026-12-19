@@ -79,6 +79,14 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// Safe mode, and what its limit leaves of each memory (#1971).
     pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
+    /// Resources page: safe mode controls and budget reserve.
+    pub const RESOURCES_SAFE_MODE: &str = "resources_safe_mode";
+    /// Resources page: features currently held off by safe mode and session hold history.
+    pub const RESOURCES_HOLDS: &str = "resources_holds";
+    /// Resources page: live VRAM and RAM budget and usage graphs.
+    pub const RESOURCES_USAGE: &str = "resources_usage";
+    /// Resources page: per-feature estimated load breakdown.
+    pub const RESOURCES_MODELS: &str = "resources_models";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The models of one's own: registered under a name, and the form that registers one.
@@ -1476,6 +1484,19 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::advanced_settings::resource_budget_deduction::LABEL,
         Some(config_page::advanced_settings::resource_budget_deduction::DESC),
         &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
+    ),
+    entry(
+        "resources.graph",
+        PageId::Resources,
+        sections::RESOURCES_USAGE,
+        astarot_i18n::keys::cpui::resources::SEARCH_GRAPH_LABEL,
+        Some(astarot_i18n::keys::cpui::resources::SEARCH_GRAPH_DESC),
+        &[
+            astarot_i18n::keys::cpui::resources::SECTION_VRAM,
+            astarot_i18n::keys::cpui::resources::SECTION_RAM,
+            astarot_i18n::keys::cpui::resources::SECTION_HOLDS,
+            astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE,
+        ],
     ),
     entry(
         "models.catalog",
