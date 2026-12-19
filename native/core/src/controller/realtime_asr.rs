@@ -34,7 +34,7 @@ use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
-use crate::config::{Setting, SettingValue, keys};
+use crate::config::{Platform, Setting, SettingValue, keys};
 use crate::voice_settings::{RealtimeAsrSettings, RealtimeInput, RealtimeServer};
 
 /// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
@@ -1420,38 +1420,59 @@ impl Core {
     fn follow_device_choice(self: &Arc<Self>, source: Source) {
         let i = index(source);
         let _one = self.realtime().following[i].lock().unwrap_or_else(|e| e.into_inner());
-        let (settings, recorded) = {
+        let (settings, observed, recorded) = {
             let state = self.realtime().state();
             if state.closed || !Self::realtime_active(&state, source) {
                 return;
             }
             let Some(owner) = &state.owners[i] else { return };
-            (input(&state.settings, source).clone(), owner.endpoint.clone())
+            (input(&state.settings, source).clone(), owner.id, owner.endpoint.clone())
         };
         if !settings.follow_devices {
             return;
         }
+        let saved = self.audio_devices().saved(source);
         let platform = (self.services().transcription.capture)(self.config().environment());
-        let wanted = self.capture_endpoint(&settings, source, platform.as_ref());
+        let wanted = self.capture_endpoint_for(&settings, source, platform.as_ref(), Some(&saved));
         if wanted.as_ref().is_ok_and(|wanted| *wanted == recorded) {
             return;
         }
         // Talk AI holds the microphone: the session it left running stays as it is.
         let Ok(microphone) = self.microphone.recognition(source) else { return };
-        // Keep the pinned (cookie, serial, name) endpoint while capture runs: if another
-        // incarnation appeared under the same node.name, stop instead of migrating onto it.
-        if wanted.as_ref().is_ok_and(|wanted| wanted.name == recorded.name) {
-            self.stop_realtime_for_endpoint_loss(source, UiErrorCode::RealtimeDeviceMissing.as_str());
+        // Keep the pinned (cookie, serial, name) endpoint while capture runs:
+        // - If another incarnation appeared under the same node.name, stop instead of migrating.
+        // - On Linux, if a manual selection still targeting the recorded node fails to resolve
+        //   (`Err`), stop instead of entering `restart_realtime` (whose `prepare_realtime`
+        //   refreshes devices and could silently reopen a replacement serial under the same name).
+        // - Auto select and explicit switches to a different device still restart as before.
+        let switched_to_other_node = selection::pipewire_node_name(source, &saved.id)
+            .is_some_and(|node| node != recorded.name);
+        let stop_reason = match &wanted {
+            Ok(endpoint) if endpoint.name == recorded.name => Some(UiErrorCode::RealtimeDeviceMissing.as_str()),
+            Err(code)
+                if !saved.auto
+                    && self.config().environment().platform == Platform::Linux
+                    && !switched_to_other_node =>
+            {
+                Some(code.as_str())
+            }
+            _ => None,
+        };
+        if let Some(code) = stop_reason {
+            self.stop_realtime_for_endpoint_loss(source, observed, code);
             return;
         }
         self.restart_realtime(source, &microphone);
     }
 
-    fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, code: &str) {
+    fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
         let i = index(source);
         let stopped = {
             let mut state = self.realtime().state();
-            if state.closed || !Self::realtime_active(&state, source) {
+            if state.closed
+                || !Self::realtime_active(&state, source)
+                || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
+            {
                 false
             } else {
                 self.invalidate_locked(&mut state, source);

@@ -2354,3 +2354,157 @@ fn captions_refuse_a_missing_manual_mic_even_with_a_working_default() {
     assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
     assert!(run.capture.opened().is_empty());
 }
+
+#[test]
+fn follow_device_choice_stops_on_resolution_error_and_distinguishes_other_device_and_auto() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, manager::Topology, snapshot::{DefaultMic, Host, RawLists}};
+
+    let usb = "alsa_input.usb-Test_Mic-00.analog-stereo";
+    let other = "alsa_input.pci-Other_Mic-00.analog-stereo";
+    let lists_for = |usb_serial: u64, other_serial: u64| {
+        let data = vec![
+            json!({"type": graph::CORE, "info": {"cookie": 7}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": usb, "node.description": "USB Mic", "media.class": "Audio/Source",
+                "object.serial": usb_serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+            json!({"id": 11, "type": graph::NODE, "info": {"props": {
+                "node.name": other, "node.description": "Other Mic", "media.class": "Audio/Source",
+                "object.serial": other_serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+        ];
+        let (mics, default) = graph::microphone_devices(&data);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+
+    let fake = FakeAudio::with(lists_for(70, 80));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "USB Mic",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{usb}"),
+    });
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.replace_endpoint(Source::Mic, Endpoint { cookie: 7, serial: 70, name: usb.into(), media_class: "Audio/Source".into() }, "USB Mic");
+    run.capture.replace_endpoint(Source::Mic, Endpoint { cookie: 7, serial: 80, name: other.into(), media_class: "Audio/Source".into() }, "Other Mic");
+    run.capture.set_default(Source::Mic, Some(other));
+
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("started on serial 70", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 70);
+
+    // Pause follow_device_choice after it read snapshot(serial 70), then replace the live graph
+    // and FakeAudio with serial 478 so capture_endpoint_for returns Err("realtime_device_missing").
+    // follow_device_choice MUST stop instead of entering restart_realtime/refresh and opening 478.
+    let mark = run.ui.lines().len();
+    let (entered, release) = run.capture.hold_next_listing();
+    fake.event(Topology::DeviceChanged);
+    entered.recv_timeout(common::TIMEOUT).expect("follow_device_choice entered endpoints()");
+    run.capture.replace_endpoint(Source::Mic, Endpoint { cookie: 7, serial: 478, name: usb.into(), media_class: "Audio/Source".into() }, "USB Mic");
+    fake.set(lists_for(478, 80));
+    let _ = release.send(());
+
+    eventually("stopped without migrating onto serial 478", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(switch_failure(&run, mark), "realtime_device_missing");
+    fake.settle();
+    assert_eq!(run.capture.opened_endpoints().len(), 1, "Err must not auto-restart onto replacement serial 478");
+
+    // Explicit start opens serial 478; switching to a DIFFERENT PipeWire device restarts onto it.
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("explicit start opened serial 478", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 478);
+
+    assert_eq!(
+        run.ui.ok("/set/data/selected_mic_device_id", Some(json!(format!("pipewire:{other}")))),
+        format!("pipewire:{other}")
+    );
+    eventually("explicit switch to different device restarted onto other", || {
+        run.capture.running(Source::Mic) == 1
+            && run.capture.opened_endpoints().last().is_some_and(|(_, ep)| ep.name == other && ep.serial == 80)
+    });
+
+    // Turning Auto select on follows a default change to a different device.
+    run.capture.set_default(Source::Mic, Some(usb));
+    run.ui.ok("/set/enable/auto_mic_select", None);
+    eventually("Auto select followed default to usb", || {
+        run.capture.running(Source::Mic) == 1
+            && run.capture.opened_endpoints().last().is_some_and(|(_, ep)| ep.name == usb && ep.serial == 478)
+    });
+    run.ui.stop();
+}
+
+#[test]
+fn stale_follow_device_choice_does_not_stop_new_owner_after_off_on() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, manager::Topology, snapshot::{DefaultMic, Host, RawLists}};
+
+    let usb = "alsa_input.usb-Test_Mic-00.analog-stereo";
+    let lists_for = |serial: u64| {
+        let data = vec![
+            json!({"type": graph::CORE, "info": {"cookie": 7}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": usb, "node.description": "USB Mic", "media.class": "Audio/Source",
+                "object.serial": serial, "device.api": "alsa", "factory.name": "api.alsa.pcm.source"
+            }}}),
+        ];
+        let (mics, default) = graph::microphone_devices(&data);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+
+    let fake = FakeAudio::with(lists_for(70));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "USB Mic",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{usb}"),
+    });
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.replace_endpoint(Source::Mic, Endpoint { cookie: 7, serial: 70, name: usb.into(), media_class: "Audio/Source".into() }, "USB Mic");
+
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("started owner 1 on serial 70", || run.capture.running(Source::Mic) == 1);
+
+    // Pause follow_device_choice after it observed owner 1 (serial 70) while graph moves to 478.
+    run.capture.replace_endpoint(Source::Mic, Endpoint { cookie: 7, serial: 478, name: usb.into(), media_class: "Audio/Source".into() }, "USB Mic");
+    fake.set(lists_for(478));
+    let (entered1, release1) = run.capture.hold_next_listing();
+    fake.event(Topology::DeviceChanged);
+    entered1.recv_timeout(common::TIMEOUT).expect("stale follow_device_choice entered endpoints()");
+
+    // User turns OFF -> ON while the stale follow_device_choice is paused; owner 2 starts on 478.
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    eventually("owner 1 stopped", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("owner 2 started on serial 478", || {
+        run.capture.running(Source::Mic) == 1
+            && run.capture.opened_endpoints().last().is_some_and(|(_, ep)| ep.serial == 478)
+    });
+    let mark = run.ui.lines().len();
+
+    // Queue a second follow_device_choice behind following[i]; once it enters endpoints(),
+    // the stale first follow_device_choice has completely finished and released following[i].
+    let (entered2, release2) = run.capture.hold_next_listing();
+    fake.event(Topology::DeviceChanged);
+    let _ = release1.send(());
+    entered2.recv_timeout(common::TIMEOUT).expect("second follow_device_choice ran after stale one finished");
+    let _ = release2.send(());
+    fake.settle();
+
+    assert_eq!(run.capture.running(Source::Mic), 1, "stale follow_device_choice must not stop owner 2");
+    assert!(run.ui.on(mark, "/set/disable/transcription_send").is_empty(), "switch must stay on");
+    assert!(run.ui.on(mark, "/set/enable/transcription_send").is_empty(), "no spurious failure");
+    run.ui.stop();
+}
