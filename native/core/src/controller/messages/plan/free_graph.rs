@@ -443,6 +443,17 @@ const FILE_FORMATS: [(&str, &str, u8, PortKind); 4] = [
     ("wav", "core.file.wav", files::WAV, PortKind::Audio),
 ];
 
+/// Maps a recording source slot index (`0..4`: mic, chat, speaker, ocr) to its source node kind.
+pub const fn source_kind_for_index(src_idx: usize) -> Option<&'static str> {
+    match src_idx {
+        0 => Some("core.mic"),
+        1 => Some("core.chat"),
+        2 => Some("core.speaker"),
+        3 => Some("core.ocr"),
+        _ => None,
+    }
+}
+
 /// Returns `(source_name, canonical_upstream_node_id)` for a canonical `out.file.<source>.<fmt>` node.
 pub fn canonical_file_upstream(node_id: &str) -> Option<(&'static str, &'static str)> {
     let rest = node_id.strip_prefix("out.file.")?;
@@ -551,6 +562,8 @@ pub enum GraphEditError {
     PrivateSourceToPublicSink { source_kind: String, sink_kind: String },
     SafetyGuardBypass(String),
     CanonicalFileSourceMismatch { expected_source: String },
+    UpstreamUnavailable,
+    SpliceAmbiguousInputs,
     AutoFallbackForbidden,
 }
 
@@ -903,15 +916,41 @@ impl FreeGraph {
             }
         }
         // Canonical file outputs (`out.file.<source>.<fmt>`) are backed by `Project.files[source]`,
-        // so refuse rewiring from a different recording source that would diverge from runtime output.
-        if let Some((expected_source, expected_upstream)) = canonical_file_upstream(to_node)
-            && self.nodes.iter().any(|n| n.id == expected_upstream)
-            && from_node != expected_upstream
-            && !candidate.is_reachable(expected_upstream, from_node)
-        {
-            return Err(GraphEditError::CanonicalFileSourceMismatch {
-                expected_source: expected_source.to_owned(),
-            });
+        // so refuse direct OR intermediate rewiring that disconnects a downstream canonical file
+        // from its expected recording source or feeds it from a different recording source.
+        for file_node in &candidate.nodes {
+            let Some((expected_source, expected_upstream)) = canonical_file_upstream(&file_node.id) else {
+                continue;
+            };
+            if file_node.id != to_node && !candidate.is_reachable(to_node, &file_node.id) {
+                continue;
+            }
+            if candidate.nodes.iter().any(|n| n.id == expected_upstream)
+                && !candidate.is_reachable(expected_upstream, &file_node.id)
+            {
+                return Err(GraphEditError::CanonicalFileSourceMismatch {
+                    expected_source: expected_source.to_owned(),
+                });
+            }
+            let expected_src_kind = match expected_source {
+                "mic" => "core.mic",
+                "chat" => "core.chat",
+                "speaker" => "core.speaker",
+                _ => "core.ocr",
+            };
+            let is_audio = file_node.kind == "core.file.wav";
+            if !is_audio {
+                let has_mismatched_source = candidate.nodes.iter().any(|n| {
+                    matches!(n.kind.as_str(), "core.mic" | "core.chat" | "core.speaker" | "core.ocr")
+                        && n.kind != expected_src_kind
+                        && candidate.is_reachable(&n.id, &file_node.id)
+                });
+                if has_mismatched_source {
+                    return Err(GraphEditError::CanonicalFileSourceMismatch {
+                        expected_source: expected_source.to_owned(),
+                    });
+                }
+            }
         }
 
         self.edges = candidate.edges;
@@ -986,15 +1025,45 @@ impl FreeGraph {
         let outgoing: Vec<GraphEdge> = self.edges.iter().filter(|e| e.from[0] == id).cloned().collect();
         let mut candidate = self.clone();
         let removed = candidate.remove_node(id)?;
-        for inc in &incoming {
+        if !outgoing.is_empty() && !incoming.is_empty() {
+            // Aggregate incoming edges by `(from_node, from_port)` before wiring so edge order
+            // cannot overwrite an enabled path with a disabled edge. When multiple distinct
+            // upstream sources meet at `id`, a single-input downstream port cannot represent all
+            // of them losslessly, so refuse without mutating the graph.
+            let mut grouped_inputs: Vec<(&str, &str, bool)> = Vec::new();
+            for inc in &incoming {
+                if let Some(slot) = grouped_inputs
+                    .iter_mut()
+                    .find(|(fn_, fp, _)| *fn_ == inc.from[0] && *fp == inc.from[1])
+                {
+                    slot.2 |= inc.is_enabled();
+                } else {
+                    grouped_inputs.push((inc.from[0].as_str(), inc.from[1].as_str(), inc.is_enabled()));
+                }
+            }
+            if grouped_inputs.len() > 1 {
+                return Err(GraphEditError::SpliceAmbiguousInputs);
+            }
+            let (src_node, src_port, inc_enabled) = grouped_inputs[0];
+            let mut grouped_outputs: Vec<(&str, &str, bool)> = Vec::new();
             for out in &outgoing {
-                candidate.connect_ports(&inc.from[0], &inc.from[1], &out.to[0], &out.to[1])?;
-                if !(inc.is_enabled() && out.is_enabled())
+                if let Some(slot) = grouped_outputs
+                    .iter_mut()
+                    .find(|(tn, tp, _)| *tn == out.to[0] && *tp == out.to[1])
+                {
+                    slot.2 |= out.is_enabled();
+                } else {
+                    grouped_outputs.push((out.to[0].as_str(), out.to[1].as_str(), out.is_enabled()));
+                }
+            }
+            for (dst_node, dst_port, out_enabled) in grouped_outputs {
+                candidate.connect_ports(src_node, src_port, dst_node, dst_port)?;
+                if !(inc_enabled && out_enabled)
                     && let Some(new_edge) = candidate.edges.iter_mut().find(|e| {
-                        e.from[0] == inc.from[0]
-                            && e.from[1] == inc.from[1]
-                            && e.to[0] == out.to[0]
-                            && e.to[1] == out.to[1]
+                        e.from[0] == src_node
+                            && e.from[1] == src_port
+                            && e.to[0] == dst_node
+                            && e.to[1] == dst_port
                     })
                 {
                     new_edge.enabled = Some(false);
@@ -1017,8 +1086,16 @@ impl FreeGraph {
         !self.edges.iter().any(|e| e.to[0] == node_id)
     }
 
-    /// Resolves whether a node is enabled in this plan (explicit setting > canonical route > kind default).
-    pub fn node_is_enabled(&self, node_id: &str, routes: &RouteSwitches) -> bool {
+    /// Resolves whether a node is enabled purely from the graph itself (no circular dependency
+    /// on legacy `RouteSwitches`):
+    /// - `core.plugin` is always `false` until the plugin registry and consent store exist.
+    /// - Explicit `settings["enabled"]` always wins when present.
+    /// - Canonical nodes without an explicit `enabled` flag derive from their own graph edges:
+    ///   route chain nodes stay enabled whenever at least one incident edge is enabled (or when
+    ///   they have no edges yet), so disconnecting `tx.mic -> out.chatbox` never disables `tx.mic`
+    ///   for sibling file outputs like `out.file.mic.srt`. Canonical `out.chatbox` is enabled iff
+    ///   it has at least one enabled incoming edge.
+    pub fn node_is_enabled_in_graph(&self, node_id: &str) -> bool {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
@@ -1028,26 +1105,37 @@ impl FreeGraph {
         if let Some(explicit) = node.explicit_enabled() {
             return explicit;
         }
-        let route_id = match node.id.as_str() {
-            "in.mic" | "asr.mic" | "tx.mic" => Some("mic_chatbox"),
-            "in.chat" | "tx.chat" => Some("chat_chatbox"),
-            "in.speaker" | "asr.speaker" | "tx.speaker" => Some("speaker_caption"),
-            "in.ocr" | "tx.ocr" => Some("ocr_caption"),
-            _ => None,
-        };
-        if let Some(rid) = route_id {
-            return routes.get(rid).on;
+        match node.id.as_str() {
+            "in.mic" | "asr.mic" | "tx.mic"
+            | "in.chat" | "tx.chat"
+            | "in.speaker" | "asr.speaker" | "tx.speaker"
+            | "in.ocr" | "tx.ocr" => {
+                let mut has_any = false;
+                for e in &self.edges {
+                    if e.from[0] == node.id || e.to[0] == node.id {
+                        has_any = true;
+                        if e.is_enabled() {
+                            return true;
+                        }
+                    }
+                }
+                !has_any
+            }
+            "out.chatbox" => self.edges.iter().any(|e| e.to[0] == node.id && e.is_enabled()),
+            _ => !requires_consent_kind(&node.kind),
         }
-        if node.id == "out.chatbox" {
-            return routes.get("mic_chatbox").on || routes.get("chat_chatbox").on;
-        }
-        !requires_consent_kind(&node.kind)
+    }
+
+    /// Resolves whether a node is enabled in this plan (delegates to the single graph-owned
+    /// implementation [`Self::node_is_enabled_in_graph`]).
+    pub fn node_is_enabled(&self, node_id: &str, _routes: &RouteSwitches) -> bool {
+        self.node_is_enabled_in_graph(node_id)
     }
 
     /// Returns true if there is a directed path from `start_id` to `target_id` traversing only
-    /// enabled nodes and enabled edges.
-    pub fn has_enabled_path(&self, start_id: &str, target_id: &str, routes: &RouteSwitches) -> bool {
-        if !self.node_is_enabled(start_id, routes) || !self.node_is_enabled(target_id, routes) {
+    /// enabled nodes ([`Self::node_is_enabled_in_graph`]) and enabled edges.
+    pub fn has_enabled_path_in_graph(&self, start_id: &str, target_id: &str) -> bool {
+        if !self.node_is_enabled_in_graph(start_id) || !self.node_is_enabled_in_graph(target_id) {
             return false;
         }
         if start_id == target_id {
@@ -1061,7 +1149,7 @@ impl FreeGraph {
             for e in &self.edges {
                 if e.from[0] == cur && e.is_enabled() {
                     let next = e.to[0].as_str();
-                    if !self.node_is_enabled(next, routes) {
+                    if !self.node_is_enabled_in_graph(next) {
                         continue;
                     }
                     if next == target_id {
@@ -1074,6 +1162,198 @@ impl FreeGraph {
             }
         }
         false
+    }
+
+    /// Returns true if there is a directed path from `start_id` to `target_id` traversing only
+    /// enabled nodes and enabled edges.
+    pub fn has_enabled_path(&self, start_id: &str, target_id: &str, _routes: &RouteSwitches) -> bool {
+        self.has_enabled_path_in_graph(start_id, target_id)
+    }
+
+    /// Returns true if any enabled node of `source_kind` has an enabled path to any enabled node
+    /// of `sink_kind`.
+    pub fn has_enabled_kind_path(&self, source_kind: &str, sink_kind: &str) -> bool {
+        let sinks: BTreeSet<&str> = self
+            .nodes
+            .iter()
+            .filter(|n| n.kind == sink_kind && self.node_is_enabled_in_graph(&n.id))
+            .map(|n| n.id.as_str())
+            .collect();
+        if sinks.is_empty() {
+            return false;
+        }
+        for src in self
+            .nodes
+            .iter()
+            .filter(|n| n.kind == source_kind && self.node_is_enabled_in_graph(&n.id))
+        {
+            for &sink in &sinks {
+                if self.has_enabled_path_in_graph(&src.id, sink) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Single owner for deriving runtime `(routes, files, tab)` purely from this graph.
+    ///
+    /// Both UI edits (node toggles, consent approval, wiring, deletion, templates, undo/redo,
+    /// inspector changes) and schema 3 decode/save reconciliation use this derivation so the
+    /// same graph always produces the exact same runtime `routes` and `files`.
+    pub fn derive_runtime_state(
+        &self,
+        base_routes: &RouteSwitches,
+    ) -> (RouteSwitches, [u8; 4], Option<String>) {
+        let mut routes = base_routes.clone();
+        const ROUTE_SPECS: [(&str, &str, &str, &str); 4] = [
+            ("mic_chatbox", "tx.mic", "core.mic", "core.chatbox"),
+            ("chat_chatbox", "tx.chat", "core.chat", "core.chatbox"),
+            ("speaker_caption", "tx.speaker", "core.speaker", "core.caption"),
+            ("ocr_caption", "tx.ocr", "core.ocr", "core.caption"),
+        ];
+        let mut tab: Option<String> = None;
+        for (route_id, tx_id, src_kind, sink_kind) in ROUTE_SPECS {
+            if let Some(r) = routes.get_mut(route_id) {
+                r.on = self.has_enabled_kind_path(src_kind, sink_kind);
+                if let Some(tx_node) = self.nodes.iter().find(|n| n.id == tx_id) {
+                    r.translate = tx_node
+                        .settings
+                        .get("translate")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(r.translate);
+                    if tab.is_none() {
+                        tab = tx_node.settings.get("tab").and_then(Value::as_str).map(str::to_owned);
+                    }
+                }
+            }
+        }
+        if tab.is_none() {
+            tab = self
+                .nodes
+                .iter()
+                .filter(|n| n.kind == "core.translate")
+                .find_map(|n| n.settings.get("tab").and_then(Value::as_str).map(str::to_owned));
+        }
+
+        let file_bits = self.derive_files();
+        (routes, file_bits, tab)
+    }
+
+    /// Derives runtime `Project.files` bitmasks (`[mic, chat, speaker, ocr]`) purely from the
+    /// graph, covering both canonical `out.file.<source>.<fmt>` nodes and template/custom
+    /// `core.file.*` nodes (such as `tpl.srt` in the Streaming template).
+    pub fn derive_files(&self) -> [u8; 4] {
+        let mut file_bits = [0u8; 4];
+        let only_canonical_files = !self.nodes.is_empty()
+            && self.nodes.iter().all(|n| n.id.starts_with("out.file."));
+        for n in &self.nodes {
+            let Some((_, _, bit, port_kind)) = FILE_FORMATS.iter().find(|(_, kind, ..)| *kind == n.kind) else {
+                continue;
+            };
+            if !self.node_is_enabled_in_graph(&n.id) {
+                continue;
+            }
+            let is_audio = *port_kind == PortKind::Audio;
+            if let Some(rest) = n.id.strip_prefix("out.file.")
+                && let Some((source, fmt)) = rest.split_once('.')
+                && let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source)
+                && FILE_FORMATS.iter().any(|(f, k, ..)| *f == fmt && *k == n.kind)
+            {
+                if is_audio && src_idx >= 2 {
+                    continue;
+                }
+                let expected_upstream = if is_audio {
+                    "tts.self"
+                } else {
+                    match src_idx {
+                        0 => "tx.mic",
+                        1 => "tx.chat",
+                        2 => "tx.speaker",
+                        _ => "tx.ocr",
+                    }
+                };
+                let upstream_chain: &[&str] = match (src_idx, is_audio) {
+                    (0, false) => &["in.mic", "asr.mic", "tx.mic"],
+                    (1, false) => &["in.chat", "tx.chat"],
+                    (2, false) => &["in.speaker", "asr.speaker", "tx.speaker"],
+                    (3, false) => &["in.ocr", "tx.ocr"],
+                    (0, true) => &["in.mic", "asr.mic", "tx.mic", "tts.self"],
+                    (1, true) => &["in.chat", "tx.chat", "tts.self"],
+                    _ => &[],
+                };
+                let active = if self.nodes.iter().any(|m| m.id == expected_upstream) {
+                    let chain_present_and_not_disabled = upstream_chain.iter().all(|cid| {
+                        self.nodes
+                            .iter()
+                            .find(|m| m.id == *cid)
+                            .is_some_and(|m| m.explicit_enabled() != Some(false))
+                    });
+                    let root_reaches_upstream = upstream_chain
+                        .first()
+                        .is_none_or(|root| self.is_reachable(root, expected_upstream));
+                    chain_present_and_not_disabled
+                        && root_reaches_upstream
+                        && self.has_enabled_path_in_graph(expected_upstream, &n.id)
+                } else if only_canonical_files {
+                    true
+                } else {
+                    source_kind_for_index(src_idx).is_some_and(|src_kind| {
+                        self.nodes
+                            .iter()
+                            .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+                    })
+                };
+                if active {
+                    file_bits[src_idx] |= *bit;
+                }
+            } else {
+                // Non-canonical file node (e.g., `tpl.srt` in Streaming template or user-added
+                // `node.file.srt.1`): map each enabled upstream recording source to its slot.
+                const SOURCE_KINDS: [(usize, &str); 4] = [
+                    (0, "core.mic"),
+                    (1, "core.chat"),
+                    (2, "core.speaker"),
+                    (3, "core.ocr"),
+                ];
+                for (src_idx, src_kind) in SOURCE_KINDS {
+                    if is_audio && src_idx >= 2 {
+                        continue;
+                    }
+                    if self
+                        .nodes
+                        .iter()
+                        .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+                    {
+                        file_bits[src_idx] |= *bit;
+                    }
+                }
+            }
+        }
+        file_bits
+    }
+
+    /// Returns true if any non-canonical `core.file.*` node currently supplies `(src_idx, bit)`.
+    pub fn has_active_non_canonical_file(&self, src_idx: usize, bit: u8) -> bool {
+        let Some((_, target_kind, _, port_kind)) = FILE_FORMATS.iter().find(|(_, _, b, _)| *b == bit) else {
+            return false;
+        };
+        let is_audio = *port_kind == PortKind::Audio;
+        if is_audio && src_idx >= 2 {
+            return false;
+        }
+        let Some(src_kind) = source_kind_for_index(src_idx) else {
+            return false;
+        };
+        self.nodes.iter().any(|n| {
+            !n.id.starts_with("out.file.")
+                && n.kind == *target_kind
+                && self.node_is_enabled_in_graph(&n.id)
+                && self
+                    .nodes
+                    .iter()
+                    .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+        })
     }
 
     /// Returns true if `target_id` is reachable from `start_id` following enabled directed edges only.
@@ -1199,39 +1479,13 @@ impl FreeGraph {
         false
     }
 
-    /// Extracts route/file state implied by the graph nodes and edges so schema 3 decoding can
-    /// detect whether an older version modified the co-written legacy fields.
+    /// Extracts route/file/tab state implied by a canonical graph's nodes and edges so
+    /// `matches_canonical_structure` can compare it against `FreeGraph::canonical`.
     pub fn implied_state(&self) -> Option<(RouteSwitches, [u8; 4], String)> {
-        let mut routes = RouteSwitches::default();
-        let mut tab: Option<String> = None;
-        for (route_id, tx_id, sink_id) in [
-            ("mic_chatbox", "tx.mic", "out.chatbox"),
-            ("chat_chatbox", "tx.chat", "out.chatbox"),
-            ("speaker_caption", "tx.speaker", "out.caption"),
-            ("ocr_caption", "tx.ocr", "out.caption"),
-        ] {
-            let tx_node = self.nodes.iter().find(|n| n.id == tx_id)?;
-            let route_edge = self
-                .edges
-                .iter()
-                .find(|e| e.from[0] == tx_id && e.to[0] == sink_id)?;
-            let r = routes.get_mut(route_id)?;
-            r.on = route_edge.is_enabled();
-            r.translate = tx_node.settings.get("translate").and_then(Value::as_bool).unwrap_or(true);
-            if tab.is_none() {
-                tab = tx_node.settings.get("tab").and_then(Value::as_str).map(str::to_owned);
-            }
-        }
-        let mut file_bits = [0u8; 4];
-        for n in &self.nodes {
-            if let Some(rest) = n.id.strip_prefix("out.file.")
-                && let Some((source, fmt)) = rest.split_once('.')
-                && let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source)
-                && let Some((_, _, bit, _)) = FILE_FORMATS.iter().find(|(f, ..)| *f == fmt)
-                && self.node_is_enabled(&n.id, &routes)
-                && self.edges.iter().any(|e| e.to[0] == n.id && e.is_enabled())
-            {
-                file_bits[src_idx] |= *bit;
+        let (routes, file_bits, tab) = self.derive_runtime_state(&RouteSwitches::default());
+        for tx_id in ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"] {
+            if !self.nodes.iter().any(|n| n.id == tx_id) {
+                return None;
             }
         }
         Some((routes, file_bits, tab.unwrap_or_else(|| "1".to_owned())))
@@ -1900,10 +2154,11 @@ mod tests {
         let mut routes = RouteSwitches::default();
         routes.get_mut("mic_chatbox").unwrap().on = false;
         routes.get_mut("chat_chatbox").unwrap().on = false;
-        let mut graph = FreeGraph::canonical(&routes, "1", [0; 4], &HashMap::new());
+        let graph = FreeGraph::canonical(&routes, "1", [0; 4], &HashMap::new());
         assert!(!graph.node_is_enabled("out.chatbox", &routes));
 
         routes.get_mut("mic_chatbox").unwrap().on = true;
+        let mut graph = FreeGraph::canonical(&routes, "1", [0; 4], &HashMap::new());
         assert!(graph.node_is_enabled("out.chatbox", &routes));
 
         // Removing the `guard` setting entirely must fail validate().
@@ -1915,6 +2170,69 @@ mod tests {
             .settings
             .remove("guard");
         assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
+    }
+
+    #[test]
+    fn splice_remove_refuses_multiple_distinct_inputs_and_is_order_independent() {
+        // Two distinct upstream inputs (one enabled, one disabled) meeting at an intermediate
+        // node cannot be spliced losslessly into a single-input downstream port in either order.
+        for enabled_first in [true, false] {
+            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
+            let srt = g.add_node("core.file.srt", [820, 120]).unwrap();
+            g.edges.push(GraphEdge {
+                from: ["tx.mic".into(), "text".into()],
+                to: [gl.clone(), "text".into()],
+                enabled: (!enabled_first).then_some(false),
+            });
+            g.edges.push(GraphEdge {
+                from: ["tx.chat".into(), "text".into()],
+                to: [gl.clone(), "text".into()],
+                enabled: enabled_first.then_some(false),
+            });
+            g.edges.push(GraphEdge {
+                from: [gl.clone(), "text".into()],
+                to: [srt.clone(), "text".into()],
+                enabled: None,
+            });
+            let before = g.clone();
+            assert_eq!(
+                g.try_splice_remove_node(&gl),
+                Err(GraphEditError::SpliceAmbiguousInputs),
+                "ambiguous multi-source splice must be refused (enabled_first={enabled_first})"
+            );
+            assert_eq!(g, before, "refused splice must leave graph unchanged");
+        }
+
+        // Duplicate edges from the SAME upstream `(node, port)` (one enabled, one disabled) keep
+        // the enabled path regardless of edge order.
+        for enabled_first in [true, false] {
+            let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+            let gl = g.add_node("core.glossary", [500, 120]).unwrap();
+            let srt = g.add_node("core.file.srt", [820, 120]).unwrap();
+            g.edges.push(GraphEdge {
+                from: ["tx.mic".into(), "text".into()],
+                to: [gl.clone(), "text".into()],
+                enabled: (!enabled_first).then_some(false),
+            });
+            g.edges.push(GraphEdge {
+                from: ["tx.mic".into(), "text".into()],
+                to: [gl.clone(), "text".into()],
+                enabled: enabled_first.then_some(false),
+            });
+            g.edges.push(GraphEdge {
+                from: [gl.clone(), "text".into()],
+                to: [srt.clone(), "text".into()],
+                enabled: None,
+            });
+            g.try_splice_remove_node(&gl).unwrap();
+            let direct = g
+                .edges
+                .iter()
+                .find(|e| e.from[0] == "tx.mic" && e.to[0] == srt)
+                .expect("spliced direct edge must exist");
+            assert!(direct.is_enabled(), "enabled path from same source must not be lost (enabled_first={enabled_first})");
+        }
     }
 
     #[test]

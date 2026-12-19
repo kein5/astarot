@@ -3752,6 +3752,8 @@ impl SettingsApp {
                 summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
             }
         }
+        summary.listening_live = listening_on;
+        summary.ocr_live = ocr_on;
         if listening_on || ocr_on {
             summary.active_routes.push(ng::LIVE_AUDIENCE_CAPTIONS.to_string());
         }

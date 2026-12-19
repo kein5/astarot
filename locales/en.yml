@@ -5321,6 +5321,8 @@ node_graph:
         toast_guard_bypass: "Blocked: send confirmation and word filter guards cannot be bypassed."
         toast_canonical_file_source: "This file output can only receive from its own source route."
         toast_plugin_unavailable: "Plugin execution requires the plugin registry and consent store, so this node stays off."
+        toast_upstream_unavailable: "Cannot turn on because the upstream node or connection is off or missing."
+        toast_splice_ambiguous: "Cannot remove while keeping wires because multiple inputs meet here."
         consent_title: "Confirm before enabling"
         consent_target_meta: "{{node}} · {{plan}}"
         consent_cancel: "Keep off"

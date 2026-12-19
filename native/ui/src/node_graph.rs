@@ -80,6 +80,20 @@ pub struct LiveAudienceSummary {
     pub active_routes: Vec<String>,
     pub has_external_audience: bool,
     pub recording_files: Option<u64>,
+    /// Whether speaker listening (`core.active_features()[2]`) is actively feeding captions.
+    pub listening_live: bool,
+    /// Whether OCR chat reading (`core.active_features()[3]`) is actively feeding captions.
+    pub ocr_live: bool,
+}
+
+impl LiveAudienceSummary {
+    /// Whether any runtime route, caption source, or file recording is currently live.
+    pub fn any_live(&self) -> bool {
+        !self.active_routes.is_empty()
+            || self.recording_files.is_some()
+            || self.listening_live
+            || self.ocr_live
+    }
 }
 
 /// Inputs passed to [`NodeGraphView::show`] each frame.
@@ -136,11 +150,6 @@ struct PlanDraft {
     redo: Vec<Project>,
     /// Monotonic edit sequence incremented on every edit, undo, or redo.
     edit_seq: u64,
-    /// Canonical routes that were ON before a node-off/disconnect edit auto-disabled them,
-    /// so turning the node back ON restores only previously enabled routes.
-    auto_disabled_routes: BTreeSet<&'static str>,
-    /// Canonical file bits that were ON before a node-off/disconnect edit auto-disabled them.
-    auto_disabled_files: [u8; 4],
 }
 
 impl PlanDraft {
@@ -151,8 +160,6 @@ impl PlanDraft {
             undo: Vec::new(),
             redo: Vec::new(),
             edit_seq: 0,
-            auto_disabled_routes: BTreeSet::new(),
-            auto_disabled_files: [0; 4],
         }
     }
 
@@ -163,8 +170,6 @@ impl PlanDraft {
             undo: Vec::new(),
             redo: Vec::new(),
             edit_seq: 0,
-            auto_disabled_routes: BTreeSet::new(),
-            auto_disabled_files: [0; 4],
         }
     }
 
@@ -656,7 +661,7 @@ impl NodeGraphViewState {
         let mut actions = Vec::new();
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
-        let any_live = !cx.audience.active_routes.is_empty() || cx.audience.recording_files.is_some();
+        let any_live = cx.audience.any_live();
         if self.stop_pending {
             if !cx.projects.stopping
                 && let Some((seq, ok)) = cx.projects.last_stop
@@ -1153,9 +1158,16 @@ impl NodeGraphViewState {
                         .response()
                 });
                 if stop_all.clicked() && can_stop_all {
-                    let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
-                    self.pending_stop_snapshot =
-                        Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
+                    let preserve_existing = (self.emergency_stopped || self.stop_pending)
+                        && !cx.audience.any_live()
+                        && self.pre_stop_snapshot.is_some();
+                    if preserve_existing {
+                        self.pending_stop_snapshot = None;
+                    } else {
+                        let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
+                        self.pending_stop_snapshot =
+                            Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
+                    }
                     self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
                     self.stop_pending = true;
                     self.emergency_stopped = false;
@@ -1986,6 +1998,7 @@ impl NodeGraphViewState {
         }
         copy.files = [0; 4];
         copy.graph = template.build_graph(&copy.tab);
+        copy.sync_runtime_from_graph();
         if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
             self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
         }
@@ -2001,24 +2014,20 @@ impl NodeGraphViewState {
     fn apply_consent_action(&mut self, action: ConsentAction, projects: &Projects) {
         self.pending_consent = None;
         if let ConsentAction::Approved { node_id } = action {
-            self.ensure_editable_draft(projects);
-            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                let prev = draft.project.clone();
-                if let Some(node) = draft.project.graph.nodes.iter_mut().find(|n| n.id == node_id) {
-                    node.settings.insert("consentConfirmed".into(), json!(true));
+            let mut candidate = self.current_project(projects);
+            if let Some(node) = candidate.graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.settings.insert("consentConfirmed".into(), json!(true));
+            }
+            match candidate.graph.set_node_enabled(&node_id, true) {
+                Ok(_) => {
+                    self.commit_candidate_edit(candidate, projects);
+                    // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
+                    if let Some(snap) = self.pre_stop_snapshot.as_mut() {
+                        snap.manual_overrides.insert(node_id);
+                    }
                 }
-                match draft.project.graph.set_node_enabled(&node_id, true) {
-                    Ok(_) => {
-                        draft.push_undo(prev);
-                        // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
-                        if let Some(snap) = self.pre_stop_snapshot.as_mut() {
-                            snap.manual_overrides.insert(node_id);
-                        }
-                    }
-                    Err(err) => {
-                        draft.project = prev;
-                        self.show_edit_error(err);
-                    }
+                Err(err) => {
+                    self.show_edit_error(err);
                 }
             }
         }
@@ -2030,6 +2039,7 @@ impl NodeGraphViewState {
             let prev = draft.project.clone();
             match draft.project.graph.add_node(kind, xy) {
                 Ok(new_id) => {
+                    draft.project.sync_runtime_from_graph();
                     draft.push_undo(prev);
                     self.selected_node = Some(new_id.clone());
                     self.drawer = DetailDrawer::Node(new_id.clone());
@@ -2041,27 +2051,13 @@ impl NodeGraphViewState {
         }
     }
 
-    fn commit_candidate_edit(
-        &mut self,
-        mut candidate: Project,
-        turned_off_routes: Vec<&'static str>,
-        turned_off_files: Vec<(usize, u8)>,
-        restore_auto_disabled: bool,
-        projects: &Projects,
-    ) {
+    /// Single commit point for every graph edit: derives runtime `routes` and `files` purely from
+    /// `candidate.graph` via [`Project::sync_runtime_from_graph`] and records undo history.
+    fn commit_candidate_edit(&mut self, mut candidate: Project, projects: &Projects) {
+        candidate.sync_runtime_from_graph();
         self.ensure_editable_draft(projects);
         if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
             let prev = draft.project.clone();
-            for r in turned_off_routes {
-                draft.auto_disabled_routes.insert(r);
-            }
-            for (si, bit) in turned_off_files {
-                draft.auto_disabled_files[si] |= bit;
-            }
-            if restore_auto_disabled {
-                candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
-                candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
-            }
             candidate.id = draft.project.id;
             candidate.revision = draft.project.revision;
             candidate.name = draft.project.name.clone();
@@ -2109,13 +2105,7 @@ impl NodeGraphViewState {
         };
         match connect_res {
             Ok(outcome) => {
-                let (turned_off_routes, turned_off_files) =
-                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                        (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
-                    } else {
-                        (Vec::new(), Vec::new())
-                    };
-                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, true, projects);
+                self.commit_candidate_edit(candidate, projects);
                 self.selected_node = Some(new_id.clone());
                 self.drawer = DetailDrawer::Node(new_id.clone());
                 self.canvas.roving_focus_id = Some(new_id);
@@ -2168,18 +2158,7 @@ impl NodeGraphViewState {
         let mut candidate = snap;
         match candidate.graph.set_node_enabled(node_id, target_on) {
             Ok(true) => {
-                let (turned_off_routes, turned_off_files) = if !target_on {
-                    (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
-                } else {
-                    (Vec::new(), Vec::new())
-                };
-                self.commit_candidate_edit(
-                    candidate,
-                    turned_off_routes,
-                    turned_off_files,
-                    target_on,
-                    projects,
-                );
+                self.commit_candidate_edit(candidate, projects);
                 // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
                 // must NOT discard `pre_stop_snapshot`.
                 if target_on
@@ -2204,13 +2183,7 @@ impl NodeGraphViewState {
         let mut candidate = self.current_project(projects);
         match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
             Ok(outcome) => {
-                let (turned_off_routes, turned_off_files) =
-                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                        (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
-                    } else {
-                        (Vec::new(), Vec::new())
-                    };
-                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, true, projects);
+                self.commit_candidate_edit(candidate, projects);
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
                     self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }
@@ -2226,9 +2199,7 @@ impl NodeGraphViewState {
             .disconnect_edge(&key.from_node, &key.from_port, &key.to_node, &key.to_port)
             .is_some()
         {
-            let turned_off_routes = candidate.sync_routes_from_graph();
-            let turned_off_files = candidate.sync_files_from_graph();
-            self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
+            self.commit_candidate_edit(candidate, projects);
             self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_EDGE_DELETED.to_string());
         }
     }
@@ -2237,10 +2208,7 @@ impl NodeGraphViewState {
         let mut candidate = self.current_project(projects);
         match candidate.graph.remove_node(id) {
             Ok(removed) => {
-                candidate.clear_canonical_file_bit(id);
-                let turned_off_routes = candidate.sync_routes_from_graph();
-                let turned_off_files = candidate.sync_files_from_graph();
-                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
+                self.commit_candidate_edit(candidate, projects);
                 if self.selected_node_id() == Some(id) {
                     self.selected_node = None;
                     self.drawer = DetailDrawer::Closed;
@@ -2335,7 +2303,6 @@ impl NodeGraphViewState {
         for id in &ids {
             match candidate.graph.remove_node(id) {
                 Ok(_) => {
-                    candidate.clear_canonical_file_bit(id);
                     removed_count += 1;
                     if selected_now.as_deref() == Some(id.as_str()) {
                         close_drawer = true;
@@ -2345,9 +2312,7 @@ impl NodeGraphViewState {
             }
         }
         if removed_count > 0 {
-            let turned_off_routes = candidate.sync_routes_from_graph();
-            let turned_off_files = candidate.sync_files_from_graph();
-            self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
+            self.commit_candidate_edit(candidate, projects);
             if close_drawer {
                 self.selected_node = None;
                 self.drawer = DetailDrawer::Closed;
@@ -2381,6 +2346,12 @@ impl NodeGraphViewState {
             }
             GraphEditError::CanonicalFileSourceMismatch { .. } => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_CANONICAL_FILE_SOURCE.to_string())
+            }
+            GraphEditError::UpstreamUnavailable => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_UPSTREAM_UNAVAILABLE.to_string())
+            }
+            GraphEditError::SpliceAmbiguousInputs => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_SPLICE_AMBIGUOUS.to_string())
             }
             GraphEditError::UnknownNodeKind(_)
             | GraphEditError::MissingNode(_)
@@ -2446,18 +2417,18 @@ impl NodeGraphViewState {
                 self.delete_node_in_draft(&id, projects);
             }
             InspectorAction::SetRouteOn { route, on } => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                    let prev = draft.project.clone();
-                    if let Some(r) = draft.project.routes.get_mut(route) {
-                        r.on = on;
-                        draft.project.sync_graph();
-                        draft.push_undo(prev);
+                let mut candidate = self.current_project(projects);
+                match candidate.set_route_enabled(route, on) {
+                    Ok(true) => {
+                        self.commit_candidate_edit(candidate, projects);
                         if on
                             && let Some(es) = self.pre_stop_snapshot.as_mut()
                         {
                             es.manual_overrides.insert(route.to_owned());
                         }
                     }
+                    Ok(false) => {}
+                    Err(err) => self.show_edit_error(err),
                 }
             }
             InspectorAction::SetRouteTranslate { route, translate } => {
@@ -2481,17 +2452,13 @@ impl NodeGraphViewState {
                 }
             }
             InspectorAction::SetFileBit { source_index, bit, on } => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-                    && source_index < 4
-                {
-                    let prev = draft.project.clone();
-                    if on {
-                        draft.project.files[source_index] |= bit;
-                    } else {
-                        draft.project.files[source_index] &= !bit;
+                let mut candidate = self.current_project(projects);
+                match candidate.set_file_output_enabled(source_index, bit, on) {
+                    Ok(true) => {
+                        self.commit_candidate_edit(candidate, projects);
                     }
-                    draft.project.sync_graph();
-                    draft.push_undo(prev);
+                    Ok(false) => {}
+                    Err(err) => self.show_edit_error(err),
                 }
             }
             InspectorAction::ResetNodePosition(id) => {
@@ -2547,9 +2514,63 @@ impl NodeGraphViewState {
     }
 }
 
+/// Collects all enabled nodes lying on at least one enabled path from any enabled `source_kind`
+/// node to any enabled `sink_kind` node (`forward(source_kind) ∩ backward(sink_kind)`).
+fn enabled_subgraph_between(
+    project: &Project,
+    source_kind: &str,
+    sink_kind: &str,
+) -> BTreeSet<String> {
+    let mut forward = BTreeSet::new();
+    let mut fq = std::collections::VecDeque::new();
+    for node in &project.graph.nodes {
+        if node.kind == source_kind
+            && project.graph.node_is_enabled_in_graph(&node.id)
+            && forward.insert(node.id.clone())
+        {
+            fq.push_back(node.id.clone());
+        }
+    }
+    while let Some(cur) = fq.pop_front() {
+        for e in &project.graph.edges {
+            if e.from[0] == cur
+                && e.is_enabled()
+                && project.graph.node_is_enabled_in_graph(&e.to[0])
+                && forward.insert(e.to[0].clone())
+            {
+                fq.push_back(e.to[0].clone());
+            }
+        }
+    }
+
+    let mut backward = BTreeSet::new();
+    let mut bq = std::collections::VecDeque::new();
+    for node in &project.graph.nodes {
+        if node.kind == sink_kind
+            && project.graph.node_is_enabled_in_graph(&node.id)
+            && backward.insert(node.id.clone())
+        {
+            bq.push_back(node.id.clone());
+        }
+    }
+    while let Some(cur) = bq.pop_front() {
+        for e in &project.graph.edges {
+            if e.to[0] == cur
+                && e.is_enabled()
+                && project.graph.node_is_enabled_in_graph(&e.from[0])
+                && backward.insert(e.from[0].clone())
+            {
+                bq.push_back(e.from[0].clone());
+            }
+        }
+    }
+
+    forward.intersection(&backward).cloned().collect()
+}
+
 /// Computes the exact set of node IDs actively participating in a live runtime output according
-/// to `audience` (propagating backwards from live sinks along enabled edges/nodes), so idle voice
-/// or chatbox lanes are never shown as `Running` merely because captions or another route is live.
+/// to `audience`, keeping speaker listening (`listening_live`) and OCR (`ocr_live`) separated
+/// even though both share the caption display label.
 fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> BTreeSet<String> {
     let chatbox_live = audience
         .active_routes
@@ -2563,24 +2584,19 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         .active_routes
         .iter()
         .any(|r| r == &ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
-    let captions_live = audience
-        .active_routes
-        .iter()
-        .any(|r| r == &ng::LIVE_AUDIENCE_CAPTIONS.to_string());
     let files_live = audience.recording_files.is_some();
 
     let mut live = BTreeSet::new();
     let mut queue = std::collections::VecDeque::new();
 
     for node in &project.graph.nodes {
-        if !project.graph.node_is_enabled(&node.id, &project.routes) {
+        if !project.graph.node_is_enabled_in_graph(&node.id) {
             continue;
         }
         let is_live_sink = match node.kind.as_str() {
             "core.chatbox" => chatbox_live,
             "core.output" => vmic_live,
             "core.speaker_output" => speaker_live,
-            "core.caption" => captions_live,
             k if k.starts_with("core.file.") => files_live,
             _ => false,
         };
@@ -2593,12 +2609,21 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         for e in &project.graph.edges {
             if e.to[0] == cur
                 && e.is_enabled()
-                && project.graph.node_is_enabled(&e.from[0], &project.routes)
+                && project.graph.node_is_enabled_in_graph(&e.from[0])
                 && live.insert(e.from[0].clone())
             {
                 queue.push_back(e.from[0].clone());
             }
         }
+    }
+
+    // Separate speaker listening and OCR caption branches so running only listening never marks
+    // idle `in.ocr` as live (nor includes it in `pre_stop_snapshot`), and vice versa.
+    if audience.listening_live {
+        live.extend(enabled_subgraph_between(project, "core.speaker", "core.caption"));
+    }
+    if audience.ocr_live {
+        live.extend(enabled_subgraph_between(project, "core.ocr", "core.caption"));
     }
 
     live
@@ -2802,6 +2827,7 @@ mod tests {
             active_routes: vec![ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()],
             has_external_audience: true,
             recording_files: None,
+            ..LiveAudienceSummary::default()
         };
         struct Host {
             view: NodeGraphView,
@@ -3153,55 +3179,229 @@ mod tests {
     }
 
     #[test]
-    fn live_node_isolation_keeps_idle_voice_lane_stopped_when_only_captions_are_live() {
+    fn live_node_isolation_separates_listening_and_ocr_and_keeps_idle_lanes_stopped() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
-        let audience = LiveAudienceSummary {
+        // 1. Listening live only: speaker -> caption nodes are live; OCR and idle voice/chatbox stay stopped.
+        let listening_only = LiveAudienceSummary {
             active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
-            has_external_audience: false,
-            recording_files: None,
+            listening_live: true,
+            ocr_live: false,
+            ..LiveAudienceSummary::default()
         };
-        let live = compute_live_node_ids(&projects.default, &audience);
+        let live = compute_live_node_ids(&projects.default, &listening_only);
         assert!(live.contains("out.caption"));
         assert!(live.contains("in.speaker"));
+        assert!(live.contains("asr.speaker"));
+        assert!(live.contains("tx.speaker"));
+        assert!(!live.contains("in.ocr"), "idle OCR must not be marked live when only listening runs");
+        assert!(!live.contains("tx.ocr"), "idle OCR translate must not be marked live when only listening runs");
         assert!(!live.contains("tts.self"), "idle TTS must not be marked live when only captions run");
         assert!(!live.contains("rvc.self"), "idle RVC must not be marked live when only captions run");
         assert!(!live.contains("out.audio"), "idle virtual mic must not be marked live when only captions run");
         assert!(!live.contains("out.chatbox"), "idle chatbox must not be marked live when only captions run");
+
+        // 2. OCR live only: OCR -> caption nodes are live; speaker listening stays stopped.
+        let ocr_only = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            listening_live: false,
+            ocr_live: true,
+            ..LiveAudienceSummary::default()
+        };
+        let ocr_live = compute_live_node_ids(&projects.default, &ocr_only);
+        assert!(ocr_live.contains("out.caption"));
+        assert!(ocr_live.contains("in.ocr"));
+        assert!(ocr_live.contains("tx.ocr"));
+        assert!(!ocr_live.contains("in.speaker"), "idle speaker must not be marked live when only OCR runs");
+
+        // 3. Caption label without listening_live/ocr_live flags must NOT fabricate live state.
+        let unknown_caption = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            listening_live: false,
+            ocr_live: false,
+            ..LiveAudienceSummary::default()
+        };
+        let unknown_live = compute_live_node_ids(&projects.default, &unknown_caption);
+        assert!(!unknown_live.contains("in.speaker"));
+        assert!(!unknown_live.contains("in.ocr"));
     }
 
     #[test]
-    fn toggling_node_off_then_back_on_restores_auto_disabled_route_only() {
+    fn toggling_node_off_on_undo_redo_and_chatbox_consent_and_streaming_srt_stay_in_sync() {
+        use astarot_core::controller::messages::plan::files;
         let _lang = astarot_i18n::testing::use_language("ja");
-        let projects = sample_projects();
+        let mut projects = sample_projects();
+        projects.default.routes.get_mut("mic_chatbox").unwrap().on = true;
+        projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
+        projects.default.files[0] |= files::SRT;
+        projects.default.sync_graph();
+
         let mut view = NodeGraphView::new();
         view.promote_default_to_draft(&projects);
         let draft_id = view.current_plan_id();
         assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
 
-        // Turn `in.mic` OFF -> `mic_chatbox.on` becomes false and recorded in `auto_disabled_routes`.
+        // 1. Thread 2 + Thread 7 regression:
+        //    in.mic OFF -> in.mic ON keeps out.file.mic.srt card & bit; Undo -> in.mic ON still restores both
+        //    while keeping originally-off chat_chatbox OFF.
         view.toggle_node_with_consent("in.mic", Some(false), &projects);
         assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        assert!(view.drafts[&draft_id].project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
-        // Turn `in.mic` back ON -> `mic_chatbox.on` is restored to true!
         view.toggle_node_with_consent("in.mic", Some(true), &projects);
-        assert!(
-            view.drafts[&draft_id].project.routes.get("mic_chatbox").on,
-            "toggling in.mic back ON must restore previously-ON mic_chatbox route"
-        );
+        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert!(view.drafts[&draft_id].project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+
+        assert!(view.undo_current());
+        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        view.toggle_node_with_consent("in.mic", Some(true), &projects);
+        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+
+        // File card OFF -> ON -> Undo -> ON also restores SRT bit cleanly.
+        view.toggle_node_with_consent("out.file.mic.srt", Some(false), &projects);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        view.toggle_node_with_consent("out.file.mic.srt", Some(true), &projects);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert!(view.undo_current());
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        view.toggle_node_with_consent("out.file.mic.srt", Some(true), &projects);
+        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+
+        // 2. Thread 8b regression:
+        //    Canonical out.chatbox OFF -> ON triggers consent dialog; approving consent restores
+        //    previously-ON mic_chatbox while keeping originally-OFF chat_chatbox OFF.
+        view.toggle_node_with_consent("out.chatbox", Some(false), &projects);
+        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
+        assert!(view.pending_consent.is_some(), "unconfirmed canonical chatbox must require consent");
+        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on, "must stay off before approval");
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
+        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on, "consent approval must restore mic_chatbox");
+        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on, "originally-off chat_chatbox must stay off");
+
+        // 3. Thread 8a regression (UI path):
+        //    Streaming template starts all OFF (`files == [0; 4]`); enabling tpl.mic..tpl.srt sets files[0] |= SRT.
+        view.create_workflow_from_template("Streaming".into(), WorkflowTemplate::Streaming, &projects);
+        let tpl_id = view.current_plan_id();
+        assert_eq!(view.drafts[&tpl_id].project.files, [0; 4]);
+        for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
+            view.toggle_node_with_consent(id, Some(true), &projects);
+        }
+        assert_eq!(view.drafts[&tpl_id].project.files[0] & files::SRT, files::SRT);
     }
 
     #[test]
-    fn stop_snapshot_captures_active_live_nodes_rather_than_displayed_empty_draft() {
+    fn stop_snapshot_captures_active_live_nodes_only_and_second_stop_all_preserves_original_snapshot() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let audience = LiveAudienceSummary {
             active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
-            has_external_audience: false,
-            recording_files: None,
+            listening_live: true,
+            ocr_live: false,
+            ..LiveAudienceSummary::default()
         };
         let snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&projects.default, &audience);
         assert!(snap.active_node_ids.iter().any(|id| id == "out.caption"));
+        assert!(snap.active_node_ids.iter().any(|id| id == "in.speaker"));
+        assert!(!snap.active_node_ids.iter().any(|id| id == "in.ocr"), "idle OCR must not enter snapshot");
         assert!(!snap.active_node_ids.iter().any(|id| id == "out.audio"));
+
+        // Thread 6 regression: clicking Stop All a second time while already stopped and idle must
+        // still send StopAll to the host, while preserving the original live-only pre_stop_snapshot.
+        struct Host {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            voice: VoiceState,
+            audience: LiveAudienceSummary,
+            last_actions: Vec<NodeGraphAction>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &self.voice,
+                    voice_ready: true,
+                    audience: &self.audience,
+                    width: 1200.0,
+                    height: 700.0,
+                };
+                self.last_actions.extend(self.view.show(ui, &cx));
+            }
+        }
+        let mut host = Host {
+            view: NodeGraphView::new(),
+            projects,
+            theme: SegalTheme::dark_studio().with_reduced_motion(true),
+            voice: VoiceState::default(),
+            audience,
+            last_actions: Vec::new(),
+        };
+        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        let click_stop = |ctx: &mut Context, target: &mut Offscreen, host: &mut Host| {
+            for _ in 0..2 {
+                let _ = ctx.frame(target, host);
+            }
+            let stop_box = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.role() == Role::Button && n.label()? == flow_text::STOP_ALL.to_string())
+                        .then(|| n.bounds())
+                        .flatten()
+                })
+                .expect("Stop All button visible");
+            let x = ((stop_box.x0 + stop_box.x1) * 0.5) as f32;
+            let y = ((stop_box.y0 + stop_box.y1) * 0.5) as f32;
+            ctx.input.pointer = Some((x, y));
+            let _ = ctx.frame(target, host);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(target, host);
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+            let _ = ctx.frame(target, host);
+            ctx.input.released = false;
+        };
+
+        // First Stop All while listening is live.
+        click_stop(&mut ctx, &mut target, &mut host);
+        assert!(host.last_actions.contains(&NodeGraphAction::StopAll));
+        host.projects.stopping = false;
+        host.projects.last_stop = Some((1, true));
+        host.audience = LiveAudienceSummary::default();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.view.is_emergency_stopped());
+        let first_snapshot = host
+            .view
+            .pre_stop_snapshot()
+            .expect("first stop must capture live snapshot")
+            .active_node_ids
+            .clone();
+        assert_eq!(first_snapshot, snap.active_node_ids);
+
+        // Second Stop All while already stopped and nothing live.
+        host.last_actions.clear();
+        click_stop(&mut ctx, &mut target, &mut host);
+        assert!(host.last_actions.contains(&NodeGraphAction::StopAll), "second Stop All must still send StopAll");
+        host.projects.stopping = false;
+        host.projects.last_stop = Some((2, true));
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.view.is_emergency_stopped());
+        assert_eq!(
+            host.view.pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
+            Some(first_snapshot.as_slice()),
+            "second Stop All while idle must preserve original pre_stop_snapshot"
+        );
     }
 }

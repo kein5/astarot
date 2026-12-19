@@ -143,11 +143,61 @@ impl Project {
         }
     }
 
-    /// Synchronizes canonical route/tab/file fields into the free-placement graph while preserving
+    const ROUTE_IDS: [&'static str; 4] = ["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"];
+
+    fn route_for_canonical_edge(edge: &free_graph::GraphEdge) -> Option<&'static str> {
+        match (edge.from[0].as_str(), edge.to[0].as_str()) {
+            ("in.mic", "asr.mic")
+            | ("asr.mic", "tx.mic")
+            | ("tx.mic", "out.chatbox")
+            | ("tx.mic", "tts.self") => Some("mic_chatbox"),
+            ("in.chat", "tx.chat")
+            | ("tx.chat", "out.chatbox")
+            | ("tx.chat", "tts.self") => Some("chat_chatbox"),
+            ("in.speaker", "asr.speaker")
+            | ("asr.speaker", "tx.speaker")
+            | ("tx.speaker", "out.caption") => Some("speaker_caption"),
+            ("in.ocr", "tx.ocr") | ("tx.ocr", "out.caption") => Some("ocr_caption"),
+            _ => None,
+        }
+    }
+
+    fn has_canonical_route_nodes(&self, route_id: &str) -> bool {
+        let required: &[&str] = match route_id {
+            "mic_chatbox" => &["in.mic", "tx.mic", "out.chatbox"],
+            "chat_chatbox" => &["in.chat", "tx.chat", "out.chatbox"],
+            "speaker_caption" => &["in.speaker", "tx.speaker", "out.caption"],
+            "ocr_caption" => &["in.ocr", "tx.ocr", "out.caption"],
+            _ => return false,
+        };
+        required
+            .iter()
+            .all(|id| self.graph.nodes.iter().any(|n| n.id == *id))
+    }
+
+    /// Single owner for projecting this project's `FreeGraph` into runtime `routes` and `files`.
+    pub fn sync_runtime_from_graph(&mut self) {
+        let (routes, files, _tab) = self.graph.derive_runtime_state(&self.routes);
+        self.routes = routes;
+        self.files = files;
+    }
+
+    /// Synchronizes legacy route/tab/file fields into the free-placement graph while preserving
     /// node coordinates, user-added nodes, custom names, custom edges, intentionally empty graphs,
-    /// `requires` declarations, and `templateOrigin` metadata.
+    /// `requires` declarations, `templateOrigin` metadata, and non-destructive Stage 2 toggles.
+    ///
+    /// When the graph already derives the same `routes` and `files` as `self`, this method is a
+    /// lossless no-op (never overwriting edges when a node is disabled and never deleting paused
+    /// or disconnected file cards). Non-canonical file nodes (such as `tpl.srt` in the Streaming
+    /// template) project their active state into `self.files` without spawning duplicate
+    /// `out.file.*` nodes.
     pub fn sync_graph(&mut self) {
         if self.graph.nodes.is_empty() {
+            for rid in Self::ROUTE_IDS {
+                if let Some(r) = self.routes.get_mut(rid) {
+                    r.on = false;
+                }
+            }
             if self.files == [0; 4] {
                 return;
             }
@@ -162,8 +212,11 @@ impl Project {
             }
             return;
         }
+        let (derived_routes, derived_files, _) = self.graph.derive_runtime_state(&self.routes);
         let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
         let mut added_file_nodes = std::collections::BTreeSet::new();
+        let mut remove_file_nodes = std::collections::BTreeSet::new();
+
         // Update settings on existing canonical translation/route nodes without discarding custom edits.
         for cn in &canonical.nodes {
             if let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == cn.id) {
@@ -172,38 +225,59 @@ impl Project {
                         existing.settings.insert(key.to_owned(), val.clone());
                     }
                 }
-            } else if cn.id.starts_with("out.file.") {
-                added_file_nodes.insert(cn.id.clone());
-                self.graph.nodes.push(cn.clone());
             }
         }
-        // Remove unmodified canonical file nodes whose file bits were turned off via Inspector/CLI,
-        // while keeping file cards that the user explicitly disabled or disconnected on the canvas.
-        let keep_files: std::collections::BTreeSet<&str> = canonical
-            .nodes
-            .iter()
-            .filter(|n| n.id.starts_with("out.file."))
-            .map(|n| n.id.as_str())
-            .collect();
-        let connected_file_targets: std::collections::BTreeSet<String> = self
-            .graph
-            .edges
-            .iter()
-            .filter(|e| e.to[0].starts_with("out.file.") && e.is_enabled())
-            .map(|e| e.to[0].clone())
-            .collect();
-        self.graph.nodes.retain(|n| {
-            !n.id.starts_with("out.file.")
-                || keep_files.contains(n.id.as_str())
-                || n.explicit_enabled() == Some(false)
-                || !connected_file_targets.contains(&n.id)
-        });
-        self.graph
-            .edges
-            .retain(|e| self.graph.nodes.iter().any(|n| n.id == e.from[0]) && self.graph.nodes.iter().any(|n| n.id == e.to[0]));
-        // Update enabled flags on canonical route edges (preserving explicit `enabled: true` when
-        // semantically identical) and add edges ONLY for newly created canonical file nodes whose
-        // endpoints both exist.
+
+        // Reconcile file outputs only where `self.files` and `derived_files` disagree.
+        for (src_idx, source) in files::SOURCES.iter().enumerate() {
+            for (fmt, bit, _) in Self::FILE_FORMAT_BITS {
+                let want = self.files[src_idx] & bit != 0;
+                let have = derived_files[src_idx] & bit != 0;
+                if want == have {
+                    continue;
+                }
+                let node_id = format!("out.file.{source}.{fmt}");
+                if want && !have {
+                    if !self.graph.nodes.iter().any(|n| n.id == node_id)
+                        && let Some(cn) = canonical.nodes.iter().find(|n| n.id == node_id)
+                    {
+                        added_file_nodes.insert(node_id);
+                        self.graph.nodes.push(cn.clone());
+                    }
+                } else if !want && have {
+                    if self.graph.has_active_non_canonical_file(src_idx, bit) {
+                        self.files[src_idx] |= bit;
+                    } else if self.graph.nodes.iter().any(|n| n.id == node_id) {
+                        remove_file_nodes.insert(node_id);
+                    }
+                }
+            }
+        }
+
+        if !remove_file_nodes.is_empty() {
+            self.graph.nodes.retain(|n| !remove_file_nodes.contains(&n.id));
+            self.graph
+                .edges
+                .retain(|e| self.graph.nodes.iter().any(|n| n.id == e.from[0]) && self.graph.nodes.iter().any(|n| n.id == e.to[0]));
+        }
+
+        // Routes without canonical nodes (e.g. templates or custom graphs) always derive from the graph.
+        let mut route_edge_sync_needed = std::collections::BTreeSet::new();
+        for rid in Self::ROUTE_IDS {
+            let derived_on = derived_routes.get(rid).on;
+            let current_on = self.routes.get(rid).on;
+            if derived_on != current_on {
+                if self.has_canonical_route_nodes(rid) {
+                    route_edge_sync_needed.insert(rid);
+                } else if let Some(r) = self.routes.get_mut(rid) {
+                    r.on = derived_on;
+                }
+            }
+        }
+
+        // Update enabled flags ONLY on canonical route edges whose route actually diverged from
+        // `derived_routes` (preserving intact edges when a node is toggled off), and add edges
+        // ONLY for newly created canonical file nodes whose endpoints both exist.
         for ce in &canonical.edges {
             let matching_edge = self.graph.edges.iter_mut().find(|e| {
                 (e.from == ce.from && e.to == ce.to)
@@ -214,7 +288,10 @@ impl Project {
                         && e.to[1] == "text")
             });
             if let Some(existing) = matching_edge {
-                if existing.is_enabled() != ce.is_enabled() {
+                if let Some(rid) = Self::route_for_canonical_edge(ce)
+                    && route_edge_sync_needed.contains(rid)
+                    && existing.is_enabled() != ce.is_enabled()
+                {
                     existing.enabled = ce.enabled;
                 }
             } else if added_file_nodes.contains(ce.to[0].as_str())
@@ -226,78 +303,6 @@ impl Project {
         }
     }
 
-    /// Clears the legacy `files` bit corresponding to a deleted canonical `out.file.<source>.<fmt>` node
-    /// so `sync_graph()` does not resurrect the deleted node on save.
-    pub fn clear_canonical_file_bit(&mut self, node_id: &str) -> bool {
-        let Some(rest) = node_id.strip_prefix("out.file.") else {
-            return false;
-        };
-        let Some((source, fmt)) = rest.split_once('.') else {
-            return false;
-        };
-        let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source) else {
-            return false;
-        };
-        let bit = match fmt {
-            "txt" => files::TXT,
-            "srt" => files::SRT,
-            "translated_srt" => files::TRANSLATED,
-            "wav" => files::WAV,
-            _ => return false,
-        };
-        let had = self.files[src_idx] & bit != 0;
-        self.files[src_idx] &= !bit;
-        had
-    }
-
-    /// Revokes any canonical runtime route (`routes.<id>.on = false`) whose active graph path from
-    /// source to sink has been disconnected, deleted, or disabled on the canvas so saving and
-    /// applying the workflow stops delivery on that route. Returns the IDs of routes turned off.
-    pub fn sync_routes_from_graph(&mut self) -> Vec<&'static str> {
-        const CANONICAL_PATHS: [(&str, &str, &str); 4] = [
-            ("mic_chatbox", "in.mic", "out.chatbox"),
-            ("chat_chatbox", "in.chat", "out.chatbox"),
-            ("speaker_caption", "in.speaker", "out.caption"),
-            ("ocr_caption", "in.ocr", "out.caption"),
-        ];
-        let mut turned_off = Vec::new();
-        for (route_id, src_id, dst_id) in CANONICAL_PATHS {
-            let currently_on = self.routes.get(route_id).on;
-            if currently_on && !self.graph.has_enabled_path(src_id, dst_id, &self.routes) {
-                if let Some(route) = self.routes.get_mut(route_id) {
-                    route.on = false;
-                    turned_off.push(route_id);
-                }
-            }
-        }
-        turned_off
-    }
-
-    /// Re-enables any previously auto-disabled canonical route once its full enabled path is intact
-    /// again (never enabling routes that were originally off, and never resurrecting deleted edges).
-    pub fn restore_auto_disabled_routes(&mut self, auto_disabled: &mut std::collections::BTreeSet<&'static str>) {
-        const CANONICAL_PATHS: [(&str, &str, &str); 4] = [
-            ("mic_chatbox", "in.mic", "out.chatbox"),
-            ("chat_chatbox", "in.chat", "out.chatbox"),
-            ("speaker_caption", "in.speaker", "out.caption"),
-            ("ocr_caption", "in.ocr", "out.caption"),
-        ];
-        for (route_id, src_id, dst_id) in CANONICAL_PATHS {
-            if !auto_disabled.contains(route_id) {
-                continue;
-            }
-            let mut probe = self.clone();
-            if let Some(r) = probe.routes.get_mut(route_id) {
-                r.on = true;
-            }
-            probe.sync_graph();
-            if probe.graph.has_enabled_path(src_id, dst_id, &probe.routes) {
-                *self = probe;
-                auto_disabled.remove(route_id);
-            }
-        }
-    }
-
     const FILE_FORMAT_BITS: [(&'static str, u8, bool); 4] = [
         ("txt", files::TXT, false),
         ("srt", files::SRT, false),
@@ -305,56 +310,129 @@ impl Project {
         ("wav", files::WAV, true),
     ];
 
-    fn canonical_file_node_is_active(&self, src_idx: usize, source: &str, fmt: &str, is_audio: bool) -> bool {
-        let node_id = format!("out.file.{source}.{fmt}");
-        let upstream_id = if is_audio {
-            "tts.self"
-        } else {
-            match src_idx {
-                0 => "tx.mic",
-                1 => "tx.chat",
-                2 => "tx.speaker",
-                _ => "tx.ocr",
-            }
+    /// Atomically toggles a file output slot from the Inspector while keeping the graph card and
+    /// `Project.files` bit strictly consistent. Refuses with [`free_graph::GraphEditError::UpstreamUnavailable`]
+    /// if the upstream node or connection is disabled or missing instead of writing an inconsistent bit.
+    pub fn set_file_output_enabled(
+        &mut self,
+        source_index: usize,
+        bit: u8,
+        on: bool,
+    ) -> Result<bool, free_graph::GraphEditError> {
+        if source_index >= files::SOURCES.len() {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
+        }
+        let Some(&(fmt, _, is_audio)) = Self::FILE_FORMAT_BITS.iter().find(|(_, b, _)| *b == bit) else {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
         };
-        let node_on = self.graph.node_is_enabled(&node_id, &self.routes);
-        let has_enabled_in = self.graph.edges.iter().any(|e| e.to[0] == node_id && e.is_enabled());
-        let path_ok = !self.graph.nodes.iter().any(|n| n.id == upstream_id)
-            || self.graph.has_enabled_path(upstream_id, &node_id, &self.routes);
-        node_on && has_enabled_in && path_ok
-    }
+        if is_audio && source_index >= 2 {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
+        }
+        let source = files::SOURCES[source_index];
+        let node_id = format!("out.file.{source}.{fmt}");
+        let mut candidate = self.clone();
 
-    /// Clears `Project.files` bits for any canonical `out.file.<source>.<fmt>` node that was
-    /// deleted, disabled, or disconnected from its recording source so `start_files_at` matches
-    /// the canvas. Returns `(source_idx, bit)` pairs turned off.
-    pub fn sync_files_from_graph(&mut self) -> Vec<(usize, u8)> {
-        let mut turned_off = Vec::new();
-        for (src_idx, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, bit, is_audio) in Self::FILE_FORMAT_BITS {
-                if self.files[src_idx] & bit != 0
-                    && !self.canonical_file_node_is_active(src_idx, source, fmt, is_audio)
-                {
-                    self.files[src_idx] &= !bit;
-                    turned_off.push((src_idx, bit));
+        if on {
+            if candidate.graph.nodes.iter().any(|n| n.id == node_id) {
+                candidate.graph.set_node_enabled(&node_id, true)?;
+            } else {
+                candidate.files[source_index] |= bit;
+                candidate.sync_graph();
+            }
+            candidate.sync_runtime_from_graph();
+            if candidate.files[source_index] & bit == 0 {
+                return Err(free_graph::GraphEditError::UpstreamUnavailable);
+            }
+        } else {
+            if candidate.graph.nodes.iter().any(|n| n.id == node_id) {
+                candidate.graph.remove_node(&node_id)?;
+            }
+            let target_kind = format!("core.file.{fmt}");
+            if let Some(src_kind) = free_graph::source_kind_for_index(source_index) {
+                let to_disable: Vec<String> = candidate
+                    .graph
+                    .nodes
+                    .iter()
+                    .filter(|n| {
+                        n.kind == target_kind
+                            && candidate.graph.node_is_enabled_in_graph(&n.id)
+                            && candidate.graph.nodes.iter().any(|m| {
+                                m.kind == src_kind
+                                    && candidate.graph.has_enabled_path_in_graph(&m.id, &n.id)
+                            })
+                    })
+                    .map(|n| n.id.clone())
+                    .collect();
+                for nid in to_disable {
+                    candidate.graph.set_node_enabled(&nid, false)?;
                 }
             }
+            candidate.sync_runtime_from_graph();
         }
-        turned_off
+
+        let changed = candidate != *self;
+        if changed {
+            *self = candidate;
+        }
+        Ok(changed)
     }
 
-    /// Re-enables any previously auto-disabled canonical file bit once its file node is enabled
-    /// and connected to its recording source again.
-    pub fn restore_auto_disabled_files(&mut self, auto_disabled: &mut [u8; 4]) {
-        for (src_idx, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, bit, is_audio) in Self::FILE_FORMAT_BITS {
-                if auto_disabled[src_idx] & bit != 0
-                    && self.canonical_file_node_is_active(src_idx, source, fmt, is_audio)
+    /// Atomically toggles a canonical route from the Inspector while keeping graph nodes, edges,
+    /// and `Project.routes` strictly consistent. Never bypasses consent on an explicitly disabled,
+    /// unconfirmed `out.chatbox` node, and refuses if required edges or nodes are missing.
+    pub fn set_route_enabled(
+        &mut self,
+        route_id: &str,
+        on: bool,
+    ) -> Result<bool, free_graph::GraphEditError> {
+        let mut candidate = self.clone();
+        if candidate.routes.get_mut(route_id).is_none() {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
+        }
+        if on {
+            let chain: &[&str] = match route_id {
+                "mic_chatbox" => &["in.mic", "asr.mic", "tx.mic", "out.chatbox"],
+                "chat_chatbox" => &["in.chat", "tx.chat", "out.chatbox"],
+                "speaker_caption" => &["in.speaker", "asr.speaker", "tx.speaker", "out.caption"],
+                "ocr_caption" => &["in.ocr", "tx.ocr", "out.caption"],
+                _ => return Err(free_graph::GraphEditError::UpstreamUnavailable),
+            };
+            if chain.contains(&"out.chatbox")
+                && let Some(cb) = candidate.graph.nodes.iter().find(|n| n.id == "out.chatbox")
+                && cb.explicit_enabled() == Some(false)
+                && cb.settings.get("consentConfirmed").and_then(Value::as_bool) != Some(true)
+            {
+                return Err(free_graph::GraphEditError::SafetyGuardBypass(
+                    "chatbox_consent_required".into(),
+                ));
+            }
+            for nid in chain {
+                if let Some(node) = candidate.graph.nodes.iter().find(|n| n.id == *nid)
+                    && node.explicit_enabled() == Some(false)
                 {
-                    self.files[src_idx] |= bit;
-                    auto_disabled[src_idx] &= !bit;
+                    candidate.graph.set_node_enabled(nid, true)?;
                 }
             }
+            if let Some(r) = candidate.routes.get_mut(route_id) {
+                r.on = true;
+            }
+            candidate.sync_graph();
+            candidate.sync_runtime_from_graph();
+            if !candidate.routes.get(route_id).on {
+                return Err(free_graph::GraphEditError::UpstreamUnavailable);
+            }
+        } else {
+            if let Some(r) = candidate.routes.get_mut(route_id) {
+                r.on = false;
+            }
+            candidate.sync_graph();
+            candidate.sync_runtime_from_graph();
         }
+        let changed = candidate != *self;
+        if changed {
+            *self = candidate;
+        }
+        Ok(changed)
     }
 
     /// Updates a node's logical canvas coordinates on the draft graph.
@@ -575,11 +653,9 @@ impl Project {
             let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
             let saved_xy = parsed_graph.coordinates();
             let canonical_structure_matches = parsed_graph.matches_canonical_structure();
-            let legacy_diverged = matches!(
-                parsed_graph.implied_state(),
-                Some((g_routes, g_files, g_tab))
-                    if g_routes != routes || g_files != files || g_tab != tab
-            );
+            let (g_routes, g_files, g_tab) = parsed_graph.derive_runtime_state(&routes);
+            let legacy_diverged =
+                g_routes != routes || g_files != files || g_tab.as_deref().is_some_and(|gt| gt != tab);
             let mut lossy_reconcile = false;
             let project_graph = if legacy_diverged {
                 if canonical_structure_matches {
@@ -1302,10 +1378,18 @@ mod tests {
         ));
 
         // 1b. Same-source intermediate rewiring (`tx.mic -> glossary -> out.file.mic.srt`) keeps
-        //     the new input edge on save without re-adding the direct `tx.mic` edge.
+        //     the new input edge on save without re-adding the direct `tx.mic` edge, AND rejects
+        //     later rewiring of `glossary`'s input to `tx.chat` (Thread 4 regression).
         let glossary = draft.graph.add_node("core.glossary", [900, 32]).unwrap();
         draft.graph.connect_ports("tx.mic", "text", &glossary, "text").unwrap();
         draft.graph.connect_ports(&glossary, "text", "out.file.mic.srt", "text").unwrap();
+        assert!(
+            matches!(
+                draft.graph.connect_ports("tx.chat", "text", &glossary, "text"),
+                Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { ref expected_source }) if expected_source == "mic"
+            ),
+            "rewiring intermediate node upstream of canonical mic SRT to tx.chat must be refused before commit"
+        );
         let saved_rewired = core.save_project(draft).unwrap();
         let file_inputs: Vec<&free_graph::GraphEdge> = saved_rewired
             .graph
@@ -1319,8 +1403,7 @@ mod tests {
         // 1c. Disconnecting or disabling `out.file.mic.srt` clears the `files` bit while keeping the card on canvas.
         let mut draft_off = saved_rewired.clone();
         draft_off.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
-        let cleared_files = draft_off.sync_files_from_graph();
-        assert_eq!(cleared_files, vec![(0, files::SRT)]);
+        draft_off.sync_runtime_from_graph();
         assert_eq!(draft_off.files[0] & files::SRT, 0);
         let saved_off = core.save_project(draft_off).unwrap();
         assert_eq!(saved_off.files[0] & files::SRT, 0);
@@ -1334,26 +1417,36 @@ mod tests {
         assert_eq!(empty_wf.graph.nodes.len(), 1);
         assert_eq!(empty_wf.graph.nodes[0].id, "out.file.chat.srt");
 
-        // 2. Re-enabling restores the auto-disabled file bit; then deleting the node + clearing its bit keeps it deleted across save.
+        // 2. Re-enabling restores the file bit automatically; deleting the node + syncing keeps it deleted across save.
         let mut draft_del = saved_off;
-        let mut auto_disabled = [files::SRT, 0, 0, 0];
         draft_del.graph.set_node_enabled("out.file.mic.srt", true).unwrap();
-        draft_del.restore_auto_disabled_files(&mut auto_disabled);
+        draft_del.sync_runtime_from_graph();
         assert_eq!(draft_del.files[0] & files::SRT, files::SRT);
         draft_del.graph.remove_node("out.file.mic.srt").unwrap();
-        assert!(draft_del.clear_canonical_file_bit("out.file.mic.srt"));
+        draft_del.sync_runtime_from_graph();
+        assert_eq!(draft_del.files[0] & files::SRT, 0);
         let saved_del = core.save_project(draft_del).unwrap();
         assert_eq!(saved_del.files[0] & files::SRT, 0);
         assert!(!saved_del.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
-        // 3. Disconnecting mic -> chatbox and syncing routes turns off routes.mic_chatbox.on.
+        // 3. Disconnecting mic -> chatbox and syncing turns off routes.mic_chatbox.on while keeping
+        //    canonical mic SRT active even when `tx.mic` has no explicit `enabled` flag (Thread 3 regression).
         let mut draft_disc = saved_del;
+        draft_disc.files[0] |= files::SRT;
+        draft_disc.sync_graph();
         assert!(draft_disc.routes.get("mic_chatbox").on);
+        assert!(draft_disc.graph.nodes.iter().find(|n| n.id == "tx.mic").unwrap().explicit_enabled().is_none());
         assert!(draft_disc.graph.disconnect_edge("tx.mic", "text", "out.chatbox", "text").is_some());
-        draft_disc.sync_routes_from_graph();
+        draft_disc.sync_runtime_from_graph();
         assert!(!draft_disc.routes.get("mic_chatbox").on);
+        assert_eq!(
+            draft_disc.files[0] & files::SRT,
+            files::SRT,
+            "disconnecting chatbox must not clear canonical mic SRT bit"
+        );
         let saved_disc = core.save_project(draft_disc).unwrap();
         assert!(!saved_disc.routes.get("mic_chatbox").on);
+        assert_eq!(saved_disc.files[0] & files::SRT, files::SRT);
     }
 
     #[test]
@@ -1425,14 +1518,10 @@ mod tests {
         edited.graph.set_node_enabled("in.mic", false).unwrap();
         assert!(edited.graph.disconnect_edge("tx.mic", "text", "out.file.mic.txt", "text").is_some());
         edited.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
-        let mut auto_routes: std::collections::BTreeSet<&'static str> =
-            edited.sync_routes_from_graph().into_iter().collect();
-        let mut auto_files = [0u8; 4];
-        for (si, bit) in edited.sync_files_from_graph() {
-            auto_files[si] |= bit;
-        }
+        edited.sync_runtime_from_graph();
         let saved2 = core.save_project(edited).unwrap();
         let reloaded2 = core.saved_projects().into_iter().find(|p| p.id == saved2.id).unwrap();
+        assert!(reloaded2.unresolved.is_empty());
         let epoch = core.delivery_epoch();
         assert!(core.select_project(reloaded2.clone(), epoch));
         assert!(!core.output_route(Some("mic_chatbox")).on, "runtime route must be off after disabling in.mic");
@@ -1441,12 +1530,14 @@ mod tests {
         assert!(reloaded2.graph.nodes.iter().any(|n| n.id == "out.file.mic.txt"));
         assert!(reloaded2.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
-        // Re-enable `in.mic` -> restores only previously-ON `mic_chatbox` (not originally-off `chat_chatbox`).
+        // Re-enable `in.mic` -> restores only previously-ON `mic_chatbox` (not originally-off `chat_chatbox`),
+        // without deleting `out.file.mic.srt` or `out.file.mic.txt`.
         let mut reenabled = reloaded2;
         reenabled.graph.set_node_enabled("in.mic", true).unwrap();
-        reenabled.restore_auto_disabled_routes(&mut auto_routes);
+        reenabled.sync_runtime_from_graph();
         let saved3 = core.save_project(reenabled).unwrap();
         let reloaded3 = core.saved_projects().into_iter().find(|p| p.id == saved3.id).unwrap();
+        assert!(reloaded3.unresolved.is_empty());
         let epoch2 = core.delivery_epoch();
         assert!(core.select_project(reloaded3, epoch2));
         assert!(core.output_route(Some("mic_chatbox")).on, "runtime route must be restored when in.mic turns back on");
@@ -1459,11 +1550,121 @@ mod tests {
         empty_plus.sync_graph();
         let saved_empty = core.save_project(empty_plus).unwrap();
         let reloaded_empty = core.saved_projects().into_iter().find(|p| p.id == saved_empty.id).unwrap();
+        assert!(reloaded_empty.unresolved.is_empty());
         let epoch3 = core.delivery_epoch();
         assert!(core.select_project(reloaded_empty, epoch3));
         let active_empty = core.active_project().unwrap();
         assert_eq!(active_empty.files[1] & files::SRT, files::SRT);
         assert_eq!(active_empty.graph.nodes.len(), 1);
         assert_eq!(active_empty.graph.nodes[0].id, "out.file.chat.srt");
+    }
+
+    #[test]
+    fn round2_regressions_inspector_srt_in_mic_toggle_and_streaming_template_srt_through_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec_dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+
+        // Regression 1 (Thread 1 / Major):
+        // Card OFF on canonical mic SRT -> Save -> Inspector SRT ON -> Save -> Reload -> editable & recordable.
+        let mut p1 = core.default_project().duplicate("InspectorSrt".into());
+        p1.files[0] |= files::SRT;
+        p1.sync_graph();
+        let p1 = core.save_project(p1).unwrap();
+
+        let mut p1_off = p1;
+        p1_off.graph.set_node_enabled("out.file.mic.srt", false).unwrap();
+        p1_off.sync_runtime_from_graph();
+        let p1_off = core.save_project(p1_off).unwrap();
+        assert_eq!(p1_off.files[0] & files::SRT, 0);
+
+        let mut p1_insp_on = p1_off;
+        assert!(p1_insp_on.set_file_output_enabled(0, files::SRT, true).unwrap());
+        assert_eq!(p1_insp_on.files[0] & files::SRT, files::SRT);
+        let p1_saved = core.save_project(p1_insp_on).unwrap();
+        let p1_reloaded = core.saved_projects().into_iter().find(|p| p.id == p1_saved.id).unwrap();
+        assert!(
+            p1_reloaded.unresolved.is_empty(),
+            "saved Inspector SRT re-enable must NOT become read-only on reload: {:?}",
+            p1_reloaded.unresolved
+        );
+        assert!(core.can_select_project(&p1_reloaded));
+        assert!(core.select_project(p1_reloaded.clone(), core.delivery_epoch()));
+        assert_eq!(core.active_project().unwrap().files[0] & files::SRT, files::SRT);
+        assert!(core.start_files(&p1_reloaded, rec_dir.path(), core.delivery_epoch()).is_ok());
+        core.stop_files();
+
+        // When disconnected, Inspector SRT ON must refuse before save instead of creating a broken bit.
+        let mut p1_disc = p1_reloaded;
+        assert!(p1_disc.graph.disconnect_edge("tx.mic", "text", "out.file.mic.srt", "text").is_some());
+        p1_disc.sync_runtime_from_graph();
+        assert_eq!(
+            p1_disc.set_file_output_enabled(0, files::SRT, true),
+            Err(free_graph::GraphEditError::UpstreamUnavailable)
+        );
+        assert_eq!(p1_disc.files[0] & files::SRT, 0);
+
+        // Regression 2 (Thread 2 / Major):
+        // Connected mic SRT + `in.mic` OFF -> `in.mic` ON must preserve card, edge, route, and SRT bit
+        // both in-memory AND across save -> reload -> runtime selection.
+        let mut p2 = core.default_project().duplicate("MicToggleKeepsSrt".into());
+        p2.routes.get_mut("mic_chatbox").unwrap().on = true;
+        p2.routes.get_mut("chat_chatbox").unwrap().on = false;
+        p2.files[0] |= files::SRT;
+        p2.sync_graph();
+        let mut p2 = core.save_project(p2).unwrap();
+        p2.graph.set_node_enabled("in.mic", false).unwrap();
+        p2.sync_runtime_from_graph();
+        assert!(!p2.routes.get("mic_chatbox").on);
+        assert_eq!(p2.files[0] & files::SRT, 0);
+        assert!(p2.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+        let p2_off_saved = core.save_project(p2).unwrap();
+        let mut p2_off_reloaded = core.saved_projects().into_iter().find(|p| p.id == p2_off_saved.id).unwrap();
+        assert!(p2_off_reloaded.unresolved.is_empty());
+        assert!(p2_off_reloaded.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+
+        p2_off_reloaded.graph.set_node_enabled("in.mic", true).unwrap();
+        p2_off_reloaded.sync_runtime_from_graph();
+        assert!(p2_off_reloaded.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"), "SRT card must not vanish");
+        assert!(p2_off_reloaded.routes.get("mic_chatbox").on);
+        assert!(!p2_off_reloaded.routes.get("chat_chatbox").on);
+        assert_eq!(p2_off_reloaded.files[0] & files::SRT, files::SRT);
+        let p2_on_saved = core.save_project(p2_off_reloaded).unwrap();
+        let p2_on_reloaded = core.saved_projects().into_iter().find(|p| p.id == p2_on_saved.id).unwrap();
+        assert!(p2_on_reloaded.unresolved.is_empty());
+        assert!(core.select_project(p2_on_reloaded.clone(), core.delivery_epoch()));
+        assert!(core.output_route(Some("mic_chatbox")).on);
+        assert!(!core.output_route(Some("chat_chatbox")).on);
+        assert_eq!(core.active_project().unwrap().files[0] & files::SRT, files::SRT);
+        assert!(core.start_files(&p2_on_reloaded, rec_dir.path(), core.delivery_epoch()).is_ok());
+        core.stop_files();
+
+        // Regression 8a (Thread 8 / Major):
+        // Streaming template starts all OFF (`files == [0; 4]`); enabling `tpl.mic -> tpl.asr -> tpl.tx -> tpl.srt`
+        // sets `files[0] |= SRT` without spawning a duplicate `out.file.mic.srt`, survives save/reload,
+        // and records SRT through `select_project` + `start_files`.
+        let mut p3 = core.default_project().duplicate("StreamingSrt".into());
+        p3.graph = free_graph::WorkflowTemplate::Streaming.build_graph(&p3.tab);
+        p3.sync_runtime_from_graph();
+        assert_eq!(p3.files, [0; 4]);
+        for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
+            p3.graph.set_node_enabled(id, true).unwrap();
+        }
+        p3.sync_runtime_from_graph();
+        assert_eq!(p3.files[0] & files::SRT, files::SRT);
+        let p3_saved = core.save_project(p3).unwrap();
+        assert!(
+            !p3_saved.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"),
+            "Streaming template must not spawn duplicate canonical out.file.mic.srt"
+        );
+        let p3_reloaded = core.saved_projects().into_iter().find(|p| p.id == p3_saved.id).unwrap();
+        assert!(p3_reloaded.unresolved.is_empty());
+        assert!(core.select_project(p3_reloaded.clone(), core.delivery_epoch()));
+        assert_eq!(core.active_project().unwrap().files[0] & files::SRT, files::SRT);
+        assert!(
+            core.start_files(&p3_reloaded, rec_dir.path(), core.delivery_epoch()).is_ok(),
+            "applied Streaming template with tpl.srt enabled must be accepted by file recorder"
+        );
+        core.stop_files();
     }
 }

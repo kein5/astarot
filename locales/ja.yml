@@ -5306,6 +5306,8 @@ node_graph:
         toast_guard_bypass: "送信前確認と語句フィルターの保護を迂回する操作はできません。"
         toast_canonical_file_source: "このファイル出力は元の入力経路からのみ接続できます。"
         toast_plugin_unavailable: "プラグイン管理と同意ストアが未実装のためオフのまま保ちます。"
+        toast_upstream_unavailable: "上流のノードや接続がオフまたは未接続のためオンにできません。"
+        toast_splice_ambiguous: "複数の入力が集まるノードは配線を保ったまま消せません。"
         consent_title: "オンにする前の確認"
         consent_target_meta: "{{node}} ・ {{plan}}"
         consent_cancel: "やめておく"
