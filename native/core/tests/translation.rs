@@ -1364,7 +1364,7 @@ fn safe_mode_counts_the_local_model_from_its_load() {
         s.machine_memory = Arc::new(|| Machine { gpu: None, ram: Some((4 << 30) + 900 * MIB) });
     });
     // Text to speech reads Japanese with the in-app VOICEVOX, held in the main memory: 304 MiB.
-    let saved = json!({ "VOICE_SETTINGS": { "mode": "original", "routing": "external", "output_device": "Speakers", "japanese_engine": "voicevox_core" } });
+    let saved = json!({ "VOICE_SETTINGS": { "mode": "original", "routing": "external", "output_device": "Speakers", "japanese_engine": "voicevox_core", "engine_voice_id": "3" } });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
     let tts = |result: &Value| result["tts"].clone();

@@ -440,7 +440,7 @@ impl Core {
     /// The catalog downloads among the files of `profile`'s settings that the start's check
     /// refused (#517): gone, or not beginning as GGUF, as a download cut off at its start or
     /// damaged there leaves it. Files of one's own are left to their settings.
-    fn mark_unusable_downloads(&self, profile: Profile, settings: &Settings) {
+    pub(crate) fn mark_unusable_downloads(&self, profile: Profile, settings: &Settings) {
         let row = settings.profile(profile);
         let model = if profile == Profile::AsrListening { &row.listening_model } else { &row.model };
         for path in [model, &row.vad_model, &row.diarization_model, &row.voice_file] {

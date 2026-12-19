@@ -25,9 +25,14 @@ use serde_json::Value;
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::PageUi;
 
-/// Why the core refused a change, in words: the notice of its code where it has one that needs
-/// no value, else the general words with the code to report.
+/// Why the core refused a change, in words: the notice of its reason or code where it has one
+/// that needs no value, else the general words with the code to report.
 pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
+    if let Some(reason) = error.reason()
+        && let Some(key) = errors::key_in("realtime_toggle", reason).filter(|key| key.variables().is_empty())
+    {
+        return key.to_string();
+    }
     let code = error.error_code().unwrap_or_default();
     match errors::notice_key(code).filter(|key| key.variables().is_empty()) {
         Some(key) => key.to_string(),

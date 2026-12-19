@@ -334,6 +334,11 @@ impl AdvancedPage {
         self.log_folder_is_pending() && (auto_save || self.writes.is_pending(rows::LOGGER))
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_folder_check_for_test(&mut self, rx: std::sync::mpsc::Receiver<Result<String, &'static str>>) {
+        self.folder_check = Some(rx);
+    }
+
     /// Once a frame while the page is shown: takes the answers and what a picker chose, and
     /// asks for the state of the GPU check while one runs. Returns how long until the next look,
     /// while one is due.
