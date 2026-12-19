@@ -443,6 +443,25 @@ const FILE_FORMATS: [(&str, &str, u8, PortKind); 4] = [
     ("wav", "core.file.wav", files::WAV, PortKind::Audio),
 ];
 
+/// Returns `(source_name, canonical_upstream_node_id)` for a canonical `out.file.<source>.<fmt>` node.
+pub fn canonical_file_upstream(node_id: &str) -> Option<(&'static str, &'static str)> {
+    let rest = node_id.strip_prefix("out.file.")?;
+    let (source, fmt) = rest.split_once('.')?;
+    let src_idx = files::SOURCES.iter().position(|s| *s == source)?;
+    let (_, _, _, port_kind) = FILE_FORMATS.iter().find(|(f, ..)| *f == fmt)?;
+    let upstream = if *port_kind == PortKind::Audio {
+        "tts.self"
+    } else {
+        match src_idx {
+            0 => "tx.mic",
+            1 => "tx.chat",
+            2 => "tx.speaker",
+            _ => "tx.ocr",
+        }
+    };
+    Some((files::SOURCES[src_idx], upstream))
+}
+
 /// Default coordinates for the canonical built-in nodes, sized for 284 px × 118..144 px cards
 /// with generous horizontal clearance for cubic Bezier edges and zero overlap:
 /// - Upper band (outgoing: Mic & Typed chat -> ASR -> Translate -> Chatbox, plus TTS -> RVC -> Audio output)
@@ -476,7 +495,10 @@ pub fn default_xy(id: &str) -> [i32; 2] {
                     2 => 436,
                     _ => 592,
                 };
-                return [1424 + (fmt_idx / 2) * 348, base_y + (fmt_idx % 2) * 144];
+                // Dedicated non-overlapping file-output columns to the right of `out.audio` (1772 + 284 = 2056):
+                // each format occupies its own column (324 px pitch > 284 px card width) and each source keeps its own row
+                // (minimum 156 px vertical pitch > 118 px card height).
+                return [2120 + fmt_idx * 324, base_y];
             }
             [32, 748]
         }
@@ -528,6 +550,7 @@ pub enum GraphEditError {
     CycleDetected,
     PrivateSourceToPublicSink { source_kind: String, sink_kind: String },
     SafetyGuardBypass(String),
+    CanonicalFileSourceMismatch { expected_source: String },
     AutoFallbackForbidden,
 }
 
@@ -730,6 +753,7 @@ impl FreeGraph {
         let new_id = self.add_node(&src.kind, [src.xy[0] + offset[0], src.xy[1] + offset[1]])?;
         if let Some(dst) = self.nodes.iter_mut().find(|n| n.id == new_id) {
             dst.settings = src.settings;
+            dst.settings.remove("consentConfirmed");
             dst.settings.insert("enabled".into(), json!(false));
             if dst.kind == "core.chatbox" {
                 dst.settings.insert("guard".into(), json!("confirm_and_filter"));
@@ -863,18 +887,31 @@ impl FreeGraph {
             });
         }
         // Prevent rewiring around an active required guard into a public sink:
-        // if an existing removed edge came from a required guard node feeding a public sink
-        // and the new source is NOT that guard (nor downstream of it), refuse bypass!
+        // if an existing removed edge came from a required guard node feeding a public sink,
+        // `from_node` must be downstream of that guard along enabled edges AND no enabled path
+        // from an upstream source may bypass the guard into `to_node`.
         if is_public_sink_kind(&dst.kind) {
             for old in &removed {
                 if let Some(old_src) = self.nodes.iter().find(|n| n.id == old.from[0])
                     && old_src.is_required_guard()
                     && old_src.id != from_node
-                    && !candidate.is_reachable(&old_src.id, from_node)
+                    && (!candidate.is_reachable_enabled(&old_src.id, from_node)
+                        || candidate.has_enabled_source_bypass(&old_src.id, from_node))
                 {
                     return Err(GraphEditError::SafetyGuardBypass("rewire_bypassed_guard".into()));
                 }
             }
+        }
+        // Canonical file outputs (`out.file.<source>.<fmt>`) are backed by `Project.files[source]`,
+        // so refuse rewiring from a different recording source that would diverge from runtime output.
+        if let Some((expected_source, expected_upstream)) = canonical_file_upstream(to_node)
+            && self.nodes.iter().any(|n| n.id == expected_upstream)
+            && from_node != expected_upstream
+            && !candidate.is_reachable(expected_upstream, from_node)
+        {
+            return Err(GraphEditError::CanonicalFileSourceMismatch {
+                expected_source: expected_source.to_owned(),
+            });
         }
 
         self.edges = candidate.edges;
@@ -952,6 +989,16 @@ impl FreeGraph {
         for inc in &incoming {
             for out in &outgoing {
                 candidate.connect_ports(&inc.from[0], &inc.from[1], &out.to[0], &out.to[1])?;
+                if !(inc.is_enabled() && out.is_enabled())
+                    && let Some(new_edge) = candidate.edges.iter_mut().find(|e| {
+                        e.from[0] == inc.from[0]
+                            && e.from[1] == inc.from[1]
+                            && e.to[0] == out.to[0]
+                            && e.to[1] == out.to[1]
+                    })
+                {
+                    new_edge.enabled = Some(false);
+                }
             }
         }
         *self = candidate;
@@ -975,6 +1022,9 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
+        if node.kind == "core.plugin" {
+            return false;
+        }
         if let Some(explicit) = node.explicit_enabled() {
             return explicit;
         }
@@ -1021,6 +1071,62 @@ impl FreeGraph {
                         queue.push_back(next);
                     }
                 }
+            }
+        }
+        false
+    }
+
+    /// Returns true if `target_id` is reachable from `start_id` following enabled directed edges only.
+    pub fn is_reachable_enabled(&self, start_id: &str, target_id: &str) -> bool {
+        if start_id == target_id {
+            return true;
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(start_id);
+        queue.push_back(start_id);
+        while let Some(cur) = queue.pop_front() {
+            for e in &self.edges {
+                if e.from[0] == cur && e.is_enabled() {
+                    let next = e.to[0].as_str();
+                    if next == target_id {
+                        return true;
+                    }
+                    if visited.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Returns true if any enabled root/source node (no incoming enabled edges) can reach
+    /// `target_id` along enabled edges without passing through `guard_id`.
+    fn has_enabled_source_bypass(&self, guard_id: &str, target_id: &str) -> bool {
+        if guard_id == target_id {
+            return false;
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(target_id);
+        queue.push_back(target_id);
+        while let Some(cur) = queue.pop_front() {
+            let mut has_enabled_in = false;
+            for e in &self.edges {
+                if e.to[0] == cur && e.is_enabled() {
+                    has_enabled_in = true;
+                    let prev = e.from[0].as_str();
+                    if prev == guard_id {
+                        continue;
+                    }
+                    if visited.insert(prev) {
+                        queue.push_back(prev);
+                    }
+                }
+            }
+            if !has_enabled_in && cur != guard_id {
+                return true;
             }
         }
         false
@@ -1122,6 +1228,8 @@ impl FreeGraph {
                 && let Some((source, fmt)) = rest.split_once('.')
                 && let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source)
                 && let Some((_, _, bit, _)) = FILE_FORMATS.iter().find(|(f, ..)| *f == fmt)
+                && self.node_is_enabled(&n.id, &routes)
+                && self.edges.iter().any(|e| e.to[0] == n.id && e.is_enabled())
             {
                 file_bits[src_idx] |= *bit;
             }
@@ -1207,6 +1315,11 @@ impl FreeGraph {
                 && node.settings.get("guard").and_then(Value::as_str) != Some("confirm_and_filter")
             {
                 return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
+            }
+            if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) {
+                return Err(GraphValidationError::Invalid(
+                    "plugin node cannot be enabled without plugin registry and consent store".into(),
+                ));
             }
             if node.settings.get("bypassGuard").and_then(Value::as_bool) == Some(true) {
                 return Err(GraphValidationError::Invalid("safety guard bypass is forbidden".into()));
@@ -1389,10 +1502,12 @@ impl WorkflowTemplate {
             }
             GraphNode { id: id.to_owned(), kind: kind.to_owned(), version: 1, xy, settings }
         };
+        // Template nodes all start OFF (`enabled: false`), while edges remain structurally enabled
+        // so turning template nodes ON activates the existing wiring without having to rewire.
         let off_edge = |from_n: &str, from_p: &str, to_n: &str, to_p: &str| GraphEdge {
             from: [from_n.to_owned(), from_p.to_owned()],
             to: [to_n.to_owned(), to_p.to_owned()],
-            enabled: Some(false),
+            enabled: None,
         };
 
         match self {
@@ -1800,5 +1915,73 @@ mod tests {
             .settings
             .remove("guard");
         assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
+    }
+
+    #[test]
+    fn duplicate_strips_consent_and_plugin_enabled_is_rejected_and_file_cards_do_not_overlap() {
+        // 1. Default file card coordinates for all 16 canonical file nodes have zero pairwise overlap
+        //    and stay clear of `out.audio` ([1772, 252], width 284).
+        let mut rects = vec![([1772, 252], "out.audio".to_owned())];
+        for src in files::SOURCES {
+            for (fmt, ..) in FILE_FORMATS {
+                let id = format!("out.file.{src}.{fmt}");
+                rects.push((default_xy(&id), id));
+            }
+        }
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let ([x0, y0], ref id0) = rects[i];
+                let ([x1, y1], ref id1) = rects[j];
+                let overlap_x = x0 < x1 + 284 && x1 < x0 + 284;
+                let overlap_y = y0 < y1 + 118 && y1 < y0 + 118;
+                assert!(!(overlap_x && overlap_y), "{id0} ({x0},{y0}) overlaps {id1} ({x1},{y1})");
+            }
+        }
+
+        // 2. Duplicating a confirmed Talk AI / Chatbox node strips `consentConfirmed`.
+        let mut g = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+        let talk_ai = g.add_node("core.talk_ai", [200, 200]).unwrap();
+        g.nodes
+            .iter_mut()
+            .find(|n| n.id == talk_ai)
+            .unwrap()
+            .settings
+            .insert("consentConfirmed".into(), json!(true));
+        let dup = g.duplicate_node(&talk_ai, [40, 40]).unwrap();
+        let dup_node = g.nodes.iter().find(|n| n.id == dup).unwrap();
+        assert!(!dup_node.settings.contains_key("consentConfirmed"));
+        assert_eq!(dup_node.explicit_enabled(), Some(false));
+
+        // 3. Saved `core.plugin` with `enabled: true` fails `validate()` and reads as disabled.
+        let plugin = g.add_node("core.plugin", [400, 400]).unwrap();
+        g.nodes
+            .iter_mut()
+            .find(|n| n.id == plugin)
+            .unwrap()
+            .settings
+            .insert("enabled".into(), json!(true));
+        assert!(!g.node_is_enabled(&plugin, &RouteSwitches::default()));
+        assert!(matches!(g.validate(), Err(GraphValidationError::Invalid(_))));
+
+        // 4. Template edges start structurally enabled so enabling template nodes yields an enabled path,
+        //    and splicing disabled edges preserves disabled state.
+        let mut tpl = WorkflowTemplate::CaptionOnly.build_graph("1");
+        for node in &mut tpl.nodes {
+            node.settings.insert("enabled".into(), json!(true));
+        }
+        assert!(tpl.has_enabled_path("tpl.mic", "tpl.caption", &RouteSwitches::default()));
+        // Disable tpl.tx incoming edge and splice tpl.tx out -> resulting direct edge stays disabled.
+        tpl.edges
+            .iter_mut()
+            .find(|e| e.to[0] == "tpl.tx")
+            .unwrap()
+            .enabled = Some(false);
+        tpl.try_splice_remove_node("tpl.tx").unwrap();
+        let spliced = tpl
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tpl.asr" && e.to[0] == "tpl.caption" && e.to[1] == "translated")
+            .unwrap();
+        assert!(!spliced.is_enabled(), "spliced edge from disabled input must stay disabled");
     }
 }

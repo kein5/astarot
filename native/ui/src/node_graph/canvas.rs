@@ -265,6 +265,8 @@ pub struct KeyboardWireState {
     pub from_node: String,
     pub candidates: Vec<KeyboardWireCandidate>,
     pub candidate_index: usize,
+    /// True right after starting from a toolbar click until keyboard focus lands on the canvas/node.
+    pub focus_armed: bool,
 }
 
 impl KeyboardWireState {
@@ -350,6 +352,8 @@ pub struct GraphCanvas {
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
+    /// True when the background canvas should receive focus (after edge or marquee selection).
+    pending_canvas_focus: bool,
     /// Last node focused or navigated to, used as the single roving Tab stop.
     pub roving_focus_id: Option<String>,
     /// Currently selected edge (shows thick stroke + red × midpoint button).
@@ -432,19 +436,40 @@ impl GraphCanvas {
             from_node: from_node_id.to_owned(),
             candidates,
             candidate_index: 0,
+            focus_armed: true,
         });
+        self.request_focus_node(from_node_id.to_owned());
         true
     }
 
-    /// Handles keyboard input for active 2-step keyboard wiring in both wide and vertical modes.
+    /// Handles keyboard input for active 2-step keyboard wiring when the canvas/node owns focus.
     /// Returns `true` when keyboard wiring consumed the input on this frame.
     fn handle_keyboard_wire_input(
         &mut self,
         ui: &mut Ui<'_>,
         can_edit_graph: bool,
+        canvas_focused: bool,
         events: &mut Vec<CanvasEvent>,
     ) -> bool {
         if self.keyboard_wire.is_none() || !ui.input().preedit.is_empty() {
+            return false;
+        }
+        if !can_edit_graph {
+            // A modal or lock took over: cancel keyboard wiring without stealing modal keys.
+            self.keyboard_wire = None;
+            return false;
+        }
+        if canvas_focused {
+            if let Some(kw) = self.keyboard_wire.as_mut() {
+                kw.focus_armed = false;
+            }
+        } else {
+            // Focus is elsewhere (e.g. plan name field or toolbar): cancel once focus handoff passed
+            // and never steal keys from another focused widget.
+            let armed = self.keyboard_wire.as_ref().is_some_and(|kw| kw.focus_armed);
+            if !armed {
+                self.keyboard_wire = None;
+            }
             return false;
         }
         if ui.take_key(Key::Escape) {
@@ -472,8 +497,7 @@ impl GraphCanvas {
             return true;
         }
         if ui.take_key(Key::Enter) || ui.take_key(Key::Space) {
-            if can_edit_graph
-                && let Some(kw) = self.keyboard_wire.take()
+            if let Some(kw) = self.keyboard_wire.take()
                 && let Some(cand) = kw.candidates.get(kw.candidate_index)
             {
                 events.push(CanvasEvent::ConnectPorts {
@@ -521,10 +545,9 @@ impl GraphCanvas {
             }
         }
 
-        let kw_consumed = self.handle_keyboard_wire_input(ui, can_edit_graph, &mut events);
-
         if vertical_mode {
-            // Finalize any active wide-mode drag so previewed coordinates are not orphaned without Undo.
+            // Finalize any active wide-mode drag and clear wide-only placement / inline-rename
+            // overlays so shrinking the window never strands banners or blocks Undo/Redo.
             if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take()
                 && can_edit_graph
             {
@@ -536,7 +559,11 @@ impl GraphCanvas {
                     });
                 }
             }
-            self.show_vertical(ui, theme, catalog, selected_id, can_edit_graph, kw_consumed, &mut events);
+            if self.placing_kind.take().is_some() {
+                events.push(CanvasEvent::CancelPlacement);
+            }
+            self.inline_rename = None;
+            self.show_vertical(ui, theme, project, catalog, selected_id, can_edit_graph, &mut events);
             return events;
         }
 
@@ -570,7 +597,8 @@ impl GraphCanvas {
                 )
             })
             .collect();
-        let any_flowing = self.animate_active_edges
+        let animate_edges = self.animate_active_edges && !theme.motion.reduced;
+        let any_flowing = animate_edges
             && !emergency_stopped
             && edges_snapshot.iter().any(|e| e.flowing);
         let dash_phase = if any_flowing {
@@ -638,7 +666,6 @@ impl GraphCanvas {
             Some((lx, ly, display_kind_name(kind), glyph, color, in_p.len(), out_p.len()))
         });
         let theme_copy = *theme;
-        let animate_edges = self.animate_active_edges;
 
         let (_, outer_resp) = ui
             .stack()
@@ -649,11 +676,29 @@ impl GraphCanvas {
             .border(1.0, palette.border)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
-                let bg_resp = ui
+                const CANVAS_KEYS: [Key; 9] = [
+                    Key::Delete,
+                    Key::Backspace,
+                    Key::Escape,
+                    Key::Enter,
+                    Key::Space,
+                    Key::Up,
+                    Key::Down,
+                    Key::Left,
+                    Key::Right,
+                ];
+                let canvas_needs_keys = self.selected_edge.is_some()
+                    || !self.multi_selected.is_empty()
+                    || self.keyboard_wire.is_some()
+                    || self.pending_canvas_focus;
+                let mut bg_canvas = ui
                     .canvas(Sizing::FILL, Sizing::FILL)
                     .track_pointer()
-                    .aria_label(tr!(ng::CANVAS_LABEL))
-                    .paint(|p| {
+                    .aria_label(tr!(ng::CANVAS_LABEL));
+                if canvas_needs_keys {
+                    bg_canvas = bg_canvas.keys(&CANVAS_KEYS);
+                }
+                let bg_resp = bg_canvas.paint(|p| {
                         let (vw, vh) = p.size();
                         p.rect(Rect::new(0.0, 0.0, vw, vh), palette.rail);
                         if camera.zoom >= LOD_DETAIL_THRESHOLD {
@@ -663,6 +708,10 @@ impl GraphCanvas {
                             paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
                         }
                     });
+                if self.pending_canvas_focus {
+                    ui.focus(&bg_resp);
+                    self.pending_canvas_focus = false;
+                }
 
                 // Layer 2: CPUI 0.4.0 subtree scale/translate container hosting individual
                 // variable-height 3-tier focusable node widgets (Decision 366 Q5).
@@ -772,7 +821,6 @@ impl GraphCanvas {
                     selected_id,
                     wheel_zoom,
                     can_edit_graph,
-                    kw_consumed,
                     &mut events,
                 );
             });
@@ -853,10 +901,10 @@ impl GraphCanvas {
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        project: &Project,
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
         can_edit_graph: bool,
-        kw_consumed: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let lanes = [
@@ -864,6 +912,18 @@ impl GraphCanvas {
             (NodeLane::Incoming, ng::LANE_INCOMING),
             (NodeLane::Files, ng::LANE_FILES),
         ];
+        let kw_target = self.keyboard_wire.as_ref().and_then(|kw| {
+            let cand = kw.current()?;
+            let node = project.graph.nodes.iter().find(|n| n.id == cand.to_node)?;
+            let port_label = super::catalog::port_display_label(
+                &node.kind,
+                PortDirection::In,
+                &cand.to_port,
+                cand.port_kind,
+            );
+            Some((cand.to_node.clone(), port_label))
+        });
+        let mut row_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
         let (_, area) = ui
             .scroll()
             .fill()
@@ -885,14 +945,26 @@ impl GraphCanvas {
                         for meta in lane_nodes {
                             let is_selected = selected_id == Some(meta.id.as_str());
                             let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
-                            let aria = node_aria_label(meta, is_selected);
+                            let kw_port = kw_target
+                                .as_ref()
+                                .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
+                            let base_aria = node_aria_label(meta, is_selected);
+                            let aria = if let Some(plabel) = kw_port {
+                                format!("{base_aria} · → {plabel}")
+                            } else {
+                                base_aria
+                            };
                             let short_status = truncate_chars(&meta.status_line, 20);
-                            let label = format!("{:02}  {} · {}", meta.number, meta.title, short_status);
+                            let label = if let Some(plabel) = kw_port {
+                                format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
+                            } else {
+                                format!("{:02}  {} · {}", meta.number, meta.title, short_status)
+                            };
                             let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
                                 ui.button(&label)
                                     .small()
-                                    .when(is_selected, |b| b.primary())
-                                    .when(!is_selected, |b| b.outline())
+                                    .when(is_selected || kw_port.is_some(), |b| b.primary())
+                                    .when(!is_selected && kw_port.is_none(), |b| b.outline())
                                     .w_fill()
                                     .tab_stop(is_roving)
                                     .aria_label(&aria)
@@ -909,16 +981,23 @@ impl GraphCanvas {
                                     focus_inspector: false,
                                 });
                             }
-                            if resp.focused() && ui.input().preedit.is_empty() && !kw_consumed {
-                                self.handle_node_keyboard(ui, None, &meta.id, catalog, can_edit_graph, events);
-                                if ui.input().text.contains('/') {
-                                    events.push(CanvasEvent::OpenSearch);
-                                }
-                            }
+                            row_resps.push((meta.id.clone(), resp));
                         }
                     }
                 });
             });
+        let any_row_focused = row_resps.iter().any(|(_, r)| r.focused());
+        let kw_consumed = self.handle_keyboard_wire_input(ui, can_edit_graph, any_row_focused, events);
+        if !kw_consumed && ui.input().preedit.is_empty() {
+            for (id, resp) in &row_resps {
+                if resp.focused() {
+                    self.handle_node_keyboard(ui, None, id, catalog, can_edit_graph, events);
+                    if ui.input().text.contains('/') {
+                        events.push(CanvasEvent::OpenSearch);
+                    }
+                }
+            }
+        }
         self.viewport = area.rect();
     }
 
@@ -934,7 +1013,6 @@ impl GraphCanvas {
         selected_id: Option<&str>,
         wheel_zoom: bool,
         can_edit_graph: bool,
-        kw_consumed: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let viewport = bg_resp.rect();
@@ -983,8 +1061,9 @@ impl GraphCanvas {
             return;
         }
 
-        // 0.5. Keyboard 2-step wiring was handled before layout branching; skip conflicting keys.
-        if kw_consumed {
+        // 0.5. Keyboard 2-step wiring owns keys ONLY when the canvas or a node has focus.
+        let canvas_focused = bg_resp.focused() || node_resps.iter().any(|(_, r)| r.focused());
+        if self.handle_keyboard_wire_input(ui, can_edit_graph, canvas_focused, events) {
             return;
         }
 
@@ -1163,6 +1242,8 @@ impl GraphCanvas {
             if let Some(hit_edge) = hit_test_edges(edges_snapshot, self.camera, lx, ly) {
                 self.selected_edge = Some(hit_edge);
                 self.multi_selected.clear();
+                self.pending_canvas_focus = true;
+                ui.focus(bg_resp);
                 events.push(CanvasEvent::ClearSelection);
             } else if ui.input().shift {
                 self.selected_edge = None;
@@ -1267,11 +1348,15 @@ impl GraphCanvas {
                         // Releasing while locked, over the overlay drawer, or outside the viewport
                         // cancels the wire preview instead of committing or triggering Link Release.
                         if can_edit_graph && pointer_in_viewport {
-                            // Find nearest compatible port within magnetic snap radius (sorted by distance).
-                            if let Some((target_node, target_port)) = find_nearest_compatible_port(
+                            // Find nearest visible compatible port within magnetic snap radius
+                            // (excluding ports outside the viewport or covered by the overlay drawer).
+                            if let Some((target_node, target_port)) = find_nearest_compatible_port_visible(
                                 nodes_by_id,
                                 &wire,
                                 WIRE_SNAP_RADIUS,
+                                self.camera,
+                                viewport,
+                                self.overlay_rect,
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
@@ -1321,6 +1406,10 @@ impl GraphCanvas {
                             if nx1 >= rx0 && nx0 <= rx1 && ny1 >= ry0 && ny0 <= ry1 {
                                 self.multi_selected.insert(node.id.clone());
                             }
+                        }
+                        if !self.multi_selected.is_empty() {
+                            self.pending_canvas_focus = true;
+                            ui.focus(bg_resp);
                         }
                     }
                 }
@@ -1398,6 +1487,33 @@ pub fn find_nearest_compatible_port(
     wire: &WireDragState,
     max_radius: f32,
 ) -> Option<(String, String)> {
+    find_nearest_compatible_port_inner(nodes_by_id, wire, max_radius, None)
+}
+
+/// Finds the nearest visible compatible target port within `max_radius` (graph px),
+/// skipping candidates outside `viewport` or covered by `overlay_rect`.
+fn find_nearest_compatible_port_visible(
+    nodes_by_id: &HashMap<&str, &GraphNode>,
+    wire: &WireDragState,
+    max_radius: f32,
+    camera: Camera,
+    viewport: Rect,
+    overlay_rect: Option<Rect>,
+) -> Option<(String, String)> {
+    find_nearest_compatible_port_inner(
+        nodes_by_id,
+        wire,
+        max_radius,
+        Some((camera, viewport, overlay_rect)),
+    )
+}
+
+fn find_nearest_compatible_port_inner(
+    nodes_by_id: &HashMap<&str, &GraphNode>,
+    wire: &WireDragState,
+    max_radius: f32,
+    visibility: Option<(Camera, Rect, Option<Rect>)>,
+) -> Option<(String, String)> {
     let target_dir = match wire.from_dir {
         PortDirection::Out => PortDirection::In,
         PortDirection::In => PortDirection::Out,
@@ -1419,6 +1535,16 @@ pub fn find_nearest_compatible_port(
             let (lx, ly) = port_center_local(target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
+            if let Some((camera, viewport, overlay_rect)) = visibility {
+                let (vx, vy) = camera.graph_to_local(gx, gy);
+                let wx = viewport.x + vx;
+                let wy = viewport.y + vy;
+                if !viewport.contains(wx, wy)
+                    || overlay_rect.is_some_and(|ov| ov.contains(wx, wy))
+                {
+                    continue;
+                }
+            }
             let dist = (wire.current_graph.0 - gx).hypot(wire.current_graph.1 - gy);
             if dist <= max_radius && best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
                 best = Some((dist, node.id.clone(), p.id.to_owned()));
@@ -2027,5 +2153,36 @@ mod tests {
         // Probe at x = 1250 (halfway between coarse sample points on a 2400px straight edge).
         let hit = hit_test_edges(&[edge], cam, 1250.0, 103.0);
         assert!(hit.is_some(), "segment distance check must hit long edges between sample points");
+    }
+
+    #[test]
+    fn snap_excludes_ports_hidden_behind_overlay_drawer() {
+        let project = sample_project();
+        let nodes_by_id: HashMap<&str, &GraphNode> =
+            project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let asr = nodes_by_id["asr.mic"];
+        let (px, py) = port_center_local(PortDirection::In, 0);
+        let gx = asr.xy[0] as f32 + px;
+        let gy = asr.xy[1] as f32 + py;
+        let wire = WireDragState {
+            from_node: "in.mic".into(),
+            from_port: "audio".into(),
+            from_dir: PortDirection::Out,
+            port_kind: PortKind::Audio,
+            current_graph: (gx - 12.0, gy),
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        let viewport = Rect::new(0.0, 0.0, 1280.0, 720.0);
+        // Without overlay, asr.mic:audio snaps.
+        assert_eq!(
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, None),
+            Some(("asr.mic".into(), "audio".into()))
+        );
+        // With an overlay covering asr.mic's input port, it is excluded from snap candidates.
+        let overlay = Rect::new(gx - 20.0, 0.0, 400.0, 720.0);
+        assert_eq!(
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, Some(overlay)),
+            None
+        );
     }
 }

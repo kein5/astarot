@@ -136,15 +136,36 @@ struct PlanDraft {
     redo: Vec<Project>,
     /// Monotonic edit sequence incremented on every edit, undo, or redo.
     edit_seq: u64,
+    /// Canonical routes that were ON before a node-off/disconnect edit auto-disabled them,
+    /// so turning the node back ON restores only previously enabled routes.
+    auto_disabled_routes: BTreeSet<&'static str>,
+    /// Canonical file bits that were ON before a node-off/disconnect edit auto-disabled them.
+    auto_disabled_files: [u8; 4],
 }
 
 impl PlanDraft {
     fn new_saved(project: Project) -> Self {
-        Self { base: Some(project.clone()), project, undo: Vec::new(), redo: Vec::new(), edit_seq: 0 }
+        Self {
+            base: Some(project.clone()),
+            project,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            edit_seq: 0,
+            auto_disabled_routes: BTreeSet::new(),
+            auto_disabled_files: [0; 4],
+        }
     }
 
     fn new_unsaved(project: Project) -> Self {
-        Self { base: None, project, undo: Vec::new(), redo: Vec::new(), edit_seq: 0 }
+        Self {
+            base: None,
+            project,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            edit_seq: 0,
+            auto_disabled_routes: BTreeSet::new(),
+            auto_disabled_files: [0; 4],
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -402,18 +423,36 @@ impl NodeGraphViewState {
         self.toast.as_ref().map(|t| t.message.as_str())
     }
 
-    fn capture_stop_snapshot(project: &Project) -> EmergencyStopSnapshot {
-        let active_node_ids: Vec<String> = project
-            .graph
-            .nodes
-            .iter()
-            .filter(|n| project.graph.node_is_enabled(&n.id, &project.routes))
-            .map(|n| n.id.clone())
-            .collect();
+    fn capture_stop_snapshot_for_audience(
+        project: &Project,
+        audience: &LiveAudienceSummary,
+    ) -> EmergencyStopSnapshot {
+        let live_ids = compute_live_node_ids(project, audience);
+        let active_node_ids: Vec<String> = if !live_ids.is_empty() {
+            project
+                .graph
+                .nodes
+                .iter()
+                .filter(|n| live_ids.contains(&n.id))
+                .map(|n| n.id.clone())
+                .collect()
+        } else {
+            project
+                .graph
+                .nodes
+                .iter()
+                .filter(|n| project.graph.node_is_enabled(&n.id, &project.routes))
+                .map(|n| n.id.clone())
+                .collect()
+        };
         EmergencyStopSnapshot {
             active_node_ids,
             manual_overrides: BTreeSet::new(),
         }
+    }
+
+    fn capture_stop_snapshot(project: &Project) -> EmergencyStopSnapshot {
+        Self::capture_stop_snapshot_for_audience(project, &LiveAudienceSummary::default())
     }
 
     /// Enters Emergency Stop immediately without altering individual node on/off settings.
@@ -649,6 +688,9 @@ impl NodeGraphViewState {
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG);
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
+        if modal_open || discard_open {
+            self.canvas.keyboard_wire = None;
+        }
         if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
                 if self.pending_consent.is_some() {
@@ -680,6 +722,11 @@ impl NodeGraphViewState {
             && !self.emergency_stopped
             && !self.stop_pending
             && !cx.projects.stopping;
+        let live_nodes = if workflow_running {
+            compute_live_node_ids(&project_snapshot, cx.audience)
+        } else {
+            BTreeSet::new()
+        };
         // Real Safe Mode hold state from core readiness is wired in the follow-up PR;
         // never fabricate Safe Mode card states or notices from test-only ID sets.
         let no_safe_mode_holds = BTreeSet::new();
@@ -688,7 +735,7 @@ impl NodeGraphViewState {
             config_summary,
             self.emergency_stopped,
             &no_safe_mode_holds,
-            workflow_running,
+            &live_nodes,
         );
         let unlocked = !cx.projects.busy;
         let can_edit_graph =
@@ -1106,7 +1153,9 @@ impl NodeGraphViewState {
                         .response()
                 });
                 if stop_all.clicked() && can_stop_all {
-                    self.pending_stop_snapshot = Some(Self::capture_stop_snapshot(project));
+                    let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
+                    self.pending_stop_snapshot =
+                        Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
                     self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
                     self.stop_pending = true;
                     self.emergency_stopped = false;
@@ -1352,7 +1401,7 @@ impl NodeGraphViewState {
             });
         }
 
-        // 2. Keyboard 2-step wiring status banner.
+        // 2. Keyboard 2-step wiring status banner (names both source and current target node + port).
         if let Some(kw) = self.canvas.keyboard_wire.clone() {
             let base_name = catalog
                 .iter()
@@ -1373,9 +1422,30 @@ impl NodeGraphViewState {
             } else {
                 base_name
             };
+            let to_name = if let Some(cand) = kw.current() {
+                let target_title = catalog
+                    .iter()
+                    .find(|m| m.id == cand.to_node)
+                    .map(|m| m.title.clone())
+                    .unwrap_or_else(|| cand.to_node.clone());
+                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == cand.to_node) {
+                    let port_label = catalog::port_display_label(
+                        &node.kind,
+                        PortDirection::In,
+                        &cand.to_port,
+                        cand.port_kind,
+                    );
+                    format!("{target_title} ({port_label})")
+                } else {
+                    target_title
+                }
+            } else {
+                String::new()
+            };
             let msg = tr!(
                 ng::stage2::KEYBOARD_WIRE_BANNER,
                 from = from_name,
+                to = to_name,
                 current = kw.candidate_index + 1,
                 total = kw.candidates.len()
             )
@@ -2010,12 +2080,23 @@ impl NodeGraphViewState {
         };
         match connect_res {
             Ok(outcome) => {
+                let mut turned_off_routes = Vec::new();
+                let mut turned_off_files = Vec::new();
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                    candidate.sync_routes_from_graph();
+                    turned_off_routes = candidate.sync_routes_from_graph();
+                    turned_off_files = candidate.sync_files_from_graph();
                 }
                 self.ensure_editable_draft(projects);
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                     let prev = draft.project.clone();
+                    for r in turned_off_routes {
+                        draft.auto_disabled_routes.insert(r);
+                    }
+                    for (si, bit) in turned_off_files {
+                        draft.auto_disabled_files[si] |= bit;
+                    }
+                    candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
+                    candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
                     candidate.id = draft.project.id;
                     candidate.revision = draft.project.revision;
                     candidate.name = draft.project.name.clone();
@@ -2074,19 +2155,32 @@ impl NodeGraphViewState {
         let mut candidate = snap;
         match candidate.graph.set_node_enabled(node_id, target_on) {
             Ok(true) => {
+                let mut turned_off_routes = Vec::new();
+                let mut turned_off_files = Vec::new();
                 if !target_on {
-                    candidate.sync_routes_from_graph();
+                    turned_off_routes = candidate.sync_routes_from_graph();
+                    turned_off_files = candidate.sync_files_from_graph();
                 }
                 self.ensure_editable_draft(projects);
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                     let prev = draft.project.clone();
+                    for r in turned_off_routes {
+                        draft.auto_disabled_routes.insert(r);
+                    }
+                    for (si, bit) in turned_off_files {
+                        draft.auto_disabled_files[si] |= bit;
+                    }
+                    if target_on {
+                        candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
+                        candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
+                    }
                     candidate.id = draft.project.id;
                     candidate.revision = draft.project.revision;
                     candidate.name = draft.project.name.clone();
                     draft.project = candidate;
                     draft.push_undo(prev);
                     // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
-                    // must NOT discard `pre_stop_snapshot` ("止める前に戻す" stays available!).
+                    // must NOT discard `pre_stop_snapshot`.
                     if target_on
                         && let Some(es) = self.pre_stop_snapshot.as_mut()
                     {
@@ -2110,12 +2204,23 @@ impl NodeGraphViewState {
         let mut candidate = self.current_project(projects);
         match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
             Ok(outcome) => {
+                let mut turned_off_routes = Vec::new();
+                let mut turned_off_files = Vec::new();
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                    candidate.sync_routes_from_graph();
+                    turned_off_routes = candidate.sync_routes_from_graph();
+                    turned_off_files = candidate.sync_files_from_graph();
                 }
                 self.ensure_editable_draft(projects);
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                     let prev = draft.project.clone();
+                    for r in turned_off_routes {
+                        draft.auto_disabled_routes.insert(r);
+                    }
+                    for (si, bit) in turned_off_files {
+                        draft.auto_disabled_files[si] |= bit;
+                    }
+                    candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
+                    candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
                     candidate.id = draft.project.id;
                     candidate.revision = draft.project.revision;
                     candidate.name = draft.project.name.clone();
@@ -2137,10 +2242,17 @@ impl NodeGraphViewState {
             .disconnect_edge(&key.from_node, &key.from_port, &key.to_node, &key.to_port)
             .is_some()
         {
-            candidate.sync_routes_from_graph();
+            let turned_off_routes = candidate.sync_routes_from_graph();
+            let turned_off_files = candidate.sync_files_from_graph();
             self.ensure_editable_draft(projects);
             if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                 let prev = draft.project.clone();
+                for r in turned_off_routes {
+                    draft.auto_disabled_routes.insert(r);
+                }
+                for (si, bit) in turned_off_files {
+                    draft.auto_disabled_files[si] |= bit;
+                }
                 candidate.id = draft.project.id;
                 candidate.revision = draft.project.revision;
                 candidate.name = draft.project.name.clone();
@@ -2156,10 +2268,17 @@ impl NodeGraphViewState {
         match candidate.graph.remove_node(id) {
             Ok(removed) => {
                 candidate.clear_canonical_file_bit(id);
-                candidate.sync_routes_from_graph();
+                let turned_off_routes = candidate.sync_routes_from_graph();
+                let turned_off_files = candidate.sync_files_from_graph();
                 self.ensure_editable_draft(projects);
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                     let prev = draft.project.clone();
+                    for r in turned_off_routes {
+                        draft.auto_disabled_routes.insert(r);
+                    }
+                    for (si, bit) in turned_off_files {
+                        draft.auto_disabled_files[si] |= bit;
+                    }
                     candidate.id = draft.project.id;
                     candidate.revision = draft.project.revision;
                     candidate.name = draft.project.name.clone();
@@ -2270,10 +2389,17 @@ impl NodeGraphViewState {
             }
         }
         if removed_count > 0 {
-            candidate.sync_routes_from_graph();
+            let turned_off_routes = candidate.sync_routes_from_graph();
+            let turned_off_files = candidate.sync_files_from_graph();
             self.ensure_editable_draft(projects);
             if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                 let prev = draft.project.clone();
+                for r in turned_off_routes {
+                    draft.auto_disabled_routes.insert(r);
+                }
+                for (si, bit) in turned_off_files {
+                    draft.auto_disabled_files[si] |= bit;
+                }
                 candidate.id = draft.project.id;
                 candidate.revision = draft.project.revision;
                 candidate.name = draft.project.name.clone();
@@ -2310,6 +2436,9 @@ impl NodeGraphViewState {
             }
             GraphEditError::SafetyGuardBypass(_) | GraphEditError::AutoFallbackForbidden => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
+            }
+            GraphEditError::CanonicalFileSourceMismatch { .. } => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_CANONICAL_FILE_SOURCE.to_string())
             }
             GraphEditError::UnknownNodeKind(_)
             | GraphEditError::MissingNode(_)
@@ -2474,6 +2603,63 @@ impl NodeGraphViewState {
             self.record_viewport_dirty();
         }
     }
+}
+
+/// Computes the exact set of node IDs actively participating in a live runtime output according
+/// to `audience` (propagating backwards from live sinks along enabled edges/nodes), so idle voice
+/// or chatbox lanes are never shown as `Running` merely because captions or another route is live.
+fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> BTreeSet<String> {
+    let chatbox_live = audience
+        .active_routes
+        .iter()
+        .any(|r| r == &ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
+    let vmic_live = audience
+        .active_routes
+        .iter()
+        .any(|r| r == &ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
+    let speaker_live = audience
+        .active_routes
+        .iter()
+        .any(|r| r == &ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
+    let captions_live = audience
+        .active_routes
+        .iter()
+        .any(|r| r == &ng::LIVE_AUDIENCE_CAPTIONS.to_string());
+    let files_live = audience.recording_files.is_some();
+
+    let mut live = BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+
+    for node in &project.graph.nodes {
+        if !project.graph.node_is_enabled(&node.id, &project.routes) {
+            continue;
+        }
+        let is_live_sink = match node.kind.as_str() {
+            "core.chatbox" => chatbox_live,
+            "core.output" => vmic_live,
+            "core.speaker_output" => speaker_live,
+            "core.caption" => captions_live,
+            k if k.starts_with("core.file.") => files_live,
+            _ => false,
+        };
+        if is_live_sink && live.insert(node.id.clone()) {
+            queue.push_back(node.id.clone());
+        }
+    }
+
+    while let Some(cur) = queue.pop_front() {
+        for e in &project.graph.edges {
+            if e.to[0] == cur
+                && e.is_enabled()
+                && project.graph.node_is_enabled(&e.from[0], &project.routes)
+                && live.insert(e.from[0].clone())
+            {
+                queue.push_back(e.from[0].clone());
+            }
+        }
+    }
+
+    live
 }
 
 #[cfg(test)]
@@ -3022,5 +3208,58 @@ mod tests {
             "resumed UI must not expose unwired restore control"
         );
         assert!(resumed_labels.iter().any(|l| l.contains(&ng::LIVE_AUDIENCE_CAPTIONS.to_string())));
+    }
+
+    #[test]
+    fn live_node_isolation_keeps_idle_voice_lane_stopped_when_only_captions_are_live() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let audience = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            has_external_audience: false,
+            recording_files: None,
+        };
+        let live = compute_live_node_ids(&projects.default, &audience);
+        assert!(live.contains("out.caption"));
+        assert!(live.contains("in.speaker"));
+        assert!(!live.contains("tts.self"), "idle TTS must not be marked live when only captions run");
+        assert!(!live.contains("rvc.self"), "idle RVC must not be marked live when only captions run");
+        assert!(!live.contains("out.audio"), "idle virtual mic must not be marked live when only captions run");
+        assert!(!live.contains("out.chatbox"), "idle chatbox must not be marked live when only captions run");
+    }
+
+    #[test]
+    fn toggling_node_off_then_back_on_restores_auto_disabled_route_only() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        let draft_id = view.current_plan_id();
+        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+
+        // Turn `in.mic` OFF -> `mic_chatbox.on` becomes false and recorded in `auto_disabled_routes`.
+        view.toggle_node_with_consent("in.mic", Some(false), &projects);
+        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+
+        // Turn `in.mic` back ON -> `mic_chatbox.on` is restored to true!
+        view.toggle_node_with_consent("in.mic", Some(true), &projects);
+        assert!(
+            view.drafts[&draft_id].project.routes.get("mic_chatbox").on,
+            "toggling in.mic back ON must restore previously-ON mic_chatbox route"
+        );
+    }
+
+    #[test]
+    fn stop_snapshot_captures_active_live_nodes_rather_than_displayed_empty_draft() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let audience = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            has_external_audience: false,
+            recording_files: None,
+        };
+        let snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&projects.default, &audience);
+        assert!(snap.active_node_ids.iter().any(|id| id == "out.caption"));
+        assert!(!snap.active_node_ids.iter().any(|id| id == "out.audio"));
     }
 }

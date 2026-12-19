@@ -99,17 +99,18 @@ pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
 /// [`astarot_core::controller::messages::plan::free_graph::FreeGraph::logical_order`].
 pub fn build_node_catalog(project: &Project) -> Vec<NodeMeta> {
     let empty = BTreeSet::new();
-    build_node_catalog_with_state(project, &project.config_summary, false, &empty, true)
+    let all_ids: BTreeSet<String> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+    build_node_catalog_with_state(project, &project.config_summary, false, &empty, &all_ids)
 }
 
 /// Builds ordered metadata enriched with live runtime state (emergency stop, safe mode holds,
-/// missing inputs, and real config summary values).
+/// per-node live execution state, missing inputs, and real config summary values).
 pub fn build_node_catalog_with_state(
     project: &Project,
     config_summary: &NodeConfigSummary,
     emergency_stopped: bool,
     safe_mode_blocked: &BTreeSet<String>,
-    workflow_running: bool,
+    live_nodes: &BTreeSet<String>,
 ) -> Vec<NodeMeta> {
     let order = project.graph.logical_order();
     let mut catalog = Vec::with_capacity(order.len());
@@ -124,7 +125,7 @@ pub fn build_node_catalog_with_state(
             idx + 1,
             emergency_stopped,
             safe_mode_blocked.contains(&node.id),
-            workflow_running,
+            live_nodes.contains(&node.id),
         ));
     }
     catalog
@@ -137,7 +138,7 @@ fn describe_node(
     number: usize,
     emergency_stopped: bool,
     stopped_by_safe_mode: bool,
-    workflow_running: bool,
+    node_running: bool,
 ) -> NodeMeta {
     let route_id = route_id_for_node(&node.id);
     let enabled = project.graph.node_is_enabled(&node.id, &project.routes);
@@ -192,7 +193,7 @@ fn describe_node(
         NodeCardState::StoppedBySafeMode
     } else if missing_input {
         NodeCardState::InputDisconnected
-    } else if !workflow_running {
+    } else if !node_running {
         NodeCardState::StoppedByWorkflow
     } else {
         NodeCardState::Running

@@ -188,19 +188,25 @@ pub fn port_center_widget(dir: PortDirection, index: usize) -> (f32, f32) {
 
 /// Hit-tests a pointer position given in **card-body coordinates** (`gx - node.xy[0]`, `gy - node.xy[1]`).
 pub fn hit_test_card(card_x: f32, card_y: f32, in_count: usize, out_count: usize) -> CardHitZone {
-    // 1. Port circles get priority with a generous 18 px hit radius for effortless wiring.
+    // 1. Port circles get priority with a generous 18 px hit radius; pick the closest port when hit circles overlap.
     const PORT_HIT_RADIUS: f32 = 18.0;
+    let mut best_port: Option<(f32, PortDirection, usize)> = None;
     for i in 0..in_count {
         let (px, py) = port_center_local(PortDirection::In, i);
-        if (card_x - px).hypot(card_y - py) <= PORT_HIT_RADIUS {
-            return CardHitZone::Port { dir: PortDirection::In, index: i };
+        let d = (card_x - px).hypot(card_y - py);
+        if d <= PORT_HIT_RADIUS && best_port.is_none_or(|(bd, ..)| d < bd) {
+            best_port = Some((d, PortDirection::In, i));
         }
     }
     for i in 0..out_count {
         let (px, py) = port_center_local(PortDirection::Out, i);
-        if (card_x - px).hypot(card_y - py) <= PORT_HIT_RADIUS {
-            return CardHitZone::Port { dir: PortDirection::Out, index: i };
+        let d = (card_x - px).hypot(card_y - py);
+        if d <= PORT_HIT_RADIUS && best_port.is_none_or(|(bd, ..)| d < bd) {
+            best_port = Some((d, PortDirection::Out, i));
         }
+    }
+    if let Some((_, dir, index)) = best_port {
+        return CardHitZone::Port { dir, index };
     }
 
     // 2. Header toggle pill (with 4 px vertical comfort padding).
@@ -832,5 +838,12 @@ mod tests {
         assert_eq!(hit_test_card(TOGGLE_X + 10.0, TOGGLE_Y + 10.0, 1, 1), CardHitZone::Toggle);
         assert_eq!(hit_test_card(TITLE_X + 20.0, TITLE_Y + 12.0, 1, 1), CardHitZone::Title);
         assert_eq!(hit_test_card(120.0, 66.0, 1, 1), CardHitZone::Body);
+
+        // When hit radii of two adjacent input ports (y=97 and y=123) overlap at (1, 115),
+        // the closer port (index 1, dist 8.1) must win over index 0 (dist 18.0).
+        assert_eq!(
+            hit_test_card(1.0, 115.0, 2, 0),
+            CardHitZone::Port { dir: PortDirection::In, index: 1 }
+        );
     }
 }

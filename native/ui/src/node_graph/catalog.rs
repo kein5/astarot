@@ -101,7 +101,7 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
-        "core.tts" => ng::stage2::KIND_IRODORI.to_string(),
+        "core.tts" => ng::node_kind::TTS.to_string(),
         "core.tts.voicevox" => ng::stage2::KIND_VOICEVOX.to_string(),
         "core.tts.irodori" => ng::stage2::KIND_IRODORI.to_string(),
         "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
@@ -123,13 +123,15 @@ pub fn kind_description(kind: &str) -> String {
         "core.mic" => ng::stage2::DESC_MIC.to_string(),
         "core.speaker" => ng::stage2::DESC_SPEAKER.to_string(),
         "core.chat" => ng::stage2::DESC_CHAT.to_string(),
+        "core.ocr" => ng::stage2::DESC_OCR.to_string(),
         "core.asr" => ng::stage2::DESC_ASR.to_string(),
         "core.translate" => ng::stage2::DESC_TRANSLATE.to_string(),
         "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
+        "core.tts" => ng::stage2::DESC_TTS.to_string(),
         "core.tts.voicevox" => ng::stage2::DESC_VOICEVOX.to_string(),
-        "core.tts.irodori" | "core.tts" => ng::stage2::DESC_IRODORI.to_string(),
+        "core.tts.irodori" => ng::stage2::DESC_IRODORI.to_string(),
         "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
@@ -981,7 +983,19 @@ impl TemplateDialog {
                             });
                         });
 
-                        let can_create = !self.name.trim().is_empty() && ui.input().preedit.is_empty();
+                        let trimmed_name = self.name.trim();
+                        let name_error = if trimmed_name.chars().count() > 64 {
+                            Some(ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string())
+                        } else if trimmed_name.chars().any(char::is_control) {
+                            Some(ng::stage2::TEMPLATE_NAME_INVALID.to_string())
+                        } else {
+                            None
+                        };
+                        if let Some(err) = &name_error {
+                            status_readout(ui, theme, ReadoutTone::Failed, err);
+                        }
+                        let can_create =
+                            !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
                         ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
                             let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
                             if cancel.clicked() {
@@ -996,7 +1010,7 @@ impl TemplateDialog {
                                 .response();
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {
                                 action = Some(TemplateDialogAction::Create {
-                                    name: self.name.trim().to_owned(),
+                                    name: trimmed_name.to_owned(),
                                     template: self.selected,
                                 });
                             }
@@ -1110,5 +1124,15 @@ mod tests {
         assert!(!kinds.contains(&"core.translate"));
         assert!(!kinds.contains(&"core.chatbox"));
         assert!(!kinds.contains(&"core.mic"));
+    }
+
+    #[test]
+    fn canonical_tts_and_ocr_use_accurate_engine_neutral_names_and_descriptions() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        assert_eq!(display_kind_name("core.tts"), ng::node_kind::TTS.to_string());
+        assert_eq!(kind_description("core.tts"), ng::stage2::DESC_TTS.to_string());
+        assert_ne!(kind_description("core.tts"), kind_description("core.tts.irodori"));
+        assert_eq!(kind_description("core.ocr"), ng::stage2::DESC_OCR.to_string());
+        assert_ne!(kind_description("core.ocr"), kind_description("core.plugin"));
     }
 }
