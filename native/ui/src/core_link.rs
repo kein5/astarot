@@ -130,12 +130,13 @@ const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker
 /// meter, that the core stopped a volume check by itself, and whether VAD can be used. The last
 /// two are no `/run/…` lines, so they would not be kept at all; the first come too often to
 /// keep. A screen reads the newest of each with [`CoreLink::latest_push`].
-const NEWEST_ONLY: [&str; 5] = [
+const NEWEST_ONLY: [&str; 6] = [
     "/run/check_mic_volume",
     "/run/check_speaker_volume",
     "/set/disable/check_mic_threshold",
     "/set/disable/check_speaker_threshold",
     "/get/data/vad_available",
+    "/get/data/feature_readiness",
 ];
 
 /// How many of the lines the core sent by itself are kept for the screens to read.
