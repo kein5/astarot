@@ -511,6 +511,7 @@ impl TranscriptionPage {
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
+                self.downloads.bundled_proposal().show_outcome(ui, theme);
                 self.downloads.use_devices(config);
                 let mut action = RowAction::default();
                 if self.downloads.models().is_empty() {

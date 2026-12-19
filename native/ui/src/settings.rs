@@ -2379,11 +2379,14 @@ impl App for SettingsApp {
             let catalog = if self.downloads.has_workflow() {
                 self.downloads.poll_with(&link, Some(&self.config), now)
             } else { None };
+            let user_models = if self.user_models.bundled_proposal().is_switching() {
+                self.user_models.poll(&link, self.platform.dialogs.as_ref(), now)
+            } else { None };
             let talk = self.update_talk(app);
             let switching = self.realtime.as_ref()
                 .is_some_and(|controller| self.io_flow.finish_switch(controller))
                 .then_some(Duration::from_millis(30));
-            if let Some(wait) = [recognition, speech, catalog, talk, switching].into_iter().flatten().min() {
+            if let Some(wait) = [recognition, speech, catalog, user_models, talk, switching].into_iter().flatten().min() {
                 if self.model_wake.is_none() {
                     self.model_wake = model_timer(app.waker());
                 }
@@ -4201,6 +4204,7 @@ impl SettingsApp {
             page.id() == PageId::AdvancedSettings && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized(),
         );
         if page.id() == PageId::AdvancedSettings {
+            let mut open_transcription = false;
             page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
                 setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
                     let now = Instant::now();
@@ -4211,7 +4215,17 @@ impl SettingsApp {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
                     self.downloads.use_devices(&self.config);
-                    self.downloads.show_with_config(ui, theme, Some(&self.config), link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    let mut open_page = || { open_transcription = true; };
+                    self.downloads.show_with_config_and_navigation(
+                        ui,
+                        theme,
+                        Some(&self.config),
+                        link.as_deref(),
+                        self.platform.urls.as_ref(),
+                        now,
+                        &mut |control| page.tab_stop(control),
+                        Some(&mut open_page),
+                    );
                 });
             });
             // The models of one's own: registered under a name, used next to the catalog's.
@@ -4224,7 +4238,21 @@ impl SettingsApp {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
             let uses = self.downloads.uses().to_vec();
-            self.user_models.show(ui, theme, page, &self.config, link.as_deref(), &uses, self.platform.dialogs.as_ref(), now);
+            let mut open_page = || { open_transcription = true; };
+            self.user_models.show_with_navigation(
+                ui,
+                theme,
+                page,
+                &self.config,
+                link.as_deref(),
+                &uses,
+                self.platform.dialogs.as_ref(),
+                now,
+                Some(&mut open_page),
+            );
+            if open_transcription {
+                self.page_to_open = Some(PageId::Transcription);
+            }
             // The runtimes the features run on, in a section of their own under the models, so
             // that the search leads to them and not to the top of the models. The same rule
             // holds: the list only reads, and a setup starts from its review alone.
@@ -4275,6 +4303,46 @@ impl SettingsApp {
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
             page.pending(ui);
+        }
+
+        // If an ASR model apply completed in the background while viewing another Settings page,
+        // still surface the bundled-server proposal dialog right away.
+        let mut open_transcription = false;
+        let link = self.core_link.clone();
+        if page.id() != PageId::Transcription
+            && self.transcription_page.downloads_mut().bundled_proposal().is_open_or_pending()
+        {
+            let mut open_page = || { open_transcription = true; };
+            self.transcription_page.downloads_mut().show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if page.id() != PageId::AdvancedSettings && self.downloads.bundled_proposal().is_open_or_pending() {
+            let mut open_page = || { open_transcription = true; };
+            self.downloads.show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if page.id() != PageId::AdvancedSettings && self.user_models.bundled_proposal().is_open_or_pending() {
+            let mut open_page = || { open_transcription = true; };
+            self.user_models.show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if open_transcription {
+            self.page_to_open = Some(PageId::Transcription);
         }
 
         if restart_clicked {

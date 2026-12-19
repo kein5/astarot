@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
 
+use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
@@ -628,6 +629,8 @@ pub struct ModelDownloads {
     translation_device: Value,
     /// The uses that take a model of one's own, from the catalog's kinds.
     uses: Vec<crate::user_models::Use>,
+    /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
+    bundled_proposal: BundledAsrProposal,
 }
 
 impl ModelDownloads {
@@ -726,6 +729,17 @@ impl ModelDownloads {
     pub fn has_workflow(&self) -> bool {
         self.is_busy() || !self.paused.is_empty() || self.queued_followup() || !self.applying.is_empty()
             || !self.late_starts.is_empty() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
+            || self.bundled_proposal.is_switching()
+    }
+
+    /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
+    pub fn bundled_proposal(&self) -> &BundledAsrProposal {
+        &self.bundled_proposal
+    }
+
+    /// Mutable access to the bundled ASR server proposal state.
+    pub fn bundled_proposal_mut(&mut self) -> &mut BundledAsrProposal {
+        &mut self.bundled_proposal
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -1141,7 +1155,9 @@ impl ModelDownloads {
 
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
     fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
-        self.poll_applies(link, now);
+        let effective_config = config.or_else(|| Some(link.backend().core().config()));
+        let switching = self.bundled_proposal.poll(link, effective_config);
+        self.poll_applies(link, effective_config, now);
         self.poll_late_start(link);
 
         // Track an in-flight companion VAD start/check request.
@@ -1242,14 +1258,14 @@ impl ModelDownloads {
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
         let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
         let resume = self.resumable_selection().is_some();
-        (queued || resume || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
+        (queued || resume || self.is_busy() || tracking || switching).then_some(deadline.min(POLL_EVERY))
     }
 
-    fn poll_applies(&mut self, link: &CoreLink, now: Instant) {
+    fn poll_applies(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) {
         for mut apply in std::mem::take(&mut self.applying) {
             if let Some(reply) = apply.slot.poll(link) {
                 match reply.outcome {
-                    Ok(state) => self.finish_apply(apply, &state),
+                    Ok(state) => self.finish_apply_with_config(apply, &state, config),
                     Err(error) => self.reject_apply(apply, error.error_code().unwrap_or("download_apply_failed")),
                 }
             } else if apply.slot.is_pending() {
@@ -1332,7 +1348,12 @@ impl ModelDownloads {
         }
     }
 
+    #[cfg(test)]
     fn finish_apply(&mut self, apply: ApplyRequest, state: &Value) {
+        self.finish_apply_with_config(apply, state, None);
+    }
+
+    fn finish_apply_with_config(&mut self, apply: ApplyRequest, state: &Value, config: Option<&Config>) {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
@@ -1341,6 +1362,9 @@ impl ModelDownloads {
             self.superseded_starts.remove(&apply.id);
             if state["engine_selection_failed"] == true {
                 self.engine_selection_failed = true;
+            }
+            if matches!(apply.destination.as_str(), "asr" | "asr_listening") && is_external_asr_server(config) {
+                self.bundled_proposal.propose();
             }
             self.resume_companion(apply.companion);
             if matches!(self.refusal, Some(Refusal::Unconfirmed(id)) if id == apply.request_id) {
@@ -1795,6 +1819,23 @@ impl ModelDownloads {
         now: Instant,
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
+        self.show_with_config_and_navigation(ui, theme, config, link, urls, now, stops, None);
+    }
+
+    /// Same as [`Self::show_with_config`], with an optional callback to open the Speech
+    /// recognition (ASR) Settings page when switching to the bundled server fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_config_and_navigation(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
         if self.models.is_empty() {
             self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
@@ -1803,12 +1844,13 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
+        self.bundled_proposal.show_outcome(ui, theme);
         if let Some(config) = config {
             Self::layout_switch(ui, theme, config, stops);
         }
         self.show_hardware_refresh(ui, theme, link, stops);
         let pressed = self.show_rows(ui, theme, config, link, stops, None);
-        self.after_rows(ui, theme, config, link, urls, now, pressed);
+        self.after_rows_with_navigation(ui, theme, config, link, urls, now, pressed, on_open_transcription);
     }
 
     /// The button that has the probe the warnings read measure the PC again, on the user's press,
@@ -2131,7 +2173,7 @@ impl ModelDownloads {
     }
 
     /// What follows the rows of a frame: opens the review, sends a cancel or apply a row asked
-    /// for, and draws the review while one is open. Once a frame, after every row.
+    /// for, and draws the review and any bundled-server proposal while open. Once a frame, after every row.
     #[allow(clippy::too_many_arguments)]
     pub fn after_rows(
         &mut self,
@@ -2143,6 +2185,23 @@ impl ModelDownloads {
         now: Instant,
         pressed: RowAction,
     ) {
+        self.after_rows_with_navigation(ui, theme, config, link, urls, now, pressed, None);
+    }
+
+    /// Same as [`Self::after_rows`], with an optional callback to open the Speech recognition
+    /// (ASR) Settings page when switching to the bundled server fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn after_rows_with_navigation(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        pressed: RowAction,
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
         if let Some(id) = pressed.review {
             self.open_review_for(ui, &id, config);
         }
@@ -2153,6 +2212,19 @@ impl ModelDownloads {
             self.use_model(link, &id, speaker, config, now);
         }
         self.show_review(ui, theme, link, urls, now);
+        self.show_bundled_proposal(ui, theme, link, config, on_open_transcription);
+    }
+
+    /// Draws the post-ASR-apply bundled-server proposal dialog when active.
+    pub fn show_bundled_proposal(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        config: Option<&Config>,
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
+        self.bundled_proposal.show(ui, theme, link, config, on_open_transcription);
     }
 
     /// The review of the model being reviewed, while its dialog is open.
