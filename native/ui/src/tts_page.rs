@@ -813,26 +813,29 @@ impl TtsPage {
             if in_app_offered && engine == VOICEVOX_CORE {
                 self.show_in_app_voicevox_setup(ui, theme, page, config, link, urls, now);
             }
-            setting_group(ui, theme, &tr!(page_text::local_section::LABEL).to_string(), |ui| {
-                describe(ui, theme, &page_text::local_section::DESC.to_string());
-                self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
-                let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
-                let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
-                switch_row(ui, theme, page, &mut self.writes, link, row);
-                describe(ui, theme, &download_text::HELP.to_string());
-                if let Some(refusal) = self.downloads.refusal() {
-                    status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                }
-                self.downloads.use_devices(config);
-                let mut action = RowAction::default();
-                if self.downloads.models().is_empty() {
-                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                } else {
-                    ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
-                }
-                self.pressed.merge(action);
+            ui.key("tts-local-speechcpp", |ui| {
+                setting_group(ui, theme, &tr!(page_text::local_section::LABEL).to_string(), |ui| {
+                    describe(ui, theme, &page_text::local_section::DESC.to_string());
+                    self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
+                    let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
+                    let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
+                    switch_row(ui, theme, page, &mut self.writes, link, row);
+                    describe(ui, theme, &download_text::HELP.to_string());
+                    if let Some(refusal) = self.downloads.refusal() {
+                        status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                    }
+                    self.downloads.use_devices(config);
+                    let mut action = RowAction::default();
+                    if self.downloads.models().is_empty() {
+                        action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                    } else {
+                        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                    }
+                    self.downloads.register_scroll_anchors(page);
+                    self.pressed.merge(action);
+                });
             });
             if in_app_offered && engine != VOICEVOX_CORE {
                 self.show_in_app_voicevox_setup(ui, theme, page, config, link, urls, now);
@@ -1202,13 +1205,17 @@ impl TtsPage {
         urls: &dyn UrlOpener,
         now: Instant,
     ) {
-        setting_group(ui, theme, &tr!(voicevox_text::TITLE).to_string(), |ui| {
-            describe(ui, theme, &voicevox_text::HELP.to_string());
-            self.runtimes.show_only(ui, theme, link, urls, now, &mut |control| page.tab_stop(control), VOICEVOX_RUNTIME);
-            if !self.downloads.models().is_empty() {
-                let action = self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), VOICEVOX_TARGET, &mut self.voicevox_open);
-                self.pressed.merge(action);
-            }
+        ui.key("tts-local-voicevox", |ui| {
+            setting_group(ui, theme, &tr!(voicevox_text::TITLE).to_string(), |ui| {
+                describe(ui, theme, &voicevox_text::HELP.to_string());
+                self.runtimes.show_only(ui, theme, link, urls, now, &mut |control| page.tab_stop(control), VOICEVOX_RUNTIME);
+                self.runtimes.register_scroll_anchors(page);
+                if !self.downloads.models().is_empty() {
+                    let action = self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), VOICEVOX_TARGET, &mut self.voicevox_open);
+                    self.downloads.register_scroll_anchors(page);
+                    self.pressed.merge(action);
+                }
+            });
         });
     }
 
