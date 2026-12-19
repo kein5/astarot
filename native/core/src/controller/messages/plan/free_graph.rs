@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::{ROUTE_IDS, RouteSwitches};
+use crate::config::RouteSwitches;
 
 use super::files;
 
@@ -357,8 +357,7 @@ impl FreeGraph {
                         (tx_id, "text", "text")
                     }
                 };
-                let route_on = routes.get(ROUTE_IDS[i]).on;
-                edges.push(edge(from_node, from_port, &id, to_port, route_on));
+                edges.push(edge(from_node, from_port, &id, to_port, true));
             }
         }
 
@@ -418,6 +417,36 @@ impl FreeGraph {
         Some((routes, file_bits, tab.unwrap_or_else(|| "1".to_owned())))
     }
 
+    /// Returns true if this graph's nodes and edges match the canonical Stage-1 projection of its
+    /// own implied route/file/tab state (independent of array order or explicit `enabled: true`).
+    /// Any extra valid edges, extra nodes, or custom node settings that Stage-1 canonical encoding
+    /// cannot preserve losslessly return `false` so decoding can open the plan read-only.
+    pub fn matches_canonical_structure(&self) -> bool {
+        let Some((routes, file_bits, tab)) = self.implied_state() else {
+            return false;
+        };
+        let expected = Self::canonical(&routes, &tab, file_bits, &self.coordinates());
+        if self.nodes.len() != expected.nodes.len() || self.edges.len() != expected.edges.len() {
+            return false;
+        }
+        let mut actual_nodes: Vec<&GraphNode> = self.nodes.iter().collect();
+        let mut expected_nodes: Vec<&GraphNode> = expected.nodes.iter().collect();
+        actual_nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        expected_nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        if actual_nodes != expected_nodes {
+            return false;
+        }
+        fn normalize_edges(edges: &[GraphEdge]) -> Vec<(&[String; 2], &[String; 2], bool)> {
+            let mut list: Vec<(&[String; 2], &[String; 2], bool)> = edges
+                .iter()
+                .map(|e| (&e.from, &e.to, e.is_enabled()))
+                .collect();
+            list.sort();
+            list
+        }
+        normalize_edges(&self.edges) == normalize_edges(&expected.edges)
+    }
+
     /// Validates structural integrity: known node kinds, unique node IDs, valid typed endpoints,
     /// bounded coordinates, and acyclicity. Returns unknown node kinds separately when present so
     /// the caller can treat third-party declarations as read-only unresolved plans.
@@ -433,7 +462,7 @@ impl FreeGraph {
             if node.id.is_empty() || !seen.insert(node.id.as_str()) {
                 return Err(GraphValidationError::Invalid("duplicate or empty node id".into()));
             }
-            if node.xy[0].abs() > 50_000 || node.xy[1].abs() > 50_000 {
+            if !(-50_000..=50_000).contains(&node.xy[0]) || !(-50_000..=50_000).contains(&node.xy[1]) {
                 return Err(GraphValidationError::Invalid("node coordinate out of range".into()));
             }
             by_id.insert(node.id.as_str(), node);
@@ -584,5 +613,33 @@ mod tests {
         let b = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &moved);
         assert_eq!(a.logical_order(), b.logical_order());
         assert_eq!(a.logical_order().first().map(String::as_str), Some("in.mic"));
+    }
+
+    #[test]
+    fn file_output_edge_stays_enabled_when_chatbox_route_is_off() {
+        let mut routes = RouteSwitches::default();
+        routes.get_mut("chat_chatbox").unwrap().on = false;
+        let graph = FreeGraph::canonical(&routes, "1", [0, files::TXT, 0, 0], &HashMap::new());
+        let chatbox_edge = graph
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tx.chat" && e.to[0] == "out.chatbox")
+            .unwrap();
+        let file_edge = graph
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tx.chat" && e.to[0] == "out.file.chat.txt")
+            .unwrap();
+        assert!(!chatbox_edge.is_enabled());
+        assert!(file_edge.is_enabled());
+    }
+
+    #[test]
+    fn validation_rejects_i32_min_coordinates_without_panicking() {
+        let mut graph = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+        graph.nodes[0].xy = [i32::MIN, 0];
+        assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
+        graph.nodes[0].xy = [0, i32::MIN];
+        assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
     }
 }

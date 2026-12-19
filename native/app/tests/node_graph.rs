@@ -509,6 +509,7 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         preview: None,
         prepared: None,
         busy: false,
+        stopping: false,
         notice: None,
     };
 
@@ -841,4 +842,36 @@ fn measure_inspector_japanese_label_widths_at_398px_and_compact() {
         eprintln!("  label={name} width={px:.1}px fits_strict_172={fits_172} fits_toggle_row={fits_toggle}");
         assert!(fits_toggle, "label {name} ({px}px) must fit toggle row without wrapping");
     }
+}
+
+#[test]
+fn vertical_mode_first_frame_opens_overlay_and_chatbox_off_hides_public_audience() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    // Turn chatbox sending off in config: mic input alone must not claim Public VRChat chatbox audience.
+    run.realtime.backend().core().config().write(astarot_core::config::keys::SEND_MESSAGE_TO_VRC, false).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+
+    // Open directly in <= 620px vertical lane mode (never rendered wide first!).
+    let mut target = offscreen_with_jp_fonts(560.0, 700.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(app.node_graph().metrics.vertical_mode);
+    assert!(app.node_graph().canvas.viewport.w > 100.0 && app.node_graph().canvas.viewport.h > 100.0);
+
+    // Click a node in vertical lane mode: overlay panel MUST open with a valid non-empty rect!
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
+    let overlay = app.node_graph().metrics.panel_rect.expect("vertical mode must draw overlay panel");
+    assert!(overlay.w > 100.0 && overlay.h > 80.0);
+
+    // Live audience strip must not falsely list public VRChat chatbox while send_to_chatbox is false.
+    let tree = ctx.accessibility();
+    assert!(
+        !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()))),
+        "chatbox off must not advertise public chatbox audience"
+    );
+
+    run.shutdown();
 }

@@ -1811,7 +1811,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
-            self.node_graph.on_saved_project(imported.clone());
+            self.node_graph.on_external_project_saved(imported.clone());
             self.panel.saved_project(imported);
         }
         if let Some(controller) = &self.realtime {
@@ -1952,6 +1952,7 @@ impl App for SettingsApp {
                     preview: None,
                     prepared: None,
                     busy: false,
+                    stopping: false,
                     notice: None,
                 };
                 let state = astarot_core::controller::messages::plan::view_state::GraphViewState::load(
@@ -2093,6 +2094,11 @@ impl App for SettingsApp {
         if graph_workspace
             && let Some(projects) = graph_projects.as_ref()
         {
+            self.downloads.set_catalog_visible(false);
+            self.device.left(&self.config, self.core_link.as_deref());
+            self.experimental.left(&self.config, self.core_link.as_deref());
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             ui.column()
                 .fill()
                 .p(12.0)
@@ -2318,11 +2324,11 @@ impl App for SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                NodeGraphAction::SaveProject(project) => {
+                NodeGraphAction::SaveProject { draft_id, project } => {
                     if let Some(controller) = &self.realtime
                         && let Some(saved) = self.io_flow.save(controller, *project)
                     {
-                        self.node_graph.on_saved_project(saved.clone());
+                        self.node_graph.on_saved_project(draft_id, saved.clone());
                         self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
@@ -2723,7 +2729,7 @@ impl App for SettingsApp {
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || self.graph_workspace {
             self.downloads.set_catalog_visible(false);
             self.device.left(&self.config, self.core_link.as_deref());
             // A name typed on the Experimental features page is saved as on leaving it: no frame
@@ -3497,7 +3503,7 @@ impl SettingsApp {
                 }
                 PanelAction::SaveProject(project) => {
                     if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
-                        self.node_graph.on_saved_project(saved.clone());
+                        self.node_graph.on_external_project_saved(saved.clone());
                         self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
@@ -3655,21 +3661,16 @@ impl SettingsApp {
         let ocr_on = active[3];
         let tts_on = active[4];
         let rvc_on = active[5];
-        if mic_on {
+        let send_to_chatbox = self.config.read(keys::SEND_MESSAGE_TO_VRC);
+        let mic_chatbox_route_on = projects
+            .map(|p| p.active.as_ref().unwrap_or(&p.default).routes.get("mic_chatbox").on)
+            .unwrap_or(true);
+        if mic_on && send_to_chatbox && mic_chatbox_route_on {
             summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
             summary.has_external_audience = true;
         }
         if tts_on || rvc_on {
-            let voice_val = self.config.voice().speech.to_value();
-            let output_device = voice_val
-                .get("output_device")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let is_virtual = output_device.to_ascii_lowercase().contains("virtual")
-                || output_device.to_ascii_lowercase().contains("cable")
-                || output_device.to_ascii_lowercase().contains("vb-audio")
-                || output_device.to_ascii_lowercase().contains("pipewire");
-            if is_virtual {
+            if core.speaks_into_virtual_mic() {
                 summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
                 summary.has_external_audience = true;
             } else {

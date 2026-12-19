@@ -8,7 +8,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     GraphEdge, GraphNode, PortKind, is_safety_guarded_kind, ports_for_kind,
 };
-use astarot_core::controller::messages::plan::view_state::{ZOOM_MAX, ZOOM_MIN};
+use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
@@ -82,8 +82,8 @@ impl Camera {
         let gx = (lx - self.pan_x) / self.zoom;
         let gy = (ly - self.pan_y) / self.zoom;
         self.zoom = clamped;
-        self.pan_x = (lx - gx * self.zoom).clamp(-50_000.0, 50_000.0);
-        self.pan_y = (ly - gy * self.zoom).clamp(-50_000.0, 50_000.0);
+        self.pan_x = (lx - gx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (ly - gy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
     /// Fits all nodes inside `(viewport_w, viewport_h)` up to [`FIT_MAX_ZOOM`].
@@ -113,8 +113,8 @@ impl Camera {
         let cx = (min_x + max_x) * 0.5;
         let cy = (min_y + max_y) * 0.5;
         self.zoom = zoom;
-        self.pan_x = (viewport_w * 0.5 - cx * zoom).clamp(-50_000.0, 50_000.0);
-        self.pan_y = (viewport_h * 0.5 - cy * zoom).clamp(-50_000.0, 50_000.0);
+        self.pan_x = (viewport_w * 0.5 - cx * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (viewport_h * 0.5 - cy * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
     /// Centers the camera on `node`. When `ensure_readable` is true and zoom is below 80%,
@@ -125,8 +125,8 @@ impl Camera {
         }
         let cx = node.xy[0] as f32 + NODE_WIDTH * 0.5;
         let cy = node.xy[1] as f32 + NODE_HEIGHT * 0.5;
-        self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-50_000.0, 50_000.0);
-        self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-50_000.0, 50_000.0);
+        self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
     /// Pans only if `node` lies outside the padded viewport (for keyboard arrow traversal).
@@ -165,9 +165,11 @@ impl Camera {
         if dx.abs() < 0.5 && dy.abs() < 0.5 {
             return false;
         }
-        self.pan_x = (self.pan_x + dx).clamp(-50_000.0, 50_000.0);
-        self.pan_y = (self.pan_y + dy).clamp(-50_000.0, 50_000.0);
-        true
+        let prev_x = self.pan_x;
+        let prev_y = self.pan_y;
+        self.pan_x = (self.pan_x + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (self.pan_y + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
+        (self.pan_x - prev_x).abs() >= 0.5 || (self.pan_y - prev_y).abs() >= 0.5
     }
 }
 
@@ -256,6 +258,16 @@ impl GraphCanvas {
         }
 
         if vertical_mode {
+            // Finalize any active wide-mode drag so previewed coordinates are not orphaned without Undo.
+            if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take() {
+                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
+                    events.push(CanvasEvent::CommitNodeMove {
+                        id,
+                        from_xy: start_xy,
+                        to_xy: node.xy,
+                    });
+                }
+            }
             self.show_vertical(ui, theme, catalog, selected_id, &mut events);
             return events;
         }
@@ -383,13 +395,14 @@ impl GraphCanvas {
             (NodeLane::Incoming, ng::LANE_INCOMING),
             (NodeLane::Files, ng::LANE_FILES),
         ];
-        ui.scroll()
+        let (_, area) = ui
+            .scroll()
             .fill()
             .p(theme.spacing.small)
             .bg(theme.palette.rail)
             .rounded(theme.radii.control)
             .border(1.0, theme.palette.border)
-            .children(|ui| {
+            .children_with_response(|ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     for (lane, heading_key) in lanes {
                         let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
@@ -434,11 +447,15 @@ impl GraphCanvas {
                             }
                             if resp.focused() && ui.input().preedit.is_empty() {
                                 self.handle_node_keyboard(ui, None, &meta.id, catalog, events);
+                                if ui.input().text.contains('/') {
+                                    events.push(CanvasEvent::OpenSearch);
+                                }
                             }
                         }
                     }
                 });
             });
+        self.viewport = area.rect();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -467,11 +484,10 @@ impl GraphCanvas {
             !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
+        // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
         if let Some(pinch) = ui.pinch_on(bg_resp) {
-            let lx = pinch.center.0 - viewport.x;
-            let ly = pinch.center.1 - viewport.y;
             let next = self.camera.zoom * pinch.factor;
-            self.camera.zoom_at(lx, ly, next);
+            self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
             events.push(CanvasEvent::CameraChanged);
         }
 
@@ -488,8 +504,8 @@ impl GraphCanvas {
                 let next = self.camera.zoom * factor;
                 self.camera.zoom_at(lx, ly, next);
             } else {
-                self.camera.pan_x = (self.camera.pan_x - scroll_x).clamp(-50_000.0, 50_000.0);
-                self.camera.pan_y = (self.camera.pan_y - scroll_y).clamp(-50_000.0, 50_000.0);
+                self.camera.pan_x = (self.camera.pan_x - scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
+                self.camera.pan_y = (self.camera.pan_y - scroll_y).clamp(-PAN_LIMIT, PAN_LIMIT);
             }
             events.push(CanvasEvent::CameraChanged);
         }
@@ -564,8 +580,8 @@ impl GraphCanvas {
                             moved = true;
                         }
                         if still_down && moved {
-                            self.camera.pan_x = (start_pan.0 + dx).clamp(-50_000.0, 50_000.0);
-                            self.camera.pan_y = (start_pan.1 + dy).clamp(-50_000.0, 50_000.0);
+                            self.camera.pan_x = (start_pan.0 + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
+                            self.camera.pan_y = (start_pan.1 + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
                             events.push(CanvasEvent::CameraChanged);
                         }
                     }
@@ -959,4 +975,145 @@ fn paint_edge(p: &mut cpui::Painter<'_>, edge: &PaintedEdge, camera: Camera, vw:
         StrokeStyle::new(width).cap(LineCap::Round).dash(&dashes, 0.0)
     };
     p.stroke_path(&path, style, edge.color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use astarot_core::controller::messages::plan::view_state::SavedViewport;
+    use cpui::{App, Context, Offscreen};
+
+    fn sample_project() -> Project {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        Project::from_config(&config)
+    }
+
+    #[test]
+    fn reveal_node_reaches_max_coordinate_at_max_zoom_and_persists_pan() {
+        let mut cam = Camera { zoom: ZOOM_MAX, pan_x: 0.0, pan_y: 0.0 };
+        let node = GraphNode {
+            id: "far".into(),
+            kind: "core.mic".into(),
+            version: 1,
+            xy: [50_000, 50_000],
+            settings: std::collections::BTreeMap::new(),
+        };
+        let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
+        assert!(cam.reveal_node_in_bounds(&node, bounds));
+        let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
+        assert!(x0 >= 0.0 && x0 + NODE_WIDTH * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
+        assert!(y0 >= 0.0 && y0 + NODE_HEIGHT * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");
+        // Persisting through SavedViewport::sanitized keeps the same pan without clipping to ±50_000.
+        let saved = SavedViewport { zoom: cam.zoom, pan: [cam.pan_x, cam.pan_y] }.sanitized().unwrap();
+        assert!((saved.pan[0] - cam.pan_x).abs() < 0.5);
+        assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
+    }
+
+    #[test]
+    fn vertical_mode_updates_viewport_commits_active_drag_and_opens_search_on_slash() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_project();
+        project.set_node_xy("in.mic", [140, 120]);
+        let catalog = super::super::search::build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+            events: Vec<CanvasEvent>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true));
+            }
+        }
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, events: Vec::new() };
+        // Simulate an active node drag carried over from wide mode before resizing to vertical mode.
+        host.canvas.drag = Some(DragGesture::Node {
+            id: "in.mic".into(),
+            start_pointer: (0.0, 0.0),
+            start_xy: [24, 36],
+            moved: true,
+        });
+        host.canvas.request_focus_node("in.mic".into());
+
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540.0, 620.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.canvas.viewport.w > 100.0 && host.canvas.viewport.h > 100.0, "vertical mode must update viewport");
+        assert!(
+            host.events.iter().any(|e| matches!(
+                e,
+                CanvasEvent::CommitNodeMove { id, from_xy: [24, 36], to_xy: [140, 120] } if id == "in.mic"
+            )),
+            "switching to vertical mode mid-drag must commit move for Undo, got: {:?}",
+            host.events
+        );
+
+        // Next frames: node has focus, pressing '/' opens search in vertical mode.
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.text = "/".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(
+            host.events.contains(&CanvasEvent::OpenSearch),
+            "vertical mode focused node must open search on '/', got: {:?}",
+            host.events
+        );
+    }
+
+    #[test]
+    fn pinch_zoom_keeps_local_pinch_center_fixed_when_viewport_is_offset() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        let catalog = super::super::search::build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                // Offset the canvas viewport away from (0, 0) just like the real top bar does.
+                ui.column().fill().pt(120.0).pl(80.0).children(|ui| {
+                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false);
+                });
+            }
+        }
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(900.0, 640.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let vp = host.canvas.viewport;
+        assert!(vp.x >= 79.0 && vp.y >= 119.0);
+        // Pinch at window coordinate (vp.x + 200, vp.y + 150) => local center (200, 150).
+        let local_cx = 200.0_f32;
+        let local_cy = 150.0_f32;
+        let gx_before = (local_cx - host.canvas.camera.pan_x) / host.canvas.camera.zoom;
+        let gy_before = (local_cy - host.canvas.camera.pan_y) / host.canvas.camera.zoom;
+        ctx.input.pinch = Some(cpui::Pinch { factor: 1.5, center: (vp.x + local_cx, vp.y + local_cy) });
+        let _ = ctx.frame(&mut target, &mut host);
+        let (lx_after, ly_after) = host.canvas.camera.graph_to_local(gx_before, gy_before);
+        assert!((lx_after - local_cx).abs() < 0.5, "pinch x drifted: {lx_after} vs {local_cx}");
+        assert!((ly_after - local_cy).abs() < 0.5, "pinch y drifted: {ly_after} vs {local_cy}");
+    }
 }

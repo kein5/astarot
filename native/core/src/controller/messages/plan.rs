@@ -124,10 +124,12 @@ impl Project {
     }
 
     /// Rebuilds the canonical graph nodes/edges from the current routes, tab, and file outputs
-    /// while preserving all existing `[x, y]` node coordinates.
+    /// while preserving all existing `[x, y]` node coordinates and `requires` declarations.
     pub fn sync_graph(&mut self) {
         let coords = self.graph.coordinates();
+        let requires = self.graph.requires.clone();
         self.graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &coords);
+        self.graph.requires = requires;
     }
 
     /// Updates a node's logical canvas coordinates on the draft graph.
@@ -194,7 +196,8 @@ impl Project {
     }
 
     fn encode(&self) -> Value {
-        let graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        let mut graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        graph.requires = self.graph.requires.clone();
         json!({
             "schema": free_graph::FREE_GRAPH_SCHEMA,
             "projectId": self.id,
@@ -335,7 +338,14 @@ impl Project {
             let engines = TabEngines::from_stored(&data["engines"]);
             let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
             let saved_xy = parsed_graph.coordinates();
-            let reconciled_graph = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+            let canonical_structure_matches = parsed_graph.matches_canonical_structure();
+            let project_graph = if canonical_structure_matches {
+                let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+                reconciled.requires = parsed_graph.requires;
+                reconciled
+            } else {
+                parsed_graph
+            };
             let mut project = Self {
                 id: data["projectId"].as_u64()?,
                 revision: data["revision"].as_u64()?,
@@ -346,11 +356,12 @@ impl Project {
                 targets,
                 engines,
                 files,
-                graph: reconciled_graph,
+                graph: project_graph,
                 unresolved: Vec::new(),
             };
-            // Reject extra top-level fields or invalid core fields; allow legacy/graph divergence
-            // because Decision 362 reconciles legacy edits in favor of the legacy fields.
+            // Reject extra top-level fields, unrepresentable extra graph structure, or invalid
+            // core fields; allow legacy/graph divergence because Decision 362 reconciles legacy
+            // edits in favor of the legacy fields while preserving saved coordinates and requires.
             let legacy_matches = data["routes"] == project.routes.to_stored()
                 && data["own"] == project.own.to_stored()
                 && data["targets"] == project.targets.to_stored()
@@ -358,6 +369,7 @@ impl Project {
                 && data["files"] == json!(project.files);
             if has_extra_keys
                 || !legacy_matches
+                || !canonical_structure_matches
                 || !project.valid_files()
                 || !TABS.contains(&project.tab.as_str())
                 || !project.valid_name()
@@ -788,5 +800,45 @@ mod tests {
         assert!(!core.can_select_project(&copy));
         assert!(core.save_project(copy).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+    }
+
+    #[test]
+    fn schema3_preserves_requires_models_across_resave_and_marks_extra_edges_readonly() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let draft = core.default_project().duplicate("WithRequires".into());
+        let saved = core.save_project(draft).unwrap();
+        let path = core.project_path(saved.id);
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc["requires"]["models"] = json!([{
+            "ref": "asr.primary",
+            "catalogId": "whisper-small",
+            "version": "1.0.0"
+        }]);
+        std::fs::write(&path, doc.to_string()).unwrap();
+
+        // 1. Valid requires.models is preserved through decode, rename, and save.
+        let mut loaded = core.saved_projects().pop().unwrap();
+        assert!(loaded.unresolved.is_empty());
+        assert_eq!(loaded.graph.requires.models.len(), 1);
+        loaded.name = "RenamedWithRequires".into();
+        let resaved = core.save_project(loaded).unwrap();
+        assert_eq!(resaved.graph.requires.models.len(), 1);
+        let reloaded = core.saved_projects().pop().unwrap();
+        assert_eq!(reloaded.graph.requires.models[0].catalog_id, "whisper-small");
+
+        // 2. Extra valid edge that Stage 1 canonical projection cannot preserve opens read-only.
+        let mut doc2: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc2["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": ["in.mic", "audio"], "to": ["out.audio", "audio"]}));
+        let raw_extra = doc2.to_string();
+        std::fs::write(&path, &raw_extra).unwrap();
+
+        let extra_loaded = core.saved_projects().pop().unwrap();
+        assert!(!extra_loaded.unresolved.is_empty(), "unrepresentable extra edge must be read-only");
+        assert!(core.save_project(extra_loaded).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_extra);
     }
 }

@@ -437,6 +437,7 @@ pub struct Projects {
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
+    pub stopping: bool,
     pub notice: Option<astarot_i18n::Key>,
     pub setup: Vec<String>,
 }
@@ -789,6 +790,7 @@ impl IoFlow {
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
+            stopping: status.stopping || self.switching.is_some(),
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
             setup: self.setup.clone(),
         }
