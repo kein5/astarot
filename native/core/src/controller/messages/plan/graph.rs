@@ -116,6 +116,9 @@ impl Project {
         if !self.portable(&engines()) {
             return Err(invalid("check the tab, languages, engines and file formats"));
         }
+        if self.graph.validate().is_err() || !self.is_runtime_in_sync_with_graph() {
+            return Err(UnsupportedInSchema);
+        }
         Ok(self)
     }
 }
@@ -233,6 +236,7 @@ impl Library<'_> {
             own: setting(s.selected_your_languages),
             targets: setting(s.selected_target_languages),
             engines,
+            config_summary: Box::default(),
         }
         .checked()
     }

@@ -15,9 +15,9 @@ use crate::config::project_file;
 const VIEW_STATE_FILE: &str = "graph-view-state.json";
 const VIEW_STATE_SCHEMA: u32 = 1;
 
-/// Allowed zoom bounds in the canvas viewport.
-pub const ZOOM_MIN: f32 = 0.25;
-pub const ZOOM_MAX: f32 = 2.00;
+/// Allowed zoom bounds in the canvas viewport (22%..=180%, per screen rules).
+pub const ZOOM_MIN: f32 = 0.22;
+pub const ZOOM_MAX: f32 = 1.80;
 /// Allowed viewport pan bounds (covers allowed node coordinates `±50_000` at `ZOOM_MAX` plus viewport margin).
 pub const PAN_LIMIT: f32 = 120_000.0;
 
