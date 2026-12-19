@@ -3749,11 +3749,13 @@ impl SettingsApp {
             summary.has_external_audience = true;
         }
         if tts_on || rvc_on {
-            if core.speaks_into_virtual_mic() {
+            let (virtual_mic, local) = core.voice_output_routes();
+            if virtual_mic {
                 summary.virtual_mic_live = true;
                 summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
                 summary.has_external_audience = true;
-            } else {
+            }
+            if local {
                 summary.local_speaker_live = true;
                 summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
             }
