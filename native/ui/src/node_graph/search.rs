@@ -1,8 +1,12 @@
 //! Node metadata, localized labels, and coordinate-independent Search & List drawer
 //! for the C-plan node graph canvas.
 
+use std::collections::BTreeSet;
+
 use astarot_core::controller::messages::plan::Project;
-use astarot_core::controller::messages::plan::free_graph::{GraphNode, PortKind, ports_for_kind};
+use astarot_core::controller::messages::plan::free_graph::{
+    GraphNode, NodeConfigSummary, PortKind, ports_for_kind, requires_consent_kind,
+};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
@@ -11,6 +15,10 @@ use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::settings_frame::PageId;
+
+use super::catalog::{
+    NodeCardState, display_kind_name, format_card_status_line, real_status_summary,
+};
 
 /// Logical lane grouping used by the narrow vertical layout and Search & List display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,10 +32,15 @@ pub enum NodeLane {
 #[derive(Debug, Clone)]
 pub struct NodeMeta {
     pub id: String,
+    pub kind: String,
     pub number: usize,
     pub title: String,
+    pub kind_name: String,
     pub destination: String,
     pub summary: String,
+    pub status_line: String,
+    pub card_state: NodeCardState,
+    pub needs_confirm: bool,
     pub lane: NodeLane,
     pub primary_port: PortKind,
     pub enabled: bool,
@@ -43,24 +56,7 @@ pub fn normalize_search(text: &str) -> String {
 
 /// Localized display name for a built-in node `kind`.
 pub fn kind_title(kind: &str) -> String {
-    match kind {
-        "core.mic" => ng::node_kind::MIC.to_string(),
-        "core.chat" => ng::node_kind::CHAT.to_string(),
-        "core.speaker" => ng::node_kind::SPEAKER.to_string(),
-        "core.ocr" => ng::node_kind::OCR.to_string(),
-        "core.asr" => ng::node_kind::ASR.to_string(),
-        "core.translate" => ng::node_kind::TRANSLATE.to_string(),
-        "core.tts" => ng::node_kind::TTS.to_string(),
-        "core.rvc" => ng::node_kind::RVC.to_string(),
-        "core.chatbox" => ng::node_kind::CHATBOX.to_string(),
-        "core.caption" => ng::node_kind::CAPTION.to_string(),
-        "core.output" => ng::node_kind::OUTPUT.to_string(),
-        "core.file.txt" => ng::node_kind::FILE_TXT.to_string(),
-        "core.file.srt" => ng::node_kind::FILE_SRT.to_string(),
-        "core.file.translated_srt" => ng::node_kind::FILE_TRANSLATED_SRT.to_string(),
-        "core.file.wav" => ng::node_kind::FILE_WAV.to_string(),
-        _ => ng::node_kind::UNKNOWN.to_string(),
-    }
+    display_kind_name(kind)
 }
 
 /// Localized display name for a [`PortKind`].
@@ -86,14 +82,15 @@ pub fn route_id_for_node(id: &str) -> Option<&'static str> {
 /// Matching Common settings page for a node kind.
 pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
     match kind {
-        "core.mic" | "core.speaker" | "core.output" => Some(PageId::Device),
-        "core.asr" => Some(PageId::Transcription),
+        "core.mic" | "core.speaker" | "core.output" | "core.speaker_output" => Some(PageId::Device),
+        "core.asr" | "core.glossary" => Some(PageId::Transcription),
         "core.translate" => Some(PageId::Translation),
         "core.chatbox" | "core.chat" => Some(PageId::Vrchat),
         "core.caption" => Some(PageId::Vr),
-        "core.tts" => Some(PageId::Tts),
+        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => Some(PageId::Tts),
         "core.rvc" => Some(PageId::Rvc),
         "core.ocr" => Some(PageId::Ocr),
+        "core.talk_ai" => Some(PageId::TalkAi),
         _ => None,
     }
 }
@@ -101,28 +98,59 @@ pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
 /// Builds ordered metadata for every node in `project` following
 /// [`astarot_core::controller::messages::plan::free_graph::FreeGraph::logical_order`].
 pub fn build_node_catalog(project: &Project) -> Vec<NodeMeta> {
+    let empty = BTreeSet::new();
+    let all_ids: BTreeSet<String> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+    build_node_catalog_with_state(project, &project.config_summary, false, &empty, &all_ids)
+}
+
+/// Builds ordered metadata enriched with live runtime state (emergency stop, safe mode holds,
+/// per-node live execution state, missing inputs, and real config summary values).
+pub fn build_node_catalog_with_state(
+    project: &Project,
+    config_summary: &NodeConfigSummary,
+    emergency_stopped: bool,
+    safe_mode_blocked: &BTreeSet<String>,
+    live_nodes: &BTreeSet<String>,
+) -> Vec<NodeMeta> {
     let order = project.graph.logical_order();
     let mut catalog = Vec::with_capacity(order.len());
     for (idx, id) in order.iter().enumerate() {
         let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id) else {
             continue;
         };
-        catalog.push(describe_node(project, node, idx + 1));
+        catalog.push(describe_node(
+            project,
+            config_summary,
+            node,
+            idx + 1,
+            emergency_stopped,
+            safe_mode_blocked.contains(&node.id),
+            live_nodes.contains(&node.id),
+        ));
     }
     catalog
 }
 
-fn describe_node(project: &Project, node: &GraphNode, number: usize) -> NodeMeta {
+fn describe_node(
+    project: &Project,
+    config_summary: &NodeConfigSummary,
+    node: &GraphNode,
+    number: usize,
+    emergency_stopped: bool,
+    stopped_by_safe_mode: bool,
+    node_running: bool,
+) -> NodeMeta {
     let route_id = route_id_for_node(&node.id);
-    let route = route_id.map(|r| project.routes.get(r));
-    let enabled = route.map_or(true, |r| r.on);
+    let enabled = project.graph.node_is_enabled(&node.id, &project.routes);
+    let missing_input = project.graph.node_has_missing_input(&node.id);
 
-    let lane = if node.id.starts_with("out.file.") {
+    let lane = if node.id.starts_with("out.file.") || node.kind.starts_with("core.file.") {
         NodeLane::Files
     } else if matches!(
         node.id.as_str(),
         "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
-    ) {
+    ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.caption")
+    {
         NodeLane::Incoming
     } else {
         NodeLane::Outgoing
@@ -133,41 +161,45 @@ fn describe_node(project: &Project, node: &GraphNode, number: usize) -> NodeMeta
         "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
         "tts.self" | "rvc.self" | "out.audio" => ng::dest::VOICE_OUTPUT.to_string(),
         id if id.starts_with("out.file.") => ng::dest::FILE_OUTPUT.to_string(),
-        _ => ng::dest::NEXT_STAGE.to_string(),
+        _ => match node.kind.as_str() {
+            "core.chatbox" => ng::dest::CHATBOX.to_string(),
+            "core.caption" => ng::dest::CAPTION.to_string(),
+            "core.output" | "core.speaker_output" => ng::dest::VOICE_OUTPUT.to_string(),
+            k if k.starts_with("core.file.") => ng::dest::FILE_OUTPUT.to_string(),
+            _ => ng::dest::NEXT_STAGE.to_string(),
+        },
     };
 
-    let base_title = kind_title(&node.kind);
-    let title = if node.kind == "core.translate" {
-        format!("{base_title} → {destination}")
+    let kind_name = display_kind_name(&node.kind);
+    let title = node
+        .custom_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| kind_name.clone());
+
+    let summary = real_status_summary(node, project, config_summary);
+
+    // State precedence:
+    // 1. Self OFF (stays Off/Stopped even during emergency stop per screen rules)
+    // 2. Emergency Stopped
+    // 3. Safe Mode Stopped (amber reason)
+    // 4. Input Disconnected (amber reason)
+    // 5. Workflow Stopped
+    // 6. Running
+    let card_state = if !enabled {
+        NodeCardState::SelfOff
+    } else if emergency_stopped {
+        NodeCardState::EmergencyStopped
+    } else if stopped_by_safe_mode {
+        NodeCardState::StoppedBySafeMode
+    } else if missing_input {
+        NodeCardState::InputDisconnected
+    } else if !node_running {
+        NodeCardState::StoppedByWorkflow
     } else {
-        base_title.clone()
+        NodeCardState::Running
     };
-
-    let summary = match node.kind.as_str() {
-        "core.translate" => {
-            if let Some(r) = route {
-                if !r.on {
-                    ng::summary::ROUTE_DISABLED.to_string()
-                } else if r.translate {
-                    tr!(ng::summary::TRANSLATE_ON, tab = project.tab.as_str(), engine = project.active_engine()).to_string()
-                } else {
-                    tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string()
-                }
-            } else {
-                project.languages()
-            }
-        }
-        "core.mic" | "core.speaker" | "core.output" => ng::summary::DEVICE_DEFAULT.to_string(),
-        "core.chatbox" => ng::GUARD_CHATBOX_SHORT.to_string(),
-        "core.chat" | "core.caption" => meta_destination_summary(&node.kind, enabled),
-        "core.tts" | "core.rvc" | "core.asr" | "core.ocr" => ng::summary::INDEPENDENT_SWITCH.to_string(),
-        "core.file.txt" | "core.file.srt" | "core.file.translated_srt" | "core.file.wav" => {
-            let src = node.settings.get("source").and_then(|v| v.as_str()).unwrap_or("mic");
-            let fmt = node.settings.get("format").and_then(|v| v.as_str()).unwrap_or("txt");
-            tr!(ng::summary::FILE_BRANCH, source = src, format = fmt).to_string()
-        }
-        _ => ng::STATUS_ON.to_string(),
-    };
+    let status_line = format_card_status_line(&node.kind, card_state, &summary);
+    let needs_confirm = requires_consent_kind(&node.kind);
 
     let (in_ports, out_ports) = ports_for_kind(&node.kind);
     let primary_port = out_ports
@@ -180,33 +212,27 @@ fn describe_node(project: &Project, node: &GraphNode, number: usize) -> NodeMeta
         .map(|k| format!("{} {}", k, k.reference_text()))
         .unwrap_or_default();
     let search_blob = normalize_search(&format!(
-        "{:02} {} {} {} {} {} {}",
-        number, node.id, node.kind, title, destination, summary, aliases
+        "{:02} {} {} {} {} {} {} {} {}",
+        number, node.id, node.kind, title, kind_name, destination, summary, status_line, aliases
     ));
 
     NodeMeta {
         id: node.id.clone(),
+        kind: node.kind.clone(),
         number,
         title,
+        kind_name,
         destination,
         summary,
+        status_line,
+        card_state,
+        needs_confirm,
         lane,
         primary_port,
         enabled,
         route_id,
         settings_page: settings_page_for_kind(&node.kind),
         search_blob,
-    }
-}
-
-fn meta_destination_summary(kind: &str, enabled: bool) -> String {
-    if !enabled {
-        return ng::summary::ROUTE_DISABLED.to_string();
-    }
-    match kind {
-        "core.chat" => ng::dest::CHATBOX.to_string(),
-        "core.caption" => ng::dest::CAPTION.to_string(),
-        _ => ng::STATUS_ON.to_string(),
     }
 }
 
