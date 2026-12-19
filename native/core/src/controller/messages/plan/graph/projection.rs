@@ -213,7 +213,11 @@ impl Project {
         {
             return Err(invalid("Confirm Chatbox in the workflow editor before enabling this route."));
         }
+        let requested_files = candidate.files;
         candidate.sync_graph();
+        if candidate.files != requested_files {
+            return Err(UnsupportedInSchema);
+        }
         if let Some((ref rid, want_on)) = requested_routes
             && candidate.routes.get(rid).on != want_on
         {

@@ -241,7 +241,7 @@ impl Project {
         // Update settings on existing canonical translation/route nodes without discarding custom edits.
         for cn in &canonical.nodes {
             if let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == cn.id) {
-                for key in ["tab", "translate", "route"] {
+                for key in ["tab", "route"] {
                     if let Some(val) = cn.settings.get(key) {
                         existing.settings.insert(key.to_owned(), val.clone());
                     }
@@ -255,7 +255,8 @@ impl Project {
                 node.settings.insert("tab".into(), json!(self.tab));
             }
         }
-        // Keep `translate` synchronized on non-canonical `core.translate` nodes lying on each route.
+        // Follow the same translator selection as derive_runtime_state. A detached
+        // canonical translator retains its own setting while a custom path is active.
         for rid in Self::ROUTE_IDS {
             let Some((src_kind, sink_kind)) = Self::route_kinds(rid) else {
                 continue;
@@ -266,11 +267,15 @@ impl Project {
                 "speaker_caption" => "tx.speaker",
                 _ => "tx.ocr",
             };
-            if self.graph.nodes.iter().any(|n| n.id == canonical_tx) {
+            let active = derived_routes.get(rid).on;
+            let route_nodes = self.graph.nodes_between_kinds(&[src_kind], &[sink_kind], active);
+            let want_translate = self.routes.get(rid).translate;
+            if (!active || route_nodes.contains(canonical_tx))
+                && let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == canonical_tx)
+            {
+                node.settings.insert("translate".into(), json!(want_translate));
                 continue;
             }
-            let route_nodes = self.graph.nodes_between_kinds(&[src_kind], &[sink_kind], false);
-            let want_translate = self.routes.get(rid).translate;
             for node in &mut self.graph.nodes {
                 if node.kind == "core.translate" && route_nodes.contains(&node.id) {
                     node.settings.insert("translate".into(), json!(want_translate));
@@ -433,6 +438,17 @@ impl Project {
             }
         }
 
+        // A single custom card can supply several sources. Do not drop a sibling
+        // recording when this graph cannot represent a per-source switch.
+        let mut expected = self.files;
+        if on {
+            expected[source_index] |= bit;
+        } else {
+            expected[source_index] &= !bit;
+        }
+        if candidate.files != expected {
+            return Err(free_graph::GraphEditError::SharedFileOutput);
+        }
         let changed = candidate != *self;
         if changed {
             *self = candidate;
@@ -525,6 +541,11 @@ impl Project {
             if !candidate.routes.get(route_id).on {
                 let protected = sibling_nodes(&candidate.graph, false, false);
                 set_exclusive_edges(&mut candidate, &protected, true, false);
+                if sink_kind == "core.caption" && !candidate.routes.get(route_id).on {
+                    // A shared edge can be restored safely if an off sibling is
+                    // still blocked at its source. Check every sibling below.
+                    set_exclusive_edges(&mut candidate, &Default::default(), true, false);
+                }
             }
         } else {
             if let Some(r) = candidate.routes.get_mut(route_id) {
@@ -1509,6 +1530,100 @@ mod tests {
         assert!(!unknown_edge_loaded.unresolved.is_empty(), "unknown edge field must be read-only");
         assert!(core.save_project(unknown_edge_loaded).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_unknown_edge);
+    }
+
+    #[test]
+    fn shared_wav_cannot_drop_a_sibling_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Shared".into());
+        let wav = plan.graph.add_node("core.file.wav", [0, 0]).unwrap();
+        plan.graph.connect_ports("tts.self", "audio", &wav, "audio").unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files, [files::WAV, files::WAV, 0, 0]);
+        let before = plan.clone();
+        for slot in [0, 1] {
+            assert!(plan.set_file_output_enabled(slot, files::WAV, false).is_err());
+            assert_eq!(plan, before);
+        }
+    }
+
+    #[test]
+    fn restoring_shared_caption_edge_leaves_disabled_ocr_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Captions".into());
+        let asr = plan.graph.add_node("core.asr", [0, 0]).unwrap();
+        let gl = plan.graph.add_node("core.glossary", [0, 0]).unwrap();
+        plan.graph.set_node_enabled("in.ocr", false).unwrap();
+        plan.graph.connect_ports("in.speaker", "audio", &asr, "audio").unwrap();
+        plan.graph.connect_ports(&asr, "text", &gl, "text").unwrap();
+        plan.graph.connect_ports(&gl, "text", "out.caption", "text").unwrap();
+        // A saved graph can have multiple inputs, unlike interactive single-input replacement.
+        plan.graph.edges.push(free_graph::GraphEdge {
+            from: ["in.ocr".into(), "text".into()],
+            to: [gl, "text".into()],
+            enabled: None,
+        });
+        plan.graph.validate().unwrap();
+        plan.sync_runtime_from_graph();
+        assert!(plan.routes.get("speaker_caption").on);
+        assert!(plan.set_route_enabled("speaker_caption", false).unwrap());
+        assert!(plan.set_route_enabled("speaker_caption", true).unwrap());
+        assert!(plan.routes.get("speaker_caption").on);
+        assert!(!plan.routes.get("ocr_caption").on);
+    }
+
+    #[test]
+    fn active_translation_takes_precedence_over_a_detached_canonical_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Translation".into());
+        plan.routes.get_mut("speaker_caption").unwrap().translate = false;
+        plan.sync_graph();
+        let tx = plan.graph.add_node("core.translate", [0, 0]).unwrap();
+        plan.graph.nodes.iter_mut().find(|n| n.id == tx).unwrap().settings.insert("translate".into(), json!(true));
+        plan.graph.connect_ports("asr.speaker", "text", &tx, "text").unwrap();
+        plan.graph.connect_ports(&tx, "text", "out.caption", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        assert!(plan.routes.get("speaker_caption").translate);
+        let saved = core.save_project(plan).unwrap();
+        let mut loaded = core.saved_projects().pop().unwrap();
+        assert_eq!(saved, loaded);
+        let detached = loaded.graph.nodes.iter().find(|n| n.id == "tx.speaker").unwrap();
+        assert_eq!(detached.settings["translate"], false);
+        assert!(core.select_project(loaded.clone(), core.delivery_epoch()));
+        assert!(core.output_route(Some("speaker_caption")).translate);
+        loaded.routes.get_mut("speaker_caption").unwrap().translate = false;
+        loaded.sync_graph();
+        assert!(loaded.is_runtime_in_sync_with_graph());
+    }
+
+    #[test]
+    fn cli_cannot_claim_to_remove_a_still_active_template_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Streaming".into());
+        plan.graph = free_graph::WorkflowTemplate::Streaming.build_graph("1");
+        for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
+            plan.graph.set_node_enabled(id, true).unwrap();
+        }
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[0], files::SRT);
+        let saved = core.save_project(plan).unwrap();
+        let before = std::fs::read(core.project_path(saved.id)).unwrap();
+        for op in [
+            graph::Edit::Remove { id: "out.file.mic.srt".into() },
+            graph::Edit::Connect { from: "mic:text".into(), to: "file.srt:text".into(), on: false },
+        ] {
+            let result = graph::Library { directory: dir.path() }.execute(
+                graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
+                Some(saved.revision),
+                false,
+            );
+            assert!(matches!(result, Err(graph::PlanError::UnsupportedInSchema)));
+            assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
+        }
     }
 
     #[test]

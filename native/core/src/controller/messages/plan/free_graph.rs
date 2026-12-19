@@ -541,6 +541,7 @@ fn edge(from_node: &str, from_port: &str, to_node: &str, to_port: &str, enabled:
 /// Outcome of a successful [`FreeGraph::connect_ports`] operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectOutcome {
+    Unchanged,
     /// Connected to a previously empty input port.
     Added,
     /// Replaced one or more existing edges on the input port (single-input rule).
@@ -566,6 +567,7 @@ pub enum GraphEditError {
     PrivateSourceToPublicSink { source_kind: String, sink_kind: String },
     SafetyGuardBypass(String),
     CanonicalFileSourceMismatch { expected_source: String },
+    SharedFileOutput,
     UpstreamUnavailable,
     SpliceAmbiguousInputs,
     AutoFallbackForbidden,
@@ -894,6 +896,13 @@ impl FreeGraph {
             }
             !same_input
         });
+        if let [existing] = removed.as_slice()
+            && existing.is_enabled()
+            && existing.from[0] == from_node
+            && existing.from[1] == from_port
+        {
+            return Ok(ConnectOutcome::Unchanged);
+        }
         candidate.edges.push(edge(from_node, from_port, to_node, to_port, true));
 
         // Enforce acyclicity and safety boundaries atomically on the candidate graph.
@@ -1227,13 +1236,25 @@ impl FreeGraph {
         sink_kinds: &[&str],
         enabled_only: bool,
     ) -> BTreeSet<String> {
-        let node_ok = |id: &str| !enabled_only || self.node_is_enabled_in_graph(id);
-        let edge_ok = |e: &GraphEdge| !enabled_only || e.is_enabled();
+        self.nodes_between(
+            |n| source_kinds.contains(&n.kind.as_str()),
+            |n| sink_kinds.contains(&n.kind.as_str()),
+            |id| !enabled_only || self.node_is_enabled_in_graph(id),
+            |e| !enabled_only || e.is_enabled(),
+        )
+    }
 
+    fn nodes_between(
+        &self,
+        source: impl Fn(&GraphNode) -> bool,
+        sink: impl Fn(&GraphNode) -> bool,
+        node_ok: impl Fn(&str) -> bool,
+        edge_ok: impl Fn(&GraphEdge) -> bool,
+    ) -> BTreeSet<String> {
         let mut forward = BTreeSet::new();
         let mut fq = VecDeque::new();
         for n in &self.nodes {
-            if source_kinds.contains(&n.kind.as_str())
+            if source(n)
                 && node_ok(&n.id)
                 && forward.insert(n.id.clone())
             {
@@ -1255,7 +1276,7 @@ impl FreeGraph {
         let mut backward = BTreeSet::new();
         let mut bq = VecDeque::new();
         for n in &self.nodes {
-            if sink_kinds.contains(&n.kind.as_str())
+            if sink(n)
                 && node_ok(&n.id)
                 && backward.insert(n.id.clone())
             {
@@ -1283,18 +1304,17 @@ impl FreeGraph {
         !self.nodes_between_kinds(&[source_kind], &[sink_kind], true).is_empty()
     }
 
-    /// Returns true if there is a directed path from `start_id` to `target_id` suitable for
-    /// canonical recording upstream validation: every node along the path (including user-added
+    /// Nodes on upstream paths for a canonical recording: every node along the path (including user-added
     /// intermediate nodes like `core.glossary`) must be enabled, except canonical `upstream_chain`
     /// nodes are only blocked by an explicit `enabled: false` (independent of `mic_chatbox.on`),
     /// and canonical route edges between chain nodes may carry `enabled: Some(false)` when the
     /// sibling chatbox/caption route is off.
-    fn has_canonical_recording_upstream_path(
+    fn canonical_recording_nodes(
         &self,
         start_id: &str,
         target_id: &str,
         upstream_chain: &[&str],
-    ) -> bool {
+    ) -> BTreeSet<String> {
         let node_ok = |id: &str| {
             if upstream_chain.contains(&id) {
                 self.nodes
@@ -1318,33 +1338,12 @@ impl FreeGraph {
                     | ("in.ocr", "tx.ocr")
             )
         };
-        if !node_ok(start_id) || !node_ok(target_id) {
-            return false;
-        }
-        if start_id == target_id {
-            return true;
-        }
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start_id);
-        queue.push_back(start_id);
-        while let Some(cur) = queue.pop_front() {
-            for e in &self.edges {
-                if e.from[0] == cur && (e.is_enabled() || is_canonical_upstream_edge(e)) {
-                    let next = e.to[0].as_str();
-                    if !node_ok(next) {
-                        continue;
-                    }
-                    if next == target_id {
-                        return true;
-                    }
-                    if visited.insert(next) {
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-        false
+        self.nodes_between(
+            |n| n.id == start_id,
+            |n| n.id == target_id,
+            node_ok,
+            |e| e.is_enabled() || is_canonical_upstream_edge(e),
+        )
     }
 
     /// Single owner for deriving runtime `(routes, files, tab)` purely from this graph.
@@ -1368,7 +1367,9 @@ impl FreeGraph {
             if let Some(r) = routes.get_mut(route_id) {
                 let enabled_sub = self.nodes_between_kinds(&[src_kind], &[sink_kind], true);
                 r.on = !enabled_sub.is_empty();
-                if let Some(tx_node) = self.nodes.iter().find(|n| n.id == tx_id) {
+                if let Some(tx_node) = self.nodes.iter().find(|n| n.id == tx_id)
+                    && (!r.on || enabled_sub.contains(tx_id))
+                {
                     r.translate = tx_node
                         .settings
                         .get("translate")
@@ -1378,7 +1379,7 @@ impl FreeGraph {
                         tab = tx_node.settings.get("tab").and_then(Value::as_str).map(str::to_owned);
                     }
                 } else {
-                    // For templates and custom graphs without canonical `tx.*` IDs, derive
+                    // For templates and paths that bypass the canonical translator, derive
                     // `route.translate` from any `core.translate` node on the route's enabled path
                     // (or structural path when all template nodes are still off).
                     let path_nodes = if !enabled_sub.is_empty() {
@@ -1419,7 +1420,23 @@ impl FreeGraph {
     /// graph, covering canonical `out.file.<source>.<fmt>` nodes, standalone explicitly-added
     /// file outputs, and template/custom `core.file.*` nodes (such as `tpl.srt`).
     pub fn derive_files(&self) -> [u8; 4] {
-        let mut file_bits = [0u8; 4];
+        let mut bits = [0; 4];
+        self.visit_recordings(|slot, bit, _| bits[slot] |= bit);
+        bits
+    }
+
+    /// Only the cards and paths that supply an active recording slot.
+    pub fn recording_nodes(&self, files: &[u8; 4]) -> BTreeSet<String> {
+        let mut live = BTreeSet::new();
+        self.visit_recordings(|slot, bit, nodes| {
+            if files[slot] & bit != 0 {
+                live.extend(nodes);
+            }
+        });
+        live
+    }
+
+    fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {
         for n in &self.nodes {
             let Some((_, _, bit, port_kind)) = FILE_FORMATS.iter().find(|(_, kind, ..)| *kind == n.kind) else {
                 continue;
@@ -1428,6 +1445,14 @@ impl FreeGraph {
                 continue;
             }
             let is_audio = *port_kind == PortKind::Audio;
+            let input_nodes = |slot| {
+                self.nodes_between(
+                    |m| Some(m.kind.as_str()) == source_kind_for_index(slot),
+                    |m| m.id == n.id,
+                    |id| self.node_is_enabled_in_graph(id),
+                    GraphEdge::is_enabled,
+                )
+            };
             if let Some(rest) = n.id.strip_prefix("out.file.")
                 && let Some((source, fmt)) = rest.split_once('.')
                 && let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source)
@@ -1457,46 +1482,40 @@ impl FreeGraph {
                 };
                 let is_standalone =
                     n.settings.get("standalone").and_then(Value::as_bool) == Some(true);
-                let active = if self.nodes.iter().any(|m| m.id == expected_upstream) {
-                    let root_ok = upstream_chain.first().is_none_or(|root| {
-                        self.has_canonical_recording_upstream_path(
-                            root,
-                            expected_upstream,
-                            upstream_chain,
-                        )
-                    });
-                    root_ok && self.has_enabled_path_in_graph(expected_upstream, &n.id)
-                } else if is_standalone {
-                    true
-                } else {
-                    source_kind_for_index(src_idx).is_some_and(|src_kind| {
-                        self.nodes
-                            .iter()
-                            .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
-                    })
-                };
-                if active {
-                    file_bits[src_idx] |= *bit;
-                }
-            } else {
-                // Non-canonical file node (e.g., `tpl.srt` in Streaming template or user-added
-                // `node.file.srt.1`): map each enabled upstream recording source to its slot.
-                for src_idx in 0..4 {
-                    if is_audio && src_idx >= 2 {
+                let nodes = if self.nodes.iter().any(|m| m.id == expected_upstream) {
+                    let Some(root) = upstream_chain.first() else { continue };
+                    let mut upstream = self.canonical_recording_nodes(root, expected_upstream, upstream_chain);
+                    if upstream.is_empty() {
                         continue;
                     }
-                    if let Some(src_kind) = source_kind_for_index(src_idx)
-                        && self
-                            .nodes
-                            .iter()
-                            .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
-                    {
-                        file_bits[src_idx] |= *bit;
+                    let downstream = self.nodes_between(
+                        |m| m.id == expected_upstream,
+                        |m| m.id == n.id,
+                        |id| self.node_is_enabled_in_graph(id),
+                        GraphEdge::is_enabled,
+                    );
+                    if downstream.is_empty() {
+                        continue;
+                    }
+                    upstream.extend(downstream);
+                    upstream
+                } else if is_standalone {
+                    BTreeSet::from([n.id.clone()])
+                } else {
+                    input_nodes(src_idx)
+                };
+                if !nodes.is_empty() {
+                    visit(src_idx, *bit, nodes);
+                }
+            } else {
+                for slot in 0..if is_audio { 2 } else { 4 } {
+                    let nodes = input_nodes(slot);
+                    if !nodes.is_empty() {
+                        visit(slot, *bit, nodes);
                     }
                 }
             }
         }
-        file_bits
     }
 
     /// Returns true if any non-canonical `core.file.*` node currently supplies `(src_idx, bit)`.

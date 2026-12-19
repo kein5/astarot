@@ -2155,6 +2155,7 @@ impl NodeGraphViewState {
             ),
         };
         match connect_res {
+            Ok(ConnectOutcome::Unchanged) => {}
             Ok(outcome) => {
                 self.commit_wiring(candidate, projects);
                 self.selected_node = Some(new_id.clone());
@@ -2229,6 +2230,7 @@ impl NodeGraphViewState {
     ) {
         let mut candidate = self.current_project(projects);
         match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
+            Ok(ConnectOutcome::Unchanged) => {}
             Ok(outcome) => {
                 self.commit_wiring(candidate, projects);
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
@@ -2393,6 +2395,9 @@ impl NodeGraphViewState {
             }
             GraphEditError::CanonicalFileSourceMismatch { .. } => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_CANONICAL_FILE_SOURCE.to_string())
+            }
+            GraphEditError::SharedFileOutput => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_SHARED_FILE_OUTPUT.to_string())
             }
             GraphEditError::UpstreamUnavailable => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_UPSTREAM_UNAVAILABLE.to_string())
@@ -3297,6 +3302,17 @@ mod tests {
         assert_ne!(view.drafts[&draft_id].edit_seq, seq_after_delete);
         assert!(view.toast.is_none(), "rename must clear prior delete toast Undo");
         assert_eq!(view.drafts[&draft_id].project.name, "配信用・改");
+    }
+
+    #[test]
+    fn reconnecting_an_unchanged_mic_wire_preserves_legacy_chatbox() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        let before = view.current_project(&projects);
+        assert!(before.routes.get("mic_chatbox").on);
+        view.connect_ports_in_draft("in.mic", "audio", "asr.mic", "audio", &projects);
+        assert!(view.pending_consent.is_none());
+        assert_eq!(view.current_project(&projects), before);
     }
 
     #[test]

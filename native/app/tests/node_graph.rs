@@ -546,7 +546,9 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     assert!(!after_kb.routes.get("chat_chatbox").on);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::CONSENT_CANCEL.to_string());
     assert!(app.node_graph().pending_consent.is_none());
-    assert!(!app.node_graph().current_project(&base_projects).routes.get("chat_chatbox").on);
+    let cancelled = app.node_graph().current_project(&base_projects);
+    assert!(!cancelled.routes.get("chat_chatbox").on);
+    assert!(cancelled.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"));
 
     // 7. Consent-requiring kinds: add core.talk_ai and core.plugin -> both start OFF;
     //    toggling core.talk_ai opens 3-check consent dialog; core.plugin stays OFF honestly.
