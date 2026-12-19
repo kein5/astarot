@@ -50,7 +50,7 @@ From version 0.8.0:
 
 ## How the app itself tries to be easy to use
 
-- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, turn TTS or the voice changer on or off, and control an open Talk AI conversation. No hotkey is assigned at first, and hotkeys pause while the Hotkeys or Saved phrases page is open in Settings.
+- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, turn TTS or the voice changer on or off, and control an open Talk AI conversation. No hotkey is assigned at first, and on the Hotkeys and Saved phrases pages in Settings, hotkeys pause only while the window has focus and resume when focus leaves the window.
   - Moving the desktop captions by dragging needs a mouse. Choosing the top or the bottom of the screen in the settings works with the keyboard.
   - The VR UI is used with VR controllers.
 - **Focus.** When you move with the keyboard, the selected control gets a blue outline.
@@ -125,7 +125,7 @@ VR字幕とVRパネルは画像としてSteamVRに送るため、スクリーン
 
 ### アプリ自体の配慮
 
-- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では、ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ、おしゃべりAIの対話中の操作にキーを割り当てられます。最初はどれも割り当てていません。設定の「ホットキー」または「定型文」のページを開いている間は、ホットキーは一時停止します。
+- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では、ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ、おしゃべりAIの対話中の操作にキーを割り当てられます。最初はどれも割り当てていません。設定の「ホットキー」と「定型文」のページでは、ウィンドウにフォーカスがある間だけホットキーが一時停止し、フォーカスを失うと再開します。
   - デスクトップの字幕をドラッグで動かすには、マウスが要ります。設定で字幕を画面の上か下に出す選択は、キーボードでもできます。
   - VR UI は VR のコントローラーで操作します。
 - フォーカスの表示：キーボードで移動すると、選んでいる部品に青い枠が付きます。

@@ -1454,6 +1454,9 @@ config_page:
         # phrase is sent.
         hotkey_action: "Send saved phrase {{number}}"
         empty_notice: "Saved phrase {{number}} is empty. Write it under Settings → \"Saved phrases\"."
+        saving_notice: "Saved phrase {{number}} is still saving. Try again in a moment."
+        save_failed_notice: "Saved phrase {{number}} was not sent because the change could not be saved. {{reason}}"
+        unsaved_notice: "Saved phrase {{number}} has unsaved changes. Save it under Settings → \"Saved phrases\" first."
         # A slot's audio (#1746): a WAV file that plays instead of reading the phrase aloud. ASTAROT
         # keeps a copy of the file the user chose.
         audio:

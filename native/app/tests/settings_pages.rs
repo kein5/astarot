@@ -1777,6 +1777,7 @@ fn quick_chat_names_the_action_that_already_uses_its_default() {
     }
 }
 
+// CT-13 (docs/spec/contracts.md): losing focus on the Hotkeys page resumes hotkeys and cancels recording.
 #[test]
 fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
     use astarot_platform::hotkey::ShortcutStatus;
@@ -1823,6 +1824,7 @@ fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+// CT-13 (docs/spec/contracts.md): losing focus on Saved phrases resumes hotkeys and refocusing pauses them again.
 #[test]
 fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
     let _language = astarot_i18n::testing::use_language("en");
