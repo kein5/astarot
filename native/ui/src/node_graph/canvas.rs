@@ -131,23 +131,43 @@ impl Camera {
 
     /// Pans only if `node` lies outside the padded viewport (for keyboard arrow traversal).
     pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
-        if viewport_w <= 1.0 || viewport_h <= 1.0 {
-            return;
+        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
+    }
+
+    /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
+    /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
+    pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
+        if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
+            return false;
         }
         let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
         let x1 = x0 + NODE_WIDTH * self.zoom;
         let y1 = y0 + NODE_HEIGHT * self.zoom;
-        let pad = 28.0;
-        if x0 < pad {
-            self.pan_x += pad - x0;
-        } else if x1 > viewport_w - pad {
-            self.pan_x -= x1 - (viewport_w - pad);
+        let pad_x = 24.0_f32.min((visible_local.w - (x1 - x0)).max(0.0) * 0.5);
+        let pad_y = 24.0_f32.min((visible_local.h - (y1 - y0)).max(0.0) * 0.5);
+        let min_x = visible_local.x + pad_x;
+        let max_x = visible_local.x + visible_local.w - pad_x;
+        let min_y = visible_local.y + pad_y;
+        let max_y = visible_local.y + visible_local.h - pad_y;
+
+        let mut dx = 0.0_f32;
+        if x0 < min_x {
+            dx = min_x - x0;
+        } else if x1 > max_x {
+            dx = max_x - x1;
         }
-        if y0 < pad {
-            self.pan_y += pad - y0;
-        } else if y1 > viewport_h - pad {
-            self.pan_y -= y1 - (viewport_h - pad);
+        let mut dy = 0.0_f32;
+        if y0 < min_y {
+            dy = min_y - y0;
+        } else if y1 > max_y {
+            dy = max_y - y1;
         }
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+        self.pan_x = (self.pan_x + dx).clamp(-50_000.0, 50_000.0);
+        self.pan_y = (self.pan_y + dy).clamp(-50_000.0, 50_000.0);
+        true
     }
 }
 
@@ -173,6 +193,7 @@ enum DragGesture {
 pub enum CanvasEvent {
     SelectNode { id: String, focus_inspector: bool },
     ClearSelection,
+    CloseDrawer,
     FocusNode(String),
     MoveNodePreview { id: String, xy: [i32; 2] },
     CommitNodeMove { id: String, from_xy: [i32; 2], to_xy: [i32; 2] },
@@ -189,6 +210,9 @@ pub enum CanvasEvent {
 pub struct GraphCanvas {
     pub camera: Camera,
     pub viewport: Rect,
+    /// Window-space rectangle currently covered by an overlaid detail or search panel.
+    /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
+    pub overlay_rect: Option<Rect>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -436,7 +460,11 @@ impl GraphCanvas {
             self.viewport = viewport;
         }
         let pointer = ui.input().pointer;
-        let pointer_in_viewport = pointer.is_some_and(|(x, y)| viewport.contains(x, y));
+        let pointer_over_overlay = self
+            .overlay_rect
+            .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        let pointer_in_viewport =
+            !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
         if let Some(pinch) = ui.pinch_on(bg_resp) {
@@ -484,7 +512,7 @@ impl GraphCanvas {
 
         // 4. Start drag gestures: node press, middle-button pan, or empty-space left pan.
         let mut hit_node_press = false;
-        if self.drag.is_none() {
+        if self.drag.is_none() && !pointer_over_overlay {
             for (id, resp) in node_resps {
                 if resp.pressed()
                     && let Some(ptr) = pointer
@@ -502,7 +530,7 @@ impl GraphCanvas {
                 }
             }
         }
-        if self.drag.is_none() && !hit_node_press {
+        if self.drag.is_none() && !hit_node_press && !pointer_over_overlay {
             if pointer_in_viewport && ui.input().middle_pressed
                 && let Some(ptr) = pointer
             {
@@ -623,7 +651,7 @@ impl GraphCanvas {
                 focus_inspector: true,
             });
         } else if pressed(ui, Key::Escape) {
-            events.push(CanvasEvent::ClearSelection);
+            events.push(CanvasEvent::CloseDrawer);
         }
     }
 

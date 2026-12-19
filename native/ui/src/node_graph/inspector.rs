@@ -29,31 +29,47 @@ use crate::settings_frame::PageId;
 
 use super::search::NodeMeta;
 
-/// Readable maximum width (logical px) for inspector content in wide or bottom drawers.
+/// Base readable maximum width (logical px at 100% UI scale) for node inspector content
+/// inside the detail panel only (never applied to Common Settings).
 pub const INSPECTOR_MAX_CONTENT_WIDTH: f32 = 680.0;
+/// Approved mock control-column width (logical px at 100% UI scale) at >= 680px app width.
+pub const CONTROL_COL_WIDTH_WIDE: f32 = 172.0;
+/// Approved mock control-column width (logical px at 100% UI scale) below 680px app width.
+pub const CONTROL_COL_WIDTH_COMPACT: f32 = 152.0;
 /// Standard input width (logical px) for short numeric/code fields.
 pub const INPUT_WIDTH_SHORT: f32 = 120.0;
 /// Standard input width (logical px) for medium text fields (e.g. plan names).
 pub const INPUT_WIDTH_MEDIUM: f32 = 220.0;
-/// Minimum row height (logical px) for single-line Winc rows.
-const ROW_MIN_HEIGHT: f32 = 34.0;
+/// Minimum row height (logical px at 100% UI scale) for single-line Winc rows.
+const ROW_MIN_HEIGHT: f32 = 36.0;
 
 /// Canonical Winc + Segal row and section layout for the node inspector.
 ///
 /// Centralizes grouped section cards, hairline dividers, single-line labels, and the
-/// single right-aligned control column so common settings and future Segal 0.2.0
-/// extraction share one grammar.
+/// single right-aligned control column inside the node panel, scaled with `ui_scaling_percent`.
 pub struct InspectorRowLayout<'a> {
     theme: &'a SegalTheme,
-    /// Maximum readable measure for inspector content.
+    /// Scaled maximum readable measure for inspector content (panel-local only).
     pub max_width: f32,
+    /// Scaled right-aligned control column reference width (`172px` wide / `152px` compact).
+    pub control_col_width: f32,
+    /// Scaled minimum row height.
+    pub row_min_height: f32,
 }
 
 impl<'a> InspectorRowLayout<'a> {
-    pub fn new(theme: &'a SegalTheme) -> Self {
+    pub fn new(theme: &'a SegalTheme, compact: bool) -> Self {
+        let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let control_base = if compact {
+            CONTROL_COL_WIDTH_COMPACT
+        } else {
+            CONTROL_COL_WIDTH_WIDE
+        };
         Self {
             theme,
-            max_width: INSPECTOR_MAX_CONTENT_WIDTH,
+            max_width: (INSPECTOR_MAX_CONTENT_WIDTH * scale).round(),
+            control_col_width: (control_base * scale).round(),
+            row_min_height: (ROW_MIN_HEIGHT * scale).round(),
         }
     }
 
@@ -94,7 +110,7 @@ impl<'a> InspectorRowLayout<'a> {
     pub fn info_row(&self, ui: &mut Ui<'_>, label: &str, value: &str) {
         ui.row()
             .w_fill()
-            .min_h(ROW_MIN_HEIGHT)
+            .min_h(self.row_min_height)
             .py(4.0)
             .gap(self.theme.spacing.small)
             .items_center()
@@ -122,7 +138,7 @@ impl<'a> InspectorRowLayout<'a> {
     ) {
         ui.row()
             .w_fill()
-            .min_h(ROW_MIN_HEIGHT)
+            .min_h(self.row_min_height)
             .py(4.0)
             .gap(self.theme.spacing.small)
             .items_center()
@@ -217,6 +233,7 @@ pub enum InspectorAction {
 
 /// Renders the node detail inspector in the right or bottom detail drawer.
 /// Order follows Report C §2: heading, safety/output summary, grouped Winc setting cards.
+#[allow(clippy::too_many_arguments)]
 pub fn show_inspector(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -224,10 +241,12 @@ pub fn show_inspector(
     meta: &NodeMeta,
     is_editable_copy: bool,
     unlocked: bool,
+    compact: bool,
+    emergency_stopped: bool,
     focus_first: &mut bool,
 ) -> Option<InspectorAction> {
     let mut action = None;
-    let rows = InspectorRowLayout::new(theme);
+    let rows = InspectorRowLayout::new(theme, compact);
     let node = project.graph.nodes.iter().find(|n| n.id == meta.id);
 
     ui.column()
@@ -273,7 +292,15 @@ pub fn show_inspector(
                             .max_w(rows.max_width)
                             .gap(theme.spacing.small)
                             .children(|ui| {
-                                // 2. Always-visible safety notices right at top (never hidden in tooltips).
+                                // 2. Always-visible emergency stop & safety notices right at top.
+                                if emergency_stopped {
+                                    status_readout(
+                                        ui,
+                                        theme,
+                                        ReadoutTone::Failed,
+                                        &ng::EMERGENCY_STOPPED_INSPECTOR.to_string(),
+                                    );
+                                }
                                 if let Some(n) = node {
                                     if n.kind == "core.chatbox" {
                                         status_readout(
