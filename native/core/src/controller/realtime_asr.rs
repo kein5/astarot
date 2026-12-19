@@ -1405,16 +1405,29 @@ impl Core {
     fn device_follow_failed(&self, source: Source) {
         self.step("[asr] could not start the device change worker");
         // The selection has already been saved. Do not keep recording a different input.
-        let mut state = self.realtime().state();
         let i = index(source);
-        if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
-            return;
-        }
+        let toggles = self.realtime_toggles();
         let code = Code::RealtimeStartFailed.as_str().to_string();
-        self.invalidate_locked(&mut state, source);
-        state.errors[i] = Some(code.clone());
-        drop(state);
-        self.publish_realtime_toggle(source, Some(code));
+        // Hold the toggle lock across invalidation and notification so the stopped session's
+        // `realtime_ended` cannot publish a reasonless OFF before this failure reaches the UI
+        // (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
+        let told = {
+            let mut toggle = self.realtime().toggle();
+            let stopped = {
+                let mut state = self.realtime().state();
+                if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
+                    false
+                } else {
+                    self.invalidate_locked(&mut state, source);
+                    state.errors[i] = Some(code.clone());
+                    true
+                }
+            };
+            stopped && !toggle.restarting[i] && self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code))
+        };
+        if told {
+            self.release_asr_server();
+        }
     }
 
     fn follow_device_choice(self: &Arc<Self>, source: Source) {
@@ -1467,24 +1480,31 @@ impl Core {
 
     fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
         let i = index(source);
+        let toggles = self.realtime_toggles();
+        // Hold the toggle lock across invalidation and notification so the stopped session's
+        // `realtime_ended` cannot win `toggle()` first and emit a reasonless `200 /set/disable/...`
+        // before `code` is reported (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
         let stopped = {
-            let mut state = self.realtime().state();
-            if state.closed
-                || !Self::realtime_active(&state, source)
-                || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
-            {
-                false
-            } else {
-                self.invalidate_locked(&mut state, source);
-                state.errors[i] = Some(code.to_owned());
-                true
+            let mut toggle = self.realtime().toggle();
+            let stopped = {
+                let mut state = self.realtime().state();
+                if state.closed
+                    || !Self::realtime_active(&state, source)
+                    || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
+                {
+                    false
+                } else {
+                    self.invalidate_locked(&mut state, source);
+                    state.errors[i] = Some(code.to_owned());
+                    true
+                }
+            };
+            if stopped {
+                self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code.to_owned()));
             }
+            stopped
         };
         if stopped {
-            let toggles = self.realtime_toggles();
-            let mut toggle = self.realtime().toggle();
-            self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code.to_owned()));
-            drop(toggle);
             self.release_asr_server();
         }
     }
@@ -2704,6 +2724,53 @@ mod tests {
         core.device_follow_failed(Source::Mic);
         assert!(!core.realtime_session_on(Source::Mic));
         assert_eq!(core.realtime().state().errors[0].as_deref(), Some(Code::RealtimeStartFailed.as_str()));
+    }
+
+    #[test]
+    fn endpoint_loss_stop_reports_reason_before_ended_callback_can_clear_toggle() {
+        struct Record(Mutex<Vec<(u16, Option<String>, Value)>>);
+        impl crate::dispatch::Output for Record {
+            fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
+                self.0.lock().unwrap().push((status, endpoint.map(str::to_owned), result.clone()));
+            }
+            fn received(&self, _: &str, _: &Value) {}
+            fn note(&self, _: &str) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = Arc::new(Record(Mutex::new(Vec::new())));
+        let env = crate::config::Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().join("app"),
+            data_dir: dir.path().join("data"),
+            platform: crate::config::Platform::Linux,
+            compute_devices: vec![crate::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = crate::config::Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let core = Core::new(config, Arc::new(crate::log::Log::disabled()), out.clone(), super::super::Services::default());
+        let _session = place_session(&core, Source::Mic);
+        let old_gen = core.realtime().state().generation[0];
+        core.realtime().toggle().shown[0] = true;
+
+        core.stop_realtime_for_endpoint_loss(Source::Mic, 0, UiErrorCode::RealtimeDeviceMissing.as_str());
+        core.realtime_ended(Source::Mic, old_gen);
+
+        let lines = out.0.lock().unwrap();
+        assert!(
+            lines.iter().any(|(status, ep, val)| {
+                *status == 400
+                    && ep.as_deref() == Some("/set/enable/transcription_send")
+                    && val["details"]["reason"] == UiErrorCode::RealtimeDeviceMissing.as_str()
+            }),
+            "expected 400 realtime_device_missing notice, got: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|(status, ep, _)| *status == 200 && ep.as_deref() == Some("/set/disable/transcription_send")),
+            "reasonless 200 disable must not be emitted on endpoint loss: {lines:?}"
+        );
     }
 
     #[test]
