@@ -4857,6 +4857,10 @@ cpui:
             scaling_reset: "Back to 100%"
             foreground: "Always on top"
             resend_button_description: "Point at a message you sent to see its resend button"
+            preview_title: "Preview"
+            preview_heading: "Conversation log & captions"
+            preview_sample: "Hello. VRChat captions and translations appear at this size. 12:34"
+            preview_pending_font: "Applies after restart"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
             default: "Default (system Japanese fonts)"
