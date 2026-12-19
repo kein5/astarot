@@ -53,6 +53,31 @@ fn a_setting_that_changes_what_a_switch_needs_sends_it_again() {
 }
 
 #[test]
+fn unselected_speech_recognition_engine_reports_not_ready_until_configured() {
+    let ui = Ui::start();
+    let readiness = ui.ready()[ENDPOINT].clone();
+    let expected_engine = json!({ "ready": false, "reason": "asr_engine", "action": "transcription" });
+    assert_eq!(readiness["transcription_send"], expected_engine);
+    assert_eq!(readiness["transcription_receive"], expected_engine);
+
+    // Selecting SpeechCpp with the bundled server and no models transitions to asr_models.
+    let mark = ui.send("/set/data/selected_transcription_engine", Some(json!("SpeechCpp")));
+    let models = readiness_after(&ui, mark, "speech.cpp without models reports asr_models", |result| {
+        result["transcription_send"]["reason"] == "asr_models"
+    });
+    let expected_models = json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" });
+    assert_eq!(models["transcription_send"], expected_models);
+    assert_eq!(models["transcription_receive"], expected_models);
+
+    // Selecting an external server clears the bundled-model block.
+    let mark = ui.send("/set/data/realtime_asr_settings", Some(json!({ "server": "external" })));
+    let ready = readiness_after(&ui, mark, "external server clears asr_models", |result| {
+        result["transcription_send"]["ready"] == true
+    });
+    assert_eq!(ready["transcription_receive"], json!({ "ready": true }));
+}
+
+#[test]
 fn the_voice_changer_needs_its_saved_model() {
     let ui = Ui::start();
     let readiness = ui.ready()[ENDPOINT].clone();
