@@ -1,0 +1,12 @@
+{
+  "manifest": 1,
+  "id": "org.astarot.lab",
+  "version": "0.1.0",
+  "license": "MIT",
+  "os": "linux",
+  "arch": "x86_64",
+  "program": "fixture.py",
+  "node": {"kind": "trim", "in": "text.final", "out": "text.final"},
+  "access": {"input": ["text.final"], "purpose": "local-display"},
+  "protocol": {"transport": "stdio", "major": 1, "minor": 0}
+}
