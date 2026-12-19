@@ -987,17 +987,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         None,
         &[config_page::hotkeys::SECTION_LABEL_STOP],
     ),
-    SettingEntry {
-        advanced: true,
-        ..entry(
-            "hotkeys.open_quick_chat",
-            PageId::Hotkeys,
-            sections::HOTKEYS_QUICK_CHAT,
-            quick_chat::LABEL,
-            Some(quick_chat::SHORTCUT_HINT),
-            &[config_page::hotkeys::SECTION_LABEL_QUICK_CHAT, quick_chat::OPEN],
-        )
-    },
+    entry(
+        "hotkeys.open_quick_chat",
+        PageId::Hotkeys,
+        sections::HOTKEYS_QUICK_CHAT,
+        quick_chat::LABEL,
+        Some(quick_chat::SHORTCUT_HINT),
+        &[config_page::hotkeys::SECTION_LABEL_QUICK_CHAT, quick_chat::OPEN],
+    ),
     SettingEntry {
         advanced: true,
         ..entry("hotkeys.talk_ai_stop", PageId::Hotkeys, sections::HOTKEYS_TALK,

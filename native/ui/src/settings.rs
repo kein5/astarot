@@ -223,6 +223,9 @@ pub struct SettingsApp {
     /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
     /// are not seen meanwhile.
     main_minimized: bool,
+    /// Whether the main window had keyboard focus on its last frame. On Wayland `is_window_minimized`
+    /// is always false, so focus loss also resumes paused hotkeys once any pending save completes.
+    main_focused: bool,
     talk_indicator: talk_ai::Indicator,
     avatar: avatar::Avatar,
     /// The main window, drawn with the keyboard while still read as minimized, has woken the
@@ -342,7 +345,7 @@ pub struct SettingsApp {
     advanced: AdvancedPage,
     /// The Device page: the microphone, the speaker, their sensitivity and the voice's route.
     device: DevicePage,
-    /// The Hotkeys page: it pauses the hotkeys while it is shown.
+    /// The Hotkeys page: it pauses the hotkeys while the window holds focus on it.
     hotkeys_page: HotkeysPage,
     /// The Chat reading (OCR) page: its status, its models and where it reads.
     talk_ai: crate::talk_ai_page::TalkAiPage,
@@ -580,6 +583,7 @@ impl SettingsApp {
             closed_to_tray: false,
             hidden_in_tray: false,
             main_minimized: false,
+            main_focused: false,
             talk_indicator: Default::default(),
             avatar: Default::default(),
             restore_woken: false,
@@ -914,6 +918,12 @@ impl SettingsApp {
     #[doc(hidden)]
     pub fn vrchat_page_mut(&mut self) -> &mut VrchatPage {
         &mut self.vrchat
+    }
+
+    /// The Saved phrases page, for tests that exercise core-refused writes against send gating.
+    #[doc(hidden)]
+    pub fn saved_phrases_page_mut(&mut self) -> &mut SavedPhrasesPage {
+        &mut self.saved_phrases
     }
 
     /// Returns the attached [`CoreLink`], if any.
@@ -1777,6 +1787,7 @@ impl App for SettingsApp {
             return;
         }
         // A replacement screen may return without drawing a band.
+        self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
@@ -2539,13 +2550,13 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused {
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+        }
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.downloads.set_catalog_visible(false);
-            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
-            // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
-            // page notices that it went.
-            self.saved_phrases.left(&self.config, self.core_link.as_deref());
             // A name typed on the Experimental features page is saved as on leaving it: no frame
             // of the page notices that it went.
             self.experimental.left(&self.config, self.core_link.as_deref());
@@ -2566,6 +2577,7 @@ impl App for SettingsApp {
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
             let now = Instant::now();
+            let _ = self.saved_phrases.waits(&link);
             let _ = self.advanced.poll_away(&link, now);
             let recognition = self.transcription_page.poll_background(&link, &self.config, now);
             let speech = self.tts_page.poll_background(&link, &self.config, now);
@@ -2731,7 +2743,7 @@ impl SettingsApp {
                         replaces: None,
                     });
                 } else if let Some(link) = self.core_link.clone() {
-                    self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
+                    self.send_saved_phrase(&link, phrase);
                 }
                 CommandEffect::None
             }
@@ -2739,6 +2751,21 @@ impl SettingsApp {
             // nothing.
             _ => CommandEffect::None,
         }
+    }
+
+    /// Sends saved phrase `slot` unless an edit to that slot is still saving, unsaved, or failed
+    /// to save, in which case a visible notice explains why the previous text was not sent.
+    fn send_saved_phrase(&mut self, link: &CoreLink, slot: &str) {
+        if !crate::saved_phrases_page::is_on(&self.config) || !link.is_ready() {
+            return;
+        }
+        if let Some(hold) = self.saved_phrases.send_hold(&self.config, link, slot) {
+            if let Some(notice) = SavedPhrasesPage::hold_notice(slot, &hold) {
+                self.notices.add(notice);
+            }
+            return;
+        }
+        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
     }
 
     /// A feature switch pressed by its hotkey: the same press as on the control panel, with the
@@ -3376,7 +3403,7 @@ impl SettingsApp {
                 }
                 PanelAction::SendPhrase(slot) => {
                     if let Some(link) = &link {
-                        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
+                        self.send_saved_phrase(link, slot);
                     }
                     ui.request_repaint();
                 }
@@ -4112,8 +4139,8 @@ impl SettingsApp {
             self.device.left(&self.config, self.core_link.as_deref());
         }
 
-        // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
-        // when another page is shown.
+        // The Hotkeys page: the hotkeys are paused while the window holds focus on it, and bound
+        // again as saved when focus leaves, another page is shown or the window closes.
         if page.id() == PageId::Hotkeys && !self.hidden_in_tray && !self.window_minimized() {
             let link = self.core_link.clone();
             if let Some(link) = &link {
@@ -4126,8 +4153,14 @@ impl SettingsApp {
             }
         } else if page.id() == PageId::SavedPhrases && !self.hidden_in_tray && !self.window_minimized() {
             // The Saved phrases page: each phrase, its audio and its key. The hotkeys are paused
-            // while it is shown, as on the Hotkeys page.
+            // while the window holds focus on it, as on the Hotkeys page. Handle focus loss before
+            // `poll` so a recording queued behind a phrase save is cancelled instead of starting
+            // once the window is unfocused.
             let link = self.core_link.clone();
+            if !ui.window_focused() {
+                self.saved_phrases.left(&self.config, link.as_deref());
+                self.hotkeys_page.left(&self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+            }
             if let Some(link) = &link {
                 self.hotkeys_page.poll(link);
                 if let Some(wait) = self.saved_phrases.poll(link, self.platform.dialogs.as_ref(), Instant::now()) {
