@@ -947,12 +947,22 @@ impl FreeGraph {
             };
             let is_audio = file_node.kind == "core.file.wav";
             if !is_audio {
-                let has_mismatched_source = candidate.nodes.iter().any(|n| {
-                    matches!(n.kind.as_str(), "core.mic" | "core.chat" | "core.speaker" | "core.ocr")
-                        && n.kind != expected_src_kind
-                        && candidate.is_reachable(&n.id, &file_node.id)
-                });
-                if has_mismatched_source {
+                // With the canonical translator gone, require a provable source.
+                // A detached translator or glossary alone is not a recording input.
+                let mut found_expected = false;
+                for source in &candidate.nodes {
+                    if matches!(source.kind.as_str(), "core.mic" | "core.chat" | "core.speaker" | "core.ocr")
+                        && candidate.is_reachable(&source.id, &file_node.id)
+                    {
+                        if source.kind != expected_src_kind {
+                            return Err(GraphEditError::CanonicalFileSourceMismatch {
+                                expected_source: expected_source.to_owned(),
+                            });
+                        }
+                        found_expected = true;
+                    }
+                }
+                if !found_expected && !candidate.nodes.iter().any(|n| n.id == expected_upstream) {
                     return Err(GraphEditError::CanonicalFileSourceMismatch {
                         expected_source: expected_source.to_owned(),
                     });
@@ -1410,8 +1420,6 @@ impl FreeGraph {
     /// file outputs, and template/custom `core.file.*` nodes (such as `tpl.srt`).
     pub fn derive_files(&self) -> [u8; 4] {
         let mut file_bits = [0u8; 4];
-        let only_canonical_files = !self.nodes.is_empty()
-            && self.nodes.iter().all(|n| n.id.starts_with("out.file."));
         for n in &self.nodes {
             let Some((_, _, bit, port_kind)) = FILE_FORMATS.iter().find(|(_, kind, ..)| *kind == n.kind) else {
                 continue;
@@ -1458,7 +1466,7 @@ impl FreeGraph {
                         )
                     });
                     root_ok && self.has_enabled_path_in_graph(expected_upstream, &n.id)
-                } else if is_standalone || only_canonical_files {
+                } else if is_standalone {
                     true
                 } else {
                     source_kind_for_index(src_idx).is_some_and(|src_kind| {

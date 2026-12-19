@@ -762,7 +762,7 @@ impl Project {
                 }
                 raw_graph_val["templateOrigin"] = origin_val.clone();
             }
-            let parsed_graph: free_graph::FreeGraph = match serde_json::from_value(raw_graph_val) {
+            let mut parsed_graph: free_graph::FreeGraph = match serde_json::from_value(raw_graph_val) {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
@@ -785,6 +785,22 @@ impl Project {
             let targets = TargetLanguages::from_stored(&data["targets"]);
             let engines = TabEngines::from_stored(&data["engines"]);
             let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
+            // Older file-only plans had no standalone marker. Recover only outputs
+            // explicitly on in the co-written bits, once at load, never during editing.
+            if parsed_graph.edges.is_empty()
+                && parsed_graph.nodes.iter().all(|n| free_graph::canonical_file_upstream(&n.id).is_some())
+            {
+                for node in &mut parsed_graph.nodes {
+                    let Some((source, _)) = free_graph::canonical_file_upstream(&node.id) else { continue };
+                    if let Some(slot) = files::SOURCES.iter().position(|s| *s == source)
+                        && Self::FILE_FORMAT_BITS.iter().any(|(fmt, bit, _)| {
+                            node.id == format!("out.file.{source}.{fmt}") && files[slot] & bit != 0
+                        })
+                    {
+                        node.settings.entry("standalone".into()).or_insert(json!(true));
+                    }
+                }
+            }
             let saved_xy = parsed_graph.coordinates();
             let canonical_structure_matches = parsed_graph.matches_canonical_structure();
             let (g_routes, g_files, g_tab) = parsed_graph.derive_runtime_state(&routes);
@@ -1563,6 +1579,87 @@ mod tests {
             assert!(!copy.routes.get("chat_chatbox").on);
             assert!(!copy.graph.nodes.iter().any(|n| n.settings.contains_key("consentConfirmed")));
         }
+    }
+
+    #[test]
+    fn disconnected_chat_srt_stays_off_after_source_removal_and_glossary() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Srt".into());
+        plan.graph = free_graph::WorkflowTemplate::Empty.build_graph("1");
+        plan.files = [0, files::SRT, 0, 0];
+        plan.sync_graph();
+        let src = plan.graph.add_node("core.chat", [10, 10]).unwrap();
+        plan.graph.connect_ports(&src, "text", "out.file.chat.srt", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[1], files::SRT);
+        plan.graph.disconnect_edge(&src, "text", "out.file.chat.srt", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[1], 0);
+        plan.graph.remove_node(&src).unwrap();
+        plan.sync_runtime_from_graph();
+        let before = plan.files[1];
+        plan.graph.add_node("core.glossary", [20, 20]).unwrap();
+        plan.sync_runtime_from_graph();
+        assert_eq!((before, plan.files[1]), (0, 0));
+    }
+
+    #[test]
+    fn legacy_file_only_plan_uses_saved_bit_without_standalone_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Legacy".into());
+        plan.graph = free_graph::WorkflowTemplate::Empty.build_graph("1");
+        plan.files = [0, files::SRT, 0, 0];
+        plan.sync_graph();
+        let saved = core.save_project(plan).unwrap();
+        for bit in [files::SRT, 0] {
+            let mut doc = saved.encode();
+            doc["nodes"][0]["settings"].as_object_mut().unwrap().remove("standalone");
+            doc["files"][1] = json!(bit);
+            std::fs::write(core.project_path(saved.id), doc.to_string()).unwrap();
+            let mut loaded = core.saved_projects().pop().unwrap();
+            assert!(loaded.unresolved.is_empty());
+            loaded.sync_runtime_from_graph();
+            assert_eq!(loaded.files[1], bit);
+            loaded.graph.add_node("core.glossary", [20, 20]).unwrap();
+            loaded.sync_runtime_from_graph();
+            assert_eq!(loaded.files[1], bit);
+        }
+    }
+
+    #[test]
+    fn deleted_mic_translator_cannot_redirect_chat_to_mic_srt() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Mic".into());
+        plan.files[0] |= files::SRT;
+        plan.sync_graph();
+        plan.graph.remove_node("tx.mic").unwrap();
+        let original = plan.graph.clone();
+        assert!(matches!(
+            plan.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { expected_source }) if expected_source == "mic"
+        ));
+        assert_eq!(plan.graph, original);
+        plan.sync_runtime_from_graph();
+        assert_eq!(plan.files[0] & files::SRT, 0);
+        assert_eq!(
+            plan.set_file_output_enabled(0, files::SRT, true),
+            Err(free_graph::GraphEditError::UpstreamUnavailable)
+        );
+        let glossary = plan.graph.add_node("core.glossary", [300, 240]).unwrap();
+        plan.graph.connect_ports("tx.chat", "text", &glossary, "text").unwrap();
+        assert!(matches!(
+            plan.graph.connect_ports(&glossary, "text", "out.file.mic.srt", "text"),
+            Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
+        ));
+        // A detached translator cannot prove the recording source either.
+        plan.graph.disconnect_edge("in.chat", "text", "tx.chat", "text").unwrap();
+        assert!(matches!(
+            plan.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text"),
+            Err(free_graph::GraphEditError::CanonicalFileSourceMismatch { .. })
+        ));
     }
 
     #[test]
