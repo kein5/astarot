@@ -23,7 +23,10 @@ use astarot_i18n::keys::config_page::experimental_features::items::avatar_parame
 use astarot_i18n::keys::cpui::settings::experimental_features as own_text;
 use astarot_i18n::Key;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, status_readout};
+use segal_cpui::{
+    ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_toggle_row,
+    setting_toggle_row_with_lead, status_readout,
+};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
@@ -332,8 +335,8 @@ impl ExperimentalPage {
     }
 
     /// A row with one switch. With a `lead`, the sentence stays on screen under the row's name and
-    /// `description` is the hint after it ([`setting_row_with_lead`]); else `description` is the
-    /// hint of the name. Answers the value a press asks for.
+    /// `description` is the hint after it ([`setting_toggle_row_with_lead`]); else `description` is
+    /// the hint of the name ([`setting_toggle_row`]). Answers the value a press asks for.
     #[allow(clippy::too_many_arguments)]
     fn switch(
         &mut self,
@@ -350,33 +353,26 @@ impl ExperimentalPage {
         let label = label.to_string();
         let description = description.to_string();
         let lead = lead.map(|lead| lead.to_string());
-        // What turning the feature on changes beyond it stays on screen under the row's name, and
-        // what the feature does is the hint after that sentence (DESIGN.md: what a switch changes
-        // beyond itself). The switch is described by the sentence, then the details, as the
-        // shipping app's row reads its lead and its hint.
+        // What the feature does stays on screen as one line under its name, and the details are
+        // the hint after that sentence. The switch is described by the sentence, then the details.
         let described = match &lead {
             Some(lead) => lead_description(lead, &description),
             None => description.clone(),
         };
         let disabled = !ready || self.writes.is_pending(id);
         let mut pressed = false;
-        let writes = &self.writes;
         let control = |ui: &mut Ui<'_>| {
-            let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let mut shown = on;
-                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), ..SwitchOptions::default() });
-                land(ui, page, id, &response, disabled);
-                pressed = response.changed() && !disabled;
-                focused = response.focused();
-                said_under(ui, theme, None, writes.refusal(id));
-            });
-            focused
+            let mut shown = on;
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), ..SwitchOptions::default() });
+            land(ui, page, id, &response, disabled);
+            pressed = response.changed() && !disabled;
+            response.focused()
         };
         match &lead {
-            Some(lead) => setting_row_with_lead(ui, theme, &label, lead, &description, control),
-            None => setting_row_with_focus(ui, theme, &label, Some(&description), control),
+            Some(lead) => setting_toggle_row_with_lead(ui, theme, &label, lead, &description, control),
+            None => setting_toggle_row(ui, theme, &label, Some(&description), control),
         }
+        said_under(ui, theme, None, self.writes.refusal(id));
         pressed.then_some(!on)
     }
 }

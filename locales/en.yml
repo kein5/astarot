@@ -1507,7 +1507,7 @@ config_page:
                 failed: "Something went wrong. Try again."
 
     experimental_features:
-        notice: "These features are still being tried out. Each one is off until you turn it on here, and only the ones you turn on run. They may change or go away in a later version. If something goes wrong, turn the feature off again."
+        notice: "These features are experimental. Turn one off if something goes wrong."
         empty: "There are no features to try right now. New ones will appear here when they are added."
         section_label: "Features to try"
         # One entry per feature in src-ui/logics/configs/experimentalFeatures.ts:
@@ -1515,24 +1515,24 @@ config_page:
         items:
             saved_phrases:
                 label: "Saved phrases"
-                lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
-                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. A phrase can also play a WAV file you choose instead of being read aloud. This feature is still being tested."
+                lead: "Send saved phrases with a hotkey or from the control panel."
+                desc: "Send phrases you use often with a hotkey or from the control panel. They are translated, sent to the chatbox and read aloud like typed text, or play a chosen WAV file instead. This feature is experimental."
                 page:
                     label: "Saved phrases page"
                     desc: "The page added under \"Conversation\" in the menu, after Talk AI, where you write the phrases and their keys."
             talk_ai_conversation:
                 label: "Talk AI"
-                lead: "Talk with an AI by voice. When you start a conversation, ASTAROT sends microphone audio to OpenAI Realtime, Gemini Live or the vLLM-Omni server you choose. It sends images only when you share your screen. Charges depend on your plan with the service."
-                desc: "Adds the Talk AI page and hotkeys. You confirm what to send before each conversation. Turning this on starts no recording or connection."
+                lead: "Talk with an AI by voice. Sends microphone audio once started."
+                desc: "Adds the Talk AI page and hotkeys. You confirm the service (OpenAI Realtime, Gemini Live or your vLLM-Omni server) and what to send before each conversation. Screen images go out only while sharing, and charges depend on your plan with the service. Turning this on starts no recording or connection."
             talk_ai_proxy:
                 label: "Talk AI proxy conversation"
-                lead: "The Talk AI page gains a \"Proxy conversation\" section. Turning this on does not listen or speak by itself."
-                desc: "While you are away or busy, the talk AI answers people who speak to you in VRChat, in your own voice. Each start asks for your consent. This feature is still being tested."
+                lead: "Lets Talk AI answer for you when someone calls your name."
+                desc: "Adds a \"Proxy conversation\" section to the Talk AI page to answer people who call your name in VRChat using your voice. Turning this on does not listen or speak by itself. Each start asks for your consent."
             # The avatar link (#382): its parts and the parameters' names, under its switch.
             avatar_parameters:
                 label: "Link with your avatar's parameters"
-                lead: "Your avatar needs parameters made for ASTAROT, under the names below."
-                desc: "ASTAROT sends your avatar whether speech is being read aloud, whether translation and the voice changer are on, and whether the Talk AI proxy conversation answers for you. The toggles of your avatar's menu can turn translation, text to speech and the single-line captions on and off, and choose the languages. Values go to the OSC destination. The toggles work only while VRChat runs on your PC and OSCQuery is on."
+                lead: "Send app state to your avatar and control ASTAROT over OSC."
+                desc: "Your avatar needs parameters made for ASTAROT (names appear below when on). ASTAROT sends speech, translation, voice changer and proxy conversation state to the OSC destination. Your avatar menu toggles can switch translation, text to speech and single-line captions and choose languages while VRChat runs on your PC with OSCQuery on."
                 state:
                     label: "Send the app's state"
                     desc: "Whether text to speech is being heard, whether translation is on and whether the voice changer (RVC) is running."
@@ -4650,7 +4650,7 @@ cpui:
             lead: "Send a saved phrase with one hotkey or from the control panel, just like typing a message."
             lead_details: "Translation, chatbox output and text to speech follow your current switches and settings, just like messages sent from the control panel or Quick Chat. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, without the voice changer (RVC), while text to speech is on. A phrase with only a file plays the audio alone. \"Record\" saves the phrase as text to speech reads it now (converted when text to speech uses the voice changer) without playing it out loud."
         experimental_features:
-            saved_phrases_desc: "Send phrases you use often with a hotkey or from the control panel. They are translated, sent to the chatbox and read aloud like typed messages, or can play a WAV file instead. This feature is experimental."
+            saved_phrases_desc: "Adds the \"Saved phrases\" page to Settings for up to 8 phrases with hotkeys. Sent phrases are translated, sent to the chatbox and read aloud like typed text, or play a chosen WAV file instead."
         # The Advanced settings page (native/ui/src/advanced_page.rs).
         advanced:
             memory_limits: "Memory limits  ·  VRAM {{vram}}  ·  RAM {{ram}}"
