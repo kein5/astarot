@@ -688,6 +688,8 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 /// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
+    /// Inspector route to enable atomically with approval, if requested.
+    pub route: Option<&'static str>,
     pub node_id: String,
     pub node_kind: String,
     pub node_name: String,

@@ -295,6 +295,10 @@ impl GraphNode {
         self.settings.get("enabled").and_then(Value::as_bool)
     }
 
+    pub fn consent_confirmed(&self) -> bool {
+        self.settings.get("consentConfirmed").and_then(Value::as_bool) == Some(true)
+    }
+
     /// Whether this node has been flagged as a required safety guard that cannot be bypassed.
     pub fn is_required_guard(&self) -> bool {
         self.settings.get("requiredGuard").and_then(Value::as_bool) == Some(true)
@@ -810,6 +814,9 @@ impl FreeGraph {
         if enabled && node.kind == "core.plugin" {
             return Err(GraphEditError::SafetyGuardBypass("plugin_consent_required".into()));
         }
+        if enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
+            return Err(GraphEditError::SafetyGuardBypass("chatbox_consent_required".into()));
+        }
         let prev = node.explicit_enabled();
         node.settings.insert("enabled".into(), json!(enabled));
         Ok(prev != Some(enabled))
@@ -953,6 +960,16 @@ impl FreeGraph {
             }
         }
 
+        // A legacy Chatbox can infer its state from incoming edges. Pin it off before
+        // publishing a new wire, including a wire completing the path further upstream.
+        for node in &mut self.nodes {
+            if node.kind == "core.chatbox"
+                && !node.consent_confirmed()
+                && candidate.is_reachable_enabled(to_node, &node.id)
+            {
+                node.settings.insert("enabled".into(), json!(false));
+            }
+        }
         self.edges = candidate.edges;
         // Once an incoming wire is explicitly connected to a standalone file output node, clear
         // the `standalone` marker so a subsequent disconnect clears the file bit normally.

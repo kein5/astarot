@@ -5332,7 +5332,7 @@ node_graph:
         consent_talk_ai_c3: "Live audio will still require session consent when starting Talk AI."
         consent_talk_ai_note: "Enabling this node only updates the draft plan. Nothing is sent until applied and started."
         consent_chatbox_c1: "Messages sent to VRChat chatbox are visible to other players in the instance."
-        consent_chatbox_c2: "Send confirmation and the word filter remain enforced by the core."
+        consent_chatbox_c2: "Microphone transcripts use your send confirmation and word filter settings."
         consent_chatbox_c3: "Nothing is sent while editing the draft until you apply and start the plan."
         consent_chatbox_note: "You can turn this node off or press Emergency stop at any time."
         consent_plugin_note: "The plugin registry and per-node consent store are not implemented yet. This node remains off until that foundation is added."

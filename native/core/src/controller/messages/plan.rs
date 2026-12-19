@@ -440,9 +440,15 @@ impl Project {
         Ok(changed)
     }
 
+    fn needs_chatbox_consent(&self, route_id: &str) -> bool {
+        matches!(route_id, "mic_chatbox" | "chat_chatbox")
+            && !self.routes.get(route_id).on
+            && self.graph.nodes.iter().any(|n| n.id == "out.chatbox" && !n.consent_confirmed())
+    }
+
     /// Atomically toggles a route from the Inspector while keeping graph nodes, edges, and
     /// `Project.routes` strictly consistent (for both canonical and custom wiring). Never bypasses
-    /// consent on an explicitly disabled, unconfirmed `core.chatbox` node, and refuses with
+    /// consent on an unconfirmed `core.chatbox` node, and refuses with
     /// [`free_graph::GraphEditError::UpstreamUnavailable`] whenever the resulting derived route
     /// state cannot match the requested `on` value without breaking sibling routes.
     pub fn set_route_enabled(
@@ -496,11 +502,7 @@ impl Project {
                 "ocr_caption" => &["in.ocr", "tx.ocr", "out.caption"],
                 _ => return Err(free_graph::GraphEditError::UpstreamUnavailable),
             };
-            if chain.contains(&"out.chatbox")
-                && let Some(cb) = candidate.graph.nodes.iter().find(|n| n.id == "out.chatbox")
-                && cb.explicit_enabled() == Some(false)
-                && cb.settings.get("consentConfirmed").and_then(Value::as_bool) != Some(true)
-            {
+            if self.needs_chatbox_consent(route_id) {
                 return Err(free_graph::GraphEditError::SafetyGuardBypass(
                     "chatbox_consent_required".into(),
                 ));
@@ -565,7 +567,20 @@ impl Project {
     }
 
     pub fn duplicate(&self, name: String) -> Self {
-        Self { id: 0, revision: 0, name, ..self.clone() }
+        let mut copy = Self { id: 0, revision: 0, name, ..self.clone() };
+        let mut changed = false;
+        for node in &mut copy.graph.nodes {
+            if free_graph::requires_consent_kind(&node.kind)
+                && node.settings.remove("consentConfirmed").is_some()
+            {
+                node.settings.insert("enabled".into(), json!(false));
+                changed = true;
+            }
+        }
+        if changed {
+            copy.sync_runtime_from_graph();
+        }
+        copy
     }
 
     pub fn changed_presets(&self, other: &Self) -> Vec<&'static str> {
@@ -1481,6 +1496,76 @@ mod tests {
     }
 
     #[test]
+    fn offline_edits_cannot_enable_unconfirmed_chatbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Offline".into());
+        plan.routes.get_mut("chat_chatbox").unwrap().on = false;
+        let saved = core.save_project(plan).unwrap();
+        let before = std::fs::read(core.project_path(saved.id)).unwrap();
+        let store = graph::Library { directory: dir.path() };
+        for op in [
+            graph::Edit::Connect { from: "chat:text".into(), to: "chatbox:text".into(), on: true },
+            graph::Edit::Set { key: "route.chat_chatbox.on".into(), value: "true".into() },
+        ] {
+            let result = store.execute(
+                graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
+                Some(saved.revision),
+                false,
+            );
+            assert!(matches!(
+                result,
+                Err(graph::PlanError::ValidationFailed(ref issues)) if issues.iter().any(|s| s.contains("Chatbox"))
+            ));
+            assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn wiring_unconfirmed_chatbox_stays_off_through_save_reload_and_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        for direct in [true, false] {
+            let mut plan = core.default_project().duplicate(format!("Consent {direct}"));
+            for id in ["chat_chatbox", "mic_chatbox"] {
+                plan.routes.get_mut(id).unwrap().on = false;
+            }
+            plan.sync_graph();
+            let cb = plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+            assert!(!cb.settings.contains_key("consentConfirmed"));
+            if direct {
+                plan.graph.connect_ports("in.chat", "text", "out.chatbox", "text").unwrap();
+            } else {
+                plan.graph.connect_ports("tx.chat", "text", "out.chatbox", "text").unwrap();
+                plan.graph.connect_ports("in.chat", "text", "tx.chat", "text").unwrap();
+            }
+            plan.sync_runtime_from_graph();
+            let saved = core.save_project(plan).unwrap();
+            let mut loaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
+            assert!(loaded.unresolved.is_empty());
+            assert!(core.select_project(loaded.clone(), core.delivery_epoch()));
+            assert!(!core.output_route(Some("chat_chatbox")).on);
+            assert!(!core.output_route(Some("mic_chatbox")).on);
+            assert!(loaded.set_route_enabled("chat_chatbox", true).is_err());
+            let cb = loaded.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap();
+            cb.settings.insert("consentConfirmed".into(), json!(true));
+            loaded.graph.set_node_enabled("out.chatbox", true).unwrap();
+            loaded.sync_runtime_from_graph();
+            let approved = core.save_project(loaded).unwrap();
+            let mut restored = core.saved_projects().into_iter().find(|p| p.id == approved.id).unwrap();
+            assert!(core.select_project(restored.clone(), core.delivery_epoch()));
+            assert!(core.output_route(Some("chat_chatbox")).on);
+            let copy = restored.graph.duplicate_node("out.chatbox", [0, 100]).unwrap();
+            let node = restored.graph.nodes.iter().find(|n| n.id == copy).unwrap();
+            assert!(!node.settings.contains_key("consentConfirmed"));
+            assert!(!restored.graph.node_is_enabled_in_graph(&copy));
+            let copy = restored.duplicate("Copy".into());
+            assert!(!copy.routes.get("chat_chatbox").on);
+            assert!(!copy.graph.nodes.iter().any(|n| n.settings.contains_key("consentConfirmed")));
+        }
+    }
+
+    #[test]
     fn deleting_or_rewiring_canonical_file_node_and_disconnecting_route_stays_in_sync() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
@@ -1870,6 +1955,9 @@ mod tests {
         p_custom.routes.get_mut("mic_chatbox").unwrap().on = true;
         p_custom.routes.get_mut("chat_chatbox").unwrap().on = true;
         p_custom.sync_graph();
+        // This case exercises an already approved route.
+        p_custom.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+            .settings.insert("consentConfirmed".into(), json!(true));
         let new_asr = p_custom.graph.add_node("core.asr", [400, 120]).unwrap();
         p_custom.graph.connect_ports("in.mic", "audio", &new_asr, "audio").unwrap();
         p_custom.graph.connect_ports(&new_asr, "text", "out.chatbox", "text").unwrap();

@@ -2038,13 +2038,19 @@ impl NodeGraphViewState {
     }
 
     fn apply_consent_action(&mut self, action: ConsentAction, projects: &Projects) {
-        self.pending_consent = None;
-        if let ConsentAction::Approved { node_id } = action {
+        let Some(pending) = self.pending_consent.take() else { return };
+        if let ConsentAction::Approved { node_id } = action
+            && node_id == pending.node_id
+        {
             let mut candidate = self.current_project(projects);
             if let Some(node) = candidate.graph.nodes.iter_mut().find(|n| n.id == node_id) {
                 node.settings.insert("consentConfirmed".into(), json!(true));
             }
-            match candidate.graph.set_node_enabled(&node_id, true) {
+            let result = match pending.route {
+                Some(route) => candidate.set_route_enabled(route, true),
+                None => candidate.graph.set_node_enabled(&node_id, true),
+            };
+            match result {
                 Ok(_) => {
                     self.commit_candidate_edit(candidate, projects);
                     // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
@@ -2092,6 +2098,24 @@ impl NodeGraphViewState {
         }
     }
 
+    fn commit_wiring(&mut self, candidate: Project, projects: &Projects) {
+        // Only prompt when the wire would turn on an unconfirmed sink. Respect an
+        // explicit OFF (including templates). Cancellation keeps the wire safely off.
+        let before = self.current_project(projects);
+        let held = candidate.graph.nodes.iter().find(|node| {
+            node.kind == "core.chatbox"
+                && node.explicit_enabled() == Some(false)
+                && !node.consent_confirmed()
+                && before.graph.nodes.iter().any(|old| {
+                    old.id == node.id && old.explicit_enabled() != Some(false)
+                })
+        }).map(|n| n.id.clone());
+        self.commit_candidate_edit(candidate, projects);
+        if let Some(id) = held {
+            self.toggle_node_with_consent(&id, Some(true), projects);
+        }
+    }
+
     fn place_and_connect_link_release(
         &mut self,
         kind: &str,
@@ -2131,7 +2155,7 @@ impl NodeGraphViewState {
         };
         match connect_res {
             Ok(outcome) => {
-                self.commit_candidate_edit(candidate, projects);
+                self.commit_wiring(candidate, projects);
                 self.selected_node = Some(new_id.clone());
                 self.drawer = DetailDrawer::Node(new_id.clone());
                 self.canvas.roving_focus_id = Some(new_id);
@@ -2155,12 +2179,7 @@ impl NodeGraphViewState {
 
         // First-time enabling of a consent-requiring kind opens the confirmation modal.
         if target_on && requires_consent_kind(&node.kind) {
-            let already_confirmed = node
-                .settings
-                .get("consentConfirmed")
-                .and_then(|v| v.as_bool())
-                == Some(true);
-            if node.kind == "core.plugin" || !already_confirmed {
+            if node.kind == "core.plugin" || !node.consent_confirmed() {
                 let node_name = node
                     .custom_name()
                     .map(str::to_owned)
@@ -2172,6 +2191,7 @@ impl NodeGraphViewState {
                 };
                 self.pending_consent = Some(PendingConsent {
                     node_id: node.id,
+                    route: None,
                     node_kind: node.kind,
                     node_name,
                     plan_name,
@@ -2209,7 +2229,7 @@ impl NodeGraphViewState {
         let mut candidate = self.current_project(projects);
         match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
             Ok(outcome) => {
-                self.commit_candidate_edit(candidate, projects);
+                self.commit_wiring(candidate, projects);
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
                     self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }
@@ -2470,6 +2490,12 @@ impl NodeGraphViewState {
                         }
                     }
                     Ok(false) => {}
+                    Err(GraphEditError::SafetyGuardBypass(code)) if code == "chatbox_consent_required" => {
+                        self.toggle_node_with_consent("out.chatbox", Some(true), projects);
+                        if let Some(pending) = &mut self.pending_consent {
+                            pending.route = Some(route);
+                        }
+                    }
                     Err(err) => self.show_edit_error(err),
                 }
             }
@@ -3270,6 +3296,81 @@ mod tests {
         assert_ne!(view.drafts[&draft_id].edit_seq, seq_after_delete);
         assert!(view.toast.is_none(), "rename must clear prior delete toast Undo");
         assert_eq!(view.drafts[&draft_id].project.name, "配信用・改");
+    }
+
+    #[test]
+    fn inspector_chatbox_route_requires_consent_before_enabling_its_edges() {
+        let mut projects = sample_projects();
+        projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
+        projects.default.sync_graph();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        view.apply_inspector_action(
+            InspectorAction::SetRouteOn { route: "chat_chatbox", on: true },
+            &projects,
+            &mut Vec::new(),
+        );
+        assert!(!view.current_project(&projects).routes.get("chat_chatbox").on);
+        assert!(view.pending_consent.is_some());
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
+        assert!(view.current_project(&projects).routes.get("chat_chatbox").on);
+    }
+
+    #[test]
+    fn wiring_chatbox_prompts_and_cancelling_keeps_the_route_off() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut projects = sample_projects();
+        for id in ["chat_chatbox", "mic_chatbox"] {
+            projects.default.routes.get_mut(id).unwrap().on = false;
+        }
+        projects.default.sync_graph();
+        let mut view = NodeGraphView::new();
+        view.connect_ports_in_draft("in.chat", "text", "out.chatbox", "text", &projects);
+        let pending = view.pending_consent.as_ref().expect("wiring must prompt for consent");
+        assert_eq!(pending.node_id, "out.chatbox");
+        assert_eq!(pending.checks, [false; 3]);
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(),
+                    projects: &self.1,
+                    voice: &VoiceState::default(),
+                    voice_ready: true,
+                    audience: &LiveAudienceSummary::default(),
+                    width: 420.0,
+                    height: 700.0,
+                });
+            }
+        }
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(420.0, 700.0, 1.0).unwrap();
+        let mut host = Host(view, projects);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        for text in [
+            ng::stage2::CONSENT_CHATBOX_C1,
+            ng::stage2::CONSENT_CHATBOX_C2,
+            ng::stage2::CONSENT_CHATBOX_C3,
+            ng::stage2::CONSENT_CANCEL,
+        ] {
+            assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(text.to_string().as_str())), "{text}");
+        }
+        assert!(tree.nodes.iter().any(|(_, n)| {
+            n.label() == Some(ng::stage2::CONSENT_CONFIRM.to_string().as_str()) && n.is_disabled()
+        }));
+        ctx.input.keys.push(Key::Escape);
+        let _ = ctx.frame(&mut target, &mut host);
+        let Host(mut view, projects) = host;
+        assert!(view.pending_consent.is_none());
+        assert!(!view.current_project(&projects).routes.get("chat_chatbox").on);
+        view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
+        assert!(view.pending_consent.is_some());
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
+        assert!(view.current_project(&projects).routes.get("chat_chatbox").on);
     }
 
     #[test]

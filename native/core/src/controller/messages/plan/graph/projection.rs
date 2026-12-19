@@ -208,6 +208,11 @@ impl Project {
             }
         };
         result?;
+        if let Some((ref rid, true)) = requested_routes
+            && self.needs_chatbox_consent(rid)
+        {
+            return Err(invalid("Confirm Chatbox in the workflow editor before enabling this route."));
+        }
         candidate.sync_graph();
         if let Some((ref rid, want_on)) = requested_routes
             && candidate.routes.get(rid).on != want_on
