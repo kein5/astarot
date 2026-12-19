@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::translation as text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::translation as own_text;
 use astarot_i18n::keys::{main_page, model_downloads as download_text};
 use astarot_i18n::{Key, tr};
@@ -36,7 +37,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::{ModelDownloads, RowAction};
-use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
+use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -607,7 +608,7 @@ impl TranslationPage {
                     let has_key = saved_keys.has(service.engine);
                     let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
                     let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }).get_key {
+                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None, placeholder: None }).get_key {
                         open = Some(service.page);
                     }
                     if service.row == rows::GOOGLE_KEY {
@@ -631,14 +632,14 @@ impl TranslationPage {
             // is one word that does not break, and a narrow window keeps the rows whole.
             setting_group(ui, theme, &tr!(own_text::COMPATIBLE_TITLE).to_string(), |ui| {
                 let translation = config.translation();
-                self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url);
+                self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url, Some(example_placeholder("https://api.openai.com/v1")));
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
                 let pair = self.compatible_unsaved.clone();
                 // The key waits for a change of the address on its way: the core would check it
                 // with the address saved before.
                 let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
                 let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
-                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
                 // A request sent now: a key sent with an address notes that address for its
                 // answer; a key sent alone, or a deletion, notes none.
                 if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
@@ -659,7 +660,9 @@ impl TranslationPage {
             page.section(ui, sections::TRANSLATION_LLM, |ui, page| {
                 setting_group(ui, theme, &tr!(text::SECTION_LABEL_LLM_OPTIONS).to_string(), |ui| {
                     let saved = config.translation().llm_temperature;
-                    self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &saved);
+                    // Empty is the right state here, so the field says that and not a number:
+                    // a sample temperature would read as the one the engines are asked with.
+                    self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &saved, Some(placeholder_text::TEMPERATURE.to_string()));
                 });
             });
         });
@@ -681,7 +684,7 @@ impl TranslationPage {
 
     /// A row with a text field, saved on Enter and when the keyboard leaves it.
     #[allow(clippy::too_many_arguments)]
-    fn show_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, id: &'static str, label: Key, description: Option<Key>, saved: &str) {
+    fn show_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, id: &'static str, label: Key, description: Option<Key>, saved: &str, placeholder: Option<String>) {
         let pending = self.writes.is_pending(id);
         let refusal = self.writes.refusal(id).map(str::to_owned);
         // The field fills its row, so that a narrow window keeps the whole row in view.
@@ -690,7 +693,7 @@ impl TranslationPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, description.as_deref(), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &name, description: description.as_deref(), saved, width: None, disabled: !ready, pending };
+                let spec = TextSpec { id, name: &name, description: description.as_deref(), saved, placeholder: placeholder.as_deref(), width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(id).or(refusal.as_deref()));
             });
@@ -710,12 +713,12 @@ impl TranslationPage {
     #[allow(clippy::too_many_arguments)]
     fn show_papago(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, has_key: bool, open: &mut Option<&'static str>) {
         let saved = config.translation().papago_client_id;
-        self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved);
+        self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved, Some(placeholder_text::PAPAGO_ID.to_string()));
         let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
         // The core checks the secret with the Client ID it has saved: while a new ID is on its
         // way, the secret waits, so that it is not checked against the ID before.
         let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
-        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }).get_key {
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None, placeholder: Some(placeholder_text::PAPAGO_SECRET) }).get_key {
             *open = Some(page_url);
         }
     }
@@ -755,9 +758,9 @@ impl TranslationPage {
     #[allow(clippy::too_many_arguments)]
     fn show_server(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, server: Server) {
         let translation = config.translation();
-        let (url_row, connection_row, url, url_label, url_description, check_label) = match server {
-            Server::LmStudio => (rows::LMSTUDIO_URL, rows::LMSTUDIO_CONNECTION, translation.lmstudio_url.clone(), own_text::LMSTUDIO_URL, None, text::lmstudio_connection_check::LABEL),
-            Server::Ollama => (rows::OLLAMA_URL, rows::OLLAMA_CONNECTION, translation.ollama_url.clone(), text::ollama_url::LABEL, Some(text::ollama_url::DESC), text::ollama_connection_check::LABEL),
+        let (url_row, connection_row, url, url_label, url_description, check_label, url_example) = match server {
+            Server::LmStudio => (rows::LMSTUDIO_URL, rows::LMSTUDIO_CONNECTION, translation.lmstudio_url.clone(), own_text::LMSTUDIO_URL, None, text::lmstudio_connection_check::LABEL, "http://127.0.0.1:1234/v1"),
+            Server::Ollama => (rows::OLLAMA_URL, rows::OLLAMA_CONNECTION, translation.ollama_url.clone(), text::ollama_url::LABEL, Some(text::ollama_url::DESC), text::ollama_connection_check::LABEL, "http://localhost:11434"),
         };
         // The address and the check of one server go one after the other: a check that read the
         // address before a change of it would end on the server before. The address takes no
@@ -771,7 +774,9 @@ impl TranslationPage {
             Server::Ollama => rows::OLLAMA_MODEL,
         };
         let model_pending = self.writes.is_pending(model_row_id);
-        self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url);
+        // An empty address is refused, and a saved one the core cannot read still leaves the
+        // field empty, so the sample is said to be one.
+        self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url, Some(example_placeholder(url_example)));
 
         // Whether it was reached at its last check, and the check.
         let connected = self.connected(server);

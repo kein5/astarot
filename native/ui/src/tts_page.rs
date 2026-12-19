@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use crate::core_link::voice_settings::{TtsPatch, TtsWrite};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
-use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
+use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -548,7 +548,10 @@ impl TtsPage {
         let shown = voice_shown(&saved);
         let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
         let hint = if takes_caption { own_text::REFERENCE_HINT } else { voice_ui::VOICE_LIST_HINT };
-        if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off) {
+        // An empty voice is no reference recording in both roles. The multilingual default
+        // name is not shown: clearing the field saves "none", so the name would promise a
+        // voice that is not in use.
+        if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off, Some(voice_ui::VOICE_NONE.to_string())) {
             match voice_to_save(&typed) {
                 Some(name) if name != saved => {
                     self.texts.sent(role.voice_row());
@@ -561,7 +564,7 @@ impl TtsPage {
         if role == Role::Japanese {
             if takes_caption && shown.is_empty() {
                 let caption = of("japanese_voice_caption");
-                if let Some(typed) = self.edit_text(ui, theme, page, rows::VOICE_CAPTION, own_text::VOICE_CAPTION, &own_text::VOICE_CAPTION_DESC.to_string(), &caption, off) {
+                if let Some(typed) = self.edit_text(ui, theme, page, rows::VOICE_CAPTION, own_text::VOICE_CAPTION, &own_text::VOICE_CAPTION_DESC.to_string(), &caption, off, Some(example_placeholder(&voice_ui::VOICE_CAPTION_EXAMPLE.to_string()))) {
                     if valid_voice_caption(typed.trim()) {
                         self.texts.sent(rows::VOICE_CAPTION);
                         if typed.trim() != caption {
@@ -606,7 +609,7 @@ impl TtsPage {
                         open = open.or(link_asked);
                     }
                     for (role, shown) in [(Role::Japanese, japanese_external), (Role::Multilingual, multilingual_external)] {
-                        if shown && let Some(fields) = self.show_url(ui, theme, page, &voice, off, role.url_row(), role.url_field(), role.url_label(), "http://127.0.0.1:8080") {
+                        if shown && let Some(fields) = self.show_url(ui, theme, page, &voice, off, role.url_row(), role.url_field(), role.url_label(), role.url_example()) {
                             change = Some(fields);
                         }
                     }
@@ -848,20 +851,25 @@ impl TtsPage {
     #[allow(clippy::too_many_arguments)]
     fn show_url(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, voice: &Value, off: bool, row: &'static str, field: &'static str, label: Key, example: &str) -> Option<Value> {
         let saved = voice.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let description = if row == rows::ENGINE_URL { voice_ui::engine::URL_HINT.to_string() } else { tr!(voice_ui::EXAMPLE, value = example).to_string() };
-        let typed = self.edit_text(ui, theme, page, row, label, &description, &saved, off)?;
+        let description = if row == rows::ENGINE_URL { voice_ui::engine::URL_HINT.to_string() } else { example_placeholder(example) };
+        // The Japanese address keeps no placeholder: its default is that address, so the
+        // field is empty only while it is being retyped, and its hint then gives the example.
+        // The multilingual default is empty for good, and an installed engine's hint names
+        // no address at all.
+        let placeholder = (row != rows::JAPANESE_URL).then(|| example_placeholder(example));
+        let typed = self.edit_text(ui, theme, page, row, label, &description, &saved, off, placeholder)?;
         self.texts.sent(row);
         let typed = typed.trim().to_owned();
         (typed != saved).then(|| json!({ field: typed }))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn edit_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: &'static str, label: Key, description: &str, saved: &str, off: bool) -> Option<String> {
+    fn edit_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: &'static str, label: Key, description: &str, saved: &str, off: bool, placeholder: Option<String>) -> Option<String> {
         let name = label.to_string();
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: row, name: &name, description: Some(description), saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: row, name: &name, description: Some(description), saved, placeholder: placeholder.as_deref(), width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(row));
             });
@@ -1063,6 +1071,15 @@ impl Role {
         match self {
             Role::Japanese => rows::JAPANESE_URL,
             Role::Multilingual => rows::MULTILINGUAL_URL,
+        }
+    }
+    /// The address the row gives as its example. The two roles name different ports: the core
+    /// stops a multilingual server at the Japanese address, so one example for both would
+    /// walk the user into that refusal.
+    fn url_example(self) -> &'static str {
+        match self {
+            Role::Japanese => "http://127.0.0.1:8080",
+            Role::Multilingual => "http://127.0.0.1:8081",
         }
     }
     fn url_label(self) -> Key {

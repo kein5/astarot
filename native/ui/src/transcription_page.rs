@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::Config;
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::transcription as text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::transcription as own_text;
 use astarot_i18n::keys::{config_page, model_downloads as download_text, realtime as realtime_text, source_models, speech_servers, transcription_consent};
 use astarot_i18n::{Key, tr};
@@ -39,7 +40,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
-    CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, key_write, said_under, slider_row, switch_row, text_field,
+    CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_row, key_write, said_under, slider_row, switch_row, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -539,7 +540,10 @@ impl TranscriptionPage {
                     }
                     let description = service.key_description.map(|key| key.to_string());
                     let pair = if service.key_row == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
-                    let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref() };
+                    // One's own server needs something in the key field even when it checks no
+                    // key, so that field asks for any text and not for an API key.
+                    let key_words = (service.key_row == rows::CUSTOM_KEY).then_some(placeholder_text::CUSTOM_WHISPER_KEY);
+                    let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref(), placeholder: key_words };
                     // The key of one's own server waits for a change of its address on its way.
                     let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
                     let key_waited = self.writes.is_pending(service.key_row);
@@ -617,14 +621,15 @@ impl TranscriptionPage {
         let show_revoke = grant.selected || grant.needs_repair;
         let mut pending = self.writes.is_pending(rows::SERVER);
         if config.get("REALTIME_ASR_SETTINGS")["server"] == "external" {
-            for (id, label, saved) in [
-                (rows::CAPTION_ADDRESS, own_text::CAPTION_ADDRESS, grant.address.as_str()),
-                (rows::CAPTION_MODEL, own_text::CAPTION_MODEL, grant.model.as_str()),
+            for (id, label, saved, placeholder) in [
+                (rows::CAPTION_ADDRESS, own_text::CAPTION_ADDRESS, grant.address.as_str(), example_placeholder("http://127.0.0.1:8080")),
+                // No model is the default, and recognition cannot start without one.
+                (rows::CAPTION_MODEL, own_text::CAPTION_MODEL, grant.model.as_str(), placeholder_text::CAPTION_MODEL.to_string()),
             ] {
                 let name = label.to_string();
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &name, None, |ui| {
-                    let spec = TextSpec { id, name: &name, description: None, saved, width: None, disabled: false, pending: self.writes.is_pending(id) };
+                    let spec = TextSpec { id, name: &name, description: None, saved, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(id) };
                     (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused
                 });
@@ -890,10 +895,12 @@ impl TranscriptionPage {
         let refusal = self.writes.refusal(rows::CUSTOM_URL).map(str::to_owned);
         let name = text::custom_whisper_url::LABEL.to_string();
         let description = text::custom_whisper_url::DESC.to_string();
+        // The default really is empty. The sample is the one the description already gives.
+        let placeholder = example_placeholder("http://192.168.0.10:8000/v1");
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, width: None, disabled: !ready, pending };
+                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
             });
@@ -969,6 +976,9 @@ impl TranscriptionPage {
         let refusal = self.writes.refusal(rows::MIC_WORD_FILTER).map(str::to_owned);
         let label = text::mic_word_filter::LABEL.to_string();
         let description = text::mic_word_filter::DESC.to_string();
+        // The field only adds, so it is empty whenever it is drawn: what it takes is all the
+        // empty field can say.
+        let placeholder = placeholder_text::WORD_FILTER.to_string();
         let off = !ready || pending;
         let (mut focused, mut submitted, mut add, mut remove) = (false, false, false, None);
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
@@ -988,7 +998,7 @@ impl TranscriptionPage {
                     focused |= button.focused();
                 }
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", width: None, disabled: !ready, pending };
+                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
                     let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused |= field_focused;
                     submitted = field_submitted;

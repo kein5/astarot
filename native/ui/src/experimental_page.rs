@@ -21,7 +21,8 @@ use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
 use astarot_i18n::keys::cpui::settings::experimental_features as own_text;
-use astarot_i18n::Key;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
+use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::{
     ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_toggle_row,
@@ -311,6 +312,10 @@ impl ExperimentalPage {
             for name in names {
                 let id = avatar_name_row_id(name);
                 let (label, description) = avatar_name_words(name);
+                // Empty is a real state here: the value is neither sent nor heard. The default
+                // name follows it, said to be the default, so that turning one back on does
+                // not need the manual.
+                let placeholder = AVATAR_DEFAULT_NAMES.iter().find(|(part, _)| *part == *name).map(|(_, default)| tr!(placeholder_text::AVATAR_PARAMETER_OFF, name = *default).to_string());
                 let typed = text_row(
                     ui,
                     theme,
@@ -321,6 +326,7 @@ impl ExperimentalPage {
                         label,
                         description: Some(description),
                         saved: avatar.name(name),
+                        placeholder,
                         width: 320.0,
                         disabled: !ready,
                         pending: self.writes.is_pending(id),

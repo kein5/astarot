@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
-    ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, slider_field, slider_row, switch_row, text_row,
+    ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, example_placeholder, land, said_under, slider_field, slider_row, switch_row, text_row,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -504,6 +504,7 @@ impl OcrPage {
                             label: text::window_title::LABEL,
                             description: Some(text::window_title::DESC),
                             saved: &saved,
+                            placeholder: Some(example_placeholder("VRChat")),
                             width: 240.0,
                             disabled: !ready,
                             pending,
