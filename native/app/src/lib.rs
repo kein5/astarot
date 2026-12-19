@@ -322,11 +322,22 @@ mod tests {
             config.read(keys::SELECTABLE_UI_LANGUAGE_LIST),
             astarot_i18n::LANGUAGES
         );
-        assert_eq!(config.read(keys::UI_LANGUAGE), astarot_i18n::DEFAULT_LANGUAGE);
+        let expected_lang = if cfg!(target_os = "linux") {
+            astarot_core::config::linux_ui_language_from_env()
+        } else {
+            astarot_i18n::DEFAULT_LANGUAGE
+        };
+        assert_eq!(config.read(keys::UI_LANGUAGE), expected_lang);
 
         // The language is one for the process: the test takes its turn.
         let _language = astarot_i18n::testing::use_language("en");
-        assert_eq!(install_ui_language(&config), "en");
+        assert_eq!(install_ui_language(&config), expected_lang);
+        if expected_lang != "en" {
+            config
+                .write(keys::UI_LANGUAGE, "en".to_string())
+                .expect("write english");
+            assert_eq!(install_ui_language(&config), "en");
+        }
         let minimize = astarot_i18n::keys::studio::MINIMIZE;
         assert_eq!(minimize.to_string(), "Minimize window");
 
