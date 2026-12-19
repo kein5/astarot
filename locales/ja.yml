@@ -4928,7 +4928,7 @@ node_graph:
     open_route_graph: "経路グラフを開く"
     common_settings: "共通設定"
     back_to_graph: "経路グラフ"
-    route_preset: "経路プリセット"
+    route_preset: "経路テンプレート"
     preset_default: "既定の計画"
     duplicate_plan: "複製"
     search_list: "検索・一覧"

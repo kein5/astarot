@@ -4943,7 +4943,7 @@ node_graph:
     open_route_graph: "Open route graph"
     common_settings: "Common settings"
     back_to_graph: "Route graph"
-    route_preset: "Route preset"
+    route_preset: "Route template"
     preset_default: "Default plan"
     duplicate_plan: "Duplicate"
     search_list: "Search & list"
