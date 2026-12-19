@@ -2338,6 +2338,7 @@ voice_ui:
             invalid: "Enter a number within the range."
             reset: "Restore defaults"
         voicevox_core: "VOICEVOX (in the app)"
+        voicevox_external: "VOICEVOX (external)"
         description_voicevox_core: "VOICEVOX reads Japanese inside ASTAROT, with no engine to install or start. Set up its runtime and download a voice pack under Models and servers below, then choose a voice here."
     check_needs_url: "Enter the server URL to check"
     check_needs_server: "Start the bundled server to check"
