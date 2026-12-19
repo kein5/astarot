@@ -138,11 +138,12 @@ pub fn endpoint(graph: &[Value], name: &str, media_class: &str) -> Result<Endpoi
     Ok(Endpoint { cookie, serial, name: name.to_owned(), media_class: media_class.to_owned() })
 }
 
-/// The input named `name`, refusing virtual/loopback nodes and anything that feeds the virtual microphone.
+/// The input named `name`, refusing app-owned nodes, feedback routes, null-sinks,
+/// virtual devices, and virtual nodes masquerading as hardware microphones.
 pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
     let source = endpoint(graph, name, "Audio/Source")?;
     let item = node(graph, name)?;
-    if is_virtual_name(name) || is_own_name(name) || is_virtual_node(item) || has_virtual_parent(graph, item) {
+    if is_disallowed_source(graph, name, item) {
         return Err(Error::new(Code::SourceBridgeFeedbackSource));
     }
     Ok(source)
@@ -408,12 +409,86 @@ fn routed_or_virtual(item: &Value) -> bool {
         || props(item).is_some_and(has_route_marker)
 }
 
-/// Whether `item` is a virtual, loopback, null-sink, or app-marked node.
-pub fn is_virtual_node(item: &Value) -> bool {
-    routed_or_virtual(item)
-        || prop_str(item, "factory.name") == Some("support.null-audio-sink")
+fn is_own_node(item: &Value) -> bool {
+    node_name(item).is_some_and(|name| is_virtual_name(name) || is_own_name(name))
+        || props(item).is_some_and(has_route_marker)
         || prop(item, "vrct.asr.capture").is_some()
+}
+
+fn is_hardware_source_identity(name: &str, item: &Value) -> bool {
+    name.starts_with("alsa_input.")
+        || name.starts_with("bluez_input.")
+        || matches!(prop_str(item, "device.api"), Some("alsa" | "alsa:pcm" | "bluez5"))
+}
+
+/// Whether `item` shares a `node.link-group` with, or receives audio forward through
+/// `PipeWire:Interface:Link` / `node.link-group` hops from, any of the app's own nodes.
+fn reaches_from_own_node(graph: &[Value], item: &Value) -> bool {
+    let mut tainted_groups: std::collections::HashSet<&str> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| prop_str(n, "node.link-group").filter(|g| !g.is_empty()))
+        .collect();
+    let Some(target_id) = item.get("id").and_then(as_int) else {
+        return prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g));
+    };
+    let mut tainted: std::collections::HashSet<u64> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| n.get("id").and_then(as_int))
+        .collect();
+    loop {
+        let before = (tainted.len(), tainted_groups.len());
+        for n in nodes(graph) {
+            let id = n.get("id").and_then(as_int);
+            let group = prop_str(n, "node.link-group").filter(|g| !g.is_empty());
+            if let (Some(id), Some(group)) = (id, group) {
+                if tainted.contains(&id) {
+                    tainted_groups.insert(group);
+                } else if tainted_groups.contains(group) {
+                    tainted.insert(id);
+                }
+            }
+        }
+        for link in graph.iter().filter(|entry| kind(entry) == Some(LINK)) {
+            let Some(info) = link.get("info") else { continue };
+            let (Some(out_id), Some(in_id)) = (
+                info.get("output-node-id").and_then(as_int),
+                info.get("input-node-id").and_then(as_int),
+            ) else {
+                continue;
+            };
+            if tainted.contains(&out_id) {
+                tainted.insert(in_id);
+            }
+        }
+        if (tainted.len(), tainted_groups.len()) == before {
+            break;
+        }
+    }
+    tainted.contains(&target_id)
+        || prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g))
+}
+
+fn is_disallowed_source(graph: &[Value], name: &str, item: &Value) -> bool {
+    if is_virtual_name(name) || is_own_name(name) || is_own_node(item) {
+        return true;
+    }
+    if prop_str(item, "factory.name") == Some("support.null-audio-sink")
+        || prop(item, "node.loopback").is_some_and(|v| v != false)
         || prop_str(item, "device.bus") == Some("virtual")
+        || has_virtual_parent(graph, item)
+    {
+        return true;
+    }
+    if prop(item, "node.link-group").is_some_and(|v| v.as_str().is_none_or(str::is_empty)) {
+        return true;
+    }
+    // Virtual/loopback nodes may never masquerade as ALSA or BlueZ hardware microphones.
+    // Non-hardware PipeWire software sources (filter-chains, noise suppressors, private-graph
+    // test loopbacks) remain selectable unless they carry ASTAROT's own audio.
+    if is_hardware_source_identity(name, item) && routed_or_virtual(item) {
+        return true;
+    }
+    reaches_from_own_node(graph, item)
 }
 
 fn has_virtual_parent(graph: &[Value], item: &Value) -> bool {

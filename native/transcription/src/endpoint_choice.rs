@@ -229,5 +229,24 @@ mod tests {
             select(&duplicate, "alsa_output.headphones", Source::Speaker).unwrap_err(),
             CaptureError::Route(astarot_audio_routing::Code::SourceBridgeEndpointMissingOrAmbiguous.into())
         );
+
+        // An independent PipeWire software/loopback mic (e.g. private-graph test mic or filter-chain)
+        // is selectable unless ASTAROT's own route feeds it.
+        let mut software = pipewire("alsa_output.headphones", None, &[]);
+        software.push(json!({ "id": 80, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "astarot.managed.source", "media.class": "Audio/Source", "object.serial": 180,
+            "astarot.managed.route": "v1", "node.virtual": true, "node.link-group": "loopback-managed"
+        } } }));
+        software.push(json!({ "id": 81, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "external.mic.sink", "media.class": "Audio/Sink", "object.serial": 181,
+            "node.virtual": true, "node.link-group": "loopback-ext"
+        } } }));
+        software.push(json!({ "id": 82, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "external.mic.source", "media.class": "Audio/Source", "object.serial": 182,
+            "node.virtual": true, "node.passive": true, "node.link-group": "loopback-ext"
+        } } }));
+        assert_eq!(select(&software, "external.mic.source", Source::Mic).unwrap().serial, 182);
+        software.push(json!({ "type": "PipeWire:Interface:Link", "info": { "output-node-id": 80, "input-node-id": 81, "state": "active" } }));
+        assert_eq!(select(&software, "external.mic.source", Source::Mic).unwrap_err(), Code::AsrCaptureFeedbackEndpoint);
     }
 }
