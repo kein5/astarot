@@ -337,6 +337,17 @@ pub struct GraphRequires {
     pub plugins: Vec<PluginRequirement>,
 }
 
+/// Template provenance recorded in a schema 3 plan (`templateOrigin: { id, version }`).
+///
+/// Records which bundled template and version a workflow was created from so future
+/// template updates can offer a diff without ever auto-overwriting the user's copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TemplateOrigin {
+    pub id: String,
+    pub version: u32,
+}
+
 /// Free-placement node graph embedded in a schema 3 plan.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -345,6 +356,8 @@ pub struct FreeGraph {
     pub edges: Vec<GraphEdge>,
     #[serde(default)]
     pub requires: GraphRequires,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_origin: Option<TemplateOrigin>,
 }
 
 /// Input and output port specifications for a built-in node `kind`.
@@ -633,7 +646,12 @@ impl FreeGraph {
             }
         }
 
-        Self { nodes, edges, requires: GraphRequires::default() }
+        Self {
+            nodes,
+            edges,
+            requires: GraphRequires::default(),
+            template_origin: None,
+        }
     }
 
     /// Collects current `[x, y]` coordinates keyed by node ID.
@@ -1067,8 +1085,20 @@ impl FreeGraph {
 
     /// Validates structural integrity and safety invariants: known node kinds, unique node IDs,
     /// valid typed endpoints, bounded coordinates, acyclicity, chatbox guard integrity,
-    /// no private-source to public-sink leak, and no automatic cloud/model fallback.
+    /// no private-source to public-sink leak, no automatic cloud/model fallback, and valid
+    /// optional `templateOrigin` metadata.
     pub fn validate(&self) -> Result<(), GraphValidationError> {
+        if let Some(origin) = &self.template_origin {
+            if origin.id.trim().is_empty()
+                || origin.id.chars().count() > 64
+                || origin.id.chars().any(char::is_control)
+            {
+                return Err(GraphValidationError::Invalid("invalid template origin id".into()));
+            }
+            if origin.version == 0 {
+                return Err(GraphValidationError::Invalid("template origin version must be >= 1".into()));
+            }
+        }
         let mut unknown = Vec::new();
         let mut seen = BTreeSet::new();
         let mut by_id: HashMap<&str, &GraphNode> = HashMap::new();
@@ -1221,6 +1251,9 @@ pub enum WorkflowTemplate {
     Empty,
 }
 
+/// Current bundled template revision recorded in `templateOrigin.version`.
+pub const BUNDLED_TEMPLATE_VERSION: u32 = 1;
+
 impl WorkflowTemplate {
     pub const ALL: [Self; 6] = [
         Self::CaptionOnly,
@@ -1231,11 +1264,32 @@ impl WorkflowTemplate {
         Self::Empty,
     ];
 
+    /// Stable identifier and version recorded in `templateOrigin` for bundled templates.
+    /// Returns `None` for [`WorkflowTemplate::Empty`].
+    pub fn origin(self) -> Option<TemplateOrigin> {
+        let id = match self {
+            Self::CaptionOnly => "builtin.caption_only",
+            Self::CaptionAndSpeech => "builtin.caption_and_speech",
+            Self::Listening => "builtin.listening",
+            Self::Streaming => "builtin.streaming",
+            Self::TalkAi => "builtin.talk_ai",
+            Self::Empty => return None,
+        };
+        Some(TemplateOrigin {
+            id: id.to_owned(),
+            version: BUNDLED_TEMPLATE_VERSION,
+        })
+    }
+
     /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts OFF
     /// (`enabled: false`), machine-specific device bindings are omitted (resolving to defaults),
-    /// and consent-requiring nodes never pre-populate `consentConfirmed`.
+    /// consent-requiring nodes never pre-populate `consentConfirmed`, and bundled templates
+    /// record their [`TemplateOrigin`] (`None` for [`WorkflowTemplate::Empty`]).
     pub fn build_graph(self, tab: &str) -> FreeGraph {
-        let mut g = FreeGraph::default();
+        let mut g = FreeGraph {
+            template_origin: self.origin(),
+            ..FreeGraph::default()
+        };
         let make = |id: &str, kind: &str, xy: [i32; 2], extra: &[(&str, Value)]| -> GraphNode {
             let mut settings = BTreeMap::new();
             settings.insert("enabled".into(), json!(false));
@@ -1517,9 +1571,24 @@ mod tests {
 
     #[test]
     fn bundled_templates_validate_start_off_embed_no_devices_and_preserve_consent_and_guards() {
+        let mut seen_origin_ids = BTreeSet::new();
         for tpl in WorkflowTemplate::ALL {
             let graph = tpl.build_graph("1");
             assert!(graph.validate().is_ok(), "template {tpl:?} failed validation");
+            if tpl == WorkflowTemplate::Empty {
+                assert_eq!(graph.template_origin, None);
+            } else {
+                let origin = graph
+                    .template_origin
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("bundled template {tpl:?} must record templateOrigin"));
+                assert_eq!(origin.version, BUNDLED_TEMPLATE_VERSION);
+                assert!(
+                    seen_origin_ids.insert(origin.id.clone()),
+                    "duplicate templateOrigin id: {}",
+                    origin.id
+                );
+            }
             // No private->public leaks in any template.
             assert!(graph.find_private_to_public_path().is_none());
             for node in &graph.nodes {
@@ -1535,8 +1604,18 @@ mod tests {
                 }
             }
         }
+        assert_eq!(seen_origin_ids.len(), 5);
         assert!(WorkflowTemplate::Empty.build_graph("1").nodes.is_empty());
         assert!(!WorkflowTemplate::CaptionOnly.build_graph("1").nodes.is_empty());
         assert!(!WorkflowTemplate::TalkAi.build_graph("1").nodes.is_empty());
+
+        // Validation rejects empty/control-char IDs and version 0 in templateOrigin.
+        let mut bad_id = FreeGraph::default();
+        bad_id.template_origin = Some(TemplateOrigin { id: "   ".into(), version: 1 });
+        assert!(matches!(bad_id.validate(), Err(GraphValidationError::Invalid(_))));
+        bad_id.template_origin = Some(TemplateOrigin { id: "builtin.bad\n".into(), version: 1 });
+        assert!(matches!(bad_id.validate(), Err(GraphValidationError::Invalid(_))));
+        bad_id.template_origin = Some(TemplateOrigin { id: "builtin.caption_only".into(), version: 0 });
+        assert!(matches!(bad_id.validate(), Err(GraphValidationError::Invalid(_))));
     }
 }

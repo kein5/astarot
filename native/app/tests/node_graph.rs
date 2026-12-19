@@ -577,6 +577,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
     assert!(app.node_graph().template_dialog.open);
     save_offscreen_png(&target, "09-template-dialog-1280x720.png");
+    app.node_graph_mut().template_dialog.close();
     app.node_graph_mut().create_workflow_from_template(
         "おしゃべりテスト".into(),
         WorkflowTemplate::TalkAi,
@@ -585,6 +586,17 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     step_frames(&mut ctx, &mut target, &mut app, 2);
     let tpl_proj = app.node_graph().current_project(&base_projects);
     assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(false)));
+    assert_eq!(tpl_proj.graph.template_origin, WorkflowTemplate::TalkAi.origin());
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
+    let saved_tpl = run
+        .realtime
+        .backend()
+        .core()
+        .saved_projects()
+        .into_iter()
+        .find(|p| p.name == "おしゃべりテスト")
+        .expect("template workflow saved");
+    assert_eq!(saved_tpl.graph.template_origin, WorkflowTemplate::TalkAi.origin());
 
     run.shutdown();
 }

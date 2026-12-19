@@ -239,7 +239,12 @@ impl Graph {
         if project.graph() != self {
             return Err(invalid("expected canonical nodes and directed edges"));
         }
-        project.sync_graph();
+        project.graph = super::super::free_graph::FreeGraph::canonical(
+            &project.routes,
+            &project.tab,
+            project.files,
+            &std::collections::HashMap::new(),
+        );
         project.checked()
     }
 }

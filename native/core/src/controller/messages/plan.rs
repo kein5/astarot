@@ -144,13 +144,13 @@ impl Project {
     }
 
     /// Synchronizes canonical route/tab/file fields into the free-placement graph while preserving
-    /// node coordinates, user-added nodes, custom names, and custom edges.
+    /// node coordinates, user-added nodes, custom names, custom edges, intentionally empty graphs,
+    /// and `templateOrigin` metadata.
     pub fn sync_graph(&mut self) {
-        let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
         if self.graph.nodes.is_empty() {
-            self.graph = canonical;
             return;
         }
+        let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
         // Update settings on existing canonical translation/route nodes without discarding custom edits.
         for cn in &canonical.nodes {
             if let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == cn.id) {
@@ -255,26 +255,25 @@ impl Project {
     }
 
     fn encode(&self) -> Value {
-        let graph = if self.graph.nodes.is_empty() {
-            free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates())
-        } else {
-            self.graph.clone()
-        };
-        json!({
+        let mut doc = json!({
             "schema": free_graph::FREE_GRAPH_SCHEMA,
             "projectId": self.id,
             "revision": self.revision,
             "name": self.name,
-            "nodes": graph.nodes,
-            "edges": graph.edges,
-            "requires": graph.requires,
+            "nodes": self.graph.nodes,
+            "edges": self.graph.edges,
+            "requires": self.graph.requires,
             "tab": self.tab,
             "routes": self.routes.to_stored(),
             "own": self.own.to_stored(),
             "targets": self.targets.to_stored(),
             "engines": self.engines.to_stored(),
             "files": self.files,
-        })
+        });
+        if let Some(origin) = &self.graph.template_origin {
+            doc["templateOrigin"] = json!(origin);
+        }
+        doc
     }
 
     fn unresolved_stub(data: &Value, unresolved: Vec<String>) -> Option<Self> {
@@ -353,6 +352,7 @@ impl Project {
                 "nodes",
                 "edges",
                 "requires",
+                "templateOrigin",
                 "tab",
                 "routes",
                 "own",
@@ -373,11 +373,17 @@ impl Project {
                 return Self::unresolved_stub(data, unknown_kinds);
             }
             let has_extra_keys = obj.keys().any(|k| !ALLOWED_KEYS.contains(&k.as_str()));
-            let raw_graph_val = json!({
+            let mut raw_graph_val = json!({
                 "nodes": data.get("nodes").cloned().unwrap_or(Value::Null),
                 "edges": data.get("edges").cloned().unwrap_or(Value::Null),
                 "requires": data.get("requires").cloned().unwrap_or_else(|| json!({})),
             });
+            if let Some(origin_val) = data.get("templateOrigin") {
+                if !origin_val.is_object() {
+                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                }
+                raw_graph_val["templateOrigin"] = origin_val.clone();
+            }
             let parsed_graph: free_graph::FreeGraph = match serde_json::from_value(raw_graph_val) {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
@@ -406,7 +412,9 @@ impl Project {
                     if g_routes != routes || g_files != files || g_tab != tab =>
                 {
                     let saved_xy = parsed_graph.coordinates();
-                    free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy)
+                    let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+                    reconciled.template_origin = parsed_graph.template_origin;
+                    reconciled
                 }
                 _ => parsed_graph,
             };
@@ -894,5 +902,105 @@ mod tests {
             enabled: None,
         });
         assert!(core.save_project(unsafe_draft).is_err());
+    }
+
+    #[test]
+    fn schema3_template_origin_round_trips_for_bundled_empty_existing_and_share_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+
+        // 1. All 5 bundled templates persist templateOrigin { id, version } across save/reload
+        //    without auto-overwriting user edits even if version differs from current bundled version.
+        for (idx, tpl) in [
+            free_graph::WorkflowTemplate::CaptionOnly,
+            free_graph::WorkflowTemplate::CaptionAndSpeech,
+            free_graph::WorkflowTemplate::Listening,
+            free_graph::WorkflowTemplate::Streaming,
+            free_graph::WorkflowTemplate::TalkAi,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut draft = core.default_project().duplicate(format!("Tpl {idx}"));
+            draft.graph = tpl.build_graph(&draft.tab);
+            let expected_origin = tpl.origin().unwrap();
+            let saved = core.save_project(draft).unwrap();
+            assert_eq!(saved.graph.template_origin.as_ref(), Some(&expected_origin));
+
+            let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
+            assert_eq!(raw["templateOrigin"]["id"], expected_origin.id);
+            assert_eq!(raw["templateOrigin"]["version"], expected_origin.version);
+
+            let reloaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
+            assert!(reloaded.unresolved.is_empty());
+            assert_eq!(reloaded.graph.template_origin.as_ref(), Some(&expected_origin));
+        }
+
+        // 2. Empty workflow omits templateOrigin and stays empty across save/reload.
+        let mut empty_draft = core.default_project().duplicate("Empty".into());
+        empty_draft.graph = free_graph::WorkflowTemplate::Empty.build_graph(&empty_draft.tab);
+        let saved_empty = core.save_project(empty_draft).unwrap();
+        let raw_empty: Value =
+            serde_json::from_str(&std::fs::read_to_string(core.project_path(saved_empty.id)).unwrap()).unwrap();
+        assert!(raw_empty.get("templateOrigin").is_none());
+        let reloaded_empty = core.saved_projects().into_iter().find(|p| p.id == saved_empty.id).unwrap();
+        assert!(reloaded_empty.unresolved.is_empty());
+        assert!(reloaded_empty.graph.nodes.is_empty());
+        assert_eq!(reloaded_empty.graph.template_origin, None);
+
+        // 3. Existing schema 3 file without templateOrigin reads cleanly as template_origin = None.
+        let mut existing = core.default_project().duplicate("Existing No Origin".into());
+        existing.graph.template_origin = None;
+        let saved_existing = core.save_project(existing).unwrap();
+        let raw_existing: Value =
+            serde_json::from_str(&std::fs::read_to_string(core.project_path(saved_existing.id)).unwrap()).unwrap();
+        assert!(raw_existing.get("templateOrigin").is_none());
+        let reloaded_existing = core.saved_projects().into_iter().find(|p| p.id == saved_existing.id).unwrap();
+        assert!(reloaded_existing.unresolved.is_empty());
+        assert_eq!(reloaded_existing.graph.template_origin, None);
+
+        // 4. Copied workflow with custom edits and an older/different templateOrigin.version is
+        //    preserved verbatim on reload (no auto-update or overwrite of user copy).
+        let mut edited = core.saved_projects().into_iter().find(|p| p.name == "Tpl 0").unwrap();
+        let edited_path = core.project_path(edited.id);
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&edited_path).unwrap()).unwrap();
+        doc["templateOrigin"]["version"] = json!(99);
+        doc["nodes"][0]["xy"] = json!([123, 456]);
+        std::fs::write(&edited_path, doc.to_string()).unwrap();
+        edited = core.saved_projects().into_iter().find(|p| p.id == edited.id).unwrap();
+        assert!(edited.unresolved.is_empty());
+        assert_eq!(
+            edited.graph.template_origin,
+            Some(free_graph::TemplateOrigin {
+                id: "builtin.caption_only".into(),
+                version: 99,
+            })
+        );
+        assert_eq!(edited.graph.nodes[0].xy, [123, 456]);
+
+        // 5. Sharing via astarot-routes-1 keeps existing format intact and intentionally omits templateOrigin.
+        let shared = core.shared_plan(&edited).unwrap();
+        let shared_val: Value = serde_json::from_str(&shared).unwrap();
+        assert_eq!(shared_val["format"], "astarot-routes-1");
+        assert!(shared_val.get("templateOrigin").is_none());
+        let share_file = dir.path().join("shared.json");
+        core.export_plan(&edited, &shared, &share_file).unwrap();
+        let imported = core.import_plan(&share_file, "Imported From Share".into()).unwrap();
+        assert!(imported.unresolved.is_empty());
+        assert_eq!(imported.graph.template_origin, None);
+
+        // 6. Malformed templateOrigin (empty id, version 0, extra field, null) stays read-only unresolved.
+        for bad_origin in [
+            json!(null),
+            json!("builtin.caption_only"),
+            json!({"id": "", "version": 1}),
+            json!({"id": "builtin.caption_only", "version": 0}),
+            json!({"id": "builtin.caption_only", "version": 1, "extra": true}),
+        ] {
+            let mut bad_doc = doc.clone();
+            bad_doc["templateOrigin"] = bad_origin;
+            let decoded = Project::decode(&bad_doc).unwrap();
+            assert!(!decoded.unresolved.is_empty(), "malformed templateOrigin must be unresolved: {bad_doc}");
+        }
     }
 }
