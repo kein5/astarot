@@ -3941,8 +3941,14 @@ impl SettingsApp {
             }
         } else if page.id() == PageId::SavedPhrases && !self.hidden_in_tray && !self.window_minimized() {
             // The Saved phrases page: each phrase, its audio and its key. The hotkeys are paused
-            // while the window holds focus on it, as on the Hotkeys page.
+            // while the window holds focus on it, as on the Hotkeys page. Handle focus loss before
+            // `poll` so a recording queued behind a phrase save is cancelled instead of starting
+            // once the window is unfocused.
             let link = self.core_link.clone();
+            if !ui.window_focused() {
+                self.saved_phrases.left(&self.config, link.as_deref());
+                self.hotkeys_page.left(&self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+            }
             if let Some(link) = &link {
                 self.hotkeys_page.poll(link);
                 if let Some(wait) = self.saved_phrases.poll(link, self.platform.dialogs.as_ref(), Instant::now()) {

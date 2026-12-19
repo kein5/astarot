@@ -6,7 +6,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 
 In 0.9.0 (CPUI with AccessKit), type in the control panel or Quick Chat. The panel keeps all six switches when you filter Settings by use. Stop speech and mute are available on the panel. Its bottom buttons open Settings, close the panel or quit ASTAROT.
 
-The focus ring follows the theme. Use arrow keys, Home and End on sliders. Page Up and Page Down do not change the value. On a closed selection field, Up and Down change the setting immediately. Press Enter or Space to inspect the choices and Escape to close them. Global shortcuts require Windows or X11. Talk AI, the desktop conversation log, Ctrl and drag controls for captions and VR text size buttons are unavailable.
+The focus ring follows the theme. Use arrow keys, Home and End on sliders. Page Up and Page Down do not change the value. On a closed selection field, Up and Down change the setting immediately. Press Enter or Space to inspect the choices and Escape to close them. Global shortcuts require Windows or X11. On the Hotkeys and Saved phrases pages in Settings, hotkeys pause only while the window has focus and resume when focus leaves the window. Talk AI, the desktop conversation log, Ctrl and drag controls for captions and VR text size buttons are unavailable.
 
 SteamVR receives VR captions and the VR panel as images. Screen readers cannot read them.
 
@@ -50,7 +50,7 @@ From version 0.8.0:
 
 ## How the app itself tries to be easy to use
 
-- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, turn TTS or the voice changer on or off, and control an open Talk AI conversation. No hotkey is assigned at first, and on the Hotkeys and Saved phrases pages in Settings, hotkeys pause only while the window has focus and resume when focus leaves the window.
+- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, turn TTS or the voice changer on or off, and control an open Talk AI conversation. No hotkey is assigned at first, and hotkeys pause while the Hotkeys or Saved phrases page is open in Settings.
   - Moving the desktop captions by dragging needs a mouse. Choosing the top or the bottom of the screen in the settings works with the keyboard.
   - The VR UI is used with VR controllers.
 - **Focus.** When you move with the keyboard, the selected control gets a blue outline.
@@ -81,7 +81,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 
 0.9.0（CPUIとAccessKit）では、パネルかチャット入力の小窓で入力します。用途で設定項目を絞っても、パネルには6個のスイッチが残ります。読み上げの停止とミュートもパネルで操作できます。下部のボタンで設定を開く、パネルを閉じる、アプリを終了する操作ができます。
 
-フォーカス枠の色はテーマに従います。スライダーは矢印キーとHome、Endで調整します。Page UpとPage Downでは値は変わりません。閉じた選択欄で上下の矢印キーを押すと、すぐに設定が変わります。候補を見るにはEnterかスペースで開き、Escで閉じます。グローバルショートカットはWindowsかX11で使えます。おしゃべりAI、デスクトップの会話ログ、字幕のCtrl操作とドラッグ、VRの文字サイズボタンは使えません。
+フォーカス枠の色はテーマに従います。スライダーは矢印キーとHome、Endで調整します。Page UpとPage Downでは値は変わりません。閉じた選択欄で上下の矢印キーを押すと、すぐに設定が変わります。候補を見るにはEnterかスペースで開き、Escで閉じます。グローバルショートカットはWindowsかX11で使えます。設定の「ホットキー」と「定型文」のページでは、ウィンドウにフォーカスがある間だけホットキーが一時停止し、フォーカスを失うと再開します。おしゃべりAI、デスクトップの会話ログ、字幕のCtrl操作とドラッグ、VRの文字サイズボタンは使えません。
 
 VR字幕とVRパネルは画像としてSteamVRに送るため、スクリーンリーダーで読み取れません。
 
@@ -125,7 +125,7 @@ VR字幕とVRパネルは画像としてSteamVRに送るため、スクリーン
 
 ### アプリ自体の配慮
 
-- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では、ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ、おしゃべりAIの対話中の操作にキーを割り当てられます。最初はどれも割り当てていません。設定の「ホットキー」と「定型文」のページでは、ウィンドウにフォーカスがある間だけホットキーが一時停止し、フォーカスを失うと再開します。
+- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では、ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ、おしゃべりAIの対話中の操作にキーを割り当てられます。最初はどれも割り当てていません。設定の「ホットキー」または「定型文」のページを開いている間は、ホットキーは一時停止します。
   - デスクトップの字幕をドラッグで動かすには、マウスが要ります。設定で字幕を画面の上か下に出す選択は、キーボードでもできます。
   - VR UI は VR のコントローラーで操作します。
 - フォーカスの表示：キーボードで移動すると、選んでいる部品に青い枠が付きます。

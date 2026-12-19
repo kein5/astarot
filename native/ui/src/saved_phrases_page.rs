@@ -364,7 +364,8 @@ impl SavedPhrasesPage {
         {
             return Some(SendHold::Saving);
         }
-        if let Some(reason) = self.texts.problem(slot_id).or_else(|| self.writes.refusal(slot_id)) {
+        let audio_refused = self.audio_problem.as_ref().filter(|(slot, _)| *slot == slot_id).map(|(_, words)| words.as_str());
+        if let Some(reason) = self.texts.problem(slot_id).or_else(|| self.writes.refusal(slot_id)).or(audio_refused) {
             return Some(SendHold::Failed(reason.to_owned()));
         }
         let saved = slot_of(&config.read_json(keys::SAVED_PHRASES), slot_id);

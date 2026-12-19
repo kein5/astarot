@@ -240,6 +240,10 @@ impl App for Host {
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::SavedPhrases => {
+                    if !ui.window_focused() {
+                        self.saved_phrases.left(config, Some(&link));
+                        self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                    }
                     self.hotkeys.poll(&link);
                     let _ = self.saved_phrases.poll(&link, self.dialogs.as_ref(), Instant::now());
                     self.saved_phrases.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &mut self.hotkeys, self.keys.as_ref());
