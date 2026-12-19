@@ -1780,6 +1780,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     eventually("the monitor hears the converted voice", || {
         run.voice.played().iter().filter(|p| p.device == monitor).any(|p| p.bytes.as_chunks::<2>().0.iter().any(|s| *s != [0, 0]))
     });
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, true));
     for played in run.voice.played().into_iter().filter(|p| p.device == monitor || p.device == MANAGED_VC) {
         let samples: Vec<i16> = played.bytes.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s)).filter(|s| *s != 0).collect();
         assert!(samples.iter().all(|s| (s - 1) % 100 == 0), "{} got audio that was not the worker's answer", played.device);
@@ -1788,6 +1789,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     // Muted: the gate holds the VC input, the conversion goes on into it, the monitor stops.
     run.ui.ok("/run/mute_voice", None);
     eventually("the gate is closed", || *gate.source_muted.lock().unwrap());
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, false));
     // What the monitor had taken before the mute may still play out (at most 500 ms).
     std::thread::sleep(Duration::from_millis(700));
     let (heard, written) = (monitor_bytes(), converted());
