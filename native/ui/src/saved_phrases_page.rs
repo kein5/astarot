@@ -389,7 +389,7 @@ impl SavedPhrasesPage {
     }
 
     /// Draws the page. `hotkeys_page` draws each slot's key; the hotkeys are paused while the page
-    /// is shown.
+    /// is focused.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -402,7 +402,11 @@ impl SavedPhrasesPage {
         hotkeys_page: &mut HotkeysPage,
         hotkeys: &dyn HotkeyService,
     ) {
-        hotkeys_page.pause(hotkeys);
+        if ui.window_focused() {
+            hotkeys_page.pause(hotkeys);
+        } else {
+            hotkeys_page.left(config, link, hotkeys);
+        }
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved = slots(config);
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
@@ -417,7 +421,9 @@ impl SavedPhrasesPage {
                 }
                 crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
                 if hotkeys.is_supported() {
-                    status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
+                    if hotkeys_page.is_paused() {
+                        status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
+                    }
                 } else {
                     status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
                 }

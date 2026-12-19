@@ -222,6 +222,9 @@ pub struct SettingsApp {
     /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
     /// are not seen meanwhile.
     main_minimized: bool,
+    /// Whether the main window had keyboard focus on its last frame. On Wayland `is_window_minimized`
+    /// is always false, so focus loss also resumes paused hotkeys once any pending save completes.
+    main_focused: bool,
     talk_indicator: talk_ai::Indicator,
     avatar: avatar::Avatar,
     /// The main window, drawn with the keyboard while still read as minimized, has woken the
@@ -575,6 +578,7 @@ impl SettingsApp {
             closed_to_tray: false,
             hidden_in_tray: false,
             main_minimized: false,
+            main_focused: false,
             talk_indicator: Default::default(),
             avatar: Default::default(),
             restore_woken: false,
@@ -1602,6 +1606,7 @@ impl App for SettingsApp {
             return;
         }
         // A replacement screen may return without drawing a band.
+        self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
@@ -2337,9 +2342,11 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused {
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+        }
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.downloads.set_catalog_visible(false);
-            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
             // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
             // page notices that it went.
