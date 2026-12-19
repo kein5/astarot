@@ -188,20 +188,23 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
             || n.value().is_some_and(|v| v.contains("すべて停止中"))
     }));
 
-    save_offscreen_png(&target, "01-default-1280x720.png");
+    // Follow-up screenshot uses a new name so the original 01..07 files are never overwritten.
+    save_offscreen_png(&target, "f01-default-fit-1280x720.png");
 
-    // 2. Selecting a node opens the right drawer at 1280x720.
+    // 2. Selecting a node opens the right overlay drawer at 1280x720 without pushing canvas.
+    let canvas_w_before = app.node_graph().metrics.canvas_w;
     click_access_node(&mut ctx, &mut target, &mut app, "03 翻訳");
     assert_eq!(app.node_graph().selected_node_id(), Some("tx.mic"));
     assert!(app.node_graph().metrics.drawer_open);
     assert!(app.node_graph().metrics.right_drawer);
-    assert!((320.0..=400.0).contains(&app.node_graph().metrics.drawer_w));
-    save_offscreen_png(&target, "02-selected-right-1280x720.png");
+    assert!((app.node_graph().metrics.canvas_w - canvas_w_before).abs() < 0.5, "overlay must not push canvas");
+    assert!((app.node_graph().metrics.drawer_w - 398.0).abs() < 1.0);
+    save_offscreen_png(&target, "f02-overlay-right-1280x720.png");
 
     // 3. Wheel zoom alone zooms around cursor (Decision 366 Q2) and keeps emergency stop visible.
     let zoom_before = app.node_graph().canvas.camera.zoom;
     let vp = app.node_graph().canvas.viewport;
-    ctx.input.pointer = Some((vp.x + vp.w * 0.5, vp.y + vp.h * 0.5));
+    ctx.input.pointer = Some((vp.x + vp.w * 0.35, vp.y + vp.h * 0.5));
     ctx.input.scroll = -120.0;
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.scroll = 0.0;
@@ -209,14 +212,15 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     let zoom_after = app.node_graph().canvas.camera.zoom;
     assert!(zoom_after > zoom_before, "bare wheel should zoom in: {zoom_before} -> {zoom_after}");
 
-    // Pan via empty-space left drag near bottom-left corner of canvas.
+    // Pan via empty-space left drag in the wide gap between outgoing and incoming lanes
+    // (also verifies uncovered canvas stays interactive while the right overlay panel is open).
     let pan_before = (app.node_graph().canvas.camera.pan_x, app.node_graph().canvas.camera.pan_y);
-    ctx.input.pointer = Some((vp.x + 12.0, vp.y + vp.h - 12.0));
+    ctx.input.pointer = Some((vp.x + 40.0, vp.y + 200.0));
     let _ = ctx.frame(&mut target, &mut app);
     (ctx.input.pressed, ctx.input.down) = (true, true);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.pressed = false;
-    ctx.input.pointer = Some((vp.x + 72.0, vp.y + vp.h - 42.0));
+    ctx.input.pointer = Some((vp.x + 100.0, vp.y + 240.0));
     let _ = ctx.frame(&mut target, &mut app);
     (ctx.input.down, ctx.input.released) = (false, true);
     let _ = ctx.frame(&mut target, &mut app);
@@ -281,6 +285,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
 
     // 6. Responsive layouts: 860x640 bottom drawer + 420x740 vertical lane flow (preserving saved xy).
     let mut target_mid = offscreen_with_jp_fonts(860.0, 640.0, 1.0);
+    revisited.node_graph_mut().selected_node = Some("out.audio".into());
     revisited.node_graph_mut().drawer = DetailDrawer::Node("out.audio".into());
     step_frames(&mut ctx2, &mut target_mid, &mut revisited, 2);
     if let Some(node) = run
@@ -295,13 +300,15 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
         .cloned()
     {
         let vp = revisited.node_graph().canvas.viewport;
-        revisited.node_graph_mut().canvas.camera.center_on(&node, vp.w, vp.h, true);
+        let top_h = (vp.h - revisited.node_graph().metrics.drawer_h - 12.0).max(120.0);
+        revisited.node_graph_mut().canvas.camera.center_on(&node, vp.w, top_h, true);
     }
     step_frames(&mut ctx2, &mut target_mid, &mut revisited, 2);
     assert!(!revisited.node_graph().metrics.right_drawer);
     assert!(revisited.node_graph().metrics.drawer_open);
-    assert!((145.0..=320.0).contains(&revisited.node_graph().metrics.drawer_h));
-    save_offscreen_png(&target_mid, "03-selected-bottom-860x640.png");
+    let expected_bottom_h = (revisited.node_graph().canvas.viewport.h * 0.52).min(460.0);
+    assert!((revisited.node_graph().metrics.drawer_h - expected_bottom_h).abs() < 1.5);
+    save_offscreen_png(&target_mid, "f03-overlay-bottom-860x640.png");
 
     let mut target_narrow = offscreen_with_jp_fonts(420.0, 740.0, 1.0);
     revisited.node_graph_mut().drawer = DetailDrawer::Closed;
@@ -309,7 +316,6 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(revisited.node_graph().metrics.vertical_mode);
     // Narrow vertical flow must NOT overwrite saved node coordinates!
     assert_eq!(run.realtime.backend().core().saved_projects()[0].graph.coordinates()["in.mic"], moved_xy);
-    save_offscreen_png(&target_narrow, "04-narrow-vertical-420x740.png");
 
     // 7. Search & List drawer (first-class keyboard & screen-reader path).
     let mut target_search = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
@@ -318,7 +324,6 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert_eq!(revisited.node_graph().drawer, DetailDrawer::Search);
     ctx2.input.text.push_str("翻訳");
     step_frames(&mut ctx2, &mut target_search, &mut revisited, 3);
-    save_offscreen_png(&target_search, "05-search-list-1280x720.png");
 
     run.shutdown();
 }
@@ -393,7 +398,7 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
     }));
     // Original file on disk must remain byte-for-byte untouched.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
-    save_offscreen_png(&target, "07-unresolved-readonly-1280x720.png");
+    let _ = &target;
 
     run.shutdown();
 }
@@ -577,7 +582,6 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         if label == "1280x720@1x zoom=0.45 (LOD)" {
             host.view.canvas.camera.fit_nodes(&host.projects.default.graph.nodes, w, h);
             let _ = ctx.frame(&mut target, &mut host);
-            save_offscreen_png(&target, "06-50nodes-80edges-1280x720.png");
         }
     }
 
@@ -624,4 +628,216 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     assert_eq!(app.node_graph().current_plan_id(), 0);
 
     run.shutdown();
+}
+
+#[test]
+fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+
+    // 1. Overlay panel at >= 960px must NEVER push canvas width/height or shift unobstructed node coords.
+    let vp_before = app.node_graph().canvas.viewport;
+    let cam_before = app.node_graph().canvas.camera;
+    let mic_bounds_before = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten())
+        .expect("01 mic visible");
+
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    let metrics = app.node_graph().metrics;
+    assert_eq!(app.node_graph().selected_node_id(), Some("in.mic"));
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
+    assert!((metrics.canvas_w - vp_before.w).abs() < 0.5, "canvas width shifted: {} vs {}", metrics.canvas_w, vp_before.w);
+    assert!((metrics.canvas_h - vp_before.h).abs() < 0.5, "canvas height shifted: {} vs {}", metrics.canvas_h, vp_before.h);
+    let panel = metrics.panel_rect.expect("overlay panel rect");
+    assert!((panel.w - 398.0).abs() < 0.5, "expected 398px width, got {}", panel.w);
+    assert!(((vp_before.x + vp_before.w) - (panel.x + panel.w) - 14.0).abs() < 1.0, "right inset != 14px");
+    assert!((panel.y - vp_before.y - 14.0).abs() < 1.0, "top inset != 14px");
+    assert!(((vp_before.y + vp_before.h) - (panel.y + panel.h) - 14.0).abs() < 1.0, "bottom inset != 14px");
+    // Unobstructed left node must NOT pan at all (0px camera drift).
+    assert!((app.node_graph().canvas.camera.pan_x - cam_before.pan_x).abs() < 0.5, "unobstructed click panned x");
+    assert!((app.node_graph().canvas.camera.pan_y - cam_before.pan_y).abs() < 0.5, "unobstructed click panned y");
+    let mic_bounds_after = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten())
+        .expect("01 mic visible after open");
+    assert!((mic_bounds_after.x0 - mic_bounds_before.x0).abs() < 0.5, "node x shifted");
+    assert!((mic_bounds_after.y0 - mic_bounds_before.y0).abs() < 0.5, "node y shifted");
+
+    // 2. Closing via × keeps selection; re-opening and pressing Escape also keeps selection.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::INSPECTOR_CLOSE.to_string());
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
+    assert_eq!(app.node_graph().selected_node_id(), Some("in.mic"), "× close must keep selection");
+
+    // Clicking node occluded under right overlay (09 音声出力 on the far right) pans minimally to reveal it.
+    let pan_before_occluded = app.node_graph().canvas.camera.pan_x;
+    click_access_node(&mut ctx, &mut target, &mut app, "09 音声出力");
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Node("out.audio".into()));
+    let pan_after_occluded = app.node_graph().canvas.camera.pan_x;
+    assert!(
+        pan_after_occluded < pan_before_occluded - 5.0,
+        "occluded right-edge node should pan minimally left: {pan_before_occluded} -> {pan_after_occluded}"
+    );
+    let out_bounds = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("09 音声出力")).then(|| n.bounds()).flatten())
+        .expect("09 output visible");
+    let panel_now = app.node_graph().metrics.panel_rect.expect("panel rect");
+    assert!(
+        (out_bounds.x1 as f32) <= panel_now.x + 2.0,
+        "minimal pan must bring node clear of overlay panel: x1={} vs panel.x={}",
+        out_bounds.x1,
+        panel_now.x
+    );
+
+    // Pressing Escape closes inspector while keeping selection.
+    ctx.input.keys.push(Key::Escape);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.keys.clear();
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
+    assert_eq!(app.node_graph().selected_node_id(), Some("out.audio"), "Esc must keep selection");
+
+    // 3. Dragging a node while panel is closed selects it WITHOUT opening the panel.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::FIT_VIEW.to_string());
+    let mic_box = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten())
+        .expect("01 mic box");
+    let sx = ((mic_box.x0 + mic_box.x1) * 0.5) as f32;
+    let sy = ((mic_box.y0 + mic_box.y1) * 0.5) as f32;
+    ctx.input.pointer = Some((sx, sy));
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.pressed = false;
+    ctx.input.pointer = Some((sx + 32.0, sy + 20.0));
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.down, ctx.input.released) = (false, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed, "drag must not open closed panel");
+    assert_eq!(app.node_graph().selected_node_id(), Some("in.mic"), "drag must update selection");
+
+    // 4. Empty-space click clears BOTH drawer and selection.
+    let vp_now = app.node_graph().canvas.viewport;
+    ctx.input.pointer = Some((vp_now.x + 8.0, vp_now.y + 8.0));
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
+    assert_eq!(app.node_graph().selected_node_id(), None, "empty-space click must clear selection");
+
+    // 5. Emergency Stop triggers red Emergency Stopped banner + inspector status, captured at 1280x720.
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    assert!(app.node_graph().emergency_stopped);
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    let em_tree = ctx.accessibility();
+    assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+    assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string()))));
+    save_offscreen_png(&target, "f05-emergency-stopped-1280x720.png");
+
+    // 6. Narrow bottom overlay (< 960px, 860x640): left 12, right 12, bottom 12, height = min(52%, 460px).
+    let mut target_narrow_panel = offscreen_with_jp_fonts(860.0, 640.0, 1.0);
+    step_frames(&mut ctx, &mut target_narrow_panel, &mut app, 4);
+    let narrow_m = app.node_graph().metrics;
+    assert!(!narrow_m.right_drawer);
+    let bpanel = narrow_m.panel_rect.expect("bottom overlay rect");
+    let bvp = app.node_graph().canvas.viewport;
+    let expected_bh = (bvp.h * 0.52).min(460.0);
+    assert!((bpanel.x - bvp.x - 12.0).abs() < 1.0, "bottom left inset != 12");
+    assert!(((bvp.x + bvp.w) - (bpanel.x + bpanel.w) - 12.0).abs() < 1.0, "bottom right inset != 12");
+    assert!(((bvp.y + bvp.h) - (bpanel.y + bpanel.h) - 12.0).abs() < 1.0, "bottom inset != 12");
+    assert!((bpanel.h - expected_bh).abs() < 1.0, "bottom height {} != expected {}", bpanel.h, expected_bh);
+
+    // 7. Compact width (< 680px, 640x740): Emergency Stop, live audience strip, and Search & List stay visible!
+    click_access_node(&mut ctx, &mut target_narrow_panel, &mut app, &ng::INSPECTOR_CLOSE.to_string());
+    let mut target_compact = offscreen_with_jp_fonts(640.0, 740.0, 1.0);
+    step_frames(&mut ctx, &mut target_compact, &mut app, 4);
+    assert!(app.node_graph().metrics.compact);
+    let compact_tree = ctx.accessibility();
+    for needle in [
+        flow_text::STOP_ALL.to_string(),
+        ng::SEARCH_LIST.to_string(),
+        ng::EMERGENCY_STOPPED_BANNER.to_string(),
+    ] {
+        let bounds = compact_tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| n.label().filter(|l| l.contains(&needle)).and_then(|_| n.bounds()))
+            .unwrap_or_else(|| panic!("expected {needle:?} visible at 640px compact width"));
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 641.0 && bounds.y0 >= 0.0 && bounds.y1 <= 741.0, "{needle} out of bounds: {bounds:?}");
+    }
+    save_offscreen_png(&target_compact, "f04-compact-under680-640x740.png");
+
+    run.shutdown();
+}
+
+#[test]
+fn measure_inspector_japanese_label_widths_at_398px_and_compact() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut target = offscreen_with_jp_fonts(398.0, 400.0, 1.0);
+    let theme = SegalTheme::dark_studio();
+    let body_size = theme.typography.body;
+    let labels = [
+        ("出力先", ng::DESTINATION_LABEL.to_string()),
+        ("複製して編集", ng::DUPLICATE_ROW_TITLE.to_string()),
+        ("この経路を有効にする", ng::ROUTE_ENABLED.to_string()),
+        ("この経路で翻訳する", ng::ROUTE_TRANSLATE.to_string()),
+        ("言語プリセット", ng::LANGUAGE_TAB.to_string()),
+        ("原文 (TXT)", flow_text::FILE_TXT.to_string()),
+        ("原文の字幕 (SRT)", flow_text::FILE_SRT.to_string()),
+        ("最初の訳文の字幕 (SRT)", flow_text::FILE_TRANSLATION.to_string()),
+        ("声質変換前の読み上げ音声 (WAV)", flow_text::FILE_WAV.to_string()),
+        ("キャンバス上の位置", ng::POSITION_LABEL.to_string()),
+        ("共通設定", ng::COMMON_SETTINGS.to_string()),
+    ];
+    struct MeasureApp {
+        body_size: f32,
+        labels: Vec<(&'static str, String)>,
+        results: Vec<(&'static str, f32)>,
+    }
+    impl App for MeasureApp {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            if !self.results.is_empty() {
+                return;
+            }
+            let font = cpui::Font::ui(self.body_size);
+            for &(key, ref text) in &self.labels {
+                let w = ui.font_system().measure(font, text).ceil();
+                self.results.push((key, w));
+            }
+        }
+    }
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    let mut app = MeasureApp { body_size, labels: labels.into(), results: Vec::new() };
+    let _ = ctx.frame(&mut target, &mut app);
+    // Panel inner width at 398px: 398 - 2*12 (drawer pad) - 2*12 (card pad) = 350px.
+    // Strict 172px control col + 12px gap => 166px label col.
+    // Toggle-only row (switch ~44px + 12px gap) => 294px label col.
+    eprintln!("INSPECTOR_MEASURE body_size={body_size}px panel=398px inner=350px strict_172_label_budget=166px toggle_label_budget=294px");
+    for (name, px) in &app.results {
+        let fits_172 = *px <= 166.0;
+        let fits_toggle = *px <= 294.0;
+        eprintln!("  label={name} width={px:.1}px fits_strict_172={fits_172} fits_toggle_row={fits_toggle}");
+        assert!(fits_toggle, "label {name} ({px}px) must fit toggle row without wrapping");
+    }
 }
