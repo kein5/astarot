@@ -29,9 +29,10 @@ use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
 use astarot_i18n::keys::cpui::settings::tts as own_text;
 use astarot_i18n::keys::{model_downloads as download_text, realtime as realtime_text, source_models, speech_servers, voice, voice_ui};
+use astarot_i18n::keys::voice_ui::voicevox as voicevox_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
-use cpui::Ui;
+use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Map, Value, json};
 
@@ -39,6 +40,7 @@ use astarot_i18n::keys::cpui::settings::translation as feedback;
 use crate::core_link::voice_settings::TtsPatch;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
+use crate::runtime_setup::RuntimeSetup;
 use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -48,6 +50,8 @@ pub mod rows {
     pub const TARGET_SLOT: &str = "tts.target_slot";
     pub const OUTPUT_DEVICE: &str = "tts.output_device";
     pub const ENGINE: &str = "tts.engine";
+    pub const VOICEVOX_DEVICE: &str = "tts.voicevox_device";
+    pub const VOICEVOX_VOICE: &str = "tts.voicevox_voice";
     pub const JAPANESE_SERVER: &str = "tts.japanese_server";
     pub const JAPANESE_MODEL: &str = "tts.japanese_model";
     pub const CODEC_DECODER: &str = "tts.codec_decoder";
@@ -73,8 +77,29 @@ pub mod rows {
 
 /// The engine that reads with speech.cpp, the engine the choice falls back to.
 pub const SPEECHCPP: &str = "speechcpp";
-/// In-app VOICEVOX (ADR-019): offered here only while it is the saved choice.
+/// In-app VOICEVOX (ADR-019): offered when the package ships its worker (`vc_runtime_catalog`
+/// includes `"voicevox"`), or while it is the saved choice.
 pub const VOICEVOX_CORE: &str = "voicevox_core";
+/// The runtime id of in-app VOICEVOX in `vc_runtime_catalog` (`native/voice-conversion/src/runtime.rs`).
+pub const VOICEVOX_RUNTIME: &str = "voicevox";
+/// The model catalog target of in-app VOICEVOX voice packs (`native/model-catalog/src/voicevox.rs`).
+pub const VOICEVOX_TARGET: &str = "voicevox";
+
+const NO_VOICE_CONVERSION: &str = "no_voice_conversion";
+const USE_RESTRICTIONS: [&str; 4] = [
+    "personal_non_commercial",
+    "company_use_needs_permission",
+    "commercial_use_needs_permission",
+    "no_audio_works",
+];
+/// Characters whose own terms add clauses beyond `TERMS.txt` (ADR-019, Issue #1747, PR #1778).
+const VOICEVOX_CONDITIONS: [(&str, &str); 5] = [
+    ("3474ee95-c274-47f9-aa1a-8322163d96f1", "amehare_hau"),
+    ("0f56c2f2-644c-49c9-8989-94e11f7129d0", "goki"),
+    ("9f3ee141-26ad-437e-97bd-d22298d02ad2", "mochiko"),
+    ("882a636f-3bac-431a-966d-c5e6bba9f949", "nurse_robo"),
+    ("cc7baa71-6c74-4399-803b-b60576176a08", "satoishi_yuka"),
+];
 
 /// An engine the user installs and runs (ADR-008): its id, its name, the field of its address,
 /// the address it listens on by default, and its pages.
@@ -165,9 +190,12 @@ pub struct TtsPage {
     texts: Texts,
     sliders: Sliders,
     downloads: ModelDownloads,
-    /// Which catalog groups under "On your PC (speech.cpp)" are unfolded.
+    runtimes: RuntimeSetup,
+    /// Which catalog groups under local models are unfolded.
     japanese_open: bool,
     multilingual_open: bool,
+    voicevox_open: bool,
+    voicevox_auto_opened: bool,
     /// The change of the settings on its way, and why the last one was refused.
     voice_refusal: Option<String>,
     /// The output devices the core listed, and why it could not list them.
@@ -177,11 +205,17 @@ pub struct TtsPage {
     /// The state of the bundled speech.cpp servers.
     servers: RequestSlot,
     server_state: Option<Value>,
-    /// The last check of an installed engine, and its answer.
+    /// The model options (including listed voices) read from ready bundled speech.cpp servers.
+    model_options: [RequestSlot; 2],
+    model_options_data: [Option<Value>; 2],
+    model_options_asked: [Option<(u64, String)>; 2],
+    /// The last check of an installed engine or in-app VOICEVOX, and its answer.
     engine_check: RequestSlot,
     engine_result: Option<Value>,
     /// The engine and the address the last check asked: its answer belongs to them only.
     engine_checked: Option<(String, String)>,
+    /// Last observed `(runtime_installed, downloaded_vvm_ids)` for in-app VOICEVOX auto-recheck.
+    voicevox_inventory: Option<(bool, Vec<String>)>,
     /// An engine whose check waits for a change of its address being saved: "Check again" was
     /// pressed as the address was changed.
     check_after_save: Option<&'static str>,
@@ -192,6 +226,8 @@ pub struct TtsPage {
     pressed: RowAction,
     /// The last instant passed to [`Self::poll`], used for apply requests sent from `show_engines`.
     last_now: Option<Instant>,
+    /// A URL clicked in `show_engines` (for example a VOICEVOX character's terms), opened in `show_rest`.
+    pending_url: Option<String>,
     /// A link that could not be opened, said with its address.
     link_failed: Option<String>,
     was_ready: bool,
@@ -204,22 +240,30 @@ impl Default for TtsPage {
             texts: Texts::default(),
             sliders: Sliders::default(),
             downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TTS_DIALOG_KEY),
+            runtimes: RuntimeSetup::default(),
             japanese_open: true,
             multilingual_open: true,
+            voicevox_open: false,
+            voicevox_auto_opened: false,
             voice_refusal: None,
             devices: RequestSlot::default(),
             device_list: None,
             device_error: None,
             servers: RequestSlot::default(),
             server_state: None,
+            model_options: [RequestSlot::default(), RequestSlot::default()],
+            model_options_data: [None, None],
+            model_options_asked: [None, None],
             engine_check: RequestSlot::default(),
             engine_result: None,
             engine_checked: None,
+            voicevox_inventory: None,
             check_after_save: None,
             checks_sent: 0,
             asked: false,
             pressed: RowAction::default(),
             last_now: None,
+            pending_url: None,
             link_failed: None,
             was_ready: false,
         }
@@ -236,13 +280,43 @@ impl TtsPage {
         &mut self.downloads
     }
 
-    /// Continues driving an in-flight download or apply step even while the user views another page.
+    /// The runtimes polled on this page (used to detect and set up in-app VOICEVOX).
+    pub fn runtimes_mut(&mut self) -> &mut RuntimeSetup {
+        &mut self.runtimes
+    }
+
+    /// Sets the engine check answer directly, for offscreen UI tests without a core.
+    #[doc(hidden)]
+    pub fn set_engine_result_for_test(&mut self, engine: &str, url: &str, result: Value) {
+        self.engine_checked = Some((engine.to_owned(), url.to_owned()));
+        self.engine_result = Some(result);
+    }
+
+    /// Sets a speech.cpp role's model options answer directly, for offscreen UI tests without a core.
+    #[doc(hidden)]
+    pub fn set_model_options_for_test(&mut self, role: &str, state: Value, options: Value) {
+        let index = if role == "multilingual" { 1 } else { 0 };
+        let key = state.get(role).and_then(|row| {
+            let generation = row.get("generation").and_then(Value::as_u64).unwrap_or(0);
+            let base_url = row.get("base_url").and_then(Value::as_str).unwrap_or_default().to_owned();
+            (!base_url.is_empty()).then_some((generation, base_url))
+        });
+        self.server_state = Some(state);
+        self.model_options_asked[index] = key;
+        self.model_options_data[index] = Some(options);
+    }
+
+    /// Continues driving an in-flight download, apply or VOICEVOX runtime setup even while the user views another page.
     pub fn poll_background(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
-        if !self.downloads.has_workflow() {
+        let dl_active = self.downloads.has_workflow();
+        let rt_active = self.runtimes.has_workflow();
+        if !dl_active && !rt_active {
             return None;
         }
         self.last_now = Some(now);
-        self.downloads.poll_with(link, Some(config), now)
+        let dl_wait = if dl_active { self.downloads.poll_with(link, Some(config), now) } else { None };
+        let rt_wait = if rt_active { self.runtimes.poll(link, now) } else { None };
+        min_wait(dl_wait, rt_wait)
     }
 
     /// Whether a change of the settings waits for the core's answer.
@@ -266,10 +340,30 @@ impl TtsPage {
     /// Once a frame while the page is shown: sends the page's reads once it is shown, and takes
     /// the answers. Returns how long until the next look.
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
+        let live = link.is_ready().then(|| link.backend().core().speech_servers().state());
+        self.poll_with_servers(link, config, now, live)
+    }
+
+    /// Like [`Self::poll`], using `live_state` in place of `core.speech_servers().state()`, for
+    /// tests that exercise ready/stopped bundled speech server transitions without spawning a
+    /// speech.cpp binary.
+    #[doc(hidden)]
+    pub fn poll_with_server_state_for_test(&mut self, link: &CoreLink, config: &Config, now: Instant, live_state: Value) -> Option<Duration> {
+        self.poll_with_servers(link, config, now, Some(live_state))
+    }
+
+    fn poll_with_servers(&mut self, link: &CoreLink, config: &Config, now: Instant, live_servers: Option<Value>) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
             self.downloads.reset_for_link();
-            *self = Self { was_ready: ready, writes: self.writes.disconnected(), downloads: std::mem::take(&mut self.downloads), ..Self::default() };
+            self.runtimes.reset_for_link();
+            *self = Self {
+                was_ready: ready,
+                writes: self.writes.disconnected(),
+                downloads: std::mem::take(&mut self.downloads),
+                runtimes: std::mem::take(&mut self.runtimes),
+                ..Self::default()
+            };
         }
         if !ready {
             return None;
@@ -279,8 +373,11 @@ impl TtsPage {
             self.asked = true;
             self.read_devices(link);
             self.read_servers(link);
-            // Shown again: a model may have been downloaded from another page meanwhile.
+            // Shown again: a model or runtime may have been installed from another page meanwhile.
             self.downloads.read_state_again();
+            self.runtimes.read_state_again();
+            self.voicevox_inventory = None;
+            self.model_options_asked = [None, None];
         }
         self.writes.poll(link);
         if self.writes.take_ended("tts.voice") || self.writes.refusal("tts.voice").is_some() {
@@ -308,12 +405,89 @@ impl TtsPage {
         }
         if let Some(reply) = self.servers.poll(link) {
             self.server_state = reply.outcome.ok();
+        } else if !self.servers.is_pending() && self.server_state.is_some()
+            && let Some(live) = live_servers
+            && self.server_state.as_ref() != Some(&live)
+        {
+            // Keep bundled server state current while staying on the page so stopping or restarting
+            // a server immediately updates the readout and clears stale voice lists.
+            self.server_state = Some(live);
         }
         if let Some(reply) = self.engine_check.poll(link) {
             self.engine_result = Some(reply.outcome.unwrap_or_else(|error| json!({ "connected": false, "error_code": error.error_code().unwrap_or_default() })));
         }
-        let wait = self.downloads.poll_with(link, Some(config), now);
-        let waiting = self.writes.is_pending("tts.voice") || self.devices.is_pending() || self.servers.is_pending() || self.engine_check.is_pending();
+        for index in 0..2 {
+            if let Some(reply) = self.model_options[index].poll(link) {
+                self.model_options_data[index] = reply.outcome.ok();
+            }
+        }
+        let dl_wait = self.downloads.poll_with(link, Some(config), now);
+        let rt_wait = self.runtimes.poll(link, now);
+        let saved_voice = config.get("VOICE_SETTINGS");
+        let mut voice = saved_voice.clone();
+        self.writes.apply_patch("tts.voice", &mut voice);
+        let engine = engine_of(&voice);
+        // In-app VOICEVOX reads local files only (no network, no worker start): check when entering
+        // the page with it and whenever its runtime or downloaded voice packs change.
+        if engine == VOICEVOX_CORE {
+            let mut packs: Vec<String> = self.downloads.downloaded_models(VOICEVOX_TARGET).into_iter().map(|m| m.id.clone()).collect();
+            packs.sort();
+            let inventory = (self.runtimes.is_installed(VOICEVOX_RUNTIME), packs);
+            if self.voicevox_inventory.as_ref() != Some(&inventory) {
+                self.voicevox_inventory = Some(inventory);
+                self.check_in_app_voicevox(link);
+            }
+        } else {
+            self.voicevox_inventory = None;
+        }
+        // Query `/get/data/tts_model_options` only for bundled speech.cpp servers already running.
+        // Never auto-query while a `tts.voice` save is unsettled or while the persisted setting
+        // still points to an external server, because the core reads persisted settings and would
+        // otherwise connect to the external URL without explicit user action.
+        let saved_engine = engine_of(&saved_voice);
+        let voice_settled = !self.writes.has_unsettled("tts.voice");
+        for role in [Role::Japanese, Role::Multilingual] {
+            let ready_server = self.server_state.as_ref().and_then(|state| {
+                let row = state.get(role.profile())?;
+                if row.get("state").and_then(Value::as_str) != Some("ready") {
+                    return None;
+                }
+                let generation = row.get("generation").and_then(Value::as_u64).unwrap_or(0);
+                let base_url = row.get("base_url").and_then(Value::as_str).unwrap_or_default().to_owned();
+                (!base_url.is_empty()).then_some((generation, base_url))
+            });
+            let Some(key) = ready_server else {
+                // Server stopped or not ready: discard stale options so the field falls back to text input.
+                self.model_options_data[role.index()] = None;
+                self.model_options_asked[role.index()] = None;
+                continue;
+            };
+            if self.model_options_data[role.index()].as_ref().is_some_and(|row| {
+                row.get("server_generation").and_then(Value::as_u64) != Some(key.0)
+                    || row.get("base_url").and_then(Value::as_str) != Some(key.1.as_str())
+            }) {
+                self.model_options_data[role.index()] = None;
+            }
+            if !voice_settled {
+                continue;
+            }
+            if role == Role::Japanese && saved_engine != SPEECHCPP {
+                continue;
+            }
+            if saved_voice.get(role.server_field()).and_then(Value::as_str) != Some("bundled") {
+                continue;
+            }
+            if self.model_options_asked[role.index()].as_ref() != Some(&key) {
+                self.model_options_asked[role.index()] = Some(key);
+                self.read_model_options(link, role);
+            }
+        }
+        let wait = min_wait(dl_wait, rt_wait);
+        let waiting = self.writes.is_pending("tts.voice")
+            || self.devices.is_pending()
+            || self.servers.is_pending()
+            || self.engine_check.is_pending()
+            || self.model_options.iter().any(RequestSlot::is_pending);
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
             (None, true) => Some(Duration::from_millis(100)),
@@ -357,6 +531,23 @@ impl TtsPage {
         self.engine_check.send(link, &endpoint::get_data("tts_engine_voices"), Some(&request));
         self.engine_result = None;
         self.engine_checked = Some((engine.to_owned(), url.to_owned()));
+    }
+
+    /// Checks in-app VOICEVOX (worker, runtime and downloaded voice packs). Reads local disk only.
+    fn check_in_app_voicevox(&mut self, link: &CoreLink) {
+        self.check_engine(link, VOICEVOX_CORE, "");
+    }
+
+    /// Queries `/get/data/tts_model_options` for a ready bundled speech.cpp server.
+    fn read_model_options(&mut self, link: &CoreLink, role: Role) {
+        self.checks_sent += 1;
+        let request = json!({ "role": role.profile(), "request_id": format!("cpui-tts-opt-{}", self.checks_sent) });
+        self.model_options[role.index()].send(link, &endpoint::get_data("tts_model_options"), Some(&request));
+    }
+
+    /// Whether this build offers in-app VOICEVOX (the core lists its runtime only when the worker ships).
+    fn in_app_voicevox_offered(&self) -> bool {
+        self.runtimes.has(VOICEVOX_RUNTIME)
     }
 
     /// Sends a change of the settings: only the fields it changes. Later edits wait behind the first patch.
@@ -427,11 +618,19 @@ impl TtsPage {
         page.section(ui, sections::TTS_ENGINE, |ui, page| {
             setting_group(ui, theme, &tr!(speech_servers::JAPANESE).to_string(), |ui| {
                 let engine = engine_of(&voice);
+                let in_app_offered = self.in_app_voicevox_offered();
                 let mut engines: Vec<(String, String)> = vec![(SPEECHCPP.to_owned(), voice_ui::engine::SPEECHCPP.to_string())];
-                if engine == VOICEVOX_CORE {
+                if in_app_offered || engine == VOICEVOX_CORE {
                     engines.push((VOICEVOX_CORE.to_owned(), voice_ui::engine::VOICEVOX_CORE.to_string()));
                 }
-                engines.extend(INSTALLED_ENGINES.iter().map(|engine| (engine.id.to_owned(), engine.name.to_owned())));
+                engines.extend(INSTALLED_ENGINES.iter().map(|item| {
+                    let label = if item.id == "voicevox" {
+                        voice_ui::engine::VOICEVOX_EXTERNAL.to_string()
+                    } else {
+                        item.name.to_owned()
+                    };
+                    (item.id.to_owned(), label)
+                }));
                 let description = if engine == VOICEVOX_CORE {
                     voice_ui::engine::DESCRIPTION_VOICEVOX_CORE
                 } else if installed_engine(&engine).is_some() {
@@ -444,10 +643,20 @@ impl TtsPage {
                     change = Some(engine_change(&chosen));
                     // The engine chosen is checked at once, as the shipping page does: the user
                     // asked for it.
-                    if let (Some(link), Some(installed)) = (link, installed_engine(&chosen)) {
-                        let url = voice.get(installed.url_field).and_then(Value::as_str).unwrap_or(installed.example).to_owned();
-                        self.check_engine(link, installed.id, &url);
+                    if let Some(link) = link {
+                        if chosen == VOICEVOX_CORE {
+                            self.check_in_app_voicevox(link);
+                        } else if let Some(installed) = installed_engine(&chosen) {
+                            let url = voice.get(installed.url_field).and_then(Value::as_str).unwrap_or(installed.example).to_owned();
+                            self.check_engine(link, installed.id, &url);
+                        }
                     }
+                }
+                // In-app VOICEVOX: status, compute device (Windows), voice list and ADR-019 credits/terms.
+                if engine == VOICEVOX_CORE
+                    && let Some(fields) = self.show_in_app_voicevox(ui, theme, page, &voice, link, off)
+                {
+                    change = Some(fields);
                 }
                 // The Japanese server of speech.cpp matters only while speech.cpp reads Japanese.
                 if engine == SPEECHCPP {
@@ -547,24 +756,54 @@ impl TtsPage {
                 change = Some(json!({ "japanese_codec_decoder": chosen }));
             }
         }
-        // The voice: a name the server's model knows, or none for no reference recording.
+        // The voice: from the ready bundled server's listed voices when known, otherwise text input.
         let saved = of(role.voice_field());
         let shown = voice_shown(&saved);
-        let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
-        let hint = if takes_caption { own_text::REFERENCE_HINT } else { voice_ui::VOICE_LIST_HINT };
-        // An empty voice is no reference recording in both roles. The multilingual default
-        // name is not shown: clearing the field saves "none", so the name would promise a
-        // voice that is not in use.
-        if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off, Some(voice_ui::VOICE_NONE.to_string())) {
-            match voice_to_save(&typed) {
-                Some(name) if name != saved => {
-                    self.texts.sent(role.voice_row());
-                    change = Some(json!({ (role.voice_field()): name }));
+        let listed_voices = self.listed_model_voices(role, &server);
+        if !listed_voices.is_empty() {
+            // The text field is not drawn while the list is shown: drop its stale typed text.
+            self.texts.forget(role.voice_row());
+            let mut options = Vec::with_capacity(listed_voices.len() + 1);
+            if !listed_voices.iter().any(|(id, _)| id == &saved) {
+                let display = if saved == "none" || saved.is_empty() {
+                    voice_ui::VOICE_NONE.to_string()
+                } else {
+                    saved.clone()
+                };
+                options.push((saved.clone(), tr!(voice_ui::VOICE_NOT_LISTED, name = display).to_string()));
+            }
+            options.extend(listed_voices);
+            let row = ChoiceRow {
+                blocked: None,
+                id: role.voice_row(),
+                label: role.voice_label(),
+                description: None,
+                value: &saved,
+                options: &options,
+                disabled: off,
+                refusal: None,
+            };
+            if let Some(chosen) = choice_row(ui, theme, page, row) {
+                change = Some(json!({ (role.voice_field()): chosen }));
+            }
+        } else {
+            let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
+            let hint = if takes_caption { own_text::REFERENCE_HINT } else { voice_ui::VOICE_LIST_HINT };
+            // An empty voice is no reference recording in both roles. The multilingual default
+            // name is not shown: clearing the field saves "none", so the name would promise a
+            // voice that is not in use.
+            if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off, Some(voice_ui::VOICE_NONE.to_string())) {
+                match voice_to_save(&typed) {
+                    Some(name) if name != saved => {
+                        self.texts.sent(role.voice_row());
+                        change = Some(json!({ (role.voice_field()): name }));
+                    }
+                    Some(_) => self.texts.sent(role.voice_row()),
+                    None => self.texts.set_problem(role.voice_row(), Some(own_text::VOICE_INVALID.to_string())),
                 }
-                Some(_) => self.texts.sent(role.voice_row()),
-                None => self.texts.set_problem(role.voice_row(), Some(own_text::VOICE_INVALID.to_string())),
             }
         }
+        let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
         if role == Role::Japanese {
             if takes_caption && shown.is_empty() {
                 let caption = of("japanese_voice_caption");
@@ -622,29 +861,44 @@ impl TtsPage {
             });
         }
 
+        let in_app_offered = self.in_app_voicevox_offered();
+        if engine == VOICEVOX_CORE && !self.voicevox_auto_opened && self.downloads.downloaded_models(VOICEVOX_TARGET).is_empty() {
+            self.voicevox_open = true;
+            self.voicevox_auto_opened = true;
+        }
         page.section(ui, sections::TTS_LOCAL, |ui, page| {
-            setting_group(ui, theme, &tr!(page_text::local_section::LABEL).to_string(), |ui| {
-                describe(ui, theme, &page_text::local_section::DESC.to_string());
-                self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
-                let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
-                let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
-                switch_row(ui, theme, page, &mut self.writes, link, row);
-                describe(ui, theme, &download_text::HELP.to_string());
-                if let Some(refusal) = self.downloads.refusal() {
-                    status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                }
-                self.downloads.use_devices(config);
-                let mut action = RowAction::default();
-                if self.downloads.models().is_empty() {
-                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                } else {
-                    ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
-                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
-                }
-                self.downloads.register_scroll_anchors(page);
-                self.pressed.merge(action);
+            // Put in-app VOICEVOX setup first when it is the chosen engine so users land directly on
+            // its runtime and voice packs; keep speech.cpp first otherwise.
+            if in_app_offered && engine == VOICEVOX_CORE {
+                self.show_in_app_voicevox_setup(ui, theme, page, config, link, urls, now);
+            }
+            ui.key("tts-local-speechcpp", |ui| {
+                setting_group(ui, theme, &tr!(page_text::local_section::LABEL).to_string(), |ui| {
+                    describe(ui, theme, &page_text::local_section::DESC.to_string());
+                    self.show_servers(ui, theme, page, link, engine == SPEECHCPP);
+                    let on = config.get("START_SPEECH_SERVERS_AT_LAUNCH").as_bool() == Some(true);
+                    let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
+                    switch_row(ui, theme, page, &mut self.writes, link, row);
+                    describe(ui, theme, &download_text::HELP.to_string());
+                    if let Some(refusal) = self.downloads.refusal() {
+                        status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                    }
+                    self.downloads.use_devices(config);
+                    let mut action = RowAction::default();
+                    if self.downloads.models().is_empty() {
+                        action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                    } else {
+                        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
+                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                        action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                    }
+                    self.downloads.register_scroll_anchors(page);
+                    self.pressed.merge(action);
+                });
             });
+            if in_app_offered && engine != VOICEVOX_CORE {
+                self.show_in_app_voicevox_setup(ui, theme, page, config, link, urls, now);
+            }
         });
 
         // The route the voice takes, set on the Device page.
@@ -682,8 +936,8 @@ impl TtsPage {
             // i18n-exempt: a URL to copy
             ui.text(url).mono().w_fill().text_size(theme.typography.description).selectable();
         }
-        if let Some(url) = open {
-            self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
+        if let Some(url) = open.map(str::to_owned).or_else(|| self.pending_url.take()) {
+            self.link_failed = urls.open(&url).is_err().then_some(url);
             ui.request_repaint();
         }
         if let (Some(fields), Some(link)) = (change, link)
@@ -850,7 +1104,221 @@ impl TtsPage {
                 describe(ui, theme, &voice_ui::engine::NO_VOICES.to_string());
             }
         }
+        // Keep the external engine's credit and terms reminder in sight under its voice (ADR-008, #614).
+        if let Some(credit_key) = Key::find(&format!("voice_ui.engine.credit.{}", engine.id)).filter(|key| key.variables().is_empty()) {
+            describe(ui, theme, &credit_key.to_string());
+        }
         (change, open)
+    }
+
+    /// In-app VOICEVOX (ADR-019): readiness status, Windows GPU/CPU choice, voice selector from
+    /// downloaded voice packs, and the selected character's credit, terms link and restrictions.
+    fn show_in_app_voicevox(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        voice: &Value,
+        link: Option<&CoreLink>,
+        off: bool,
+    ) -> Option<Value> {
+        let mut change = None;
+        let checking = self.engine_check.is_pending();
+        let asked_here = self.engine_checked.as_ref().is_some_and(|(id, _)| id == VOICEVOX_CORE);
+        let result = self.engine_result.clone().filter(|result| asked_here && result.get("engine").and_then(Value::as_str) == Some(VOICEVOX_CORE));
+        let (tone, said) = in_app_readout(result.as_ref(), checking);
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let recheck_disabled = !ready || checking;
+        let mut recheck = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            status_readout(ui, theme, tone, &said);
+            let words = voicevox_text::RECHECK.to_string();
+            let label = [voice_ui::engine::VOICEVOX_CORE.to_string(), words.clone()].join(": ");
+            let button = ui.button(&words).small().outline().disabled(recheck_disabled).aria_label(&label).response();
+            if !recheck_disabled {
+                page.tab_stop(&button);
+            }
+            recheck = button.clicked() && !recheck_disabled;
+        });
+        if recheck && let Some(link) = link {
+            self.check_in_app_voicevox(link);
+            ui.request_repaint();
+        }
+
+        // Compute device: DirectML GPU or CPU on Windows; Linux runs on CPU (ADR-019).
+        let gpu_route = result.as_ref().and_then(|r| r.get("gpu_route")).and_then(Value::as_bool) == Some(true);
+        if gpu_route {
+            let device = voice.get("voicevox_core_device").and_then(Value::as_str).filter(|d| !d.is_empty()).unwrap_or("gpu").to_owned();
+            let devices = [("gpu", voicevox_text::DEVICE_GPU), ("cpu", voicevox_text::DEVICE_CPU)].map(|(id, name)| (id.to_owned(), name.to_string()));
+            let row = ChoiceRow {
+                blocked: None,
+                id: rows::VOICEVOX_DEVICE,
+                label: voicevox_text::DEVICE,
+                description: Some(voicevox_text::DEVICE_HINT),
+                value: &device,
+                options: &devices,
+                disabled: off,
+                refusal: None,
+            };
+            if let Some(chosen) = choice_row(ui, theme, page, row) {
+                change = Some(json!({ "voicevox_core_device": chosen }));
+            }
+        } else if result.is_some() && !checking {
+            describe(ui, theme, &voicevox_text::CPU_ONLY.to_string());
+        }
+
+        // Voice list from all downloaded VVM packs (available even before the runtime is set up).
+        let voices: Vec<Value> = result.as_ref().and_then(|r| r.get("voices")?.as_array().cloned()).unwrap_or_default();
+        let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let saved = of("engine_voice_id");
+        let chosen_voice = voices.iter().find(|listed| listed.get("id").and_then(Value::as_str) == Some(saved.as_str()));
+        let mut options: Vec<(String, String)> = vec![(String::new(), voice_ui::engine::VOICE_UNSET.to_string())];
+        if !saved.is_empty() && chosen_voice.is_none() {
+            options.push((saved.clone(), tr!(voice_ui::engine::VOICE_SAVED, speaker = of("engine_voice_speaker"), style = of("engine_voice_style")).to_string()));
+        }
+        for listed in &voices {
+            let part = |name: &str| listed.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+            options.push((part("id"), tr!(own_text::ENGINE_VOICE, speaker = part("speaker"), style = part("style")).to_string()));
+        }
+        let row = ChoiceRow {
+            blocked: (options.len() < 2 && checking).then_some(feedback::LOADING),
+            id: rows::VOICEVOX_VOICE,
+            label: voice_ui::engine::VOICE,
+            description: None,
+            value: &saved,
+            options: &options,
+            disabled: off || options.len() < 2,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row) {
+            let listed = voices.iter().find(|listed| listed.get("id").and_then(Value::as_str) == Some(chosen.as_str()));
+            let part = |name: &str| listed.and_then(|listed| listed.get(name)?.as_str()).unwrap_or_default().to_owned();
+            change = Some(json!({ "engine_voice_id": chosen, "engine_voice_speaker": part("speaker"), "engine_voice_style": part("style") }));
+        }
+
+        // Selected character's credit, terms link, conditions and restrictions directly below the
+        // voice choice (ADR-019, Decision, item 6(a)).
+        if let Some(chosen) = chosen_voice
+            && let Some(credit) = chosen.get("credit").and_then(Value::as_str).filter(|c| !c.is_empty())
+        {
+            let speaker = chosen.get("speaker").and_then(Value::as_str).unwrap_or_default();
+            let terms = chosen.get("terms").and_then(Value::as_str).filter(|t| !t.is_empty());
+            let speaker_uuid = chosen.get("speaker_uuid").and_then(Value::as_str).unwrap_or_default();
+            let restrictions: Vec<&str> = chosen
+                .get("restrictions")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    ui.text(tr!(voicevox_text::CREDIT, credit = credit).to_string())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(theme.typography.description);
+                    if let Some(url) = terms {
+                        let label = match archived_on(url) {
+                            Some(date) => tr!(voicevox_text::TERMS_ARCHIVED, name = speaker, date = date).to_string(),
+                            None => tr!(voicevox_text::TERMS, name = speaker).to_string(),
+                        };
+                        let button = ui.button(&label).small().outline().response();
+                        page.tab_stop(&button);
+                        if button.clicked() {
+                            self.pending_url = Some(url.to_owned());
+                        }
+                    }
+                });
+                if let Some((_, key_suffix)) = VOICEVOX_CONDITIONS.iter().find(|(uuid, _)| *uuid == speaker_uuid)
+                    && let Some(cond_key) = Key::find(&format!("voice_ui.voicevox.conditions.{key_suffix}")).filter(|k| k.variables().is_empty())
+                {
+                    ui.text(cond_key.to_string()).w_fill().text_size(theme.typography.description);
+                }
+                for kind in restrictions.iter().filter(|kind| USE_RESTRICTIONS.contains(*kind)) {
+                    if let Some(note_key) = Key::find(&format!("model_downloads.restriction.{kind}.note")) {
+                        let words = note_key.message().arg("names", speaker).to_string();
+                        status_readout(ui, theme, ReadoutTone::Warning, &words);
+                    }
+                }
+                if restrictions.contains(&NO_VOICE_CONVERSION) {
+                    let conversion_on = of("conversion") == "on";
+                    let words = if conversion_on {
+                        voicevox_text::NO_CONVERSION_ACTIVE.to_string()
+                    } else {
+                        voicevox_text::NO_CONVERSION.to_string()
+                    };
+                    let tone = if conversion_on { ReadoutTone::Warning } else { ReadoutTone::Info };
+                    status_readout(ui, theme, tone, &words);
+                }
+                describe(ui, theme, &tr!(voicevox_text::CREDIT_HINT, credit = credit).to_string());
+            });
+        }
+        describe(ui, theme, &voicevox_text::READING_TERMS.to_string());
+        change
+    }
+
+    /// The in-app VOICEVOX setup group: the VOICEVOX CORE runtime (consent review) and the 26
+    /// VOICEVOX voice packs (`0.vvm`..`25.vvm`), shown only when this build ships the worker.
+    #[allow(clippy::too_many_arguments)]
+    fn show_in_app_voicevox_setup(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+    ) {
+        ui.key("tts-local-voicevox", |ui| {
+            setting_group(ui, theme, &tr!(voicevox_text::TITLE).to_string(), |ui| {
+                describe(ui, theme, &voicevox_text::HELP.to_string());
+                self.runtimes.show_only(ui, theme, link, urls, now, &mut |control| page.tab_stop(control), VOICEVOX_RUNTIME);
+                self.runtimes.register_scroll_anchors(page);
+                if !self.downloads.models().is_empty() {
+                    let action = self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), VOICEVOX_TARGET, &mut self.voicevox_open);
+                    self.downloads.register_scroll_anchors(page);
+                    self.pressed.merge(action);
+                }
+            });
+        });
+    }
+
+    /// Voices reported by `/get/data/tts_model_options` for a ready bundled speech.cpp server.
+    fn listed_model_voices(&self, role: Role, server: &str) -> Vec<(String, String)> {
+        if server != "bundled" {
+            return Vec::new();
+        }
+        let Some(row) = self.model_options_data[role.index()].as_ref() else {
+            return Vec::new();
+        };
+        if row.get("server").and_then(Value::as_str) != Some("bundled") {
+            return Vec::new();
+        }
+        let Some(owner) = self.server_state.as_ref().and_then(|s| s.get(role.profile())) else {
+            return Vec::new();
+        };
+        if owner.get("state").and_then(Value::as_str) != Some("ready") {
+            return Vec::new();
+        }
+        if row.get("server_generation") != owner.get("generation") || row.get("base_url") != owner.get("base_url") {
+            return Vec::new();
+        }
+        let Some(voices) = row.get("options").and_then(|o| o.get("voices")).and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        voices
+            .iter()
+            .filter_map(|voice| {
+                let name = voice.get("name")?.as_str()?;
+                let lang = voice.get("language").and_then(Value::as_str).unwrap_or_default();
+                let label = if name == "none" {
+                    voice_ui::VOICE_NONE.to_string()
+                } else if !lang.is_empty() {
+                    format!("{name} · {lang}")
+                } else {
+                    name.to_owned()
+                };
+                Some((name.to_owned(), label))
+            })
+            .collect()
     }
 
     /// An address of a server or an engine, saved on Enter and when the keyboard leaves it.
@@ -1007,6 +1475,12 @@ enum Role {
 }
 
 impl Role {
+    fn index(self) -> usize {
+        match self {
+            Role::Japanese => 0,
+            Role::Multilingual => 1,
+        }
+    }
     fn profile(self) -> &'static str {
         match self {
             Role::Japanese => "japanese",
@@ -1184,6 +1658,68 @@ fn translation_slots(targets: &TabSlots) -> Vec<(String, String)> {
 /// A line under a group's heading that says what the group is for.
 fn describe(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
     ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+}
+
+fn min_wait(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}
+
+/// Extracts `YYYY-MM-DD` from an Internet Archive Wayback Machine URL (for example WhiteCUL's terms copy).
+fn archived_on(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://web.archive.org/web/")?;
+    let digits = rest.as_bytes().get(0..8)?;
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let date = std::str::from_utf8(digits).ok()?;
+    Some(format!("{}-{}-{}", &date[0..4], &date[4..6], &date[6..8]))
+}
+
+/// Readiness readout for in-app VOICEVOX from `/get/data/tts_engine_voices` (`voicevox_core`).
+fn in_app_readout(answer: Option<&Value>, checking: bool) -> (ReadoutTone, String) {
+    if checking || answer.is_none() {
+        return (ReadoutTone::Info, voicevox_text::CHECKING.to_string());
+    }
+    let answer = answer.expect("checked above");
+    if let Some(code) = answer.get("error_code").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let words = if code.starts_with("voicevox_") && code.ends_with("_missing") {
+            Key::find(&format!("voice_ui.voicevox.{code}"))
+                .filter(|k| k.variables().is_empty())
+                .map_or_else(|| voice_code_words(code), |k| k.to_string())
+        } else {
+            voice_code_words(code)
+        };
+        return (ReadoutTone::Warning, words);
+    }
+    if let Some(worker) = answer.get("voicevox").and_then(Value::as_object) {
+        let state = worker.get("state").and_then(Value::as_str).unwrap_or_default();
+        if state == "starting" {
+            return (ReadoutTone::Info, voicevox_text::STARTING.to_string());
+        }
+        if state == "failed"
+            && let Some(code) = worker.get("error_code").and_then(Value::as_str).filter(|c| !c.is_empty())
+        {
+            return (ReadoutTone::Failed, voice_code_words(code));
+        }
+        if state == "ready"
+            && let Some(synthesis) = worker.get("synthesis").and_then(Value::as_str).filter(|s| !s.is_empty())
+        {
+            let gpu = worker.get("gpu").and_then(Value::as_bool) == Some(true);
+            let speed = worker.get("speed").map(|v| v.to_string()).unwrap_or_default();
+            return match (synthesis, gpu) {
+                ("whole", true) => (ReadoutTone::Warning, tr!(voicevox_text::WHOLE_GPU, speed = speed).to_string()),
+                ("whole", false) => (ReadoutTone::Warning, tr!(voicevox_text::WHOLE_CPU, speed = speed).to_string()),
+                (_, true) => (ReadoutTone::Active, tr!(voicevox_text::PARTS_GPU, speed = speed).to_string()),
+                (_, false) => (ReadoutTone::Active, tr!(voicevox_text::PARTS_CPU, speed = speed).to_string()),
+            };
+        }
+    }
+    let version = answer.get("version").and_then(Value::as_str).unwrap_or_default();
+    (ReadoutTone::Active, tr!(voicevox_text::READY, version = version).to_string())
 }
 
 #[cfg(test)]

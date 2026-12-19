@@ -437,6 +437,9 @@ pub struct Projects {
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
+    pub stopping: bool,
+    /// Latest StopAll confirmation `(seq, confirmed_stopped)`, independent of `file_notice`.
+    pub last_stop: Option<(u64, bool)>,
     pub notice: Option<astarot_i18n::Key>,
     pub setup: Vec<String>,
 }
@@ -527,6 +530,8 @@ pub struct IoFlow {
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
+    stop_seq: u64,
+    last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
     switching: Option<Switching>,
     notice: Option<astarot_i18n::Key>,
@@ -710,7 +715,11 @@ impl IoFlow {
                 self.switching = Some(change);
                 return true;
             }
-            StopProgress::Failed => text::STOP_FAILED,
+            StopProgress::Failed => {
+                self.stop_seq = self.stop_seq.wrapping_add(1);
+                self.last_stop = Some((self.stop_seq, false));
+                text::STOP_FAILED
+            }
             StopProgress::Confirmed(_) if !controller.mic_stopped() => {
                 self.switching = Some(change);
                 return true;
@@ -719,10 +728,14 @@ impl IoFlow {
                 let stopped = matches!(talk.phase, Phase::Idle | Phase::Failed)
                     && !core.active_features().contains(&true) && !core.recording_phrase() && !core.talk_ai_active() && !core.saving_files();
                 if !stopped {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
                     if core.select_project(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, true));
                     text::STOPPED
                 }
             }
@@ -789,6 +802,8 @@ impl IoFlow {
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
+            stopping: status.stopping || self.switching.is_some(),
+            last_stop: self.last_stop,
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
             setup: self.setup.clone(),
         }

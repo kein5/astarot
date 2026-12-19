@@ -2057,6 +2057,25 @@ impl ModelDownloads {
                 if model.id == "irodori-v5-pdd2-q8" {
                     ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
                 }
+                if !model.voices.is_empty() {
+                    let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
+                    let names: Vec<&str> = model.voices.iter().map(|voice| voice.name.as_str()).collect();
+                    ui.text(tr!(model_catalog::VOICEVOX_CHARACTERS, names = names.join(&sep)).to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description);
+                    let limited: Vec<&str> = model
+                        .voices
+                        .iter()
+                        .filter(|voice| voice.restrictions.iter().any(|kind| matches!(kind.as_str(), "personal_non_commercial" | "company_use_needs_permission" | "commercial_use_needs_permission" | "no_audio_works")))
+                        .map(|voice| voice.name.as_str())
+                        .collect();
+                    if !limited.is_empty() {
+                        ui.text(tr!(model_catalog::VOICEVOX_LIMITED, names = limited.join(&sep)).to_string())
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    }
+                }
                 if let Some(warning) = &warning {
                     show_warning(ui, theme, warning);
                 }

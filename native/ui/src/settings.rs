@@ -42,7 +42,8 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
-use crate::io_flow::{IoFlow, ProjectAction};
+use crate::io_flow::{FileAction, IoFlow, ProjectAction, Projects};
+use crate::node_graph::{LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -381,6 +382,10 @@ pub struct SettingsApp {
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
+    /// Whether the main window currently shows the C-plan node graph canvas instead of Common settings.
+    graph_workspace: bool,
+    /// The C-plan node graph canvas workspace.
+    node_graph: NodeGraphView,
     project_epoch: u64,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
@@ -703,6 +708,8 @@ impl SettingsApp {
             stop_announced: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
+            graph_workspace: false,
+            node_graph: NodeGraphView::new(),
             project_epoch: 0,
             startup_failure_shown: false,
             startup_failure_closed: false,
@@ -740,6 +747,38 @@ impl SettingsApp {
         };
         app.poll_persistence_status();
         app
+    }
+
+    /// Controls whether the main window opens on the C-plan node graph canvas workspace.
+    #[must_use]
+    pub fn with_graph_workspace(mut self, enabled: bool) -> Self {
+        self.graph_workspace = enabled;
+        self
+    }
+
+    /// Switches the main window to the C-plan node graph canvas workspace.
+    pub fn open_graph_workspace(&mut self) {
+        self.graph_workspace = true;
+    }
+
+    /// Switches the main window to Common settings (`SettingsFrame`).
+    pub fn open_common_settings(&mut self) {
+        self.graph_workspace = false;
+    }
+
+    /// Whether the main window is currently displaying the node graph canvas workspace.
+    pub fn is_graph_workspace(&self) -> bool {
+        self.graph_workspace
+    }
+
+    /// Read-only access to the node graph workspace (used by tests and layout checks).
+    pub fn node_graph(&self) -> &NodeGraphView {
+        &self.node_graph
+    }
+
+    /// Mutable access to the node graph workspace (used by tests).
+    pub fn node_graph_mut(&mut self) -> &mut NodeGraphView {
+        &mut self.node_graph
     }
 
     /// Controls whether `Config::close` is invoked on window close (disable in tests that keep
@@ -959,6 +998,10 @@ impl SettingsApp {
         let active = if snap.selected_mic_id.is_empty() { snap.selected_mic_name.clone() } else { snap.selected_mic_id.clone() };
         // The core's word for "no microphone" is no microphone to offer or to show.
         let active = if active == NO_MIC_DEVICE { String::new() } else { active };
+        let active = options
+            .iter()
+            .find(|(key, _)| astarot_core::controller::audio_devices::same_device_id(astarot_core::controller::audio_devices::Source::Mic, key, &active))
+            .map_or(active, |(key, _)| key.clone());
         if !active.is_empty() && !options.iter().any(|(key, _)| key == &active) {
             let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
             options.push((active.clone(), label));
@@ -1630,6 +1673,7 @@ impl SettingsApp {
             ui.request_repaint();
         }
         if let Some(page) = outcome.open_page {
+            self.graph_workspace = false;
             self.frame.open_page(page);
         }
         if outcome.open_virtual_mic_guide {
@@ -1772,6 +1816,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
+            self.node_graph.on_external_project_saved(imported.clone());
             self.panel.saved_project(imported);
         }
         if let Some(controller) = &self.realtime {
@@ -1883,6 +1928,53 @@ impl App for SettingsApp {
         let mut clicked_reload = false;
         let mut stop_speech_clicked = false;
         let mut toggle_mute_clicked = false;
+        let mut open_graph_clicked = false;
+        let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        let graph_workspace = self.graph_workspace;
+        let graph_projects: Option<Projects> = if graph_workspace {
+            let now = Instant::now();
+            let refresh = self.io_flow.refresh_due(now);
+            if let Some(controller) = &self.realtime {
+                let p = self.io_flow.projects(controller, true, refresh);
+                let state = controller.backend().core().graph_view_state();
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            } else {
+                let default = astarot_core::controller::messages::plan::Project::from_config(&self.config);
+                let p = Projects {
+                    default,
+                    active: None,
+                    saved: Vec::new(),
+                    forecast: Vec::new(),
+                    recording: false,
+                    saving: None,
+                    file_updates: Vec::new(),
+                    warning_ids: Vec::new(),
+                    incomplete: false,
+                    epoch: 0,
+                    problems: Vec::new(),
+                    setup: Vec::new(),
+                    preview: None,
+                    prepared: None,
+                    busy: false,
+                    stopping: false,
+                    last_stop: None,
+                    notice: None,
+                };
+                let state = astarot_core::controller::messages::plan::view_state::GraphViewState::load(
+                    &self.config.environment().state_dir,
+                );
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            }
+        } else {
+            None
+        };
+        let graph_audience = if graph_workspace {
+            self.build_live_audience(graph_projects.as_ref())
+        } else {
+            LiveAudienceSummary::default()
+        };
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
@@ -2005,7 +2097,33 @@ impl App for SettingsApp {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
         let mut content = |ui: &mut Ui<'_>| {
-        if use_unified_scroll {
+        if graph_workspace
+            && let Some(projects) = graph_projects.as_ref()
+        {
+            self.downloads.set_catalog_visible(false);
+            self.device.left(&self.config, self.core_link.as_deref());
+            self.experimental.left(&self.config, self.core_link.as_deref());
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+            ui.column()
+                .fill()
+                .p(12.0)
+                .gap(6.0)
+                .bg(backdrop)
+                .children(|ui| {
+                    self.talk_frame(ui, false);
+                    let ng_cx = NodeGraphContext {
+                        theme: &theme,
+                        projects,
+                        voice: &voice_state,
+                        voice_ready,
+                        audience: &graph_audience,
+                        width: (win_w - 24.0).max(200.0),
+                        height: (win_h - 24.0).max(200.0),
+                    };
+                    graph_actions = self.node_graph.show(ui, &ng_cx);
+                });
+        } else if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
                 self.first_run.return_button(ui);
@@ -2025,6 +2143,7 @@ impl App for SettingsApp {
                             waits_for_restart,
                             &voice_state,
                             &mut stop_announced,
+                            &mut open_graph_clicked,
                             &mut open_first_run_clicked,
                             |_| {},
                         );
@@ -2095,6 +2214,7 @@ impl App for SettingsApp {
                         waits_for_restart,
                         &voice_state,
                         &mut stop_announced,
+                        &mut open_graph_clicked,
                         &mut open_first_run_clicked,
                         &mut actions,
                     );
@@ -2197,6 +2317,59 @@ impl App for SettingsApp {
         self.title_bar = title_bar;
         self.frame = frame;
         self.stop_announced = stop_announced;
+        if open_graph_clicked {
+            self.graph_workspace = true;
+            ui.request_repaint();
+        }
+        for action in graph_actions {
+            match action {
+                NodeGraphAction::OpenCommonSettings(page) => {
+                    self.graph_workspace = false;
+                    if let Some(p) = page {
+                        self.frame.open_page(p);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::SaveProject { draft_id, project } => {
+                    if let Some(controller) = &self.realtime
+                        && let Some(saved) = self.io_flow.save(controller, *project)
+                    {
+                        self.node_graph.on_saved_project(draft_id, saved.clone());
+                        self.panel.saved_project(saved);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ApplyProject(project) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.switch(controller, ProjectAction::Apply(project));
+                        ui.waker().wake();
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::StopAll => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.switch(controller, ProjectAction::StopAll);
+                        ui.waker().wake();
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::StopSpeech => {
+                    stop_speech_clicked = true;
+                }
+                NodeGraphAction::ToggleMute => {
+                    toggle_mute_clicked = true;
+                }
+                NodeGraphAction::StopFiles(run_id) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.files(controller, FileAction::Stop(run_id));
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::PersistViewState(state) => {
+                    let _ = state.save(&self.config.environment().state_dir);
+                }
+            }
+        }
         if stop_speech_clicked {
             if let Some(link) = self.core_link.clone() {
                 self.voice.press_stop(&link, Instant::now());
@@ -2209,14 +2382,16 @@ impl App for SettingsApp {
             ui.request_repaint();
         }
         let frame_layout = self.frame.layout();
-        let rail_width = if frame_layout.menu.w > 0.0 {
+        let rail_width = if self.graph_workspace {
+            0.0
+        } else if frame_layout.menu.w > 0.0 {
             frame_layout.menu.x + frame_layout.menu.w
         } else if frame_layout.compact {
             sidebar_compact_width(&theme)
         } else {
             sidebar_width(&theme)
         };
-        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, frame_layout.page.y.max(0.0));
+        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, if self.graph_workspace { 0.0 } else { frame_layout.page.y.max(0.0) });
         // A row of the page led to another page: it is shown from the next frame, whichever of
         // the two layouts drew the page.
         if let Some(page) = self.page_to_open.take() {
@@ -2416,6 +2591,7 @@ impl App for SettingsApp {
             }
             let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
             if action == Some(GuideAction::OpenTtsSettings) {
+                self.graph_workspace = false;
                 self.frame.open_page(PageId::Tts);
             }
         }
@@ -2559,11 +2735,11 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused {
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused || self.graph_workspace {
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || self.graph_workspace {
             self.downloads.set_catalog_visible(false);
             self.device.left(&self.config, self.core_link.as_deref());
             // A name typed on the Experimental features page is saved as on leaving it: no frame
@@ -3402,6 +3578,7 @@ impl SettingsApp {
                 }
                 PanelAction::SaveProject(project) => {
                     if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
+                        self.node_graph.on_external_project_saved(saved.clone());
                         self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
@@ -3493,7 +3670,12 @@ impl SettingsApp {
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
+                    self.graph_workspace = false;
                     self.frame.open_page(page);
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
+                PanelAction::OpenRouteGraph => {
+                    self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::Talk(control, generation) => {
@@ -3535,6 +3717,47 @@ impl SettingsApp {
 
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
+    /// Builds the always-visible active-routes & audience summary for the node graph status strip.
+    fn build_live_audience(&self, projects: Option<&Projects>) -> LiveAudienceSummary {
+        use astarot_i18n::keys::node_graph as ng;
+        let mut summary = LiveAudienceSummary::default();
+        if let Some(p) = projects {
+            summary.recording_files = p.saving;
+        }
+        let Some(controller) = &self.realtime else {
+            return summary;
+        };
+        let core = controller.backend().core();
+        // Active feature order from `Core::active_features`:
+        // [translation, mic_input, listening, chat_reading, tts, rvc]
+        let active = core.active_features();
+        let mic_on = active[1];
+        let listening_on = active[2];
+        let ocr_on = active[3];
+        let tts_on = active[4];
+        let rvc_on = active[5];
+        let send_to_chatbox = self.config.read(keys::SEND_MESSAGE_TO_VRC);
+        let mic_chatbox_route_on = projects
+            .map(|p| p.active.as_ref().unwrap_or(&p.default).routes.get("mic_chatbox").on)
+            .unwrap_or(true);
+        if mic_on && send_to_chatbox && mic_chatbox_route_on {
+            summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
+            summary.has_external_audience = true;
+        }
+        if tts_on || rvc_on {
+            if core.speaks_into_virtual_mic() {
+                summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
+                summary.has_external_audience = true;
+            } else {
+                summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
+            }
+        }
+        if listening_on || ocr_on {
+            summary.active_routes.push(ng::LIVE_AUDIENCE_CAPTIONS.to_string());
+        }
+        summary
+    }
+
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         self.check_project_stop();
         match command {
@@ -4733,7 +4956,6 @@ fn render_voice_actions(
 /// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
 /// restart-pending notice beside the page heading.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn render_settings_top_bar(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -4742,6 +4964,7 @@ fn render_settings_top_bar(
     waits_for_restart: bool,
     voice: &VoiceState,
     stop_announced: &mut Option<u64>,
+    open_graph_clicked: &mut bool,
     open_first_run_clicked: &mut bool,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
@@ -4758,6 +4981,15 @@ fn render_settings_top_bar(
                     .text_color(theme.palette.text);
 
                 actions(ui);
+
+                let graph_btn = ui
+                    .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
+                    .small()
+                    .outline()
+                    .response();
+                if graph_btn.clicked() {
+                    *open_graph_clicked = true;
+                }
 
                 let setup_btn = ui
                     .button(tr!(studio::SETUP_FIRST_RUN_OPEN))
@@ -5435,6 +5667,23 @@ mod tests {
         other.sync_realtime_fields(&gone);
         assert!(other.realtime_mic_options.contains(&("mic:z".to_string(), "Mic Z".to_string())));
         assert_eq!(other.selected_mic, "mic:z");
+
+        // A legacy beta.1 PipeWire ID matches the stable option without duplicating it.
+        let legacy_pw = RealtimeSnapshot {
+            selected_mic_id: "mic:PipeWire:3648287801:70:alsa_input.usb".to_string(),
+            selected_mic_name: "HyperX SoloCast Analog Stereo".to_string(),
+            mic_options: vec![MicDeviceOption {
+                id: "pipewire:alsa_input.usb".to_string(),
+                label: "HyperX SoloCast Analog Stereo".to_string(),
+            }],
+            ..gone.clone()
+        };
+        let mut pw_app = SettingsApp::new(app.config.clone(), Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        pw_app.sync_realtime_fields(&legacy_pw);
+        assert_eq!(pw_app.realtime_mic_options.len(), 1);
+        assert_eq!(pw_app.selected_mic, "pipewire:alsa_input.usb");
         // With no microphone at all the select still has an entry to show.
         // As the core says it: one entry and a chosen name that both mean "no device".
         let none = RealtimeSnapshot {

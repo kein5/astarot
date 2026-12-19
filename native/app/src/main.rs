@@ -222,6 +222,7 @@ fn main() -> Result<(), cpui::Error> {
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)
+        .with_graph_workspace(true)
         .with_avatar_renderer(std::env::current_exe().unwrap_or_default())
         .with_realtime(Arc::clone(&realtime))
         .with_developer_tools(developer_tools)

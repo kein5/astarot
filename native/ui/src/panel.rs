@@ -59,6 +59,8 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Open the node graph canvas in the main window.
+    OpenRouteGraph,
     /// Choose a language preset, 0 to 2.
     SetPreset(usize),
     /// Choose your language, by its key.
@@ -714,6 +716,16 @@ impl ControlPanel {
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         if let Some(projects) = &view.projects {
+            let open_graph = ui
+                .button(tr!(astarot_i18n::keys::node_graph::OPEN_ROUTE_GRAPH))
+                .small()
+                .primary()
+                .self_stretch()
+                .response();
+            self.stops.add(&open_graph);
+            if open_graph.clicked() {
+                actions.push(PanelAction::OpenRouteGraph);
+            }
             if projects.notice == Some(flow_text::SHARE_FAILED) { self.reveal_preview = false; }
             for line in projects.file_updates.iter().skip(1) {
                 status_readout(ui, theme, ReadoutTone::Info, line);
@@ -751,6 +763,14 @@ impl ControlPanel {
                 self.stops.add(&details);
                 if self.setup_open {
                     for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
+                    if !projects.setup.is_empty() {
+                        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
+                        let open = ui.button(open).small().outline().response();
+                        self.stops.add(&open);
+                        if open.clicked() {
+                            actions.push(PanelAction::OpenSettingsPage(PageId::Device));
+                        }
+                    }
                     for block in cx.switches.iter().filter_map(|switch| switch.block.as_ref()) {
                         status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                     }

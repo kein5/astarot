@@ -213,19 +213,23 @@ impl Library<'_> {
                 engines.set(tab, engine);
             }
         }
+        let tab: String = s
+            .selected_tab_no
+            .as_str()
+            .filter(|tab| TABS.contains(tab))
+            .unwrap_or(TABS[0])
+            .into();
+        let routes: RouteSwitches = setting(s.route_switches);
+        let graph = super::free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
         Project {
             id: 0,
             revision: 0,
             name: String::new(),
             files: [0; 4],
+            graph,
             unresolved: vec![],
-            tab: s
-                .selected_tab_no
-                .as_str()
-                .filter(|tab| TABS.contains(tab))
-                .unwrap_or(TABS[0])
-                .into(),
-            routes: setting(s.route_switches),
+            tab,
+            routes,
             own: setting(s.selected_your_languages),
             targets: setting(s.selected_target_languages),
             engines,
@@ -341,6 +345,7 @@ impl Library<'_> {
                 .unwrap_or(0);
             p.id = self.next_id_after(last)?;
         }
+        p.sync_graph();
         p.revision = p.revision.checked_add(1).ok_or(RevisionConflict)?;
         let path = self.path(p.id);
         let data = p.checked()?.encode();

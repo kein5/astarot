@@ -243,6 +243,12 @@ impl Writes {
         self.pending.get(id).is_some_and(|request| !request.expired)
     }
 
+    /// Whether the row has any in-flight or queued write that has not yet settled with the core,
+    /// including one that timed out waiting for a reply.
+    pub(crate) fn has_unsettled(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
+    }
+
     pub(crate) fn switch_value(&self, id: &str, saved: bool) -> bool {
         self.pending.get(id).filter(|p| !p.expired).and_then(Pending::switch).unwrap_or(saved)
     }
