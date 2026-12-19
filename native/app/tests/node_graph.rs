@@ -787,38 +787,72 @@ fn synthetic_50_node_80_edge_project(base: &Project) -> Project {
         });
     }
     let mut edges = Vec::with_capacity(80);
+    // 9 valid typed edges per row × 5 rows = 45 intra-row edges.
+    // Every edge connects an existing output port to an existing input port of the same PortKind
+    // (0:mic -> 1:asr -> 2:translate -> 3:glossary -> 4:tts -> 5:rvc -> 6:talk_ai -> 7:caption & 8:output,
+    // plus 3:glossary -> 9:file.srt).
+    let row_edges: [(usize, &str, usize, &str); 9] = [
+        (0, "audio", 1, "audio"),
+        (1, "text", 2, "text"),
+        (2, "text", 3, "text"),
+        (3, "text", 4, "text"),
+        (4, "audio", 5, "audio"),
+        (5, "audio", 6, "audio"),
+        (6, "text", 7, "text"),
+        (6, "audio", 8, "audio"),
+        (3, "text", 9, "text"),
+    ];
     for row in 0..5 {
-        for col in 0..9 {
-            let a = row * 10 + col;
-            let b = a + 1;
-            let from_p = match kinds[a % kinds.len()] {
-                "core.mic" | "core.tts.voicevox" | "core.rvc" | "core.talk_ai" => "audio",
-                _ => "text",
-            };
-            let to_p = match kinds[b % kinds.len()] {
-                "core.asr" | "core.rvc" | "core.talk_ai" | "core.output" => "audio",
-                _ => "text",
-            };
+        for &(from_col, from_port, to_col, to_port) in &row_edges {
+            let a = row * 10 + from_col;
+            let b = row * 10 + to_col;
             edges.push(GraphEdge {
-                from: [format!("n.{a:02}"), from_p.into()],
-                to: [format!("n.{b:02}"), to_p.into()],
+                from: [format!("n.{a:02}"), from_port.into()],
+                to: [format!("n.{b:02}"), to_port.into()],
                 enabled: None,
             });
         }
     }
-    for k in 0..35 {
-        let a = (k % 4) * 10 + 2; // core.translate (text out)
-        let b = ((k / 4) % 5) * 10 + 9; // core.file.srt (text in)
-        edges.push(GraphEdge {
-            from: [format!("n.{a:02}"), "text".into()],
-            to: [format!("n.{b:02}"), "text".into()],
-            enabled: (k % 5 == 0).then_some(false),
-        });
+    // 25 cross-row edges: core.translate (col 2, text out) -> core.caption (col 7, translated in).
+    for src_row in 0..5 {
+        for dst_row in 0..5 {
+            let a = src_row * 10 + 2;
+            let b = dst_row * 10 + 7;
+            let idx = src_row * 5 + dst_row;
+            edges.push(GraphEdge {
+                from: [format!("n.{a:02}"), "text".into()],
+                to: [format!("n.{b:02}"), "translated".into()],
+                enabled: (idx % 5 == 0).then_some(false),
+            });
+        }
+    }
+    // 10 cross-row edges: core.asr (col 1, text out) -> core.file.srt (col 9, text in).
+    for src_row in 0..5 {
+        for offset in 0..2 {
+            let dst_row = (src_row + offset) % 5;
+            let a = src_row * 10 + 1;
+            let b = dst_row * 10 + 9;
+            edges.push(GraphEdge {
+                from: [format!("n.{a:02}"), "text".into()],
+                to: [format!("n.{b:02}"), "text".into()],
+                enabled: (offset == 1 && src_row % 2 == 0).then_some(false),
+            });
+        }
     }
     assert_eq!(nodes.len(), 50);
     assert_eq!(edges.len(), 80);
     p.graph.nodes = nodes;
     p.graph.edges = edges;
+    p.graph
+        .validate()
+        .expect("synthetic 50-node 80-edge graph must have valid typed ports and no cycles");
+    let unique_edges: std::collections::BTreeSet<(&str, &str, &str, &str)> = p
+        .graph
+        .edges
+        .iter()
+        .map(|e| (e.from[0].as_str(), e.from[1].as_str(), e.to[0].as_str(), e.to[1].as_str()))
+        .collect();
+    assert_eq!(unique_edges.len(), 80, "all 80 synthetic edges must be unique");
     p
 }
 

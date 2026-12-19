@@ -151,6 +151,7 @@ impl Project {
             return;
         }
         let canonical = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        let mut added_file_nodes = std::collections::BTreeSet::new();
         // Update settings on existing canonical translation/route nodes without discarding custom edits.
         for cn in &canonical.nodes {
             if let Some(existing) = self.graph.nodes.iter_mut().find(|n| n.id == cn.id) {
@@ -160,6 +161,7 @@ impl Project {
                     }
                 }
             } else if cn.id.starts_with("out.file.") {
+                added_file_nodes.insert(cn.id.clone());
                 self.graph.nodes.push(cn.clone());
             }
         }
@@ -176,17 +178,71 @@ impl Project {
         self.graph
             .edges
             .retain(|e| self.graph.nodes.iter().any(|n| n.id == e.from[0]) && self.graph.nodes.iter().any(|n| n.id == e.to[0]));
-        // Update enabled flags on canonical route edges and add edges for newly enabled file nodes.
+        // Update enabled flags on canonical route edges (preserving explicit `enabled: true` when
+        // semantically identical) and add edges ONLY for newly created canonical file nodes whose
+        // endpoints both exist.
         for ce in &canonical.edges {
-            if let Some(existing) = self
-                .graph
-                .edges
-                .iter_mut()
-                .find(|e| e.from == ce.from && e.to == ce.to)
+            let matching_edge = self.graph.edges.iter_mut().find(|e| {
+                (e.from == ce.from && e.to == ce.to)
+                    || (ce.from[0] == "tx.ocr"
+                        && ce.to[0] == "out.caption"
+                        && e.from == ce.from
+                        && e.to[0] == "out.caption"
+                        && e.to[1] == "text")
+            });
+            if let Some(existing) = matching_edge {
+                if existing.is_enabled() != ce.is_enabled() {
+                    existing.enabled = ce.enabled;
+                }
+            } else if added_file_nodes.contains(ce.to[0].as_str())
+                && self.graph.nodes.iter().any(|n| n.id == ce.from[0])
+                && self.graph.nodes.iter().any(|n| n.id == ce.to[0])
             {
-                existing.enabled = ce.enabled;
-            } else if ce.to[0].starts_with("out.file.") {
                 self.graph.edges.push(ce.clone());
+            }
+        }
+    }
+
+    /// Clears the legacy `files` bit corresponding to a deleted canonical `out.file.<source>.<fmt>` node
+    /// so `sync_graph()` does not resurrect the deleted node on save.
+    pub fn clear_canonical_file_bit(&mut self, node_id: &str) -> bool {
+        let Some(rest) = node_id.strip_prefix("out.file.") else {
+            return false;
+        };
+        let Some((source, fmt)) = rest.split_once('.') else {
+            return false;
+        };
+        let Some(src_idx) = files::SOURCES.iter().position(|s| *s == source) else {
+            return false;
+        };
+        let bit = match fmt {
+            "txt" => files::TXT,
+            "srt" => files::SRT,
+            "translated_srt" => files::TRANSLATED,
+            "wav" => files::WAV,
+            _ => return false,
+        };
+        let had = self.files[src_idx] & bit != 0;
+        self.files[src_idx] &= !bit;
+        had
+    }
+
+    /// Revokes any canonical runtime route (`routes.<id>.on = false`) whose active graph path from
+    /// source to sink has been disconnected, deleted, or disabled on the canvas so saving and
+    /// applying the workflow stops delivery on that route.
+    pub fn sync_routes_from_graph(&mut self) {
+        const CANONICAL_PATHS: [(&str, &str, &str); 4] = [
+            ("mic_chatbox", "in.mic", "out.chatbox"),
+            ("chat_chatbox", "in.chat", "out.chatbox"),
+            ("speaker_caption", "in.speaker", "out.caption"),
+            ("ocr_caption", "in.ocr", "out.caption"),
+        ];
+        for (route_id, src_id, dst_id) in CANONICAL_PATHS {
+            let currently_on = self.routes.get(route_id).on;
+            if currently_on && !self.graph.has_enabled_path(src_id, dst_id, &self.routes) {
+                if let Some(route) = self.routes.get_mut(route_id) {
+                    route.on = false;
+                }
             }
         }
     }
@@ -1117,5 +1173,84 @@ mod tests {
         assert!(!unknown_edge_loaded.unresolved.is_empty(), "unknown edge field must be read-only");
         assert!(core.save_project(unknown_edge_loaded).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_unknown_edge);
+    }
+
+    #[test]
+    fn deleting_or_rewiring_canonical_file_node_and_disconnecting_route_stays_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut draft = core.default_project().duplicate("FileAndRouteSync".into());
+        draft.files[0] |= files::SRT;
+        draft.sync_graph();
+        assert!(draft.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+
+        // 1. Rewiring an existing canonical file node keeps the new input edge without re-adding tx.mic.
+        draft.graph.connect_ports("tx.chat", "text", "out.file.mic.srt", "text").unwrap();
+        let saved_rewired = core.save_project(draft).unwrap();
+        let file_inputs: Vec<&free_graph::GraphEdge> = saved_rewired
+            .graph
+            .edges
+            .iter()
+            .filter(|e| e.to[0] == "out.file.mic.srt")
+            .collect();
+        assert_eq!(file_inputs.len(), 1);
+        assert_eq!(file_inputs[0].from[0], "tx.chat");
+
+        // 2. Deleting the canonical file node + clearing its bit keeps it deleted across save.
+        let mut draft_del = saved_rewired;
+        draft_del.graph.remove_node("out.file.mic.srt").unwrap();
+        assert!(draft_del.clear_canonical_file_bit("out.file.mic.srt"));
+        let saved_del = core.save_project(draft_del).unwrap();
+        assert_eq!(saved_del.files[0] & files::SRT, 0);
+        assert!(!saved_del.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+
+        // 3. Disconnecting mic -> chatbox and syncing routes turns off routes.mic_chatbox.on.
+        let mut draft_disc = saved_del;
+        assert!(draft_disc.routes.get("mic_chatbox").on);
+        assert!(draft_disc.graph.disconnect_edge("tx.mic", "text", "out.chatbox", "text").is_some());
+        draft_disc.sync_routes_from_graph();
+        assert!(!draft_disc.routes.get("mic_chatbox").on);
+        let saved_disc = core.save_project(draft_disc).unwrap();
+        assert!(!saved_disc.routes.get("mic_chatbox").on);
+    }
+
+    #[test]
+    fn explicit_enabled_true_and_legacy_ocr_edge_decode_losslessly() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let saved = core.save_project(core.default_project().duplicate("ExplicitEnabled".into())).unwrap();
+        let path = core.project_path(saved.id);
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Mark an enabled canonical edge with explicit `"enabled": true` and downgrade OCR edge to legacy `text`.
+        for edge in doc["edges"].as_array_mut().unwrap() {
+            if edge["from"][0] == "tx.mic" && edge["to"][0] == "out.chatbox" {
+                edge["enabled"] = json!(true);
+            }
+            if edge["from"][0] == "tx.ocr" && edge["to"][0] == "out.caption" {
+                edge["to"][1] = json!("text");
+            }
+        }
+        std::fs::write(&path, doc.to_string()).unwrap();
+
+        let loaded = core.saved_projects().pop().unwrap();
+        assert!(
+            loaded.unresolved.is_empty(),
+            "explicit enabled:true and legacy OCR edge must stay editable, got: {:?}",
+            loaded.unresolved
+        );
+
+        // Legacy toggle of ocr_caption.on reconciles the legacy OCR edge too.
+        doc["routes"]["ocr_caption"]["on"] = json!(false);
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let reconciled = core.saved_projects().pop().unwrap();
+        assert!(reconciled.unresolved.is_empty());
+        assert!(!reconciled.routes.get("ocr_caption").on);
+        let ocr_edge = reconciled
+            .graph
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tx.ocr" && e.to[0] == "out.caption")
+            .unwrap();
+        assert!(!ocr_edge.is_enabled());
     }
 }

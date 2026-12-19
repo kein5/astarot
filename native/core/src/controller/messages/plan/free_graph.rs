@@ -190,11 +190,23 @@ impl NodeConfigSummary {
         let tts_profile = speech_servers.settings.profile(Profile::Japanese);
         let quick_chat_hotkey = hotkeys
             .hotkeys
-            .get("quick_chat")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .get("open_quick_chat")
+            .and_then(|val| {
+                if let Some(arr) = val.as_array() {
+                    let parts: Vec<&str> = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    (!parts.is_empty()).then(|| parts.join("+"))
+                } else {
+                    val.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                }
+            });
 
         let builtin_total = astarot_transcription::speechcpp::vrchat_terms().len();
         let builtin_active = if transcription.realtime.vocabulary.builtin {
@@ -939,7 +951,7 @@ impl FreeGraph {
         let removed = candidate.remove_node(id)?;
         for inc in &incoming {
             for out in &outgoing {
-                let _ = candidate.connect_ports(&inc.from[0], &inc.from[1], &out.to[0], &out.to[1]);
+                candidate.connect_ports(&inc.from[0], &inc.from[1], &out.to[0], &out.to[1])?;
             }
         }
         *self = candidate;
@@ -976,7 +988,42 @@ impl FreeGraph {
         if let Some(rid) = route_id {
             return routes.get(rid).on;
         }
+        if node.id == "out.chatbox" {
+            return routes.get("mic_chatbox").on || routes.get("chat_chatbox").on;
+        }
         !requires_consent_kind(&node.kind)
+    }
+
+    /// Returns true if there is a directed path from `start_id` to `target_id` traversing only
+    /// enabled nodes and enabled edges.
+    pub fn has_enabled_path(&self, start_id: &str, target_id: &str, routes: &RouteSwitches) -> bool {
+        if !self.node_is_enabled(start_id, routes) || !self.node_is_enabled(target_id, routes) {
+            return false;
+        }
+        if start_id == target_id {
+            return true;
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(start_id);
+        queue.push_back(start_id);
+        while let Some(cur) = queue.pop_front() {
+            for e in &self.edges {
+                if e.from[0] == cur && e.is_enabled() {
+                    let next = e.to[0].as_str();
+                    if !self.node_is_enabled(next, routes) {
+                        continue;
+                    }
+                    if next == target_id {
+                        return true;
+                    }
+                    if visited.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Returns true if `target_id` is reachable from `start_id` following directed edges.
@@ -1101,10 +1148,23 @@ impl FreeGraph {
         if actual_nodes != expected_nodes {
             return false;
         }
-        fn normalize_edges(edges: &[GraphEdge]) -> Vec<(&[String; 2], &[String; 2], bool)> {
-            let mut list: Vec<(&[String; 2], &[String; 2], bool)> = edges
+        fn normalize_edges(edges: &[GraphEdge]) -> Vec<(&str, &str, &str, &str, bool)> {
+            let mut list: Vec<(&str, &str, &str, &str, bool)> = edges
                 .iter()
-                .map(|e| (&e.from, &e.to, e.is_enabled()))
+                .map(|e| {
+                    // Accept legacy Stage 1 canonical OCR edge (`tx.ocr:text -> out.caption:text`)
+                    // alongside Stage 2 (`tx.ocr:text -> out.caption:translated`).
+                    let to_port = if e.from[0] == "tx.ocr"
+                        && e.from[1] == "text"
+                        && e.to[0] == "out.caption"
+                        && e.to[1] == "text"
+                    {
+                        "translated"
+                    } else {
+                        e.to[1].as_str()
+                    };
+                    (e.from[0].as_str(), e.from[1].as_str(), e.to[0].as_str(), to_port, e.is_enabled())
+                })
                 .collect();
             list.sort();
             list
@@ -1143,12 +1203,10 @@ impl FreeGraph {
             if !(-50_000..=50_000).contains(&node.xy[0]) || !(-50_000..=50_000).contains(&node.xy[1]) {
                 return Err(GraphValidationError::Invalid("node coordinate out of range".into()));
             }
-            if node.kind == "core.chatbox" {
-                if let Some(guard) = node.settings.get("guard")
-                    && guard.as_str() != Some("confirm_and_filter")
-                {
-                    return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
-                }
+            if node.kind == "core.chatbox"
+                && node.settings.get("guard").and_then(Value::as_str) != Some("confirm_and_filter")
+            {
+                return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
             }
             if node.settings.get("bypassGuard").and_then(Value::as_bool) == Some(true) {
                 return Err(GraphValidationError::Invalid("safety guard bypass is forbidden".into()));
@@ -1674,6 +1732,73 @@ mod tests {
         graph.nodes[0].xy = [i32::MIN, 0];
         assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
         graph.nodes[0].xy = [0, i32::MIN];
+        assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
+    }
+
+    #[test]
+    fn quick_chat_shortcut_reads_open_quick_chat_key_array() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::config::Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: crate::config::Platform::Linux,
+            compute_devices: vec![crate::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let cfg = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let mut hotkeys = cfg.get("HOTKEYS");
+        if let Some(obj) = hotkeys.as_object_mut() {
+            obj.insert("open_quick_chat".into(), json!(["Ctrl", "Q"]));
+        }
+        cfg.set("HOTKEYS", hotkeys).unwrap();
+        let summary = NodeConfigSummary::from_config(&cfg);
+        assert_eq!(summary.quick_chat_hotkey.as_deref(), Some("Ctrl+Q"));
+    }
+
+    #[test]
+    fn legacy_ocr_edge_matches_canonical_structure() {
+        let mut graph = FreeGraph::canonical(&RouteSwitches::default(), "1", [0; 4], &HashMap::new());
+        let ocr_edge = graph
+            .edges
+            .iter_mut()
+            .find(|e| e.from[0] == "tx.ocr" && e.to[0] == "out.caption")
+            .unwrap();
+        ocr_edge.to[1] = "text".into();
+        assert!(graph.matches_canonical_structure());
+    }
+
+    #[test]
+    fn splice_remove_rejects_incompatible_upstream_downstream_ports_without_mutating() {
+        let mut graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let asr_id = graph.nodes.iter().find(|n| n.kind == "core.asr").unwrap().id.clone();
+        let before = graph.clone();
+        let res = graph.try_splice_remove_node(&asr_id);
+        assert!(matches!(res, Err(GraphEditError::IncompatiblePortTypes { .. })), "got: {res:?}");
+        assert_eq!(graph, before, "failed splice must not mutate graph");
+    }
+
+    #[test]
+    fn canonical_chatbox_enabled_follows_routes_and_validate_requires_guard() {
+        let mut routes = RouteSwitches::default();
+        routes.get_mut("mic_chatbox").unwrap().on = false;
+        routes.get_mut("chat_chatbox").unwrap().on = false;
+        let mut graph = FreeGraph::canonical(&routes, "1", [0; 4], &HashMap::new());
+        assert!(!graph.node_is_enabled("out.chatbox", &routes));
+
+        routes.get_mut("mic_chatbox").unwrap().on = true;
+        assert!(graph.node_is_enabled("out.chatbox", &routes));
+
+        // Removing the `guard` setting entirely must fail validate().
+        graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "out.chatbox")
+            .unwrap()
+            .settings
+            .remove("guard");
         assert!(matches!(graph.validate(), Err(GraphValidationError::Invalid(_))));
     }
 }

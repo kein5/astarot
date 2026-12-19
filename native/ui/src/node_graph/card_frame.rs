@@ -306,12 +306,13 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
         }
     }
 
-    // Title (14.5 px bold, 1-line truncated).
-    let title_font = Font::ui(14.5).weight(FontWeight::SEMIBOLD);
+    // Title (theme subheading semibold, 1-line truncated, follows UI scaling).
+    let title_font = Font::ui(theme.typography.subheading).weight(FontWeight::SEMIBOLD);
     let fitted_title = fit_text_width(p, title_font, spec.title, TITLE_W);
+    let title_y = ((CARD_HEADER_HEIGHT - theme.typography.subheading) * 0.5).max(6.0);
     p.text(
         title_font,
-        (ox + TITLE_X, 20.0),
+        (ox + TITLE_X, title_y),
         &fitted_title,
         palette.text.alpha(content_alpha),
     );
@@ -350,7 +351,7 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
 
     if spec.show_detail {
         let meter_reserve = if spec.level_meter.is_some() { 34.0 } else { 0.0 };
-        let status_font = Font::ui(11.5);
+        let status_font = Font::ui(theme.typography.description);
         let status_max_w = (CARD_WIDTH - 26.0 - 12.0 - meter_reserve).max(40.0);
         let fitted_status = fit_text_width(p, status_font, spec.status_text, status_max_w);
         let status_color = match spec.status_tone {
@@ -358,7 +359,8 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
             CardStatusTone::Active => palette.secondary_text,
             CardStatusTone::Inactive => palette.secondary_text.alpha(content_alpha),
         };
-        p.text(status_font, (ox + 26.0, 60.5), &fitted_status, status_color);
+        let status_y = (dot_cy - theme.typography.description * 0.55).max(CARD_HEADER_HEIGHT + 2.0);
+        p.text(status_font, (ox + 26.0, status_y), &fitted_status, status_color);
 
         if let Some(level) = spec.level_meter {
             paint_level_meter(p, ox + CARD_WIDTH - 12.0 - 26.0, 61.0, level.clamp(0.0, 1.0), STATUS_ACTIVE_GREEN, palette.border);
@@ -372,7 +374,8 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
     );
 
     // Tier 3: Port rows (26 px each; input on left edge, output on right edge; 15 px circles).
-    let port_font = Font::ui(11.5);
+    let port_font = Font::ui(theme.typography.description);
+    let port_text_half = theme.typography.description * 0.55;
     for (idx, port) in spec.in_ports.iter().enumerate() {
         let (cx, cy) = port_center_widget(PortDirection::In, idx);
         paint_port_circle(p, (cx, cy), port, fill, content_alpha, palette.focus);
@@ -384,7 +387,7 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
             };
             let max_w = CARD_WIDTH * 0.44;
             let fitted = fit_text_width(p, port_font, port.label, max_w);
-            p.text(port_font, (ox + 14.0, cy - 6.5), &fitted, palette.secondary_text.alpha(label_alpha));
+            p.text(port_font, (ox + 14.0, cy - port_text_half), &fitted, palette.secondary_text.alpha(label_alpha));
         }
     }
     for (idx, port) in spec.out_ports.iter().enumerate() {
@@ -401,7 +404,7 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
             let tw = p.measure(port_font, &fitted);
             p.text(
                 port_font,
-                (ox + CARD_WIDTH - 14.0 - tw, cy - 6.5),
+                (ox + CARD_WIDTH - 14.0 - tw, cy - port_text_half),
                 &fitted,
                 palette.secondary_text.alpha(label_alpha),
             );
@@ -458,7 +461,7 @@ pub fn paint_ghost_card(
         if zoom >= 0.70 {
             draw_kind_icon(p, icon_glyph, (tile.x + tile.w * 0.5, tile.y + tile.h * 0.5), icon_color.alpha(0.85));
         }
-        let font = Font::ui((14.0 * zoom).clamp(9.0, 18.0)).weight(FontWeight::SEMIBOLD);
+        let font = Font::ui((theme.typography.body * zoom).clamp(9.0, 28.0)).weight(FontWeight::SEMIBOLD);
         let fitted = fit_text_width(p, font, title, (TITLE_W * zoom).max(40.0));
         p.text(font, (at.0 + TITLE_X * zoom, at.1 + 19.0 * zoom), &fitted, palette.text.alpha(0.85));
     }

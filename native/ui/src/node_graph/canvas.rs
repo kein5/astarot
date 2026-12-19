@@ -250,14 +250,27 @@ pub struct WireDragState {
     pub current_graph: (f32, f32),
 }
 
-/// Active keyboard 2-step wiring session: output port chosen -> cycling compatible input ports.
+/// A single compatible `(from_port -> to_node:to_port)` candidate in keyboard wiring mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardWireCandidate {
+    pub from_port: String,
+    pub port_kind: PortKind,
+    pub to_node: String,
+    pub to_port: String,
+}
+
+/// Active keyboard 2-step wiring session: cycles compatible `(output port -> target input port)` pairs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyboardWireState {
     pub from_node: String,
-    pub from_port: String,
-    pub port_kind: PortKind,
-    pub candidates: Vec<(String, String)>,
+    pub candidates: Vec<KeyboardWireCandidate>,
     pub candidate_index: usize,
+}
+
+impl KeyboardWireState {
+    pub fn current(&self) -> Option<&KeyboardWireCandidate> {
+        self.candidates.get(self.candidate_index)
+    }
 }
 
 /// Active inline card-name edit overlay.
@@ -379,26 +392,35 @@ impl GraphCanvas {
         self.preview_wire_override.as_ref()
     }
 
-    /// Starts a keyboard 2-step wiring session from `from_node`'s first output port.
+    /// Starts a keyboard 2-step wiring session from `from_node`'s output ports (supporting nodes
+    /// with multiple outputs such as `core.talk_ai`'s audio + text ports).
     /// Returns `false` if `from_node` has no output port or no compatible input port exists.
     pub fn start_keyboard_wire(&mut self, from_node_id: &str, project: &Project) -> bool {
         let Some(from_node) = project.graph.nodes.iter().find(|n| n.id == from_node_id) else {
             return false;
         };
         let (_, out_ports) = ports_for_kind(&from_node.kind);
-        let Some(out_port) = out_ports.first() else {
+        if out_ports.is_empty() {
             return false;
-        };
+        }
+        let order = project.graph.logical_order();
         let mut candidates = Vec::new();
-        for id in project.graph.logical_order() {
-            if id == from_node_id || project.graph.is_reachable(&id, from_node_id) {
-                continue;
-            }
-            if let Some(target) = project.graph.nodes.iter().find(|n| n.id == id) {
-                let (in_ports, _) = ports_for_kind(&target.kind);
-                for inp in in_ports {
-                    if inp.kind == out_port.kind {
-                        candidates.push((target.id.clone(), inp.id.to_owned()));
+        for out_port in out_ports {
+            for id in &order {
+                if id == from_node_id || project.graph.is_reachable(id, from_node_id) {
+                    continue;
+                }
+                if let Some(target) = project.graph.nodes.iter().find(|n| &n.id == id) {
+                    let (in_ports, _) = ports_for_kind(&target.kind);
+                    for inp in in_ports {
+                        if inp.kind == out_port.kind {
+                            candidates.push(KeyboardWireCandidate {
+                                from_port: out_port.id.to_owned(),
+                                port_kind: out_port.kind,
+                                to_node: target.id.clone(),
+                                to_port: inp.id.to_owned(),
+                            });
+                        }
                     }
                 }
             }
@@ -408,12 +430,62 @@ impl GraphCanvas {
         }
         self.keyboard_wire = Some(KeyboardWireState {
             from_node: from_node_id.to_owned(),
-            from_port: out_port.id.to_owned(),
-            port_kind: out_port.kind,
             candidates,
             candidate_index: 0,
         });
         true
+    }
+
+    /// Handles keyboard input for active 2-step keyboard wiring in both wide and vertical modes.
+    /// Returns `true` when keyboard wiring consumed the input on this frame.
+    fn handle_keyboard_wire_input(
+        &mut self,
+        ui: &mut Ui<'_>,
+        can_edit_graph: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) -> bool {
+        if self.keyboard_wire.is_none() || !ui.input().preedit.is_empty() {
+            return false;
+        }
+        if ui.take_key(Key::Escape) {
+            self.keyboard_wire = None;
+            return true;
+        }
+        if ui.take_key(Key::Right) || ui.take_key(Key::Down) || ui.take_key(Key::Tab) {
+            if let Some(kw) = self.keyboard_wire.as_mut()
+                && !kw.candidates.is_empty()
+            {
+                kw.candidate_index = (kw.candidate_index + 1) % kw.candidates.len();
+            }
+            return true;
+        }
+        if ui.take_key(Key::Left) || ui.take_key(Key::Up) {
+            if let Some(kw) = self.keyboard_wire.as_mut()
+                && !kw.candidates.is_empty()
+            {
+                kw.candidate_index = if kw.candidate_index == 0 {
+                    kw.candidates.len() - 1
+                } else {
+                    kw.candidate_index - 1
+                };
+            }
+            return true;
+        }
+        if ui.take_key(Key::Enter) || ui.take_key(Key::Space) {
+            if can_edit_graph
+                && let Some(kw) = self.keyboard_wire.take()
+                && let Some(cand) = kw.candidates.get(kw.candidate_index)
+            {
+                events.push(CanvasEvent::ConnectPorts {
+                    from_node: kw.from_node,
+                    from_port: cand.from_port.clone(),
+                    to_node: cand.to_node.clone(),
+                    to_port: cand.to_port.clone(),
+                });
+            }
+            return true;
+        }
+        false
     }
 
     /// Renders either the full 2D zoom/pan canvas or the <= 620px vertical lane view.
@@ -449,9 +521,13 @@ impl GraphCanvas {
             }
         }
 
+        let kw_consumed = self.handle_keyboard_wire_input(ui, can_edit_graph, &mut events);
+
         if vertical_mode {
             // Finalize any active wide-mode drag so previewed coordinates are not orphaned without Undo.
-            if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take() {
+            if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take()
+                && can_edit_graph
+            {
                 if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
                     events.push(CanvasEvent::CommitNodeMove {
                         id,
@@ -460,7 +536,7 @@ impl GraphCanvas {
                     });
                 }
             }
-            self.show_vertical(ui, theme, catalog, selected_id, &mut events);
+            self.show_vertical(ui, theme, catalog, selected_id, can_edit_graph, kw_consumed, &mut events);
             return events;
         }
 
@@ -534,18 +610,15 @@ impl GraphCanvas {
                     }
                 })
         } else if let Some(kw) = &kb_wire {
-            let start = nodes_by_id
-                .get(kw.from_node.as_str())
-                .and_then(|n| port_graph_position(n, PortDirection::Out, &kw.from_port));
-            let end = kw.candidates.get(kw.candidate_index).and_then(|(tid, tport)| {
-                nodes_by_id
-                    .get(tid.as_str())
-                    .and_then(|n| port_graph_position(n, PortDirection::In, tport))
-            });
-            match (start, end) {
-                (Some(s), Some(e)) => Some((s, e, port_kind_color(kw.port_kind, theme))),
-                _ => None,
-            }
+            kw.candidates.get(kw.candidate_index).and_then(|cand| {
+                let start = nodes_by_id
+                    .get(kw.from_node.as_str())
+                    .and_then(|n| port_graph_position(n, PortDirection::Out, &cand.from_port))?;
+                let end = nodes_by_id
+                    .get(cand.to_node.as_str())
+                    .and_then(|n| port_graph_position(n, PortDirection::In, &cand.to_port))?;
+                Some((start, end, port_kind_color(cand.port_kind, theme)))
+            })
         } else {
             None
         };
@@ -687,7 +760,7 @@ impl GraphCanvas {
                 }
 
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
-                self.render_inline_rename(ui, &nodes_by_id, &mut events);
+                self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
                 self.handle_interactions(
                     ui,
@@ -699,6 +772,7 @@ impl GraphCanvas {
                     selected_id,
                     wheel_zoom,
                     can_edit_graph,
+                    kw_consumed,
                     &mut events,
                 );
             });
@@ -711,6 +785,7 @@ impl GraphCanvas {
         &mut self,
         ui: &mut Ui<'_>,
         nodes_by_id: &HashMap<&str, &GraphNode>,
+        can_edit_graph: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let Some(rename) = self.inline_rename.as_mut() else {
@@ -758,7 +833,9 @@ impl GraphCanvas {
         if cancel {
             self.inline_rename = None;
         } else if commit {
-            if let Some(done) = self.inline_rename.take() {
+            if let Some(done) = self.inline_rename.take()
+                && can_edit_graph
+            {
                 let trimmed = done.text.trim();
                 if !trimmed.is_empty() && trimmed != done.original {
                     events.push(CanvasEvent::CommitInlineRename {
@@ -771,12 +848,15 @@ impl GraphCanvas {
     }
 
     /// <= 620px vertical list/flow layout keeping stable node IDs without mutating saved `xy`.
+    #[allow(clippy::too_many_arguments)]
     fn show_vertical(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
+        can_edit_graph: bool,
+        kw_consumed: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let lanes = [
@@ -829,8 +909,8 @@ impl GraphCanvas {
                                     focus_inspector: false,
                                 });
                             }
-                            if resp.focused() && ui.input().preedit.is_empty() {
-                                self.handle_node_keyboard(ui, None, &meta.id, catalog, events);
+                            if resp.focused() && ui.input().preedit.is_empty() && !kw_consumed {
+                                self.handle_node_keyboard(ui, None, &meta.id, catalog, can_edit_graph, events);
                                 if ui.input().text.contains('/') {
                                     events.push(CanvasEvent::OpenSearch);
                                 }
@@ -854,6 +934,7 @@ impl GraphCanvas {
         selected_id: Option<&str>,
         wheel_zoom: bool,
         can_edit_graph: bool,
+        kw_consumed: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let viewport = bg_resp.rect();
@@ -888,7 +969,9 @@ impl GraphCanvas {
                 events.push(CanvasEvent::CancelPlacement);
                 return;
             }
-            if pointer_in_viewport && ui.input().pressed
+            if can_edit_graph
+                && pointer_in_viewport
+                && ui.input().pressed
                 && let Some((px, py)) = pointer
             {
                 let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
@@ -900,45 +983,9 @@ impl GraphCanvas {
             return;
         }
 
-        // 0.5. Keyboard 2-step wiring mode takes arrow/Enter/Escape priority while active.
-        if self.keyboard_wire.is_some() && ui.input().preedit.is_empty() {
-            if ui.take_key(Key::Escape) {
-                self.keyboard_wire = None;
-                return;
-            }
-            if ui.take_key(Key::Right) || ui.take_key(Key::Down) || ui.take_key(Key::Tab) {
-                if let Some(kw) = self.keyboard_wire.as_mut()
-                    && !kw.candidates.is_empty()
-                {
-                    kw.candidate_index = (kw.candidate_index + 1) % kw.candidates.len();
-                }
-                return;
-            }
-            if ui.take_key(Key::Left) || ui.take_key(Key::Up) {
-                if let Some(kw) = self.keyboard_wire.as_mut()
-                    && !kw.candidates.is_empty()
-                {
-                    kw.candidate_index = if kw.candidate_index == 0 {
-                        kw.candidates.len() - 1
-                    } else {
-                        kw.candidate_index - 1
-                    };
-                }
-                return;
-            }
-            if ui.take_key(Key::Enter) || ui.take_key(Key::Space) {
-                if let Some(kw) = self.keyboard_wire.take()
-                    && let Some((to_node, to_port)) = kw.candidates.get(kw.candidate_index)
-                {
-                    events.push(CanvasEvent::ConnectPorts {
-                        from_node: kw.from_node,
-                        from_port: kw.from_port,
-                        to_node: to_node.clone(),
-                        to_port: to_port.clone(),
-                    });
-                }
-                return;
-            }
+        // 0.5. Keyboard 2-step wiring was handled before layout branching; skip conflicting keys.
+        if kw_consumed {
+            return;
         }
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
@@ -974,20 +1021,23 @@ impl GraphCanvas {
                 if resp.focused() {
                     any_node_focused = true;
                     self.roving_focus_id = Some(id.clone());
-                    self.handle_node_keyboard(ui, Some(resp), id, catalog, events);
+                    self.handle_node_keyboard(ui, Some(resp), id, catalog, can_edit_graph, events);
                     self.handle_canvas_shortcuts(ui, selected_id, events);
                 }
             }
             if !any_node_focused && bg_resp.focused() {
                 self.handle_canvas_shortcuts(ui, selected_id, events);
             }
-            if self.selected_edge.is_some()
+            let delete_owned_by_canvas = can_edit_graph && !any_node_focused && bg_resp.focused();
+            if delete_owned_by_canvas
+                && self.selected_edge.is_some()
                 && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
             {
                 if let Some(edge_key) = self.selected_edge.take() {
                     events.push(CanvasEvent::DeleteEdge(edge_key));
                 }
-            } else if !self.multi_selected.is_empty()
+            } else if delete_owned_by_canvas
+                && !self.multi_selected.is_empty()
                 && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
             {
                 events.push(CanvasEvent::DeleteMultiSelected);
@@ -1031,6 +1081,7 @@ impl GraphCanvas {
 
         // Check selected edge midpoint red × button before node/background presses.
         if !handled_press
+            && can_edit_graph
             && !pointer_over_overlay
             && self.drag.is_none()
             && pointer_in_viewport
@@ -1213,34 +1264,38 @@ impl GraphCanvas {
                         self.drag = Some(DragGesture::Wire(wire));
                     } else {
                         self.drag = None;
-                        // Find nearest compatible port within magnetic snap radius (sorted by distance).
-                        if let Some((target_node, target_port)) = find_nearest_compatible_port(
-                            nodes_by_id,
-                            &wire,
-                            WIRE_SNAP_RADIUS,
-                        ) {
-                            let (from_node, from_port, to_node, to_port) = match wire.from_dir {
-                                PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
-                                PortDirection::In => (target_node, target_port, wire.from_node, wire.from_port),
-                            };
-                            events.push(CanvasEvent::ConnectPorts {
-                                from_node,
-                                from_port,
-                                to_node,
-                                to_port,
-                            });
-                        } else {
-                            // Link Release: dropped onto empty space!
-                            events.push(CanvasEvent::LinkRelease(LinkReleaseFilter {
-                                from_node: wire.from_node,
-                                from_port: wire.from_port,
-                                dragged_from: wire.from_dir,
-                                port_kind: wire.port_kind,
-                                drop_graph_xy: [
-                                    snap_10(wire.current_graph.0),
-                                    snap_10(wire.current_graph.1),
-                                ],
-                            }));
+                        // Releasing while locked, over the overlay drawer, or outside the viewport
+                        // cancels the wire preview instead of committing or triggering Link Release.
+                        if can_edit_graph && pointer_in_viewport {
+                            // Find nearest compatible port within magnetic snap radius (sorted by distance).
+                            if let Some((target_node, target_port)) = find_nearest_compatible_port(
+                                nodes_by_id,
+                                &wire,
+                                WIRE_SNAP_RADIUS,
+                            ) {
+                                let (from_node, from_port, to_node, to_port) = match wire.from_dir {
+                                    PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
+                                    PortDirection::In => (target_node, target_port, wire.from_node, wire.from_port),
+                                };
+                                events.push(CanvasEvent::ConnectPorts {
+                                    from_node,
+                                    from_port,
+                                    to_node,
+                                    to_port,
+                                });
+                            } else {
+                                // Link Release: dropped onto empty space inside the unobstructed canvas!
+                                events.push(CanvasEvent::LinkRelease(LinkReleaseFilter {
+                                    from_node: wire.from_node,
+                                    from_port: wire.from_port,
+                                    dragged_from: wire.from_dir,
+                                    port_kind: wire.port_kind,
+                                    drop_graph_xy: [
+                                        snap_10(wire.current_graph.0),
+                                        snap_10(wire.current_graph.1),
+                                    ],
+                                }));
+                            }
                         }
                     }
                 }
@@ -1279,6 +1334,7 @@ impl GraphCanvas {
         canvas_resp: Option<&Response>,
         current_id: &str,
         catalog: &[NodeMeta],
+        can_edit_graph: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
         let Some(pos) = catalog.iter().position(|m| m.id == current_id) else {
@@ -1308,7 +1364,7 @@ impl GraphCanvas {
                 id: current_id.to_owned(),
                 focus_inspector: true,
             });
-        } else if pressed(ui, Key::Delete) || pressed(ui, Key::Backspace) {
+        } else if can_edit_graph && (pressed(ui, Key::Delete) || pressed(ui, Key::Backspace)) {
             events.push(CanvasEvent::DeleteNode(current_id.to_owned()));
         } else if pressed(ui, Key::Escape) {
             events.push(CanvasEvent::CloseDrawer);
@@ -1419,16 +1475,16 @@ fn render_node_widget(
     let (icon_glyph, icon_color) = kind_visual(&node.kind, theme);
 
     let build_port_visual = |dir: PortDirection, port_id: &str, pkind: PortKind| -> PortVisualState {
-        if let Some(kw) = kb_wire {
-            if dir == PortDirection::In
-                && kw.candidates.get(kw.candidate_index).is_some_and(|(nid, pid)| nid == &node.id && pid == port_id)
-            {
+        if let Some(kw) = kb_wire
+            && let Some(cand) = kw.current()
+        {
+            if dir == PortDirection::In && cand.to_node == node.id && cand.to_port == port_id {
                 return PortVisualState::KeyboardTarget;
             }
-            if dir == PortDirection::In && node.id != kw.from_node && pkind == kw.port_kind {
+            if dir == PortDirection::In && node.id != kw.from_node && pkind == cand.port_kind {
                 return PortVisualState::Compatible;
             }
-            if !(dir == PortDirection::Out && node.id == kw.from_node && port_id == kw.from_port) {
+            if !(dir == PortDirection::Out && node.id == kw.from_node && port_id == cand.from_port) {
                 return PortVisualState::Incompatible;
             }
         }
@@ -1643,18 +1699,34 @@ fn edge_midpoint_local(edge: &PaintedEdge, camera: Camera) -> (f32, f32) {
     eval_cubic(p0, p1, p2, p3, 0.5)
 }
 
+fn point_to_segment_distance(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq <= f32::EPSILON {
+        return (px - a.0).hypot(py - a.1);
+    }
+    let t = (((px - a.0) * dx + (py - a.1) * dy) / len_sq).clamp(0.0, 1.0);
+    let proj_x = a.0 + t * dx;
+    let proj_y = a.1 + t * dy;
+    (px - proj_x).hypot(py - proj_y)
+}
+
 fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Option<EdgeKey> {
     const HIT_DIST: f32 = 10.0;
+    const SAMPLES: usize = 24;
     let mut best: Option<(f32, EdgeKey)> = None;
     for edge in edges {
         let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
         let p3 = camera.graph_to_local(edge.to.0, edge.to.1);
         let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
         let mut min_d = f32::INFINITY;
-        for step in 0..=16 {
-            let t = step as f32 / 16.0;
-            let (cx, cy) = eval_cubic(p0, p1, p2, p3, t);
-            min_d = min_d.min((lx - cx).hypot(ly - cy));
+        let mut prev = p0;
+        for step in 1..=SAMPLES {
+            let t = step as f32 / SAMPLES as f32;
+            let cur = eval_cubic(p0, p1, p2, p3, t);
+            min_d = min_d.min(point_to_segment_distance(lx, ly, prev, cur));
+            prev = cur;
         }
         if min_d <= HIT_DIST && best.as_ref().is_none_or(|(bd, _)| min_d < *bd) {
             best = Some((min_d, edge.key.clone()));
@@ -1914,5 +1986,46 @@ mod tests {
         let (lx_after, ly_after) = host.canvas.camera.graph_to_local(gx_before, gy_before);
         assert!((lx_after - local_cx).abs() < 0.5, "pinch x drifted: {lx_after} vs {local_cx}");
         assert!((ly_after - local_cy).abs() < 0.5, "pinch y drifted: {ly_after} vs {local_cy}");
+    }
+
+    #[test]
+    fn keyboard_wiring_lists_candidates_across_all_output_ports_of_talk_ai() {
+        let mut project = sample_project();
+        let talk_ai = project.graph.add_node("core.talk_ai", [300, 120]).unwrap();
+        let mut canvas = GraphCanvas::default();
+        assert!(canvas.start_keyboard_wire(&talk_ai, &project));
+        let kw = canvas.keyboard_wire.as_ref().expect("talk_ai must have keyboard wire candidates");
+        assert!(
+            kw.candidates.iter().any(|c| c.from_port == "audio" && c.port_kind == PortKind::Audio),
+            "must include audio output candidates: {:?}",
+            kw.candidates
+        );
+        assert!(
+            kw.candidates.iter().any(|c| c.from_port == "text" && c.port_kind == PortKind::Text),
+            "must include text output candidates: {:?}",
+            kw.candidates
+        );
+    }
+
+    #[test]
+    fn hit_test_edges_detects_long_horizontal_edge_midway_between_samples() {
+        let edge = PaintedEdge {
+            key: EdgeKey {
+                from_node: "a".into(),
+                from_port: "text".into(),
+                to_node: "b".into(),
+                to_port: "text".into(),
+            },
+            from: (0.0, 100.0),
+            to: (2400.0, 100.0),
+            color: Color::hex(0xffffff),
+            flowing: true,
+            selected: false,
+            highlighted: false,
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        // Probe at x = 1250 (halfway between coarse sample points on a 2400px straight edge).
+        let hit = hit_test_edges(&[edge], cam, 1250.0, 103.0);
+        assert!(hit.is_some(), "segment distance check must hit long edges between sample points");
     }
 }

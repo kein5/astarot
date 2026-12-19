@@ -134,9 +134,10 @@ pub fn kind_description(kind: &str) -> String {
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::DESC_SPEAKER_OUTPUT.to_string(),
-        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
-            ng::stage2::DESC_SRT.to_string()
-        }
+        "core.file.srt" => ng::stage2::DESC_SRT.to_string(),
+        "core.file.txt" => ng::stage2::DESC_TXT.to_string(),
+        "core.file.translated_srt" => ng::stage2::DESC_TRANSLATED_SRT.to_string(),
+        "core.file.wav" => ng::stage2::DESC_WAV.to_string(),
         _ => ng::stage2::DESC_PLUGIN.to_string(),
     }
 }
@@ -198,8 +199,10 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
         "core.mic" => {
             if !cfg.mic_device.trim().is_empty() && cfg.mic_device != "NoDevice" {
                 cfg.mic_device.clone()
-            } else if cfg.auto_mic_select || cfg.populated {
+            } else if cfg.auto_mic_select {
                 ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+            } else if cfg.populated {
+                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
             } else {
                 ng::summary::DEVICE_DEFAULT.to_string()
             }
@@ -207,8 +210,10 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
         "core.speaker" => {
             if !cfg.speaker_device.trim().is_empty() && cfg.speaker_device != "NoDevice" {
                 cfg.speaker_device.clone()
-            } else if cfg.auto_speaker_select || cfg.populated {
+            } else if cfg.auto_speaker_select {
                 ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+            } else if cfg.populated {
+                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
             } else {
                 ng::summary::DEVICE_DEFAULT.to_string()
             }
@@ -230,6 +235,16 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             }
         }
         "core.translate" => {
+            let translate_on = node
+                .settings
+                .get("route")
+                .and_then(serde_json::Value::as_str)
+                .map(|rid| project.routes.get(rid).translate)
+                .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
+                .unwrap_or(true);
+            if !translate_on {
+                return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
+            }
             let langs = project.languages();
             let engine = project.active_engine();
             if langs.trim().is_empty() {
@@ -914,15 +929,22 @@ impl TemplateDialog {
                                     let aria = format!("{title} · {flow}");
                                     let palette = theme.palette;
                                     let radius = theme.radii.control;
+                                    const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
+                                    let title_sz = theme.typography.body;
+                                    let flow_sz = theme.typography.description;
                                     let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
                                         ui.canvas(Sizing::FILL, 52.0)
+                                            .keys(&TPL_ROW_KEYS)
                                             .aria_role(Role::Button)
                                             .aria_label(&aria)
                                             .rounded(radius)
                                             .paint(move |p| {
                                                 let (w, h) = p.size();
                                                 let hovered = p.response().hovered();
-                                                let border = if is_sel {
+                                                let focused = p.response().focused();
+                                                let border = if focused {
+                                                    palette.focus
+                                                } else if is_sel {
                                                     palette.primary
                                                 } else if hovered {
                                                     palette.field_border
@@ -936,15 +958,19 @@ impl TemplateDialog {
                                                 if is_sel {
                                                     p.rounded(inner, inner_r, palette.primary.alpha(0.18));
                                                 }
-                                                let tf = Font::ui(13.5).weight(FontWeight::SEMIBOLD);
-                                                let ff = Font::ui(11.5);
+                                                let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
+                                                let ff = Font::ui(flow_sz);
                                                 let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
                                                 let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
                                                 p.text(tf, (12.0, 8.0), &t_fit, palette.text);
                                                 p.text(ff, (12.0, 29.0), &f_fit, palette.secondary_text);
                                             })
                                     });
-                                    if resp.clicked() {
+                                    let activated = resp.clicked()
+                                        || (resp.focused()
+                                            && ui.input().preedit.is_empty()
+                                            && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
+                                    if activated {
                                         let prev_default = template_name(self.selected);
                                         self.selected = tpl;
                                         if self.name.trim().is_empty() || self.name == prev_default {

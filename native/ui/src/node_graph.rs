@@ -112,6 +112,9 @@ pub struct GraphToast {
     pub tone: ReadoutTone,
     pub message: String,
     pub can_undo: bool,
+    /// `(plan_id, draft_edit_seq)` this toast's Undo button belongs to so switching plans or
+    /// performing another edit never undoes the wrong workflow or an unrelated action.
+    pub undo_target: Option<(u64, u64)>,
 }
 
 /// Pre-emergency-stop active state preserved so "止める前に戻す" survives manual toggles (Fix 1).
@@ -129,15 +132,17 @@ struct PlanDraft {
     project: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
+    /// Monotonic edit sequence incremented on every edit, undo, or redo.
+    edit_seq: u64,
 }
 
 impl PlanDraft {
     fn new_saved(project: Project) -> Self {
-        Self { base: Some(project.clone()), project, undo: Vec::new(), redo: Vec::new() }
+        Self { base: Some(project.clone()), project, undo: Vec::new(), redo: Vec::new(), edit_seq: 0 }
     }
 
     fn new_unsaved(project: Project) -> Self {
-        Self { base: None, project, undo: Vec::new(), redo: Vec::new() }
+        Self { base: None, project, undo: Vec::new(), redo: Vec::new(), edit_seq: 0 }
     }
 
     fn is_dirty(&self) -> bool {
@@ -150,6 +155,7 @@ impl PlanDraft {
         }
         self.undo.push(snapshot);
         self.redo.clear();
+        self.edit_seq = self.edit_seq.wrapping_add(1);
     }
 
     fn undo(&mut self) -> bool {
@@ -158,6 +164,7 @@ impl PlanDraft {
         };
         self.redo.push(self.project.clone());
         self.project = prev;
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         true
     }
 
@@ -167,6 +174,7 @@ impl PlanDraft {
         };
         self.undo.push(self.project.clone());
         self.project = next;
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         true
     }
 }
@@ -461,6 +469,7 @@ impl NodeGraphViewState {
                 tone: ReadoutTone::Warning,
                 message: tr!(ng::stage2::EMERGENCY_SAFE_MODE_NOTICE, nodes = joined).to_string(),
                 can_undo: false,
+                undo_target: None,
             });
         }
         held_names
@@ -539,14 +548,7 @@ impl NodeGraphViewState {
         self.view_state_dirty = true;
     }
 
-    fn switch_plan(&mut self, plan_id: u64, projects: &Projects) {
-        if self.current_plan_id == plan_id {
-            return;
-        }
-        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
-            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
-        }
-        self.current_plan_id = plan_id;
+    fn reset_transient_workspace_state(&mut self) {
         self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.previous_drawer = None;
@@ -560,6 +562,31 @@ impl NodeGraphViewState {
         self.add_dialog.close();
         self.template_dialog.close();
         self.pending_consent = None;
+        self.toast = None;
+    }
+
+    fn set_undo_toast(&mut self, tone: ReadoutTone, message: String) {
+        let target = self
+            .drafts
+            .get(&self.current_plan_id)
+            .map(|d| (self.current_plan_id, d.edit_seq));
+        self.toast = Some(GraphToast {
+            tone,
+            message,
+            can_undo: target.is_some(),
+            undo_target: target,
+        });
+    }
+
+    fn switch_plan(&mut self, plan_id: u64, projects: &Projects) {
+        if self.current_plan_id == plan_id {
+            return;
+        }
+        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
+            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
+        }
+        self.current_plan_id = plan_id;
+        self.reset_transient_workspace_state();
         self.ensure_draft(projects);
         let saved_vp = if is_unsaved_plan_id(plan_id) {
             self.unsaved_viewports.get(&plan_id).copied()
@@ -693,7 +720,17 @@ impl NodeGraphViewState {
 
         let project_snapshot = self.current_project(cx.projects);
         let config_summary = &cx.projects.default.config_summary;
-        let workflow_running = !self.emergency_stopped;
+        let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
+        let dirty = self.is_dirty(cx.projects);
+        let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
+        let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
+            && self.current_plan_id == active_plan_id
+            && !dirty;
+        let workflow_running = displayed_is_active
+            && any_live
+            && !self.emergency_stopped
+            && !self.stop_pending
+            && !cx.projects.stopping;
         let catalog = build_node_catalog_with_state(
             &project_snapshot,
             config_summary,
@@ -701,8 +738,6 @@ impl NodeGraphViewState {
             &self.safe_mode_blocked_nodes,
             workflow_running,
         );
-        let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
-        let dirty = self.is_dirty(cx.projects);
         let unlocked = !cx.projects.busy;
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
@@ -897,7 +932,13 @@ impl NodeGraphViewState {
                     }
 
                     // Apply canvas, search, and inspector events.
-                    self.apply_canvas_events(canvas_events, &project_snapshot, cx.projects, right_drawer);
+                    self.apply_canvas_events(
+                        canvas_events,
+                        &project_snapshot,
+                        cx.projects,
+                        right_drawer,
+                        can_edit_graph,
+                    );
                     if let Some(sa) = search_action {
                         self.apply_search_action(sa, &project_snapshot, right_drawer);
                     }
@@ -930,7 +971,12 @@ impl NodeGraphViewState {
         });
 
         if let Some(action) = add_dialog_action {
-            self.apply_add_dialog_action(action, cx.projects);
+            self.apply_add_dialog_action(
+                action,
+                cx.projects,
+                vertical_mode,
+                unlocked && project_snapshot.unresolved.is_empty(),
+            );
         }
         if let Some(action) = template_dialog_action {
             self.apply_template_dialog_action(action, cx.projects);
@@ -1136,9 +1182,7 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        if !(self.stop_pending || cx.projects.stopping)
-            && (self.emergency_stopped || self.pre_stop_snapshot.is_some())
-        {
+        if !(self.stop_pending || cx.projects.stopping) && self.emergency_stopped {
             ui.column()
                 .w_fill()
                 .bg(theme.palette.state_failed.alpha(0.12))
@@ -1156,13 +1200,15 @@ impl NodeGraphViewState {
                                 &ng::EMERGENCY_STOPPED_BANNER.to_string(),
                             );
                         });
-                        let restore = ui
-                            .button(tr!(ng::stage2::EMERGENCY_RESTORE))
-                            .small()
-                            .primary()
-                            .response();
-                        if restore.clicked() {
-                            self.restore_from_emergency_stop(project, safe_mode_enabled);
+                        if self.pre_stop_snapshot.is_some() {
+                            let restore = ui
+                                .button(tr!(ng::stage2::EMERGENCY_RESTORE))
+                                .small()
+                                .primary()
+                                .response();
+                            if restore.clicked() {
+                                self.restore_from_emergency_stop(project, safe_mode_enabled);
+                            }
                         }
                     });
                 });
@@ -1191,6 +1237,16 @@ impl NodeGraphViewState {
             ui.column().w_fill().children(|ui| {
                 status_readout(ui, theme, tone, &message);
             });
+            if !(self.stop_pending || cx.projects.stopping) && self.pre_stop_snapshot.is_some() {
+                let restore = ui
+                    .button(tr!(ng::stage2::EMERGENCY_RESTORE))
+                    .small()
+                    .primary()
+                    .response();
+                if restore.clicked() {
+                    self.restore_from_emergency_stop(project, safe_mode_enabled);
+                }
+            }
             if let Some(run_id) = cx.audience.recording_files {
                 let stop_files = ui
                     .button(tr!(flow_text::FILE_STOP))
@@ -1275,6 +1331,7 @@ impl NodeGraphViewState {
                             tone: ReadoutTone::Info,
                             message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
                             can_undo: false,
+                            undo_target: None,
                         });
                     }
                 }
@@ -1376,11 +1433,25 @@ impl NodeGraphViewState {
 
         // 2. Keyboard 2-step wiring status banner.
         if let Some(kw) = self.canvas.keyboard_wire.clone() {
-            let from_name = catalog
+            let base_name = catalog
                 .iter()
                 .find(|m| m.id == kw.from_node)
                 .map(|m| m.title.clone())
                 .unwrap_or_else(|| kw.from_node.clone());
+            let from_name = if let Some(cand) = kw.current()
+                && let Some(node) = project.graph.nodes.iter().find(|n| n.id == kw.from_node)
+                && ports_for_kind(&node.kind).1.len() > 1
+            {
+                let port_label = catalog::port_display_label(
+                    &node.kind,
+                    PortDirection::Out,
+                    &cand.from_port,
+                    cand.port_kind,
+                );
+                format!("{base_name} ({port_label})")
+            } else {
+                base_name
+            };
             let msg = tr!(
                 ng::stage2::KEYBOARD_WIRE_BANNER,
                 from = from_name,
@@ -1445,15 +1516,20 @@ impl NodeGraphViewState {
             }
         }
 
-        // 4. Dismissible toast with optional Undo button.
+        // 4. Dismissible toast with optional Undo button (scoped to the exact plan + edit).
         if let Some(toast) = self.toast.clone() {
+            let undo_matches = toast.can_undo
+                && toast.undo_target.is_some_and(|(pid, seq)| {
+                    pid == self.current_plan_id
+                        && self.drafts.get(&pid).is_some_and(|d| d.edit_seq == seq && !d.undo.is_empty())
+                });
             let mut clicked_undo = false;
             let mut clicked_close = false;
             ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                 ui.column().w_fill().children(|ui| {
                     status_readout(ui, theme, toast.tone, &toast.message);
                 });
-                if toast.can_undo {
+                if undo_matches {
                     let undo_btn = ui
                         .button(tr!(ng::stage2::TOAST_UNDO_ACTION))
                         .small()
@@ -1468,7 +1544,7 @@ impl NodeGraphViewState {
                     clicked_close = true;
                 }
             });
-            if clicked_undo {
+            if clicked_undo && undo_matches {
                 self.undo_current();
                 self.toast = None;
             } else if clicked_close {
@@ -1681,6 +1757,7 @@ impl NodeGraphViewState {
         project: &Project,
         projects: &Projects,
         right_drawer: bool,
+        can_edit_graph: bool,
     ) {
         for event in events {
             match event {
@@ -1717,6 +1794,9 @@ impl NodeGraphViewState {
                     }
                 }
                 CanvasEvent::MoveNodePreview { id, xy } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     // Dragging selects the node without opening a closed panel; if already open, switches content.
                     self.selected_node = Some(id.clone());
                     if matches!(self.drawer, DetailDrawer::Node(_)) {
@@ -1728,6 +1808,9 @@ impl NodeGraphViewState {
                     }
                 }
                 CanvasEvent::CommitNodeMove { id, from_xy, to_xy } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.selected_node = Some(id.clone());
                     if matches!(self.drawer, DetailDrawer::Node(_)) {
                         self.drawer = DetailDrawer::Node(id.clone());
@@ -1744,13 +1827,24 @@ impl NodeGraphViewState {
                     }
                 }
                 CanvasEvent::ToggleNode { id } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.toggle_node_with_consent(&id, None, projects);
                 }
                 CanvasEvent::CommitInlineRename { id, new_name } => {
-                    self.ensure_editable_draft(projects);
-                    if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                        let prev = draft.project.clone();
-                        if matches!(draft.project.graph.rename_node(&id, &new_name), Ok(true)) {
+                    if !can_edit_graph {
+                        continue;
+                    }
+                    let mut candidate = self.current_project(projects);
+                    if matches!(candidate.graph.rename_node(&id, &new_name), Ok(true)) {
+                        self.ensure_editable_draft(projects);
+                        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                            let prev = draft.project.clone();
+                            candidate.id = draft.project.id;
+                            candidate.revision = draft.project.revision;
+                            candidate.name = draft.project.name.clone();
+                            draft.project = candidate;
                             draft.push_undo(prev);
                         }
                     }
@@ -1761,35 +1855,60 @@ impl NodeGraphViewState {
                     to_node,
                     to_port,
                 } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.connect_ports_in_draft(&from_node, &from_port, &to_node, &to_port, projects);
                 }
                 CanvasEvent::LinkRelease(filter) => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.add_dialog.open(AddDialogMode::LinkRelease(filter));
                 }
                 CanvasEvent::DeleteEdge(edge_key) => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.delete_edge_in_draft(&edge_key, projects);
                 }
                 CanvasEvent::DeleteNode(id) => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.delete_node_in_draft(&id, projects);
                 }
                 CanvasEvent::DeleteMultiSelected => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.delete_multi_selected(projects);
                 }
                 CanvasEvent::PlaceNodeAt { kind, xy } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.place_new_node(&kind, xy, projects);
                 }
                 CanvasEvent::CancelPlacement => {
                     self.canvas.placing_kind = None;
                 }
                 CanvasEvent::EmptyDoubleClick { xy } => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     self.add_dialog.open(AddDialogMode::DirectPlace(xy));
                 }
                 CanvasEvent::StartKeyboardWire(id) => {
+                    if !can_edit_graph {
+                        continue;
+                    }
                     if !self.canvas.start_keyboard_wire(&id, project) {
                         self.toast = Some(GraphToast {
                             tone: ReadoutTone::Info,
                             message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
                             can_undo: false,
+                            undo_target: None,
                         });
                     }
                 }
@@ -1805,16 +1924,42 @@ impl NodeGraphViewState {
         }
     }
 
-    fn apply_add_dialog_action(&mut self, action: AddDialogAction, projects: &Projects) {
+    fn default_vertical_placement_xy(&self, projects: &Projects) -> [i32; 2] {
+        let project = self.current_project(projects);
+        let max_y = project
+            .graph
+            .nodes
+            .iter()
+            .map(|n| n.xy[1])
+            .max()
+            .map_or(80, |y| y.saturating_add(168).clamp(-50_000, 50_000));
+        [40, max_y]
+    }
+
+    fn apply_add_dialog_action(
+        &mut self,
+        action: AddDialogAction,
+        projects: &Projects,
+        vertical_mode: bool,
+        can_edit: bool,
+    ) {
         match action {
             AddDialogAction::Close => {
                 self.add_dialog.close();
             }
             AddDialogAction::ChooseKind { kind, mode } => {
                 self.add_dialog.close();
+                if !can_edit {
+                    return;
+                }
                 match mode {
                     AddDialogMode::Palette => {
-                        self.canvas.placing_kind = Some(kind);
+                        if vertical_mode {
+                            let xy = self.default_vertical_placement_xy(projects);
+                            self.place_new_node(&kind, xy, projects);
+                        } else {
+                            self.canvas.placing_kind = Some(kind);
+                        }
                     }
                     AddDialogMode::DirectPlace(xy) => {
                         self.place_new_node(&kind, xy, projects);
@@ -1858,10 +2003,7 @@ impl NodeGraphViewState {
         self.drafts.insert(id, PlanDraft::new_unsaved(copy));
         self.unsaved_order.push(id);
         self.current_plan_id = id;
-        self.selected_node = None;
-        self.drawer = DetailDrawer::Closed;
-        self.canvas.selected_edge = None;
-        self.canvas.multi_selected.clear();
+        self.reset_transient_workspace_state();
         self.needs_initial_fit = true;
     }
 
@@ -1914,7 +2056,6 @@ impl NodeGraphViewState {
         filter: &catalog::LinkReleaseFilter,
         projects: &Projects,
     ) {
-        self.ensure_editable_draft(projects);
         let (in_ports, out_ports) = ports_for_kind(kind);
         let target_port = match filter.dragged_from {
             PortDirection::Out => in_ports.iter().find(|p| p.kind == filter.port_kind),
@@ -1924,48 +2065,51 @@ impl NodeGraphViewState {
             return;
         };
 
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            let new_id = match draft.project.graph.add_node(kind, filter.drop_graph_xy) {
-                Ok(id) => id,
-                Err(err) => {
-                    self.show_edit_error(err);
-                    return;
+        let mut candidate = self.current_project(projects);
+        let new_id = match candidate.graph.add_node(kind, filter.drop_graph_xy) {
+            Ok(id) => id,
+            Err(err) => {
+                self.show_edit_error(err);
+                return;
+            }
+        };
+        let connect_res = match filter.dragged_from {
+            PortDirection::Out => candidate.graph.connect_ports(
+                &filter.from_node,
+                &filter.from_port,
+                &new_id,
+                target_port.id,
+            ),
+            PortDirection::In => candidate.graph.connect_ports(
+                &new_id,
+                target_port.id,
+                &filter.from_node,
+                &filter.from_port,
+            ),
+        };
+        match connect_res {
+            Ok(outcome) => {
+                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                    candidate.sync_routes_from_graph();
                 }
-            };
-            let connect_res = match filter.dragged_from {
-                PortDirection::Out => draft.project.graph.connect_ports(
-                    &filter.from_node,
-                    &filter.from_port,
-                    &new_id,
-                    target_port.id,
-                ),
-                PortDirection::In => draft.project.graph.connect_ports(
-                    &new_id,
-                    target_port.id,
-                    &filter.from_node,
-                    &filter.from_port,
-                ),
-            };
-            match connect_res {
-                Ok(outcome) => {
+                self.ensure_editable_draft(projects);
+                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    let prev = draft.project.clone();
+                    candidate.id = draft.project.id;
+                    candidate.revision = draft.project.revision;
+                    candidate.name = draft.project.name.clone();
+                    draft.project = candidate;
                     draft.push_undo(prev);
-                    self.selected_node = Some(new_id.clone());
-                    self.drawer = DetailDrawer::Node(new_id.clone());
-                    self.canvas.roving_focus_id = Some(new_id);
-                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                        self.toast = Some(GraphToast {
-                            tone: ReadoutTone::Info,
-                            message: ng::stage2::TOAST_REPLACED_INPUT.to_string(),
-                            can_undo: true,
-                        });
-                    }
                 }
-                Err(err) => {
-                    // Roll back the added node if connecting violated safety boundaries.
-                    draft.project = prev;
-                    self.show_edit_error(err);
+                self.selected_node = Some(new_id.clone());
+                self.drawer = DetailDrawer::Node(new_id.clone());
+                self.canvas.roving_focus_id = Some(new_id);
+                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                    self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }
+            }
+            Err(err) => {
+                self.show_edit_error(err);
             }
         }
     }
@@ -2006,11 +2150,19 @@ impl NodeGraphViewState {
             }
         }
 
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            match draft.project.graph.set_node_enabled(node_id, target_on) {
-                Ok(true) => {
+        let mut candidate = snap;
+        match candidate.graph.set_node_enabled(node_id, target_on) {
+            Ok(true) => {
+                if !target_on {
+                    candidate.sync_routes_from_graph();
+                }
+                self.ensure_editable_draft(projects);
+                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    let prev = draft.project.clone();
+                    candidate.id = draft.project.id;
+                    candidate.revision = draft.project.revision;
+                    candidate.name = draft.project.name.clone();
+                    draft.project = candidate;
                     draft.push_undo(prev);
                     // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
                     // must NOT discard `pre_stop_snapshot` ("止める前に戻す" stays available!).
@@ -2020,9 +2172,9 @@ impl NodeGraphViewState {
                         es.manual_overrides.insert(node_id.to_owned());
                     }
                 }
-                Ok(false) => {}
-                Err(err) => self.show_edit_error(err),
             }
+            Ok(false) => {}
+            Err(err) => self.show_edit_error(err),
         }
     }
 
@@ -2034,71 +2186,81 @@ impl NodeGraphViewState {
         to_port: &str,
         projects: &Projects,
     ) {
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            match draft.project.graph.connect_ports(from_node, from_port, to_node, to_port) {
-                Ok(ConnectOutcome::Added) => {
+        let mut candidate = self.current_project(projects);
+        match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
+            Ok(outcome) => {
+                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                    candidate.sync_routes_from_graph();
+                }
+                self.ensure_editable_draft(projects);
+                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    let prev = draft.project.clone();
+                    candidate.id = draft.project.id;
+                    candidate.revision = draft.project.revision;
+                    candidate.name = draft.project.name.clone();
+                    draft.project = candidate;
                     draft.push_undo(prev);
                 }
-                Ok(ConnectOutcome::Replaced { .. }) => {
-                    draft.push_undo(prev);
-                    self.toast = Some(GraphToast {
-                        tone: ReadoutTone::Info,
-                        message: ng::stage2::TOAST_REPLACED_INPUT.to_string(),
-                        can_undo: true,
-                    });
+                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                    self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }
-                Err(err) => self.show_edit_error(err),
             }
+            Err(err) => self.show_edit_error(err),
         }
     }
 
     fn delete_edge_in_draft(&mut self, key: &EdgeKey, projects: &Projects) {
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            if draft
-                .project
-                .graph
-                .disconnect_edge(&key.from_node, &key.from_port, &key.to_node, &key.to_port)
-                .is_some()
-            {
+        let mut candidate = self.current_project(projects);
+        if candidate
+            .graph
+            .disconnect_edge(&key.from_node, &key.from_port, &key.to_node, &key.to_port)
+            .is_some()
+        {
+            candidate.sync_routes_from_graph();
+            self.ensure_editable_draft(projects);
+            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                let prev = draft.project.clone();
+                candidate.id = draft.project.id;
+                candidate.revision = draft.project.revision;
+                candidate.name = draft.project.name.clone();
+                draft.project = candidate;
                 draft.push_undo(prev);
-                self.toast = Some(GraphToast {
-                    tone: ReadoutTone::Info,
-                    message: ng::stage2::TOAST_EDGE_DELETED.to_string(),
-                    can_undo: true,
-                });
             }
+            self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_EDGE_DELETED.to_string());
         }
     }
 
     fn delete_node_in_draft(&mut self, id: &str, projects: &Projects) {
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            match draft.project.graph.remove_node(id) {
-                Ok(removed) => {
+        let mut candidate = self.current_project(projects);
+        match candidate.graph.remove_node(id) {
+            Ok(removed) => {
+                candidate.clear_canonical_file_bit(id);
+                candidate.sync_routes_from_graph();
+                self.ensure_editable_draft(projects);
+                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    let prev = draft.project.clone();
+                    candidate.id = draft.project.id;
+                    candidate.revision = draft.project.revision;
+                    candidate.name = draft.project.name.clone();
+                    draft.project = candidate;
                     draft.push_undo(prev);
-                    if self.selected_node_id() == Some(id) {
-                        self.selected_node = None;
-                        self.drawer = DetailDrawer::Closed;
-                    }
-                    self.canvas.multi_selected.remove(id);
-                    let name = removed
-                        .node
-                        .custom_name()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| display_kind_name(&removed.node.kind));
-                    self.toast = Some(GraphToast {
-                        tone: ReadoutTone::Info,
-                        message: tr!(ng::stage2::TOAST_NODE_DELETED, name = name).to_string(),
-                        can_undo: true,
-                    });
                 }
-                Err(err) => self.show_edit_error(err),
+                if self.selected_node_id() == Some(id) {
+                    self.selected_node = None;
+                    self.drawer = DetailDrawer::Closed;
+                }
+                self.canvas.multi_selected.remove(id);
+                let name = removed
+                    .node
+                    .custom_name()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| display_kind_name(&removed.node.kind));
+                self.set_undo_toast(
+                    ReadoutTone::Info,
+                    tr!(ng::stage2::TOAST_NODE_DELETED, name = name).to_string(),
+                );
             }
+            Err(err) => self.show_edit_error(err),
         }
     }
 
@@ -2107,27 +2269,32 @@ impl NodeGraphViewState {
         if ids.len() < 2 {
             return;
         }
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let target = ids
-                .iter()
-                .filter_map(|id| draft.project.graph.nodes.iter().find(|n| &n.id == id))
-                .map(|n| if align_left { n.xy[0] } else { n.xy[1] })
-                .min();
-            let Some(val) = target else {
-                return;
-            };
-            let prev = draft.project.clone();
-            let mut changed = false;
-            for id in &ids {
-                if let Some(n) = draft.project.graph.nodes.iter().find(|n| &n.id == id) {
-                    let next_xy = if align_left { [val, n.xy[1]] } else { [n.xy[0], val] };
-                    if draft.project.set_node_xy(id, next_xy) {
-                        changed = true;
-                    }
+        let mut candidate = self.current_project(projects);
+        let target = ids
+            .iter()
+            .filter_map(|id| candidate.graph.nodes.iter().find(|n| &n.id == id))
+            .map(|n| if align_left { n.xy[0] } else { n.xy[1] })
+            .min();
+        let Some(val) = target else {
+            return;
+        };
+        let mut changed = false;
+        for id in &ids {
+            if let Some(n) = candidate.graph.nodes.iter().find(|n| &n.id == id) {
+                let next_xy = if align_left { [val, n.xy[1]] } else { [n.xy[0], val] };
+                if candidate.set_node_xy(id, next_xy) {
+                    changed = true;
                 }
             }
-            if changed {
+        }
+        if changed {
+            self.ensure_editable_draft(projects);
+            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                let prev = draft.project.clone();
+                candidate.id = draft.project.id;
+                candidate.revision = draft.project.revision;
+                candidate.name = draft.project.name.clone();
+                draft.project = candidate;
                 draft.push_undo(prev);
             }
         }
@@ -2138,16 +2305,21 @@ impl NodeGraphViewState {
         if ids.is_empty() {
             return;
         }
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            let mut new_ids = BTreeSet::new();
-            for id in &ids {
-                if let Ok(nid) = draft.project.graph.duplicate_node(id, [36, 36]) {
-                    new_ids.insert(nid);
-                }
+        let mut candidate = self.current_project(projects);
+        let mut new_ids = BTreeSet::new();
+        for id in &ids {
+            if let Ok(nid) = candidate.graph.duplicate_node(id, [36, 36]) {
+                new_ids.insert(nid);
             }
-            if !new_ids.is_empty() {
+        }
+        if !new_ids.is_empty() {
+            self.ensure_editable_draft(projects);
+            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                let prev = draft.project.clone();
+                candidate.id = draft.project.id;
+                candidate.revision = draft.project.revision;
+                candidate.name = draft.project.name.clone();
+                draft.project = candidate;
                 draft.push_undo(prev);
                 self.canvas.multi_selected = new_ids;
             }
@@ -2159,39 +2331,43 @@ impl NodeGraphViewState {
         if ids.is_empty() {
             return;
         }
-        self.ensure_editable_draft(projects);
         let selected_now = self.selected_node_id().map(str::to_owned);
         let mut close_drawer = false;
         let mut removed_count = 0usize;
         let mut last_err = None;
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-            let prev = draft.project.clone();
-            for id in &ids {
-                match draft.project.graph.remove_node(id) {
-                    Ok(_) => {
-                        removed_count += 1;
-                        if selected_now.as_deref() == Some(id.as_str()) {
-                            close_drawer = true;
-                        }
+        let mut candidate = self.current_project(projects);
+        for id in &ids {
+            match candidate.graph.remove_node(id) {
+                Ok(_) => {
+                    candidate.clear_canonical_file_bit(id);
+                    removed_count += 1;
+                    if selected_now.as_deref() == Some(id.as_str()) {
+                        close_drawer = true;
                     }
-                    Err(err) => last_err = Some(err),
                 }
+                Err(err) => last_err = Some(err),
             }
-            if removed_count > 0 {
-                draft.push_undo(prev);
-            }
-        }
-        if close_drawer {
-            self.selected_node = None;
-            self.drawer = DetailDrawer::Closed;
         }
         if removed_count > 0 {
+            candidate.sync_routes_from_graph();
+            self.ensure_editable_draft(projects);
+            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                let prev = draft.project.clone();
+                candidate.id = draft.project.id;
+                candidate.revision = draft.project.revision;
+                candidate.name = draft.project.name.clone();
+                draft.project = candidate;
+                draft.push_undo(prev);
+            }
+            if close_drawer {
+                self.selected_node = None;
+                self.drawer = DetailDrawer::Closed;
+            }
             self.canvas.multi_selected.clear();
-            self.toast = Some(GraphToast {
-                tone: ReadoutTone::Info,
-                message: tr!(ng::stage2::TOAST_NODES_DELETED, count = removed_count).to_string(),
-                can_undo: true,
-            });
+            self.set_undo_toast(
+                ReadoutTone::Info,
+                tr!(ng::stage2::TOAST_NODES_DELETED, count = removed_count).to_string(),
+            );
         } else if let Some(err) = last_err {
             self.show_edit_error(err);
         }
@@ -2221,7 +2397,7 @@ impl NodeGraphViewState {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
             }
         };
-        self.toast = Some(GraphToast { tone, message, can_undo: false });
+        self.toast = Some(GraphToast { tone, message, can_undo: false, undo_target: None });
     }
 
     fn apply_search_action(&mut self, action: SearchAction, project: &Project, right_drawer: bool) {
@@ -2736,5 +2912,102 @@ mod tests {
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.view.current_plan_id(), 0, "explicit confirmation discards unsaved draft");
         assert!(!host.view.drafts.contains_key(&draft_id));
+    }
+
+    #[test]
+    fn failed_edit_does_not_create_draft_and_toast_undo_is_scoped_to_plan_and_edit_seq() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        assert_eq!(view.current_plan_id(), 0);
+        assert!(view.drafts.is_empty());
+
+        // 1. Connecting incompatible port types (audio -> text) on Default must NOT materialize a draft.
+        view.connect_ports_in_draft("in.mic", "audio", "out.caption", "text", &projects);
+        assert_eq!(view.current_plan_id(), 0, "failed connect must stay on default plan");
+        assert!(view.drafts.is_empty(), "failed connect must not create an unsaved draft");
+
+        // 2. Successful edit creates a draft and records edit_seq on toast; a subsequent edit invalidates toast undo.
+        view.promote_default_to_draft(&projects);
+        let draft_id = view.current_plan_id();
+        let proj_before = view.current_project(&projects);
+        view.apply_canvas_events(
+            vec![CanvasEvent::CommitInlineRename { id: "in.mic".into(), new_name: "配信マイク".into() }],
+            &proj_before,
+            &projects,
+            true,
+            true,
+        );
+        let seq1 = view.drafts[&draft_id].edit_seq;
+        view.toast = Some(GraphToast {
+            message: "Renamed".into(),
+            tone: ReadoutTone::Active,
+            can_undo: true,
+            undo_target: Some((draft_id, seq1)),
+        });
+        assert_eq!(view.toast.as_ref().and_then(|t| t.undo_target), Some((draft_id, seq1)));
+
+        // Perform a second edit: edit_seq advances, so a stale toast Undo target must be ignored.
+        let proj_mid = view.current_project(&projects);
+        view.apply_canvas_events(
+            vec![CanvasEvent::CommitInlineRename { id: "in.mic".into(), new_name: "予備マイク".into() }],
+            &proj_mid,
+            &projects,
+            true,
+            true,
+        );
+        let seq2 = view.drafts[&draft_id].edit_seq;
+        assert_ne!(seq1, seq2);
+        // Re-inject the stale toast target and verify Undo is ignored.
+        view.toast = Some(GraphToast {
+            message: "Stale".into(),
+            tone: ReadoutTone::Active,
+            can_undo: true,
+            undo_target: Some((draft_id, seq1)),
+        });
+        if let Some(target) = view.toast.as_ref().and_then(|t| t.undo_target)
+            && view.current_plan_id() == target.0
+            && view.drafts.get(&target.0).is_some_and(|d| d.edit_seq == target.1)
+        {
+            view.undo_current();
+        }
+        let mic_name = view.drafts[&draft_id]
+            .project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == "in.mic")
+            .and_then(|n| n.custom_name());
+        assert_eq!(mic_name, Some("予備マイク"), "stale toast undo must not undo a newer edit");
+
+        // Switching plan clears transient toast/workspace state.
+        view.switch_plan(1, &projects);
+        assert!(view.toast.is_none());
+    }
+
+    #[test]
+    fn real_status_summary_preserves_translate_off_and_distinguishes_unset_device() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_projects().default;
+        project.config_summary.populated = true;
+        project.config_summary.mic_device.clear();
+        project.config_summary.auto_mic_select = false;
+        let mic_node = project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap();
+        let unset = catalog::real_status_summary(mic_node, &project, &project.config_summary);
+        assert_eq!(unset, ng::stage2::SUMMARY_DEVICE_UNSET.to_string());
+
+        project.config_summary.auto_mic_select = true;
+        let auto_summary = catalog::real_status_summary(mic_node, &project, &project.config_summary);
+        assert_eq!(auto_summary, ng::stage2::SUMMARY_AUTO_DEVICE.to_string());
+
+        project.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        project.sync_graph();
+        let tx_node = project.graph.nodes.iter().find(|n| n.id == "tx.mic").unwrap();
+        let tx_summary = catalog::real_status_summary(tx_node, &project, &project.config_summary);
+        assert_eq!(
+            tx_summary,
+            tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string(),
+            "translate off must preserve localized TRANSLATE_OFF"
+        );
     }
 }
