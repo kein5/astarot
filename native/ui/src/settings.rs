@@ -3740,18 +3740,28 @@ impl SettingsApp {
         let mic_chatbox_route_on = projects
             .map(|p| p.active.as_ref().unwrap_or(&p.default).routes.get("mic_chatbox").on)
             .unwrap_or(true);
-        if mic_on && send_to_chatbox && mic_chatbox_route_on {
+        let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
+        summary.mic_chatbox_live = mic_chatbox_live;
+        summary.tts_live = tts_on;
+        summary.rvc_live = rvc_on;
+        if mic_chatbox_live {
             summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
             summary.has_external_audience = true;
         }
         if tts_on || rvc_on {
-            if core.speaks_into_virtual_mic() {
+            let (virtual_mic, local) = core.voice_output_routes();
+            if virtual_mic {
+                summary.virtual_mic_live = true;
                 summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
                 summary.has_external_audience = true;
-            } else {
+            }
+            if local {
+                summary.local_speaker_live = true;
                 summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
             }
         }
+        summary.listening_live = listening_on;
+        summary.ocr_live = ocr_on;
         if listening_on || ocr_on {
             summary.active_routes.push(ng::LIVE_AUDIENCE_CAPTIONS.to_string());
         }
