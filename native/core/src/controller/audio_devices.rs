@@ -59,7 +59,7 @@ use astarot_audio_routing::snapshot::DeviceSnapshot;
 use astarot_audio_routing::virtual_mic::{CablePair, VirtualMicCheck};
 use crate::config::{Setting, keys};
 
-pub use astarot_audio_routing::selection::Source;
+pub use astarot_audio_routing::selection::{Source, pipewire_node_name, same_device_id};
 
 /// The capture of one source, owned by the speech recognition (`model._mic_session`).
 pub trait CaptureOwner: Send + Sync {
@@ -164,9 +164,6 @@ pub struct AudioDevices {
     platform: Arc<dyn AudioPlatform>,
     manager: OnceLock<Arc<DeviceManager>>,
     mic: SourceState,
-    // Older PipeWire choices stored only the node name. Accept it only with independent
-    // evidence of the exact node saved at startup, never a later same-name replacement.
-    legacy_mic: Option<String>,
     // The source generation also advances for meter and recorder operations.
     // Only a change of microphone should cancel a pending Talk AI return.
     mic_choice_revision: AtomicU64,
@@ -191,11 +188,7 @@ impl AudioDevices {
         // A part of the routes made without a reporter of its own (the Windows source bridge of the
         // voice changer) reports its failures through the process-wide one.
         astarot_audio_routing::report::set_reporter(Arc::new(LogReporter(Arc::clone(&log))));
-        let legacy_mic = config.read(keys::REALTIME_ASR_SETTINGS).mic.endpoint
-            .filter(|e| e.media_class == "Audio/Source" && config.read(keys::SELECTED_MIC_DEVICE_ID) == format!("pipewire:{}", e.name))
-            .map(|e| format!("{}:{}:{}", e.cookie, e.serial, e.name));
         Arc::new(Self {
-            legacy_mic,
             config,
             output,
             log,
@@ -222,19 +215,7 @@ impl AudioDevices {
     }
 
     pub fn snapshot(&self) -> Arc<DeviceSnapshot> {
-        let mut snapshot = self.manager().snapshot();
-        if let Some(legacy) = &self.legacy_mic
-            && self.config.read(keys::SELECTED_MIC_DEVICE_ID).starts_with("pipewire:")
-        {
-            for (_, rows) in &mut Arc::make_mut(&mut snapshot).mic_devices {
-                for row in rows.iter_mut().filter(|row| row.endpoint_id.as_ref() == Some(legacy)) {
-                    if let Some(node) = &row.node_name {
-                        row.id = Some(format!("pipewire:{node}"));
-                    }
-                }
-            }
-        }
-        snapshot
+        self.manager().snapshot()
     }
 
     fn state(&self, source: Source) -> &SourceState {
@@ -402,7 +383,7 @@ impl AudioDevices {
             (device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone()), device_id(device).to_owned())
         };
         let ambiguous = selection::ambiguous(&snapshot, source, device, &saved);
-        if source == Source::Mic && (saved.id != identity || (!ambiguous && saved.name != name)) {
+        if source == Source::Mic && (!selection::same_device_id(Source::Mic, &saved.id, &identity) || (!ambiguous && saved.name != name)) {
             self.mic_choice_revision.fetch_add(1, Ordering::SeqCst);
         }
         if source == Source::Mic && !ambiguous {
@@ -451,6 +432,7 @@ impl AudioDevices {
         if generation.is_some_and(|g| g != self.generation(source)) {
             return;
         }
+        let explicit = device.is_some();
         let target = device.unwrap_or_else(|| self.target(source, follow_default));
         let owner = self.owner().filter(|_| self.features_on(source));
         let Some(owner) = owner else {
@@ -463,6 +445,18 @@ impl AudioDevices {
             self.publish_locked(source, None, None);
             return;
         };
+        // While a PipeWire capture is running, keep it pinned to its original (cookie, serial, name).
+        // If a topology update sees a different incarnation under the same node.name, stop instead of migrating.
+        if !explicit
+            && let Some(active) = owner.active_device(source)
+            && active.node_name.is_some()
+            && active.node_name == target.node_name
+            && astarot_audio_routing::graph::node_endpoint(&active) != astarot_audio_routing::graph::node_endpoint(&target)
+        {
+            owner.device_lost(source);
+            self.publish_locked(source, Some(&target), None);
+            return;
+        }
         let speaker = source == Source::Speaker;
         if speaker {
             self.manager().pause_speaker_endpoint_tracker();
@@ -625,7 +619,9 @@ impl AudioDevices {
             resolve_device(devices, "", Some(&saved.name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned()
         } else {
             self.config.store_json(keys::SELECTED_MIC_HOST, data.clone());
-            resolve_device(devices, &saved.id, Some(&saved.name)).cloned()
+            let canonical = selection::stable_pipewire_id(Source::Mic, &saved.id);
+            let lookup = canonical.as_deref().unwrap_or(saved.id.as_str());
+            resolve_device(devices, lookup, Some(&saved.name)).cloned()
         };
         self.reconcile_locked(Source::Mic, None, false, Some(chosen), None);
         self.notify_named("selectable_mic_device_list", json!(self.mic_device_list()));
@@ -638,7 +634,11 @@ impl AudioDevices {
         let _guard = self.lock(source);
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
         let chosen = match (by_id, data.as_str()) {
-            (true, Some(id)) if !id.is_empty() => resolve_device(&devices, id, None),
+            (true, Some(id)) if !id.is_empty() => {
+                let canonical = selection::stable_pipewire_id(source, id);
+                let lookup = canonical.as_deref().unwrap_or(id);
+                resolve_device(&devices, lookup, None)
+            }
             (false, Some(name)) => resolve_device(&devices, "", Some(name)).filter(|d| source != Source::Speaker || d.node_name.is_none()),
             _ => None,
         };

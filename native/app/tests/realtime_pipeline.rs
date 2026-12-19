@@ -1247,7 +1247,11 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
             .find(|node| node.role() == cpui::accesskit::Role::Button && node.label() == Some(expected[5]))
             .expect("speech recognition start");
         assert!(start.is_disabled(), "{language}: an unset engine must block start");
-        assert!(start.description().is_some_and(|desc| desc.contains("Silero VAD")), "{language}: {:?}", start.description());
+        assert_eq!(
+            start.description(),
+            Some(astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string().as_str()),
+            "{language}: unset engine should explain that no speech recognition engine is chosen"
+        );
         let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");

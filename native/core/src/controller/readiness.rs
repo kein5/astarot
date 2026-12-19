@@ -76,6 +76,8 @@ pub enum Reason {
     TranslationUnavailable,
     /// ...and is being downloaded.
     TranslationDownloading,
+    /// No speech recognition engine is chosen yet (`SELECTED_TRANSCRIPTION_ENGINE` is unset).
+    AsrEngine,
     /// The bundled speech recognition server lacks its model or its voice activity model.
     AsrModels,
     /// Chat reading's language is not one it reads.
@@ -152,6 +154,18 @@ pub enum LocalTranslation {
     Missing { downloading: bool, downloadable: Option<bool> },
 }
 
+/// Speech recognition's engine and bundled server models, as far as the rule reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpeechRecognition {
+    /// An engine is chosen and, if it uses the bundled local server, its models are set.
+    #[default]
+    Ready,
+    /// No speech recognition engine is chosen yet (`SELECTED_TRANSCRIPTION_ENGINE` is unset).
+    EngineMissing,
+    /// The bundled speech recognition server lacks its model or its voice activity model.
+    ModelsMissing,
+}
+
 /// Chat reading's language, as far as the rule reads it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChatReading {
@@ -191,8 +205,8 @@ pub struct VoiceChanger {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Inputs {
     pub translation: LocalTranslation,
-    /// The bundled speech recognition server lacks a model it needs.
-    pub recognition_models_missing: bool,
+    /// Speech recognition's engine and bundled local server models.
+    pub speech_recognition: SpeechRecognition,
     pub chat_reading: Option<ChatReading>,
     pub speech: Option<Speech>,
     pub voice_changer: Option<VoiceChanger>,
@@ -219,11 +233,19 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
         blocks.insert(Feature::Translation, block);
     }
 
-    if inputs.recognition_models_missing {
-        // The models are fixed where the switch is (#1225): the first-run setup reviews them.
-        for feature in [Feature::TranscriptionSend, Feature::TranscriptionReceive] {
-            blocks.insert(feature, Block::one(Reason::AsrModels, Some(Action::RecognitionSetup)));
+    match inputs.speech_recognition {
+        SpeechRecognition::EngineMissing => {
+            for feature in [Feature::TranscriptionSend, Feature::TranscriptionReceive] {
+                blocks.insert(feature, Block::one(Reason::AsrEngine, Some(Action::Transcription)));
+            }
         }
+        SpeechRecognition::ModelsMissing => {
+            // The models are fixed where the switch is (#1225): the first-run setup reviews them.
+            for feature in [Feature::TranscriptionSend, Feature::TranscriptionReceive] {
+                blocks.insert(feature, Block::one(Reason::AsrModels, Some(Action::RecognitionSetup)));
+            }
+        }
+        SpeechRecognition::Ready => {}
     }
 
     match inputs.chat_reading {
@@ -338,7 +360,7 @@ impl Core {
         let voice = config.read(keys::VOICE_SETTINGS);
         Inputs {
             translation: self.local_translation_readiness(),
-            recognition_models_missing: recognition_models_missing(
+            speech_recognition: speech_recognition_readiness(
                 &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
                 &config.read(keys::REALTIME_ASR_SETTINGS),
                 speech_servers.profile(Profile::Asr),
@@ -387,13 +409,20 @@ impl Core {
     }
 }
 
-/// The local speech recognition on the bundled server needs the asr profile's model and its voice
-/// activity model. Unknown realtime settings ask for nothing.
-fn recognition_models_missing(engine: &Value, realtime: &RealtimeAsrSettings, asr: &ProfileSettings) -> bool {
-    if engine.as_str() != Some(crate::languages::LOCAL_SPEECH_ENGINE) || !realtime.bundled() {
-        return false;
+/// Speech recognition needs a selected engine, and on the bundled local server it also needs
+/// the `asr` profile's recognition model and voice activity model. Unknown realtime settings
+/// ask for no bundled models once an engine is chosen.
+fn speech_recognition_readiness(engine: &Value, realtime: &RealtimeAsrSettings, asr: &ProfileSettings) -> SpeechRecognition {
+    let Some(selected) = engine.as_str().map(str::trim).filter(|selected| !selected.is_empty()) else {
+        return SpeechRecognition::EngineMissing;
+    };
+    if selected == crate::languages::LOCAL_SPEECH_ENGINE
+        && realtime.bundled()
+        && (!filled(&asr.model) || !filled(&asr.vad_model))
+    {
+        return SpeechRecognition::ModelsMissing;
     }
-    !filled(&asr.model) || !filled(&asr.vad_model)
+    SpeechRecognition::Ready
 }
 
 /// What text to speech misses, from its saved settings and the speech servers' profiles.
@@ -558,8 +587,15 @@ mod tests {
     }
 
     #[test]
+    fn unselected_engine_blocks_both_speech_recognition_switches() {
+        let inputs = Inputs { speech_recognition: SpeechRecognition::EngineMissing, ..Inputs::default() };
+        assert_eq!(reasons(&inputs), [("transcription_send", Reason::AsrEngine), ("transcription_receive", Reason::AsrEngine)]);
+        assert!(blocks(&inputs).values().all(|block| block.action == Some(Action::Transcription)));
+    }
+
+    #[test]
     fn missing_recognition_models_block_both_speech_recognition_switches() {
-        let inputs = Inputs { recognition_models_missing: true, ..Inputs::default() };
+        let inputs = Inputs { speech_recognition: SpeechRecognition::ModelsMissing, ..Inputs::default() };
         assert_eq!(reasons(&inputs), [("transcription_send", Reason::AsrModels), ("transcription_receive", Reason::AsrModels)]);
         assert!(blocks(&inputs).values().all(|block| block.action == Some(Action::RecognitionSetup)));
     }
@@ -642,17 +678,20 @@ mod tests {
     }
 
     #[test]
-    fn recognition_needs_both_models_of_the_bundled_server_only() {
+    fn recognition_needs_an_engine_and_both_models_of_the_bundled_server() {
         let asr = |model: &str, vad: &str| servers(json!({ "asr": { "model": model, "vad_model": vad } })).profile(Profile::Asr).clone();
         let realtime = |value: Value| RealtimeAsrSettings::from_stored(&value);
         let bundled = realtime(json!({ "server": "bundled" }));
         let engine = json!("SpeechCpp");
-        assert!(!recognition_models_missing(&engine, &bundled, &asr("a.bin", "v.bin")));
-        assert!(recognition_models_missing(&engine, &bundled, &asr("", "v.bin")));
-        assert!(recognition_models_missing(&engine, &bundled, &asr("a.bin", "  ")));
-        assert!(!recognition_models_missing(&engine, &realtime(json!({ "server": "external" })), &asr("", "")));
-        assert!(!recognition_models_missing(&json!("Whisper"), &bundled, &asr("", "")));
-        assert!(!recognition_models_missing(&engine, &realtime(json!(null)), &asr("", "")), "unknown realtime settings ask for nothing");
+        assert_eq!(speech_recognition_readiness(&json!(null), &bundled, &asr("a.bin", "v.bin")), SpeechRecognition::EngineMissing);
+        assert_eq!(speech_recognition_readiness(&json!(""), &bundled, &asr("a.bin", "v.bin")), SpeechRecognition::EngineMissing);
+        assert_eq!(speech_recognition_readiness(&json!("  "), &bundled, &asr("a.bin", "v.bin")), SpeechRecognition::EngineMissing);
+        assert_eq!(speech_recognition_readiness(&engine, &bundled, &asr("a.bin", "v.bin")), SpeechRecognition::Ready);
+        assert_eq!(speech_recognition_readiness(&engine, &bundled, &asr("", "v.bin")), SpeechRecognition::ModelsMissing);
+        assert_eq!(speech_recognition_readiness(&engine, &bundled, &asr("a.bin", "  ")), SpeechRecognition::ModelsMissing);
+        assert_eq!(speech_recognition_readiness(&engine, &realtime(json!({ "server": "external" })), &asr("", "")), SpeechRecognition::Ready);
+        assert_eq!(speech_recognition_readiness(&json!("OpenAI_Whisper"), &bundled, &asr("", "")), SpeechRecognition::Ready);
+        assert_eq!(speech_recognition_readiness(&engine, &realtime(json!(null)), &asr("", "")), SpeechRecognition::Ready, "unknown realtime settings ask for nothing");
     }
 
     /// The speech servers' settings with these profiles, as their check keeps them.

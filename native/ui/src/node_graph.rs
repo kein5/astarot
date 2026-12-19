@@ -55,6 +55,15 @@ pub const OVERLAY_BOTTOM_MAX_HEIGHT: f32 = 460.0;
 
 /// Maximum undo entries kept per open plan draft.
 const MAX_UNDO: usize = 64;
+/// Synthetic plan ID floor for unsaved duplicates (decrements from `u64::MAX`).
+const UNSAVED_ID_FLOOR: u64 = 1u64 << 63;
+/// Confirmation dialog ID for discarding unsaved graph edits (`DESIGN.md`).
+const DISCARD_DIALOG: &str = "node-graph-discard-confirm";
+
+/// Returns whether `plan_id` identifies an in-memory unsaved duplicate draft.
+pub const fn is_unsaved_plan_id(plan_id: u64) -> bool {
+    plan_id >= UNSAVED_ID_FLOOR
+}
 
 /// Which detail drawer is open, if any (at most one, per Report C §2).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -88,7 +97,7 @@ pub struct NodeGraphContext<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeGraphAction {
     OpenCommonSettings(Option<PageId>),
-    SaveProject(Box<Project>),
+    SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
     StopAll,
     StopSpeech,
@@ -115,14 +124,24 @@ pub struct EmergencyStopSnapshot {
 /// Per-plan draft and undo/redo history so switching plans preserves unsaved drafts (Report C §3).
 #[derive(Debug, Clone)]
 struct PlanDraft {
+    /// Saved baseline this draft started from (`None` for unsaved duplicates).
+    base: Option<Project>,
     project: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
 }
 
 impl PlanDraft {
-    fn new(project: Project) -> Self {
-        Self { project, undo: Vec::new(), redo: Vec::new() }
+    fn new_saved(project: Project) -> Self {
+        Self { base: Some(project.clone()), project, undo: Vec::new(), redo: Vec::new() }
+    }
+
+    fn new_unsaved(project: Project) -> Self {
+        Self { base: None, project, undo: Vec::new(), redo: Vec::new() }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.base.as_ref() != Some(&self.project)
     }
 
     fn push_undo(&mut self, snapshot: Project) {
@@ -169,10 +188,16 @@ pub struct GraphLayoutMetrics {
 /// Stateful graph-first workspace.
 #[derive(Debug)]
 pub struct NodeGraphView {
-    /// Currently displayed plan ID (`0` = default, or saved plan ID, or `u64::MAX` for an unsaved new copy).
+    /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
     current_plan_id: u64,
+    /// Next synthetic ID to assign to a newly created unsaved duplicate (decrements from `u64::MAX`).
+    next_unsaved_id: u64,
+    /// Creation order of active unsaved duplicate IDs so all remain reachable in the workflow selector.
+    unsaved_order: Vec<u64>,
     /// Drafts keyed by plan ID so switching plans does not destroy unsaved edits.
     drafts: HashMap<u64, PlanDraft>,
+    /// In-memory camera states for unsaved duplicates (never written over Default plan ID `0`).
+    unsaved_viewports: HashMap<u64, SavedViewport>,
     /// Persisted revisit state (`lastPlanId`, per-plan camera, `wheel_zoom`).
     view_state: GraphViewState,
     view_state_loaded: bool,
@@ -186,7 +211,11 @@ pub struct NodeGraphView {
     previous_drawer: Option<DetailDrawer>,
     search: SearchPanel,
     focus_inspector_next: bool,
-    /// True after Emergency Stop (`StopAll`) is triggered until restored or any route becomes active again.
+    /// True after the user clicks Emergency Stop (`StopAll`) until core confirms stopped or failed.
+    pub stop_pending: bool,
+    /// Sequence number of `Projects::last_stop` observed when `StopAll` was requested.
+    stop_pending_after: u64,
+    /// True after core confirms Emergency Stop (`StopAll`) until restored or any route/file recording resumes.
     pub emergency_stopped: bool,
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
@@ -197,6 +226,8 @@ pub struct NodeGraphView {
     pub pending_consent: Option<PendingConsent>,
     /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal, safe mode restore).
     pub toast: Option<GraphToast>,
+    /// Snapshot captured when Stop All is clicked, promoted to `pre_stop_snapshot` once core confirms stop.
+    pending_stop_snapshot: Option<EmergencyStopSnapshot>,
     /// Preserved pre-stop snapshot for Emergency Stop recovery (Fix 1 & Fix 2).
     pre_stop_snapshot: Option<EmergencyStopSnapshot>,
     /// Node IDs currently held back by Safe Mode (rendered with amber "安全モードで停止中" status).
@@ -207,15 +238,12 @@ pub struct NodeGraphView {
 
 impl Default for NodeGraphView {
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl NodeGraphView {
-    pub fn new() -> Self {
         Self {
             current_plan_id: 0,
+            next_unsaved_id: u64::MAX,
+            unsaved_order: Vec::new(),
             drafts: HashMap::new(),
+            unsaved_viewports: HashMap::new(),
             view_state: GraphViewState::default(),
             view_state_loaded: false,
             needs_initial_fit: true,
@@ -226,16 +254,25 @@ impl NodeGraphView {
             previous_drawer: None,
             search: SearchPanel::default(),
             focus_inspector_next: false,
+            stop_pending: false,
+            stop_pending_after: 0,
             emergency_stopped: false,
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
             pending_consent: None,
             toast: None,
+            pending_stop_snapshot: None,
             pre_stop_snapshot: None,
             safe_mode_blocked_nodes: BTreeSet::new(),
             safe_mode_hold_on_restore: BTreeSet::new(),
         }
+    }
+}
+
+impl NodeGraphView {
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Loads persisted revisit state (`lastPlanId`, zoom, pan, wheel mode) once on entry.
@@ -263,14 +300,43 @@ impl NodeGraphView {
         }
     }
 
-    /// Called by the host after `Core::save_project` succeeds.
-    pub fn on_saved_project(&mut self, saved: Project) {
-        self.drafts.remove(&u64::MAX);
-        let id = saved.id;
-        self.drafts.insert(id, PlanDraft::new(saved));
-        self.current_plan_id = id;
-        self.view_state.last_plan_id = id;
-        self.record_viewport_dirty();
+    /// Called by the host after a save initiated by THIS graph workspace (`draft_id`) succeeds.
+    pub fn on_saved_project(&mut self, draft_id: u64, saved: Project) {
+        let saved_id = saved.id;
+        let carried_vp = if is_unsaved_plan_id(draft_id) {
+            self.drafts.remove(&draft_id);
+            self.unsaved_order.retain(|&id| id != draft_id);
+            self.unsaved_viewports.remove(&draft_id)
+        } else {
+            None
+        };
+        self.drafts.insert(saved_id, PlanDraft::new_saved(saved));
+        if self.current_plan_id == draft_id {
+            self.current_plan_id = saved_id;
+            self.view_state.last_plan_id = saved_id;
+            let vp = carried_vp.unwrap_or(SavedViewport {
+                zoom: self.canvas.camera.zoom,
+                pan: [self.canvas.camera.pan_x, self.canvas.camera.pan_y],
+            });
+            self.view_state.set_viewport(saved_id, vp);
+            self.view_state_dirty = true;
+        } else if let Some(vp) = carried_vp {
+            self.view_state.set_viewport(saved_id, vp);
+            self.view_state_dirty = true;
+        }
+    }
+
+    /// Called by the host when an external surface (control panel save or preset import) updates
+    /// the plan library. Never deletes unsaved graph duplicates or overwrites dirty graph drafts.
+    pub fn on_external_project_saved(&mut self, saved: Project) {
+        let saved_id = saved.id;
+        if let Some(existing) = self.drafts.get_mut(&saved_id) {
+            if existing.is_dirty() {
+                existing.base = Some(saved);
+            } else {
+                *existing = PlanDraft::new_saved(saved);
+            }
+        }
     }
 
     /// Currently opened plan ID (`0` = default, `u64::MAX` = unsaved duplicate).
@@ -308,8 +374,7 @@ impl NodeGraphView {
         self.safe_mode_hold_on_restore = ids.into_iter().collect();
     }
 
-    /// Enters Emergency Stop immediately without altering individual node on/off settings.
-    pub fn trigger_emergency_stop(&mut self, project: &Project) {
+    fn capture_stop_snapshot(project: &Project) -> EmergencyStopSnapshot {
         let active_node_ids: Vec<String> = project
             .graph
             .nodes
@@ -317,10 +382,17 @@ impl NodeGraphView {
             .filter(|n| project.graph.node_is_enabled(&n.id, &project.routes))
             .map(|n| n.id.clone())
             .collect();
-        self.pre_stop_snapshot = Some(EmergencyStopSnapshot {
+        EmergencyStopSnapshot {
             active_node_ids,
             manual_overrides: BTreeSet::new(),
-        });
+        }
+    }
+
+    /// Enters Emergency Stop immediately without altering individual node on/off settings.
+    pub fn trigger_emergency_stop(&mut self, project: &Project) {
+        self.stop_pending = false;
+        self.pending_stop_snapshot = None;
+        self.pre_stop_snapshot = Some(Self::capture_stop_snapshot(project));
         self.emergency_stopped = true;
     }
 
@@ -389,12 +461,19 @@ impl NodeGraphView {
     fn ensure_draft(&mut self, projects: &Projects) {
         if self.current_plan_id == 0 {
             let fresh = projects.default.clone();
-            self.drafts.insert(0, PlanDraft::new(fresh));
+            self.drafts.insert(0, PlanDraft::new_saved(fresh));
+            return;
+        }
+        if is_unsaved_plan_id(self.current_plan_id) {
+            if !self.drafts.contains_key(&self.current_plan_id) {
+                self.current_plan_id = 0;
+                self.drafts.insert(0, PlanDraft::new_saved(projects.default.clone()));
+            }
             return;
         }
         if !self.drafts.contains_key(&self.current_plan_id) {
             let base = Self::base_project(self.current_plan_id, projects);
-            self.drafts.insert(self.current_plan_id, PlanDraft::new(base));
+            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
         }
     }
 
@@ -402,7 +481,7 @@ impl NodeGraphView {
         if self.current_plan_id == 0 {
             return false;
         }
-        if self.current_plan_id == u64::MAX {
+        if is_unsaved_plan_id(self.current_plan_id) {
             return true;
         }
         let Some(draft) = self.drafts.get(&self.current_plan_id) else {
@@ -412,21 +491,31 @@ impl NodeGraphView {
         draft.project != base
     }
 
+    fn current_viewport(&self) -> SavedViewport {
+        SavedViewport {
+            zoom: self.canvas.camera.zoom,
+            pan: [self.canvas.camera.pan_x, self.canvas.camera.pan_y],
+        }
+    }
+
     fn record_viewport_dirty(&mut self) {
-        self.view_state.last_plan_id = if self.current_plan_id == u64::MAX { 0 } else { self.current_plan_id };
-        self.view_state.set_viewport(
-            self.view_state.last_plan_id,
-            SavedViewport {
-                zoom: self.canvas.camera.zoom,
-                pan: [self.canvas.camera.pan_x, self.canvas.camera.pan_y],
-            },
-        );
+        let vp = self.current_viewport();
+        if is_unsaved_plan_id(self.current_plan_id) {
+            // Keep unsaved duplicate cameras in memory so they never overwrite Default (ID 0).
+            self.unsaved_viewports.insert(self.current_plan_id, vp);
+            return;
+        }
+        self.view_state.last_plan_id = self.current_plan_id;
+        self.view_state.set_viewport(self.current_plan_id, vp);
         self.view_state_dirty = true;
     }
 
     fn switch_plan(&mut self, plan_id: u64, projects: &Projects) {
         if self.current_plan_id == plan_id {
             return;
+        }
+        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
+            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
         }
         self.current_plan_id = plan_id;
         self.selected_node = None;
@@ -443,15 +532,37 @@ impl NodeGraphView {
         self.template_dialog.close();
         self.pending_consent = None;
         self.ensure_draft(projects);
-        if let Some(vp) = self.view_state.viewport_for(plan_id) {
+        let saved_vp = if is_unsaved_plan_id(plan_id) {
+            self.unsaved_viewports.get(&plan_id).copied()
+        } else {
+            self.view_state.viewport_for(plan_id)
+        };
+        if let Some(vp) = saved_vp {
             self.canvas.camera.zoom = vp.zoom;
             self.canvas.camera.pan_x = vp.pan[0];
             self.canvas.camera.pan_y = vp.pan[1];
             self.needs_initial_fit = false;
         } else {
+            // Defer recording the new plan's viewport until its initial Fit View finishes.
             self.needs_initial_fit = true;
         }
-        self.record_viewport_dirty();
+        if !is_unsaved_plan_id(plan_id) {
+            self.view_state.last_plan_id = plan_id;
+            self.view_state_dirty = true;
+        }
+    }
+
+    fn discard_current_draft(&mut self, projects: &Projects) {
+        if is_unsaved_plan_id(self.current_plan_id) {
+            let removed_id = self.current_plan_id;
+            self.drafts.remove(&removed_id);
+            self.unsaved_order.retain(|&id| id != removed_id);
+            self.unsaved_viewports.remove(&removed_id);
+            self.switch_plan(0, projects);
+        } else if self.current_plan_id != 0 {
+            let base = Self::base_project(self.current_plan_id, projects);
+            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
+        }
     }
 
     fn promote_default_to_draft(&mut self, projects: &Projects) {
@@ -462,8 +573,14 @@ impl NodeGraphView {
             base.name.clone()
         };
         let copy = base.duplicate(tr!(flow_text::COPY_NAME, name = base_name).to_string());
-        self.drafts.insert(u64::MAX, PlanDraft::new(copy));
-        self.current_plan_id = u64::MAX;
+        let id = self.next_unsaved_id;
+        self.next_unsaved_id = self.next_unsaved_id.saturating_sub(1);
+        self.drafts.insert(id, PlanDraft::new_unsaved(copy));
+        self.unsaved_order.push(id);
+        if !self.needs_initial_fit {
+            self.unsaved_viewports.insert(id, self.current_viewport());
+        }
+        self.current_plan_id = id;
     }
 
     fn ensure_editable_draft(&mut self, projects: &Projects) {
@@ -495,7 +612,24 @@ impl NodeGraphView {
         let mut actions = Vec::new();
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
-        if !cx.audience.active_routes.is_empty() || cx.audience.recording_files.is_some() {
+        let any_live = !cx.audience.active_routes.is_empty() || cx.audience.recording_files.is_some();
+        if self.stop_pending {
+            if !cx.projects.stopping
+                && let Some((seq, ok)) = cx.projects.last_stop
+                && seq > self.stop_pending_after
+            {
+                self.stop_pending = false;
+                if ok && !any_live {
+                    self.emergency_stopped = true;
+                    if let Some(snapshot) = self.pending_stop_snapshot.take() {
+                        self.pre_stop_snapshot = Some(snapshot);
+                    }
+                } else {
+                    self.emergency_stopped = false;
+                    self.pending_stop_snapshot = None;
+                }
+            }
+        } else if self.emergency_stopped && any_live {
             self.emergency_stopped = false;
         }
 
@@ -507,9 +641,10 @@ impl NodeGraphView {
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
+        let discard_open = ui.is_dialog_open(DISCARD_DIALOG);
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
-        if ui.input().preedit.is_empty() {
+        if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
                 if self.pending_consent.is_some() {
                     self.pending_consent = None;
@@ -540,7 +675,8 @@ impl NodeGraphView {
         let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
         let dirty = self.is_dirty(cx.projects);
         let unlocked = !cx.projects.busy;
-        let can_edit_graph = project_snapshot.unresolved.is_empty() && unlocked && !modal_open;
+        let can_edit_graph =
+            project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
 
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
@@ -548,6 +684,7 @@ impl NodeGraphView {
                 .camera
                 .fit_nodes(&project_snapshot.graph.nodes, self.canvas.viewport.w, self.canvas.viewport.h);
             self.needs_initial_fit = false;
+            self.record_viewport_dirty();
         }
 
         let mut add_dialog_action = None;
@@ -712,12 +849,13 @@ impl NodeGraphView {
                     }
 
                     // Global Escape closes Search or Node panel while keeping selection (per screen rules),
-                    // only when no higher-priority modal / placement / inline-rename / keyboard-wire is active.
+                    // only when no higher-priority modal / confirmation dialog / placement / inline-rename / keyboard-wire is active.
                     let canvas_submode = self.canvas.placing_kind.is_some()
                         || self.canvas.inline_rename.is_some()
                         || self.canvas.keyboard_wire.is_some();
                     if ui.input().preedit.is_empty()
                         && !modal_open
+                        && !discard_open
                         && !canvas_submode
                         && drawer_open
                         && ui.take_key(Key::Escape)
@@ -772,6 +910,30 @@ impl NodeGraphView {
             self.apply_consent_action(action, cx.projects);
         }
 
+        // Confirmation dialog before discarding unsaved edits (DESIGN.md: safe initial focus).
+        if ui.is_dialog_open(DISCARD_DIALOG) {
+            if unlocked && dirty {
+                let name = self.current_project(cx.projects).name;
+                let detail = if name.trim().is_empty() {
+                    ng::STATE_DRAFT.to_string()
+                } else {
+                    name
+                };
+                if crate::confirm::ask(
+                    ui,
+                    theme,
+                    DISCARD_DIALOG,
+                    &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(),
+                    Some(&detail),
+                    &flow_text::DISCARD.to_string(),
+                ) {
+                    self.discard_current_draft(cx.projects);
+                }
+            } else {
+                ui.close_dialog(DISCARD_DIALOG);
+            }
+        }
+
         if std::mem::take(&mut self.view_state_dirty) {
             actions.push(NodeGraphAction::PersistViewState(Box::new(self.view_state.clone())));
         }
@@ -798,12 +960,15 @@ impl NodeGraphView {
             };
             options.push((p.id.to_string(), label));
         }
-        if self.current_plan_id == u64::MAX {
-            let name = self
-                .drafts
-                .get(&u64::MAX)
-                .map_or_else(|| ng::STATE_DRAFT.to_string(), |d| d.project.name.clone());
-            options.push((u64::MAX.to_string(), format!("{name} ({})", ng::STATE_DRAFT)));
+        for &unsaved_id in &self.unsaved_order {
+            if let Some(draft) = self.drafts.get(&unsaved_id) {
+                let name = if draft.project.name.trim().is_empty() {
+                    ng::STATE_DRAFT.to_string()
+                } else {
+                    draft.project.name.clone()
+                };
+                options.push((unsaved_id.to_string(), format!("{name} ({})", ng::STATE_DRAFT)));
+            }
         }
 
         let mut chosen_key = self.current_plan_id.to_string();
@@ -912,15 +1077,19 @@ impl NodeGraphView {
                     actions.push(NodeGraphAction::StopSpeech);
                 }
 
+                let can_stop_all = !cx.projects.stopping;
                 let stop_all = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
                     ui.button(tr!(flow_text::STOP_ALL))
                         .small()
                         .outline()
-                        .disabled(!unlocked)
+                        .disabled(!can_stop_all)
                         .response()
                 });
-                if stop_all.clicked() && unlocked {
-                    self.trigger_emergency_stop(project);
+                if stop_all.clicked() && can_stop_all {
+                    self.pending_stop_snapshot = Some(Self::capture_stop_snapshot(project));
+                    self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
+                    self.stop_pending = true;
+                    self.emergency_stopped = false;
                     actions.push(NodeGraphAction::StopAll);
                 }
             });
@@ -938,7 +1107,9 @@ impl NodeGraphView {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        if self.emergency_stopped || self.pre_stop_snapshot.is_some() {
+        if !(self.stop_pending || cx.projects.stopping)
+            && (self.emergency_stopped || self.pre_stop_snapshot.is_some())
+        {
             ui.column()
                 .w_fill()
                 .bg(theme.palette.state_failed.alpha(0.12))
@@ -969,7 +1140,9 @@ impl NodeGraphView {
             return;
         }
 
-        let (tone, message) = if cx.audience.active_routes.is_empty() && cx.audience.recording_files.is_none() {
+        let (tone, message) = if self.stop_pending || cx.projects.stopping {
+            (ReadoutTone::Warning, flow_text::STOPPING.to_string())
+        } else if cx.audience.active_routes.is_empty() && cx.audience.recording_files.is_none() {
             (ReadoutTone::Info, ng::LIVE_STRIP_IDLE.to_string())
         } else {
             let mut items = cx.audience.active_routes.clone();
@@ -1117,7 +1290,7 @@ impl NodeGraphView {
                     let wheel_btn = ui.button(&wheel_label).small().outline().response();
                     if wheel_btn.clicked() {
                         self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
-                        self.record_viewport_dirty();
+                        self.view_state_dirty = true;
                     }
                 }
 
@@ -1363,13 +1536,7 @@ impl NodeGraphView {
                             .disabled(!unlocked)
                             .response();
                         if discard.clicked() && unlocked {
-                            if self.current_plan_id == u64::MAX {
-                                self.drafts.remove(&u64::MAX);
-                                self.current_plan_id = 0;
-                            } else {
-                                let base = Self::base_project(self.current_plan_id, cx.projects);
-                                self.drafts.insert(self.current_plan_id, PlanDraft::new(base));
-                            }
+                            ui.open_dialog(DISCARD_DIALOG);
                         }
                     }
 
@@ -1381,7 +1548,10 @@ impl NodeGraphView {
                         .disabled(!can_save)
                         .response();
                     if save.clicked() && can_save {
-                        actions.push(NodeGraphAction::SaveProject(Box::new(current.clone())));
+                        actions.push(NodeGraphAction::SaveProject {
+                            draft_id: self.current_plan_id,
+                            project: Box::new(current.clone()),
+                        });
                     }
 
                     let can_apply = unlocked
@@ -1651,8 +1821,14 @@ impl NodeGraphView {
         }
         copy.files = [0; 4];
         copy.graph = template.build_graph(&copy.tab);
-        self.drafts.insert(u64::MAX, PlanDraft::new(copy));
-        self.current_plan_id = u64::MAX;
+        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
+            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
+        }
+        let id = self.next_unsaved_id;
+        self.next_unsaved_id = self.next_unsaved_id.saturating_sub(1);
+        self.drafts.insert(id, PlanDraft::new_unsaved(copy));
+        self.unsaved_order.push(id);
+        self.current_plan_id = id;
         self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.canvas.selected_edge = None;
@@ -2171,5 +2347,365 @@ impl NodeGraphView {
                 .center_on(node, self.canvas.viewport.w, self.canvas.viewport.h, true);
             self.record_viewport_dirty();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use cpui::{App, Context, Key, Offscreen};
+    use cpui::accesskit::Role;
+
+    fn sample_projects() -> Projects {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        let default = Project::from_config(&config);
+        let mut p1 = default.duplicate("Plan A".into());
+        p1.id = 1;
+        p1.revision = 1;
+        let mut p2 = default.duplicate("Plan B".into());
+        p2.id = 2;
+        p2.revision = 1;
+        Projects {
+            default,
+            active: None,
+            saved: vec![p1, p2],
+            forecast: Vec::new(),
+            recording: false,
+            saving: None,
+            file_updates: Vec::new(),
+            warning_ids: Vec::new(),
+            incomplete: false,
+            epoch: 0,
+            problems: Vec::new(),
+            setup: Vec::new(),
+            preview: None,
+            prepared: None,
+            busy: false,
+            stopping: false,
+            last_stop: None,
+            notice: None,
+        }
+    }
+
+    #[test]
+    fn external_save_and_multiple_unsaved_duplicates_never_drop_drafts_or_overwrite_default_camera() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.needs_initial_fit = false;
+        view.canvas.camera.zoom = 1.0;
+        view.canvas.camera.pan_x = 10.0;
+        view.canvas.camera.pan_y = 20.0;
+        view.record_viewport_dirty();
+        assert_eq!(view.view_state.viewport_for(0).unwrap().pan, [10.0, 20.0]);
+
+        // Duplicate Default -> Draft A; zoom/pan Draft A and edit node position.
+        view.promote_default_to_draft(&projects);
+        let draft_a = view.current_plan_id();
+        assert!(is_unsaved_plan_id(draft_a));
+        view.canvas.camera.zoom = 1.6;
+        view.canvas.camera.pan_x = -333.0;
+        view.record_viewport_dirty();
+        // Default plan (0) viewport MUST remain untouched!
+        assert_eq!(view.view_state.viewport_for(0).unwrap().zoom, 1.0);
+        assert_eq!(view.view_state.viewport_for(0).unwrap().pan, [10.0, 20.0]);
+        if let Some(d) = view.drafts.get_mut(&draft_a) {
+            let prev = d.project.clone();
+            d.project.set_node_xy("in.mic", [222, 111]);
+            d.push_undo(prev);
+        }
+
+        // External save of Plan B from control panel MUST NOT delete Draft A.
+        let mut ext_b = projects.saved[1].clone();
+        ext_b.name = "Plan B External".into();
+        view.on_external_project_saved(ext_b.clone());
+        assert_eq!(view.current_plan_id(), draft_a);
+        assert!(view.drafts.contains_key(&draft_a));
+        assert_eq!(view.drafts[&draft_a].project.graph.coordinates()["in.mic"], [222, 111]);
+
+        // Switch to Plan A (saved id=1), make a dirty graph edit, then receive an external save of Plan A:
+        // dirty graph edits MUST stay intact!
+        view.switch_plan(1, &projects);
+        if let Some(d) = view.drafts.get_mut(&1) {
+            d.project.name = "Graph Dirty Plan A".into();
+        }
+        let mut ext_a = projects.saved[0].clone();
+        ext_a.name = "Panel Saved Plan A".into();
+        view.on_external_project_saved(ext_a);
+        assert_eq!(view.drafts[&1].project.name, "Graph Dirty Plan A");
+
+        // Duplicate Plan A -> Draft B: Draft A MUST remain intact with its own ID, history, and camera!
+        view.promote_default_to_draft(&projects);
+        let draft_b = view.current_plan_id();
+        assert!(is_unsaved_plan_id(draft_b));
+        assert_ne!(draft_a, draft_b);
+        assert!(view.unsaved_order.contains(&draft_a));
+        assert!(view.unsaved_order.contains(&draft_b));
+
+        // Switch back to Draft A: edits, undo stack, and camera are restored.
+        view.switch_plan(draft_a, &projects);
+        assert_eq!(view.drafts[&draft_a].project.graph.coordinates()["in.mic"], [222, 111]);
+        assert_eq!(view.drafts[&draft_a].undo.len(), 1);
+        assert!((view.canvas.camera.zoom - 1.6).abs() < 1e-4);
+        assert!((view.canvas.camera.pan_x - (-333.0)).abs() < 1e-4);
+
+        // Saving Draft A transfers its camera to the newly assigned saved ID without disturbing Draft B.
+        let mut saved_a = view.drafts[&draft_a].project.clone();
+        saved_a.id = 9;
+        saved_a.revision = 1;
+        projects.saved.push(saved_a.clone());
+        view.on_saved_project(draft_a, saved_a);
+        assert_eq!(view.current_plan_id(), 9);
+        assert!(!view.drafts.contains_key(&draft_a));
+        assert!(view.drafts.contains_key(&draft_b));
+        assert!((view.view_state.viewport_for(9).unwrap().zoom - 1.6).abs() < 1e-4);
+        assert!((view.view_state.viewport_for(0).unwrap().zoom - 1.0).abs() < 1e-4);
+
+        // Creating a template workflow allocates its own unsaved ID without clobbering Draft B or Default.
+        view.create_workflow_from_template("FromTemplate".into(), WorkflowTemplate::CaptionOnly, &projects);
+        let tpl_draft = view.current_plan_id();
+        assert!(is_unsaved_plan_id(tpl_draft));
+        assert_ne!(tpl_draft, draft_b);
+        assert!(view.drafts.contains_key(&draft_b));
+        assert!(view.unsaved_order.contains(&tpl_draft));
+        assert!((view.view_state.viewport_for(0).unwrap().zoom - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn switching_to_unvisited_plan_defers_viewport_save_until_initial_fit() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.needs_initial_fit = false;
+        view.canvas.camera.zoom = 1.9;
+        view.canvas.camera.pan_x = -999.0;
+        view.canvas.camera.pan_y = -888.0;
+
+        // Switch to Plan B (id=2) which has NO saved viewport yet.
+        view.switch_plan(2, &projects);
+        assert!(view.needs_initial_fit);
+        assert_eq!(view.view_state.last_plan_id, 2);
+        assert!(
+            view.view_state.viewport_for(2).is_none(),
+            "stale camera from previous plan must not be saved under Plan B before initial fit"
+        );
+
+        // Once viewport dimensions are known and show() runs initial fit, Plan B's fitted camera is saved.
+        view.canvas.viewport = Rect::new(0.0, 0.0, 1200.0, 600.0);
+        let theme = SegalTheme::dark_studio();
+        let voice = VoiceState::default();
+        let audience = LiveAudienceSummary::default();
+        struct Host {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            voice: VoiceState,
+            audience: LiveAudienceSummary,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &self.voice,
+                    voice_ready: true,
+                    audience: &self.audience,
+                    width: 1200.0,
+                    height: 700.0,
+                };
+                let _ = self.view.show(ui, &cx);
+            }
+        }
+        let mut host = Host { view, projects, theme, voice, audience };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut target, &mut host);
+        let fitted = host.view.view_state.viewport_for(2).expect("fitted viewport persisted");
+        assert!(fitted.pan[0] > -900.0, "saved viewport should be fitted, not stale -999: {fitted:?}");
+    }
+
+    #[test]
+    fn stop_all_works_during_file_busy_and_waits_for_core_confirmation_before_banner() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut projects = sample_projects();
+        // File preparation sets `busy = true` while `stopping = false`.
+        projects.busy = true;
+        projects.stopping = false;
+        let theme = SegalTheme::dark_studio();
+        let voice = VoiceState::default();
+        let audience = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()],
+            has_external_audience: true,
+            recording_files: None,
+        };
+        struct Host {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            voice: VoiceState,
+            audience: LiveAudienceSummary,
+            last_actions: Vec<NodeGraphAction>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &self.voice,
+                    voice_ready: true,
+                    audience: &self.audience,
+                    width: 1200.0,
+                    height: 700.0,
+                };
+                self.last_actions.extend(self.view.show(ui, &cx));
+            }
+        }
+        let mut host = Host { view: NodeGraphView::new(), projects, theme, voice, audience, last_actions: Vec::new() };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        // Click Stop All even while `projects.busy == true` (file op pending).
+        let stop_box = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.role() == Role::Button && n.label()? == flow_text::STOP_ALL.to_string()).then(|| n.bounds()).flatten())
+            .expect("Stop All button visible");
+        let cx_pt = ((stop_box.x0 + stop_box.x1) * 0.5) as f32;
+        let cy_pt = ((stop_box.y0 + stop_box.y1) * 0.5) as f32;
+        ctx.input.pointer = Some((cx_pt, cy_pt));
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.released = false;
+
+        assert!(host.last_actions.contains(&NodeGraphAction::StopAll), "Stop All must fire during file busy");
+        assert!(host.view.stop_pending, "must enter stop_pending");
+        assert!(!host.view.emergency_stopped, "must NOT claim emergency_stopped before core confirms");
+
+        // Next frame while stopping is in flight and route is still active: stays pending and shows STOPPING.
+        host.projects.stopping = true;
+        host.projects.notice = Some(flow_text::STOPPING);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.view.stop_pending);
+        assert!(!host.view.emergency_stopped);
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&flow_text::STOPPING.to_string()))));
+        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+
+        // Once core confirms STOPPED with all routes idle, emergency_stopped activates even if a
+        // concurrent file operation overwrote `Projects::notice` with a file notice (e.g. IMPORTED)!
+        host.projects.stopping = false;
+        host.projects.busy = false;
+        host.projects.last_stop = Some((1, true));
+        host.projects.notice = Some(flow_text::FILE_ERROR);
+        host.audience.active_routes.clear();
+        host.audience.has_external_audience = false;
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
+        assert!(host.view.emergency_stopped);
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+    }
+
+    #[test]
+    fn discard_opens_confirmation_with_safe_cancel_focus_before_deleting_draft() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        let draft_id = view.current_plan_id();
+        let theme = SegalTheme::dark_studio();
+        let voice = VoiceState::default();
+        let audience = LiveAudienceSummary::default();
+        struct Host {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            voice: VoiceState,
+            audience: LiveAudienceSummary,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &self.voice,
+                    voice_ready: true,
+                    audience: &self.audience,
+                    width: 1200.0,
+                    height: 700.0,
+                };
+                let _ = self.view.show(ui, &cx);
+            }
+        }
+        let mut host = Host { view, projects, theme, voice, audience };
+        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+
+        // Clicking Discard once opens confirmation; draft is NOT deleted yet.
+        let disc_box = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.role() == Role::Button && n.label()? == flow_text::DISCARD.to_string()).then(|| n.bounds()).flatten())
+            .expect("Discard button visible");
+        let (x, y) = (((disc_box.x0 + disc_box.x1) * 0.5) as f32, ((disc_box.y0 + disc_box.y1) * 0.5) as f32);
+        ctx.input.pointer = Some((x, y));
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.released = false;
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert_eq!(host.view.current_plan_id(), draft_id, "single click on Discard must ask confirmation first");
+
+        // Pressing Enter while focused on safe cancel action keeps the draft!
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.keys.clear();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.view.current_plan_id(), draft_id, "Enter on safe initial focus must cancel discard");
+
+        // Reopen Discard and confirm via Tab -> Enter -> Enter to actually discard.
+        ctx.input.pointer = Some((x, y));
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.released = false;
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        for key in [Key::Tab, Key::Enter, Key::Enter] {
+            ctx.input.keys.push(key);
+            let _ = ctx.frame(&mut target, &mut host);
+            ctx.input.keys.clear();
+        }
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.view.current_plan_id(), 0, "explicit confirmation discards unsaved draft");
+        assert!(!host.view.drafts.contains_key(&draft_id));
     }
 }

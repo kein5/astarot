@@ -145,7 +145,7 @@ impl Project {
 
     /// Synchronizes canonical route/tab/file fields into the free-placement graph while preserving
     /// node coordinates, user-added nodes, custom names, custom edges, intentionally empty graphs,
-    /// and `templateOrigin` metadata.
+    /// `requires` declarations, and `templateOrigin` metadata.
     pub fn sync_graph(&mut self) {
         if self.graph.nodes.is_empty() {
             return;
@@ -407,16 +407,28 @@ impl Project {
             let targets = TargetLanguages::from_stored(&data["targets"]);
             let engines = TabEngines::from_stored(&data["engines"]);
             let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
-            let reconciled_graph = match parsed_graph.implied_state() {
+            let saved_xy = parsed_graph.coordinates();
+            let canonical_structure_matches = parsed_graph.matches_canonical_structure();
+            let legacy_diverged = matches!(
+                parsed_graph.implied_state(),
                 Some((g_routes, g_files, g_tab))
-                    if g_routes != routes || g_files != files || g_tab != tab =>
-                {
-                    let saved_xy = parsed_graph.coordinates();
+                    if g_routes != routes || g_files != files || g_tab != tab
+            );
+            let mut lossy_reconcile = false;
+            let project_graph = if legacy_diverged {
+                if canonical_structure_matches {
                     let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+                    reconciled.requires = parsed_graph.requires;
                     reconciled.template_origin = parsed_graph.template_origin;
                     reconciled
+                } else {
+                    // Older version modified legacy fields on a plan carrying custom graph edits:
+                    // keep the parsed graph intact and mark it read-only so neither side is lost.
+                    lossy_reconcile = true;
+                    parsed_graph
                 }
-                _ => parsed_graph,
+            } else {
+                parsed_graph
             };
             let mut project = Self {
                 id: data["projectId"].as_u64()?,
@@ -428,12 +440,21 @@ impl Project {
                 targets,
                 engines,
                 files,
-                graph: reconciled_graph,
+                graph: project_graph,
                 unresolved: Vec::new(),
                 config_summary: free_graph::NodeConfigSummary::default(),
             };
-            // Reject extra top-level fields or invalid core fields; allow legacy/graph divergence
-            // because Decision 362 reconciles legacy edits in favor of the legacy fields.
+            // Reject extra top-level fields, unrepresentable graph edits that `sync_graph()` or
+            // legacy reconciliation cannot preserve losslessly, or invalid core fields; allow
+            // canonical legacy/graph divergence because Decision 362 reconciles legacy edits in
+            // favor of the legacy fields while preserving saved coordinates, requires, and templateOrigin.
+            let sync_is_lossless = if legacy_diverged {
+                !lossy_reconcile
+            } else {
+                let mut check = project.clone();
+                check.sync_graph();
+                check.graph == project.graph
+            };
             let legacy_matches = data["routes"] == project.routes.to_stored()
                 && data["own"] == project.own.to_stored()
                 && data["targets"] == project.targets.to_stored()
@@ -441,6 +462,8 @@ impl Project {
                 && data["files"] == json!(project.files);
             if has_extra_keys
                 || !legacy_matches
+                || lossy_reconcile
+                || !sync_is_lossless
                 || !project.valid_files()
                 || !TABS.contains(&project.tab.as_str())
                 || !project.valid_name()
@@ -1002,5 +1025,97 @@ mod tests {
             let decoded = Project::decode(&bad_doc).unwrap();
             assert!(!decoded.unresolved.is_empty(), "malformed templateOrigin must be unresolved: {bad_doc}");
         }
+    }
+
+    #[test]
+    fn schema3_preserves_requires_models_across_resave_and_marks_extra_edges_readonly() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let draft = core.default_project().duplicate("WithRequires".into());
+        let saved = core.save_project(draft).unwrap();
+        let path = core.project_path(saved.id);
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc["requires"]["models"] = json!([{
+            "ref": "asr.primary",
+            "catalogId": "whisper-small",
+            "version": "1.0.0"
+        }]);
+        std::fs::write(&path, doc.to_string()).unwrap();
+
+        // 1. Valid requires.models is preserved through decode, rename, legacy reconciliation, and save.
+        let mut loaded = core.saved_projects().pop().unwrap();
+        assert!(loaded.unresolved.is_empty());
+        assert_eq!(loaded.graph.requires.models.len(), 1);
+        loaded.name = "RenamedWithRequires".into();
+        let resaved = core.save_project(loaded).unwrap();
+        assert_eq!(resaved.graph.requires.models.len(), 1);
+        let reloaded = core.saved_projects().pop().unwrap();
+        assert_eq!(reloaded.graph.requires.models[0].catalog_id, "whisper-small");
+
+        // Legacy edit on a canonical plan with requires.models still preserves requires.models.
+        let mut doc_legacy: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc_legacy["routes"]["mic_chatbox"]["on"] = json!(false);
+        std::fs::write(&path, doc_legacy.to_string()).unwrap();
+        let reconciled = core.saved_projects().pop().unwrap();
+        assert!(reconciled.unresolved.is_empty());
+        assert!(!reconciled.routes.get("mic_chatbox").on);
+        assert_eq!(reconciled.graph.requires.models.len(), 1);
+        assert_eq!(reconciled.graph.requires.models[0].catalog_id, "whisper-small");
+        let saved_reconciled = core.save_project(reconciled).unwrap();
+        assert_eq!(saved_reconciled.graph.requires.models[0].catalog_id, "whisper-small");
+
+        // 2. Custom Stage 2 edge is preserved verbatim when legacy agrees; when combined with
+        //    legacy divergence (reconciliation would drop it) or unrepresentable sync_graph()
+        //    overrides/unknown edge fields, the plan opens read-only without touching disk.
+        let mut doc2: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc2["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": ["in.mic", "audio"], "to": ["out.audio", "audio"]}));
+        std::fs::write(&path, doc2.to_string()).unwrap();
+        let mut custom_edge_loaded = core.saved_projects().pop().unwrap();
+        assert!(custom_edge_loaded.unresolved.is_empty());
+        assert!(custom_edge_loaded.graph.edges.iter().any(|e| e.from[0] == "in.mic" && e.to[0] == "out.audio"));
+        custom_edge_loaded.name = "RenamedCustomEdge".into();
+        let saved_custom = core.save_project(custom_edge_loaded).unwrap();
+        assert!(saved_custom.graph.edges.iter().any(|e| e.from[0] == "in.mic" && e.to[0] == "out.audio"));
+
+        // 2a. Custom extra edge + legacy divergence cannot reconcile losslessly -> read-only.
+        let mut doc_diverged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc_diverged["routes"]["mic_chatbox"]["on"] = json!(true);
+        let raw_diverged = doc_diverged.to_string();
+        std::fs::write(&path, &raw_diverged).unwrap();
+        let diverged_loaded = core.saved_projects().pop().unwrap();
+        assert!(!diverged_loaded.unresolved.is_empty(), "custom edge + legacy divergence must be read-only");
+        assert!(core.save_project(diverged_loaded).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_diverged);
+
+        // 2b. Edge override that `sync_graph()` would silently overwrite -> read-only.
+        let mut doc_sync_loss = doc.clone();
+        doc_sync_loss["edges"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e["from"][0] == "in.mic" && e["to"][0] == "asr.mic")
+            .unwrap()["enabled"] = json!(false);
+        let raw_sync_loss = doc_sync_loss.to_string();
+        std::fs::write(&path, &raw_sync_loss).unwrap();
+        let sync_loss_loaded = core.saved_projects().pop().unwrap();
+        assert!(!sync_loss_loaded.unresolved.is_empty(), "lossy sync_graph override must be read-only");
+        assert!(core.save_project(sync_loss_loaded).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_sync_loss);
+
+        // 2c. Unknown extra field on an edge -> read-only.
+        let mut doc_unknown_edge = doc;
+        doc_unknown_edge["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": ["in.mic", "audio"], "to": ["out.audio", "audio"], "weight": 0.5}));
+        let raw_unknown_edge = doc_unknown_edge.to_string();
+        std::fs::write(&path, &raw_unknown_edge).unwrap();
+        let unknown_edge_loaded = core.saved_projects().pop().unwrap();
+        assert!(!unknown_edge_loaded.unresolved.is_empty(), "unknown edge field must be read-only");
+        assert!(core.save_project(unknown_edge_loaded).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_unknown_edge);
     }
 }

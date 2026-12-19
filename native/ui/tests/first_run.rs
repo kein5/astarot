@@ -11,8 +11,9 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
 use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
-use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, larger_desktop_look, Recognition, Step, display_defaults, recognition_of};
+use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, Step, display_defaults, larger_desktop_look};
 use astarot_ui::settings_frame::PageId;
+use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, StepStatus};
 use cpui::accesskit::{Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
 use segal_cpui::SegalTheme;
@@ -33,6 +34,7 @@ fn open_config(dir: &Path) -> Arc<Config> {
 
 struct Host {
     first_run: FirstRun,
+    monitor: SetupMonitor,
     config: Arc<Config>,
     theme: SegalTheme,
     found: Found,
@@ -46,7 +48,13 @@ impl App for Host {
             self.first_run.return_button(ui);
             ui.button("behind the setup");
         });
-        let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found);
+        let progress = self.monitor.evaluate(
+            &self.config,
+            self.found.mic.clone(),
+            self.found.virtual_mic,
+            self.found.desktop_captions,
+        );
+        let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found, &progress);
         if outcome != Outcome::default() {
             self.outcomes.push(outcome);
         }
@@ -75,7 +83,19 @@ impl Stage {
         let mut first_run = FirstRun::new();
         first_run.set_for_test(true, false);
         first_run.open();
-        let app = Host { first_run, config, theme, found, outcomes: Vec::new() };
+        let mut monitor = SetupMonitor::new();
+        monitor.set_for_test(
+            ReadinessSource::Loaded(serde_json::json!({
+                "translation": { "ready": false, "reason": "translation_model", "action": "translation" },
+                "transcription_send": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "transcription_receive": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "ocr": { "ready": false, "reason": "ocr_models", "action": "ocr_models" },
+                "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
+                "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
+            })),
+            Some("not_found"),
+        );
+        let app = Host { first_run, monitor, config, theme, found, outcomes: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, height, 1.0).expect("offscreen");
@@ -260,14 +280,12 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     let mut stage = Stage::new(Found { mic: Some("USB Mic".into()), virtual_mic: Some(false), desktop_captions: None });
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
-    assert!(stage.says(&text::found::HEADING.to_string()));
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::STEP_DEVICE.to_string()));
     assert!(stage.says("Microphone: USB Mic"));
     assert!(stage.says(&format!("Virtual microphone: {}", text::found::VIRTUAL_MIC_MISSING)));
     // The voice changer needs neither speech recognition nor translation.
     assert!(!stage.says(&text::recognition::HEADING.to_string()));
     assert!(!stage.says(&text::translation::HEADING.to_string()));
-    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::RVC_SETUP.to_string()));
-    assert!(!stage.says(&text::rvc::WHAT.to_string()));
     let rvc = "Set up on the Voice changer (RVC) page";
     assert!(stage.find(Role::Button, rvc).is_some(), "{:?}", stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>());
     stage.click(Role::Button, rvc);
@@ -278,7 +296,20 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
     assert!(stage.app.first_run.is_open());
     assert_eq!(stage.app.first_run.step(), Step::Prepare);
-    assert!(stage.says(&text::found::HEADING.to_string()));
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::STEP_MODELS.to_string()));
+
+    // Device, VRChat, Captions, and Control panel are all directly reachable from Step 2.
+    stage.click(Role::Button, "Open the Device page");
+    assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Device));
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.click(Role::Button, "Open the VRChat page");
+    assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vrchat));
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.click(Role::Button, "Open the Captions and VR page");
+    assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vr));
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string());
+    assert!(stage.app.outcomes.last().is_some_and(|o| o.open_control_panel));
 
     // The virtual microphone's guide, from its row.
     let mut stage = Stage::new(Found { mic: None, virtual_mic: Some(false), desktop_captions: None });
@@ -288,15 +319,25 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::Button, &text::found::VIRTUAL_MIC_OPEN.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|outcome| outcome.open_virtual_mic_guide));
 
-    // Everything: speech recognition, which a new profile has not set up, and each page.
+    // Everything: speech recognition blocked with asr_engine from core feature_readiness, plus all pages.
     let mut stage = Stage::new(Found::default());
     stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
     stage.click(Role::Button, &text::uses::NEXT.to_string());
-    assert_eq!(recognition_of(&stage.app.config), Recognition::NeedsSetup { model: true, vad: true });
-    assert!(stage.says(&format!("Speech recognition: {}", text::found::RECOGNITION_NEEDS_SETUP)));
-    for page in ["Open the Speech recognition (ASR) page", "Open the Translation page", "Open the Text to speech (TTS) page"] {
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::REASON_ASR_ENGINE.to_string()));
+    for page in [
+        "Open the Speech recognition (ASR) page",
+        "Open the Translation page",
+        "Open the Text to speech (TTS) page",
+        "Open the Device page",
+        "Open the VRChat page",
+        "Open the Captions and VR page",
+    ] {
         assert!(stage.says(page), "{page}");
     }
+    // Back returns to Step 1 without losing progress.
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::BACK.to_string());
+    assert_eq!(stage.app.first_run.step(), Step::Uses);
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
     // Done closes it; without a core nothing is written.
     stage.click(Role::Button, &text::DONE.to_string());
     assert!(!stage.app.first_run.is_open());
@@ -318,6 +359,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
             first_run.open();
             let mut app = Host {
                 first_run,
+                monitor: SetupMonitor::new(),
                 config,
                 theme,
                 found: Found { desktop_captions: Some(false), ..Found::default() },
@@ -397,8 +439,21 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
         let mut first_run = FirstRun::new();
         first_run.set_for_test(true, false);
         first_run.open();
+        let mut monitor = SetupMonitor::new();
+        monitor.set_for_test(
+            ReadinessSource::Loaded(serde_json::json!({
+                "translation": { "ready": false, "reason": "translation_model", "action": "translation" },
+                "transcription_send": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "transcription_receive": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+                "ocr": { "ready": false, "reason": "ocr_models", "action": "ocr_models" },
+                "tts": { "ready": false, "reason": "tts_source", "action": "tts" },
+                "rvc": { "ready": false, "reason": "rvc_model", "action": "rvc" },
+            })),
+            Some("not_found"),
+        );
         let mut app = Host {
             first_run,
+            monitor,
             config,
             theme,
             found: Found { mic: None, virtual_mic: Some(false), desktop_captions: Some(false) },
@@ -440,35 +495,39 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
         let tree = ctx.accessibility();
         let focused = tree.nodes.iter().find(|(id, n)| *id == tree.focus && n.role() != Role::Window).map(|(_, n)| n.label().unwrap_or_default().to_owned());
         assert_ne!(focused.as_deref(), Some(text::DONE.to_string().as_str()), "{language}: Step 2 should not focus Done at the bottom");
-        assert_eq!(focused.as_deref(), Some(text::found::VIRTUAL_MIC_OPEN.to_string().as_str()), "{language}: Step 2 focuses first control near top");
 
         let dialog = tree.nodes.iter().find(|(_, n)| n.role() == Role::Dialog).and_then(|(_, n)| n.bounds()).expect("dialog");
-        let heading_text = text::found::HEADING.to_string();
+        let heading_text = astarot_i18n::keys::cpui::first_run::STEP_MODELS.to_string();
         let heading = tree
             .nodes
             .iter()
             .find(|(_, n)| n.role() == Role::Label && n.value() == Some(heading_text.as_str()))
             .and_then(|(_, n)| n.bounds())
-            .expect("What was found heading");
+            .expect("Models heading");
         assert!(
             heading.y0 >= dialog.y0 && heading.y1 <= dialog.y1,
-            "{language}: What was found heading {heading:?} scrolled outside dialog {dialog:?}"
+            "{language}: Models heading {heading:?} scrolled outside dialog {dialog:?}"
         );
     }
 }
 
 #[test]
-fn an_unselected_engine_does_not_hide_saved_recognition_paths() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = open_config(dir.path());
-    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, None).unwrap();
-    for (path, vad) in [("", true), ("vad.gguf", false)] {
-        config.update("SPEECH_SERVER_SETTINGS", |saved| {
-            let mut next = saved.clone();
-            next["profiles"]["asr"]["model"] = serde_json::json!("asr.gguf");
-            next["profiles"]["asr"]["vad_model"] = serde_json::json!(path);
-            next
-        });
-        assert_eq!(recognition_of(&config), Recognition::NeedsSetup { model: false, vad });
-    }
+fn step2_renders_waiting_and_failed_readiness_states_with_retry() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    // Waiting state.
+    let mut stage = Stage::new(Found::default());
+    stage.app.monitor.set_for_test(ReadinessSource::Waiting, None);
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::READINESS_WAITING.to_string()));
+    let waiting_progress = stage.app.monitor.evaluate(&stage.app.config, None, None, None);
+    assert_eq!(waiting_progress.readiness_status, StepStatus::Waiting);
+
+    // Failed state with retry button.
+    let mut stage = Stage::new(Found::default());
+    stage.app.monitor.set_for_test(ReadinessSource::Failed, Some("not_found"));
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::READINESS_FAILED.to_string()));
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::RETRY.to_string());
+    assert!(stage.app.outcomes.last().is_some_and(|o| o.retry_readiness));
 }

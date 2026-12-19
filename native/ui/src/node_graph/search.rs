@@ -303,7 +303,7 @@ impl SearchPanel {
         selected_id: Option<&str>,
     ) -> Option<SearchAction> {
         let mut action = None;
-        let matches = filter_catalog(catalog, &self.query);
+        let mut matches = filter_catalog(catalog, &self.query);
         if matches.is_empty() {
             self.highlight = 0;
         } else if self.highlight >= matches.len() {
@@ -348,6 +348,7 @@ impl SearchPanel {
                 }
                 if field.changed() {
                     self.highlight = 0;
+                    matches = filter_catalog(catalog, &self.query);
                 }
                 if field.focused() && ui.input().preedit.is_empty() {
                     if ui.take_key(CpuiKey::Down) && !matches.is_empty() {
@@ -543,5 +544,44 @@ mod tests {
         // Empty query preserves logical order starting with in.mic.
         let all = filter_catalog(&catalog, "");
         assert_eq!(all.first().map(|m| m.id.as_str()), Some("in.mic"));
+    }
+
+    #[test]
+    fn search_same_frame_text_and_submit_jumps_to_filtered_match() {
+        use cpui::{App, Context, Key, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        let catalog = build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            panel: SearchPanel,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+            last_action: Option<SearchAction>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if let Some(a) = self.panel.show(ui, &self.theme, &self.catalog, None) {
+                    self.last_action = Some(a);
+                }
+            }
+        }
+        let mut host = Host { panel: SearchPanel::default(), catalog, theme, last_action: None };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(420.0, 400.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        // Send text insertion and Enter in the SAME frame.
+        ctx.input.text = "翻訳".into();
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(
+            host.last_action,
+            Some(SearchAction::JumpToNode("tx.mic".into())),
+            "same-frame text+Enter must jump to the first filtered translation node, not in.mic"
+        );
     }
 }

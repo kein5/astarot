@@ -1779,6 +1779,9 @@ impl Voice {
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
         let config = core.config();
         if !config.read(keys::AUTO_MIC_SELECT) {
+            if !self.windows {
+                core.audio_devices().refresh();
+            }
             let mic = core.audio_devices().selected(super::audio_devices::Source::Mic)?;
             if self.windows {
                 let identity = astarot_audio_routing::naming::microphone_identity(mic.endpoint_id.as_ref()?, &mic.name);
@@ -1786,7 +1789,17 @@ impl Voice {
             }
             let endpoint = astarot_audio_routing::graph::node_endpoint(&mic)?;
             let id = SourceId::from(&endpoint);
-            return sources.iter().any(|s| s.id == id).then_some(id);
+            if sources.iter().any(|s| s.id == id) {
+                return Some(id);
+            }
+            // If the PipeWire node's serial changed since the last device snapshot, bind to
+            // the live non-virtual candidate only when the saved node.name matches uniquely.
+            let node = mic.node_name.as_deref()?;
+            let mut matches = sources.iter().filter(|s| s.id.name == node);
+            return match (matches.next(), matches.next()) {
+                (Some(source), None) => Some(source.id.clone()),
+                _ => None,
+            };
         }
         let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
@@ -2167,6 +2180,12 @@ impl Core {
         if let Some(voice) = self.voice() {
             voice.bus.cancel_source(&astarot_tts::Source::Mic);
         }
+    }
+
+    /// Whether voice output currently routes into the virtual microphone (Windows virtual cable
+    /// or Linux managed PipeWire route).
+    pub fn speaks_into_virtual_mic(&self) -> bool {
+        self.voice().is_some_and(|voice| voice.speaks_into_virtual_mic())
     }
 
     /// Translation being turned off only revokes microphone speech of translations.

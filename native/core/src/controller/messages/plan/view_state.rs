@@ -18,6 +18,8 @@ const VIEW_STATE_SCHEMA: u32 = 1;
 /// Allowed zoom bounds in the canvas viewport (22%..=180%, per screen rules).
 pub const ZOOM_MIN: f32 = 0.22;
 pub const ZOOM_MAX: f32 = 1.80;
+/// Allowed viewport pan bounds (covers allowed node coordinates `±50_000` at `ZOOM_MAX` plus viewport margin).
+pub const PAN_LIMIT: f32 = 120_000.0;
 
 /// Saved camera state for one plan.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,7 +37,7 @@ impl SavedViewport {
         }
         Some(Self {
             zoom: self.zoom.clamp(ZOOM_MIN, ZOOM_MAX),
-            pan: [self.pan[0].clamp(-50_000.0, 50_000.0), self.pan[1].clamp(-50_000.0, 50_000.0)],
+            pan: [self.pan[0].clamp(-PAN_LIMIT, PAN_LIMIT), self.pan[1].clamp(-PAN_LIMIT, PAN_LIMIT)],
         })
     }
 }
