@@ -77,6 +77,7 @@ pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::
         files,
         graph,
         unresolved: vec![],
+        config_summary: super::free_graph::NodeConfigSummary::default(),
     };
     // Reconstruct every edge. No user-defined endpoints, loops or extra fields.
     if !project.portable(engines) || project.share() != *data {

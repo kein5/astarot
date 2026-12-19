@@ -233,6 +233,7 @@ impl Library<'_> {
             own: setting(s.selected_your_languages),
             targets: setting(s.selected_target_languages),
             engines,
+            config_summary: super::free_graph::NodeConfigSummary::default(),
         }
         .checked()
     }
