@@ -37,6 +37,7 @@ pub mod realtime;
 pub mod runtime_setup;
 pub mod rvc_page;
 pub mod saved_phrases_page;
+pub mod scroll_anchor;
 pub mod setting_rows;
 pub mod settings;
 pub mod settings_frame;

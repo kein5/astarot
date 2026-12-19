@@ -1499,3 +1499,143 @@ fn a_missing_voice_is_removed_from_the_choices_after_the_check_is_refused() {
     });
     assert_eq!(downloads.status_of(&model, Some(config)), astarot_ui::model_downloads::ModelStatus::NotDownloaded);
 }
+
+#[test]
+fn settings_app_transcription_review_click_and_vad_download_keep_card_pinned() {
+    use astarot_core::config::keys;
+    use astarot_i18n::keys::{model_catalog, model_downloads as dl_text};
+    use astarot_i18n::tr;
+    use astarot_ui::settings_frame::PageId;
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = speech_run();
+    let config = Arc::clone(run.link.backend().core().config());
+    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+    config.write(keys::CATALOG_LAYOUT, "list".to_owned()).unwrap();
+
+    let mut app = astarot_ui::SettingsApp::new(
+        Arc::clone(&config),
+        astarot_platform::Platform::noop("0.10.0-test", true),
+        segal_cpui::FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled()
+    .with_core_link(Arc::clone(&run.link));
+    app.settings_frame_mut().open_page(PageId::Transcription);
+
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut step = |ctx: &mut cpui::Context, app: &mut astarot_ui::SettingsApp, n: u32| {
+        for _ in 0..n {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        }
+    };
+
+    let review_label = tr!(model_catalog::REVIEW_NAMED, name = "Test vad").to_string();
+    eventually("the transcription catalog renders Test vad", || {
+        step(&mut ctx, &mut app, 2);
+        std::thread::sleep(Duration::from_millis(10));
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(&review_label))
+    });
+
+    // Scroll so Test vad's Review button sits near the bottom of the 654 px viewport while
+    // Test asr sits below it, reproducing the click-drop geometry.
+    let find_node = |ctx: &cpui::Context, role: Role, label: &str| {
+        ctx.accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == role && n.label() == Some(label))
+            .map(|(_, n)| n)
+    };
+    let label_y = |ctx: &cpui::Context, needle: &str| {
+        ctx.accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s.contains(needle)))
+            .and_then(|(_, n)| n.bounds())
+            .map(|b| b.y0 as f32)
+    };
+
+    for _ in 0..20 {
+        let btn_y = find_node(&ctx, Role::Button, &review_label).and_then(|n| n.bounds()).map(|b| b.y0 as f32).unwrap();
+        if btn_y <= 560.0 {
+            break;
+        }
+        ctx.input.pointer = Some((500.0, 350.0));
+        ctx.input.scroll = 60.0;
+        step(&mut ctx, &mut app, 2);
+    }
+
+    let before_btn = find_node(&ctx, Role::Button, &review_label).unwrap().bounds().unwrap();
+    let before_vad_y = label_y(&ctx, "Test vad").expect("Test vad card visible");
+    assert!(before_btn.y0 >= 12.0 && before_btn.y1 <= 642.0, "button visible: {before_btn:?}");
+
+    // First click must open the review without moving on pointer press.
+    let (cx, cy) = (((before_btn.x0 + before_btn.x1) / 2.0) as f32, ((before_btn.y0 + before_btn.y1) / 2.0) as f32);
+    ctx.input.pointer = Some((cx, cy));
+    step(&mut ctx, &mut app, 1);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    step(&mut ctx, &mut app, 1);
+    let after_down = find_node(&ctx, Role::Button, &review_label).unwrap().bounds().unwrap();
+    assert_eq!(after_down.y0, before_btn.y0, "Review button must not scroll on pointer press");
+    (ctx.input.released, ctx.input.down) = (true, false);
+    step(&mut ctx, &mut app, 3);
+
+    // Consent and start the download from the real review dialog.
+    let consent_label = dl_text::CONSENT.to_string();
+    let start_label = dl_text::START.to_string();
+    let click_node = |ctx: &mut cpui::Context, app: &mut astarot_ui::SettingsApp, step: &mut dyn FnMut(&mut cpui::Context, &mut astarot_ui::SettingsApp, u32), role: Role, label: &str| {
+        let b = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == role && n.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing {role:?} {label}"))
+            .1
+            .bounds()
+            .unwrap();
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        step(ctx, app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        step(ctx, app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        step(ctx, app, 3);
+    };
+    click_node(&mut ctx, &mut app, &mut step, Role::CheckBox, &consent_label);
+    click_node(&mut ctx, &mut app, &mut step, Role::Button, &start_label);
+
+    // Wait for the real in-process core to download, verify, and auto-apply Test vad
+    // (removing both SETUP_NEEDS_VAD and VAD_MISSING_NOTE above the catalog).
+    let in_use = model_catalog::status::IN_USE.to_string();
+    eventually("Test vad finishes downloading and becomes in use", || {
+        step(&mut ctx, &mut app, 2);
+        std::thread::sleep(Duration::from_millis(15));
+        let applied = !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty();
+        let shown = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s == in_use));
+        applied && shown
+    });
+    step(&mut ctx, &mut app, 4);
+
+    let after_vad_y = label_y(&ctx, "Test vad").expect("Test vad card stays visible");
+    assert!(
+        (after_vad_y - before_vad_y).abs() < 1.0,
+        "Test vad card shifted after download + auto-apply: before={before_vad_y}, after={after_vad_y}"
+    );
+    assert!(run.link.shutdown(TIMEOUT));
+}
