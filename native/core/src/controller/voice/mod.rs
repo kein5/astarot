@@ -2182,6 +2182,12 @@ impl Core {
         }
     }
 
+    /// Whether voice output currently routes into the virtual microphone (Windows virtual cable
+    /// or Linux managed PipeWire route).
+    pub fn speaks_into_virtual_mic(&self) -> bool {
+        self.voice().is_some_and(|voice| voice.speaks_into_virtual_mic())
+    }
+
     /// Translation being turned off only revokes microphone speech of translations.
     pub(crate) fn cancel_translated_mic_voice(&self) {
         if let Some(voice) = self.voice() {

@@ -168,7 +168,7 @@ impl Project {
     }
 
     pub(super) fn edit(&mut self, op: Edit) -> Result<()> {
-        match op {
+        let result = match op {
             Edit::Set { key, value } => self.parameter(&key, &value),
             Edit::Connect { from, to, on } => self.connection(&from, &to, on),
             Edit::Add { kind, id, source } => {
@@ -191,7 +191,11 @@ impl Project {
                     .ok_or(UnsupportedInSchema)?;
                 self.file_edge(source, fmt, false)
             }
+        };
+        if result.is_ok() {
+            self.sync_graph();
         }
+        result
     }
 }
 
@@ -208,6 +212,7 @@ impl Graph {
             engines: TabEngines::from_stored(&tx["engines"]),
             routes: RouteSwitches::default(),
             files: [0; 4],
+            graph: super::super::free_graph::FreeGraph::default(),
             unresolved: vec![],
         };
         for (i, id) in ROUTE_IDS.iter().enumerate() {
@@ -233,6 +238,7 @@ impl Graph {
         if project.graph() != self {
             return Err(invalid("expected canonical nodes and directed edges"));
         }
+        project.sync_graph();
         project.checked()
     }
 }
