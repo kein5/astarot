@@ -195,6 +195,8 @@ pub struct NodeGraphView {
     focus_inspector_next: bool,
     /// True after the user clicks Emergency Stop (`StopAll`) until core confirms stopped or failed.
     pub stop_pending: bool,
+    /// Sequence number of `Projects::last_stop` observed when `StopAll` was requested.
+    stop_pending_after: u64,
     /// True after core confirms Emergency Stop (`StopAll`) until any route or file recording resumes.
     pub emergency_stopped: bool,
     pub metrics: GraphLayoutMetrics,
@@ -219,6 +221,7 @@ impl Default for NodeGraphView {
             search: SearchPanel::default(),
             focus_inspector_next: false,
             stop_pending: false,
+            stop_pending_after: 0,
             emergency_stopped: false,
             metrics: GraphLayoutMetrics::default(),
         }
@@ -451,14 +454,12 @@ impl NodeGraphView {
         self.ensure_draft(cx.projects);
         let any_live = !cx.audience.active_routes.is_empty() || cx.audience.recording_files.is_some();
         if self.stop_pending {
-            if !cx.projects.stopping {
-                if cx.projects.notice == Some(flow_text::STOPPED) && !any_live {
-                    self.stop_pending = false;
-                    self.emergency_stopped = true;
-                } else if cx.projects.notice == Some(flow_text::STOP_FAILED) {
-                    self.stop_pending = false;
-                    self.emergency_stopped = false;
-                }
+            if !cx.projects.stopping
+                && let Some((seq, ok)) = cx.projects.last_stop
+                && seq > self.stop_pending_after
+            {
+                self.stop_pending = false;
+                self.emergency_stopped = ok && !any_live;
             }
         } else if self.emergency_stopped && any_live {
             self.emergency_stopped = false;
@@ -814,6 +815,7 @@ impl NodeGraphView {
                         .response()
                 });
                 if stop_all.clicked() && can_stop_all {
+                    self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
                     self.stop_pending = true;
                     self.emergency_stopped = false;
                     actions.push(NodeGraphAction::StopAll);
@@ -1437,6 +1439,7 @@ mod tests {
             prepared: None,
             busy: false,
             stopping: false,
+            last_stop: None,
             notice: None,
         }
     }
@@ -1640,14 +1643,16 @@ mod tests {
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&flow_text::STOPPING.to_string()))));
         assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
 
-        // Once core confirms STOPPED with all routes idle, emergency_stopped activates!
+        // Once core confirms STOPPED with all routes idle, emergency_stopped activates even if a
+        // concurrent file operation overwrote `Projects::notice` with a file notice (e.g. IMPORTED)!
         host.projects.stopping = false;
         host.projects.busy = false;
-        host.projects.notice = Some(flow_text::STOPPED);
+        host.projects.last_stop = Some((1, true));
+        host.projects.notice = Some(flow_text::FILE_ERROR);
         host.audience.active_routes.clear();
         host.audience.has_external_audience = false;
         let _ = ctx.frame(&mut target, &mut host);
-        assert!(!host.view.stop_pending);
+        assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
         assert!(host.view.emergency_stopped);
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
     }

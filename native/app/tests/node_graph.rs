@@ -510,6 +510,7 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         prepared: None,
         busy: false,
         stopping: false,
+        last_stop: None,
         notice: None,
     };
 

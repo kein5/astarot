@@ -1953,6 +1953,7 @@ impl App for SettingsApp {
                     prepared: None,
                     busy: false,
                     stopping: false,
+                    last_stop: None,
                     notice: None,
                 };
                 let state = astarot_core::controller::messages::plan::view_state::GraphViewState::load(
