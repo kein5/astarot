@@ -175,6 +175,16 @@ impl Project {
             .all(|id| self.graph.nodes.iter().any(|n| n.id == *id))
     }
 
+    fn route_kinds(route_id: &str) -> Option<(&'static str, &'static str)> {
+        match route_id {
+            "mic_chatbox" => Some(("core.mic", "core.chatbox")),
+            "chat_chatbox" => Some(("core.chat", "core.chatbox")),
+            "speaker_caption" => Some(("core.speaker", "core.caption")),
+            "ocr_caption" => Some(("core.ocr", "core.caption")),
+            _ => None,
+        }
+    }
+
     /// Single owner for projecting this project's `FreeGraph` into runtime `routes` and `files`.
     pub fn sync_runtime_from_graph(&mut self) {
         let (routes, files, _tab) = self.graph.derive_runtime_state(&self.routes);
@@ -182,14 +192,23 @@ impl Project {
         self.files = files;
     }
 
+    /// Returns true if `self.routes`, `self.files`, and `self.tab` agree with what
+    /// [`free_graph::FreeGraph::derive_runtime_state`] derives from `self.graph`.
+    pub fn is_runtime_in_sync_with_graph(&self) -> bool {
+        let (g_routes, g_files, g_tab) = self.graph.derive_runtime_state(&self.routes);
+        g_routes == self.routes
+            && g_files == self.files
+            && g_tab.as_deref().is_none_or(|gt| gt == self.tab)
+    }
+
     /// Synchronizes legacy route/tab/file fields into the free-placement graph while preserving
     /// node coordinates, user-added nodes, custom names, custom edges, intentionally empty graphs,
     /// `requires` declarations, `templateOrigin` metadata, and non-destructive Stage 2 toggles.
     ///
-    /// When the graph already derives the same `routes` and `files` as `self`, this method is a
-    /// lossless no-op (never overwriting edges when a node is disabled and never deleting paused
-    /// or disconnected file cards). Non-canonical file nodes (such as `tpl.srt` in the Streaming
-    /// template) project their active state into `self.files` without spawning duplicate
+    /// When the graph already derives the same `routes`, `files`, and `tab` as `self`, this method
+    /// is a lossless no-op (never overwriting edges when a node is disabled and never deleting
+    /// paused or disconnected file cards). Non-canonical file nodes (such as `tpl.srt` in the
+    /// Streaming template) project their active state into `self.files` without spawning duplicate
     /// `out.file.*` nodes.
     pub fn sync_graph(&mut self) {
         if self.graph.nodes.is_empty() {
@@ -202,11 +221,13 @@ impl Project {
                 return;
             }
             // Empty workflow with explicit file outputs added (e.g. via CLI `graph add ... file.srt`):
-            // materialize only the requested canonical file output nodes without reviving the 15 defaults.
+            // materialize only the requested canonical file output nodes without reviving the 15 defaults,
+            // and mark them `standalone: true` so adding unrelated nodes later keeps them active.
             let canonical =
                 free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
-            for cn in canonical.nodes {
+            for mut cn in canonical.nodes {
                 if cn.id.starts_with("out.file.") {
+                    cn.settings.insert("standalone".into(), json!(true));
                     self.graph.nodes.push(cn);
                 }
             }
@@ -227,6 +248,35 @@ impl Project {
                 }
             }
         }
+        // Keep `tab` synchronized on ALL `core.translate` nodes (including templates like `tpl.tx`
+        // and user-added translation nodes) so CLI/Inspector tab edits never leave `tab` diverged.
+        for node in &mut self.graph.nodes {
+            if node.kind == "core.translate" {
+                node.settings.insert("tab".into(), json!(self.tab));
+            }
+        }
+        // Keep `translate` synchronized on non-canonical `core.translate` nodes lying on each route.
+        for rid in Self::ROUTE_IDS {
+            let Some((src_kind, sink_kind)) = Self::route_kinds(rid) else {
+                continue;
+            };
+            let canonical_tx = match rid {
+                "mic_chatbox" => "tx.mic",
+                "chat_chatbox" => "tx.chat",
+                "speaker_caption" => "tx.speaker",
+                _ => "tx.ocr",
+            };
+            if self.graph.nodes.iter().any(|n| n.id == canonical_tx) {
+                continue;
+            }
+            let route_nodes = self.graph.nodes_between_kinds(&[src_kind], &[sink_kind], false);
+            let want_translate = self.routes.get(rid).translate;
+            for node in &mut self.graph.nodes {
+                if node.kind == "core.translate" && route_nodes.contains(&node.id) {
+                    node.settings.insert("translate".into(), json!(want_translate));
+                }
+            }
+        }
 
         // Reconcile file outputs only where `self.files` and `derived_files` disagree.
         for (src_idx, source) in files::SOURCES.iter().enumerate() {
@@ -241,8 +291,14 @@ impl Project {
                     if !self.graph.nodes.iter().any(|n| n.id == node_id)
                         && let Some(cn) = canonical.nodes.iter().find(|n| n.id == node_id)
                     {
+                        let mut node_to_add = cn.clone();
+                        let has_upstream = free_graph::canonical_file_upstream(&node_id)
+                            .is_some_and(|(_, up)| self.graph.nodes.iter().any(|n| n.id == up));
+                        if !has_upstream {
+                            node_to_add.settings.insert("standalone".into(), json!(true));
+                        }
                         added_file_nodes.insert(node_id);
-                        self.graph.nodes.push(cn.clone());
+                        self.graph.nodes.push(node_to_add);
                     }
                 } else if !want && have {
                     if self.graph.has_active_non_canonical_file(src_idx, bit) {
@@ -347,6 +403,9 @@ impl Project {
             if candidate.graph.nodes.iter().any(|n| n.id == node_id) {
                 candidate.graph.remove_node(&node_id)?;
             }
+            // Only disable non-canonical file nodes (`!id.starts_with("out.file.")`) feeding this
+            // slot so sibling canonical cards sharing `tts.self` (e.g. `out.file.chat.wav` when
+            // turning off `out.file.mic.wav`) are never collaterally disabled.
             let target_kind = format!("core.file.{fmt}");
             if let Some(src_kind) = free_graph::source_kind_for_index(source_index) {
                 let to_disable: Vec<String> = candidate
@@ -354,7 +413,8 @@ impl Project {
                     .nodes
                     .iter()
                     .filter(|n| {
-                        n.kind == target_kind
+                        !n.id.starts_with("out.file.")
+                            && n.kind == target_kind
                             && candidate.graph.node_is_enabled_in_graph(&n.id)
                             && candidate.graph.nodes.iter().any(|m| {
                                 m.kind == src_kind
@@ -368,6 +428,9 @@ impl Project {
                 }
             }
             candidate.sync_runtime_from_graph();
+            if candidate.files[source_index] & bit != 0 {
+                return Err(free_graph::GraphEditError::UpstreamUnavailable);
+            }
         }
 
         let changed = candidate != *self;
@@ -377,18 +440,54 @@ impl Project {
         Ok(changed)
     }
 
-    /// Atomically toggles a canonical route from the Inspector while keeping graph nodes, edges,
-    /// and `Project.routes` strictly consistent. Never bypasses consent on an explicitly disabled,
-    /// unconfirmed `out.chatbox` node, and refuses if required edges or nodes are missing.
+    /// Atomically toggles a route from the Inspector while keeping graph nodes, edges, and
+    /// `Project.routes` strictly consistent (for both canonical and custom wiring). Never bypasses
+    /// consent on an explicitly disabled, unconfirmed `core.chatbox` node, and refuses with
+    /// [`free_graph::GraphEditError::UpstreamUnavailable`] whenever the resulting derived route
+    /// state cannot match the requested `on` value without breaking sibling routes.
     pub fn set_route_enabled(
         &mut self,
         route_id: &str,
         on: bool,
     ) -> Result<bool, free_graph::GraphEditError> {
+        let Some((src_kind, sink_kind)) = Self::route_kinds(route_id) else {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
+        };
         let mut candidate = self.clone();
         if candidate.routes.get_mut(route_id).is_none() {
             return Err(free_graph::GraphEditError::UpstreamUnavailable);
         }
+        let sibling_nodes = |g: &free_graph::FreeGraph, want_on: bool, enabled_only: bool| {
+            let mut set = std::collections::BTreeSet::new();
+            for other_id in Self::ROUTE_IDS {
+                if other_id != route_id
+                    && self.routes.get(other_id).on == want_on
+                    && let Some((osrc, osink)) = Self::route_kinds(other_id)
+                {
+                    set.extend(g.nodes_between_kinds(&[osrc], &[osink], enabled_only));
+                }
+            }
+            set
+        };
+        let set_exclusive_edges = |cand: &mut Project,
+                                       protected: &std::collections::BTreeSet<String>,
+                                       enable: bool,
+                                       sink_only: bool| {
+            let target_sub = cand.graph.nodes_between_kinds(&[src_kind], &[sink_kind], !enable);
+            let sink_ids: std::collections::BTreeSet<String> = if sink_only {
+                cand.graph.nodes.iter().filter(|n| n.kind == sink_kind).map(|n| n.id.clone()).collect()
+            } else {
+                std::collections::BTreeSet::new()
+            };
+            for e in &mut cand.graph.edges {
+                let in_target = target_sub.contains(&e.from[0]) && target_sub.contains(&e.to[0]);
+                let shared = protected.contains(&e.from[0]) && protected.contains(&e.to[0]);
+                if e.is_enabled() != enable && in_target && !shared && (!sink_only || sink_ids.contains(&e.to[0])) {
+                    e.enabled = if enable { None } else { Some(false) };
+                }
+            }
+            cand.sync_runtime_from_graph();
+        };
         if on {
             let chain: &[&str] = match route_id {
                 "mic_chatbox" => &["in.mic", "asr.mic", "tx.mic", "out.chatbox"],
@@ -418,8 +517,12 @@ impl Project {
             }
             candidate.sync_graph();
             candidate.sync_runtime_from_graph();
+            // For custom paths (e.g. `in.mic -> new_asr -> out.chatbox`) previously disabled by
+            // `set_route_enabled(..., false)`, re-enable disabled edges exclusively on this route's
+            // structural subgraph (never enabling unconfirmed consent nodes or sibling routes).
             if !candidate.routes.get(route_id).on {
-                return Err(free_graph::GraphEditError::UpstreamUnavailable);
+                let protected = sibling_nodes(&candidate.graph, false, false);
+                set_exclusive_edges(&mut candidate, &protected, true, false);
             }
         } else {
             if let Some(r) = candidate.routes.get_mut(route_id) {
@@ -427,6 +530,22 @@ impl Project {
             }
             candidate.sync_graph();
             candidate.sync_runtime_from_graph();
+            // For custom wiring (e.g. `in.mic -> new_asr -> out.chatbox`), disable enabled edges
+            // entering the sink first (then exclusive upstream edges if sink edge is shared),
+            // without collaterally breaking any sibling currently-ON route.
+            if candidate.routes.get(route_id).on {
+                let other_on_nodes = sibling_nodes(&candidate.graph, true, true);
+                set_exclusive_edges(&mut candidate, &other_on_nodes, false, true);
+                if candidate.routes.get(route_id).on {
+                    set_exclusive_edges(&mut candidate, &other_on_nodes, false, false);
+                }
+            }
+        }
+        let changed_sibling = Self::ROUTE_IDS
+            .iter()
+            .any(|&other| other != route_id && candidate.routes.get(other).on != self.routes.get(other).on);
+        if candidate.routes.get(route_id).on != on || changed_sibling {
+            return Err(free_graph::GraphEditError::UpstreamUnavailable);
         }
         let changed = candidate != *self;
         if changed {
@@ -864,7 +983,7 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
-        if draft.graph.validate().is_err() {
+        if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
         }
         draft.revision = draft.revision.checked_add(1).ok_or(ErrorKind::InvalidData)?;
@@ -1666,5 +1785,232 @@ mod tests {
             "applied Streaming template with tpl.srt enabled must be accepted by file recorder"
         );
         core.stop_files();
+    }
+
+    #[test]
+    fn field_matrix_and_round3_regressions_match_across_canonical_template_and_custom_wiring() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec_dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+
+        // --- Thread 1 (Major): CLI `translate.tab=2` on saved Listening template updates `tpl.tx.tab`
+        //     and reloads editable with runtime `delivery_inputs().tab == "2"`; unrepresentable CLI edit
+        //     returns error before mutating disk. ---
+        let mut tpl_listen = core.default_project().duplicate("ListenTab".into());
+        tpl_listen.routes.get_mut("speaker_caption").unwrap().translate = false;
+        tpl_listen.graph = free_graph::WorkflowTemplate::Listening.build_graph("1");
+        tpl_listen.sync_runtime_from_graph();
+        // Thread 5 (Minor): Listening template `tpl.tx` has `translate: true`, so even when default
+        // config had `speaker_caption.translate = false`, turning Listening nodes ON derives `translate: true`.
+        for id in ["tpl.speaker", "tpl.asr", "tpl.tx", "tpl.caption"] {
+            tpl_listen.graph.set_node_enabled(id, true).unwrap();
+        }
+        tpl_listen.sync_runtime_from_graph();
+        assert!(tpl_listen.routes.get("speaker_caption").on);
+        assert!(
+            tpl_listen.routes.get("speaker_caption").translate,
+            "template route must derive translate=true from tpl.tx"
+        );
+        let saved_listen = core.save_project(tpl_listen).unwrap();
+        let store = graph::Library { directory: dir.path() };
+        let tab_edit = store.execute(
+            graph::Request::MutateGraph {
+                id: saved_listen.id,
+                ops: vec![graph::Edit::Set { key: "translate.tab".into(), value: "2".into() }],
+            },
+            Some(saved_listen.revision),
+            false,
+        );
+        assert!(tab_edit.is_ok(), "CLI tab change on template must succeed: {tab_edit:?}");
+        let reloaded_listen = core.saved_projects().into_iter().find(|p| p.id == saved_listen.id).unwrap();
+        assert!(reloaded_listen.unresolved.is_empty(), "reloaded template after CLI tab edit must stay editable");
+        assert_eq!(reloaded_listen.tab, "2");
+        assert_eq!(
+            reloaded_listen.graph.nodes.iter().find(|n| n.id == "tpl.tx").unwrap().settings.get("tab"),
+            Some(&json!("2"))
+        );
+        assert!(core.select_project(reloaded_listen.clone(), core.delivery_epoch()));
+        assert_eq!(core.delivery_inputs().tab, "2");
+        assert!(core.output_route(Some("speaker_caption")).on);
+        assert!(core.output_route(Some("speaker_caption")).translate);
+        // Unrepresentable CLI route edit (`route.mic_chatbox.on=true` on Listening template with no mic/chatbox)
+        // must fail BEFORE mutating the file on disk.
+        let disk_before = std::fs::read_to_string(core.project_path(saved_listen.id)).unwrap();
+        let bad_cli = store.execute(
+            graph::Request::MutateGraph {
+                id: saved_listen.id,
+                ops: vec![graph::Edit::Set { key: "route.mic_chatbox.on".into(), value: "true".into() }],
+            },
+            Some(reloaded_listen.revision),
+            false,
+        );
+        assert!(bad_cli.is_err(), "unrepresentable CLI route edit on template must error");
+        assert_eq!(std::fs::read_to_string(core.project_path(saved_listen.id)).unwrap(), disk_before);
+
+        // --- Thread 2 (Minor): Inspector turning OFF mic WAV keeps sibling canonical chat WAV ON. ---
+        let mut p_wav = core.default_project().duplicate("BothWavs".into());
+        p_wav.files = [files::WAV, files::WAV, 0, 0];
+        p_wav.sync_graph();
+        assert!(p_wav.set_file_output_enabled(0, files::WAV, false).unwrap());
+        assert_eq!(p_wav.files[0] & files::WAV, 0);
+        assert_eq!(p_wav.files[1] & files::WAV, files::WAV, "sibling canonical chat WAV must stay enabled");
+        assert!(p_wav.graph.nodes.iter().any(|n| n.id == "out.file.chat.wav"));
+        let saved_wav = core.save_project(p_wav).unwrap();
+        let reloaded_wav = core.saved_projects().into_iter().find(|p| p.id == saved_wav.id).unwrap();
+        assert!(reloaded_wav.unresolved.is_empty());
+        assert!(core.select_project(reloaded_wav.clone(), core.delivery_epoch()));
+        assert_eq!(core.active_project().unwrap().files[0] & files::WAV, 0);
+        assert_eq!(core.active_project().unwrap().files[1] & files::WAV, files::WAV);
+        assert!(core.start_files(&reloaded_wav, rec_dir.path(), core.delivery_epoch()).is_ok());
+        core.stop_files();
+
+        // --- Thread 3 (Major): Custom wiring `in.mic -> new_asr -> out.chatbox` can be turned OFF
+        //     and back ON via `set_route_enabled` without breaking sibling `chat_chatbox`. ---
+        let mut p_custom = core.default_project().duplicate("CustomRoute".into());
+        p_custom.routes.get_mut("mic_chatbox").unwrap().on = true;
+        p_custom.routes.get_mut("chat_chatbox").unwrap().on = true;
+        p_custom.sync_graph();
+        let new_asr = p_custom.graph.add_node("core.asr", [400, 120]).unwrap();
+        p_custom.graph.connect_ports("in.mic", "audio", &new_asr, "audio").unwrap();
+        p_custom.graph.connect_ports(&new_asr, "text", "out.chatbox", "text").unwrap();
+        p_custom.sync_runtime_from_graph();
+        assert!(p_custom.routes.get("mic_chatbox").on);
+        assert!(p_custom.set_route_enabled("mic_chatbox", false).unwrap());
+        assert!(!p_custom.routes.get("mic_chatbox").on, "custom mic->chatbox route must turn off");
+        let saved_custom_off = core.save_project(p_custom).unwrap();
+        let mut reloaded_custom = core.saved_projects().into_iter().find(|p| p.id == saved_custom_off.id).unwrap();
+        assert!(reloaded_custom.unresolved.is_empty());
+        assert!(core.select_project(reloaded_custom.clone(), core.delivery_epoch()));
+        assert!(!core.output_route(Some("mic_chatbox")).on);
+        // Re-enable custom route cleanly.
+        assert!(reloaded_custom.set_route_enabled("mic_chatbox", true).unwrap());
+        assert!(reloaded_custom.routes.get("mic_chatbox").on);
+        let saved_custom_on = core.save_project(reloaded_custom).unwrap();
+        let reloaded_custom_on = core.saved_projects().into_iter().find(|p| p.id == saved_custom_on.id).unwrap();
+        assert!(core.select_project(reloaded_custom_on, core.delivery_epoch()));
+        assert!(core.output_route(Some("mic_chatbox")).on);
+
+        // --- Thread 6 (Minor): Empty workflow + explicit chat SRT stays active after adding unrelated
+        //     disconnected glossary node; explicitly connecting then disconnecting clears the bit. ---
+        let mut p_empty = core.default_project().duplicate("StandaloneFile".into());
+        p_empty.graph = free_graph::WorkflowTemplate::Empty.build_graph("1");
+        p_empty.files = [0, files::SRT, 0, 0];
+        p_empty.sync_graph();
+        let _unrelated = p_empty.graph.add_node("core.glossary", [400, 200]).unwrap();
+        p_empty.sync_runtime_from_graph();
+        assert_eq!(p_empty.files[1] & files::SRT, files::SRT, "unrelated node must not clear standalone file bit");
+        let saved_standalone = core.save_project(p_empty).unwrap();
+        let reloaded_standalone = core.saved_projects().into_iter().find(|p| p.id == saved_standalone.id).unwrap();
+        assert!(reloaded_standalone.unresolved.is_empty());
+        assert!(core.select_project(reloaded_standalone.clone(), core.delivery_epoch()));
+        assert_eq!(core.active_project().unwrap().files[1] & files::SRT, files::SRT);
+
+        // --- Thread 7 (Minor): Disabling an inserted intermediate node (`asr.mic -> glossary -> tx.mic -> out.file.mic.srt`)
+        //     clears mic SRT bit; re-enabling restores it; disconnecting chatbox keeps SRT active. ---
+        let mut p_mid = core.default_project().duplicate("MidUpstream".into());
+        p_mid.files[0] |= files::SRT;
+        p_mid.sync_graph();
+        let gl = p_mid.graph.add_node("core.glossary", [540, 32]).unwrap();
+        p_mid.graph.connect_ports("asr.mic", "text", &gl, "text").unwrap();
+        p_mid.graph.connect_ports(&gl, "text", "tx.mic", "text").unwrap();
+        p_mid.sync_runtime_from_graph();
+        assert_eq!(p_mid.files[0] & files::SRT, files::SRT);
+
+        p_mid.graph.set_node_enabled(&gl, false).unwrap();
+        p_mid.sync_runtime_from_graph();
+        assert_eq!(p_mid.files[0] & files::SRT, 0, "disabling upstream glossary must clear mic SRT bit");
+        let saved_mid_off = core.save_project(p_mid).unwrap();
+        let mut reloaded_mid_off = core.saved_projects().into_iter().find(|p| p.id == saved_mid_off.id).unwrap();
+        assert!(reloaded_mid_off.unresolved.is_empty());
+        assert!(core.select_project(reloaded_mid_off.clone(), core.delivery_epoch()));
+        assert_eq!(core.active_project().unwrap().files[0] & files::SRT, 0);
+
+        reloaded_mid_off.graph.set_node_enabled(&gl, true).unwrap();
+        assert!(reloaded_mid_off.graph.disconnect_edge("tx.mic", "text", "out.chatbox", "text").is_some());
+        reloaded_mid_off.sync_runtime_from_graph();
+        assert!(!reloaded_mid_off.routes.get("mic_chatbox").on);
+        assert_eq!(
+            reloaded_mid_off.files[0] & files::SRT,
+            files::SRT,
+            "re-enabling glossary restores mic SRT even with chatbox disconnected"
+        );
+        let saved_mid_on = core.save_project(reloaded_mid_off).unwrap();
+        let reloaded_mid_on = core.saved_projects().into_iter().find(|p| p.id == saved_mid_on.id).unwrap();
+        assert!(reloaded_mid_on.unresolved.is_empty());
+        assert!(core.select_project(reloaded_mid_on, core.delivery_epoch()));
+        assert!(!core.output_route(Some("mic_chatbox")).on);
+        assert_eq!(core.active_project().unwrap().files[0] & files::SRT, files::SRT);
+
+        // --- Table-driven 3-shape matrix verification (Canonical, Template, Custom wiring):
+        //     save -> reload -> select_project -> delivery_inputs / output_route / files match. ---
+        let canonical_case = {
+            let mut p = core.default_project().duplicate("MatrixCanonical".into());
+            p.tab = "2".into();
+            p.routes.get_mut("mic_chatbox").unwrap().on = true;
+            p.routes.get_mut("mic_chatbox").unwrap().translate = false;
+            p.routes.get_mut("chat_chatbox").unwrap().on = false;
+            p.files = [files::TXT, 0, 0, 0];
+            p.sync_graph();
+            p
+        };
+        let template_case = {
+            let mut p = core.default_project().duplicate("MatrixTemplate".into());
+            p.tab = "2".into();
+            p.graph = free_graph::WorkflowTemplate::Streaming.build_graph("2");
+            for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
+                p.graph.set_node_enabled(id, true).unwrap();
+            }
+            p.sync_runtime_from_graph();
+            p
+        };
+        let custom_case = {
+            let mut p = core.default_project().duplicate("MatrixCustom".into());
+            p.tab = "3".into();
+            p.routes.get_mut("speaker_caption").unwrap().translate = true;
+            p.files = [files::SRT, 0, 0, 0];
+            p.sync_graph();
+            let gl_c = p.graph.add_node("core.glossary", [560, 80]).unwrap();
+            p.graph.connect_ports("tx.mic", "text", &gl_c, "text").unwrap();
+            p.graph.connect_ports(&gl_c, "text", "out.file.mic.srt", "text").unwrap();
+            p.sync_runtime_from_graph();
+            p
+        };
+        for (label, case_plan) in [
+            ("canonical", canonical_case),
+            ("template", template_case),
+            ("custom", custom_case),
+        ] {
+            let expected_tab = case_plan.tab.clone();
+            let expected_routes = case_plan.routes.clone();
+            let expected_files = case_plan.files;
+            let expected_own = case_plan.own.clone();
+            let expected_targets = case_plan.targets.clone();
+            let expected_engines = case_plan.engines.clone();
+            let saved = core.save_project(case_plan).unwrap();
+            let reloaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
+            assert!(reloaded.unresolved.is_empty(), "{label} must reload editable: {:?}", reloaded.unresolved);
+            assert_eq!(reloaded.tab, expected_tab, "{label} tab");
+            assert_eq!(reloaded.routes, expected_routes, "{label} routes");
+            assert_eq!(reloaded.files, expected_files, "{label} files");
+            assert_eq!(reloaded.own, expected_own, "{label} own");
+            assert_eq!(reloaded.targets, expected_targets, "{label} targets");
+            assert_eq!(reloaded.engines, expected_engines, "{label} engines");
+            assert!(core.select_project(reloaded.clone(), core.delivery_epoch()), "{label} select_project");
+            let inputs = core.delivery_inputs();
+            assert_eq!(inputs.tab, expected_tab, "{label} runtime tab");
+            assert_eq!(core.active_project().unwrap().files, expected_files, "{label} runtime files");
+            for rid in Project::ROUTE_IDS {
+                assert_eq!(
+                    core.output_route(Some(rid)).on,
+                    expected_routes.get(rid).on,
+                    "{label} runtime route {rid}.on"
+                );
+                assert_eq!(
+                    core.output_route(Some(rid)).translate,
+                    expected_routes.get(rid).translate,
+                    "{label} runtime route {rid}.translate"
+                );
+            }
+        }
     }
 }

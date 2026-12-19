@@ -954,6 +954,11 @@ impl FreeGraph {
         }
 
         self.edges = candidate.edges;
+        // Once an incoming wire is explicitly connected to a standalone file output node, clear
+        // the `standalone` marker so a subsequent disconnect clears the file bit normally.
+        if let Some(dst_mut) = self.nodes.iter_mut().find(|n| n.id == to_node) {
+            dst_mut.settings.remove("standalone");
+        }
         if removed.is_empty() {
             Ok(ConnectOutcome::Added)
         } else {
@@ -1057,8 +1062,24 @@ impl FreeGraph {
                 }
             }
             for (dst_node, dst_port, out_enabled) in grouped_outputs {
+                // Inspect existing unrelated incoming edges already targeting `(dst_node, dst_port)`:
+                // - If an unrelated edge comes from a different `(from_node, from_port)`, splicing
+                //   into a single-input port would silently overwrite it -> refuse without mutating.
+                // - If an unrelated edge already connects the SAME `(src_node, src_port)`, preserve
+                //   its enabled state with OR so a disabled spliced path never disables an existing
+                //   enabled direct wire.
+                let mut existing_same_enabled = false;
+                for existing in &candidate.edges {
+                    if existing.to[0] == dst_node && existing.to[1] == dst_port {
+                        if existing.from[0] != src_node || existing.from[1] != src_port {
+                            return Err(GraphEditError::SpliceAmbiguousInputs);
+                        }
+                        existing_same_enabled |= existing.is_enabled();
+                    }
+                }
                 candidate.connect_ports(src_node, src_port, dst_node, dst_port)?;
-                if !(inc_enabled && out_enabled)
+                let final_enabled = existing_same_enabled || (inc_enabled && out_enabled);
+                if !final_enabled
                     && let Some(new_edge) = candidate.edges.iter_mut().find(|e| {
                         e.from[0] == src_node
                             && e.from[1] == src_port
@@ -1170,26 +1191,129 @@ impl FreeGraph {
         self.has_enabled_path_in_graph(start_id, target_id)
     }
 
+    /// Collects all nodes lying on at least one directed path from any node matching `source_kinds`
+    /// to any node matching `sink_kinds` (`forward ∩ backward`). When `enabled_only` is true,
+    /// traverses only enabled nodes ([`Self::node_is_enabled_in_graph`]) and enabled edges.
+    pub fn nodes_between_kinds(
+        &self,
+        source_kinds: &[&str],
+        sink_kinds: &[&str],
+        enabled_only: bool,
+    ) -> BTreeSet<String> {
+        let node_ok = |id: &str| !enabled_only || self.node_is_enabled_in_graph(id);
+        let edge_ok = |e: &GraphEdge| !enabled_only || e.is_enabled();
+
+        let mut forward = BTreeSet::new();
+        let mut fq = VecDeque::new();
+        for n in &self.nodes {
+            if source_kinds.contains(&n.kind.as_str())
+                && node_ok(&n.id)
+                && forward.insert(n.id.clone())
+            {
+                fq.push_back(n.id.clone());
+            }
+        }
+        while let Some(cur) = fq.pop_front() {
+            for e in &self.edges {
+                if e.from[0] == cur
+                    && edge_ok(e)
+                    && node_ok(&e.to[0])
+                    && forward.insert(e.to[0].clone())
+                {
+                    fq.push_back(e.to[0].clone());
+                }
+            }
+        }
+
+        let mut backward = BTreeSet::new();
+        let mut bq = VecDeque::new();
+        for n in &self.nodes {
+            if sink_kinds.contains(&n.kind.as_str())
+                && node_ok(&n.id)
+                && backward.insert(n.id.clone())
+            {
+                bq.push_back(n.id.clone());
+            }
+        }
+        while let Some(cur) = bq.pop_front() {
+            for e in &self.edges {
+                if e.to[0] == cur
+                    && edge_ok(e)
+                    && node_ok(&e.from[0])
+                    && backward.insert(e.from[0].clone())
+                {
+                    bq.push_back(e.from[0].clone());
+                }
+            }
+        }
+
+        forward.intersection(&backward).cloned().collect()
+    }
+
     /// Returns true if any enabled node of `source_kind` has an enabled path to any enabled node
     /// of `sink_kind`.
     pub fn has_enabled_kind_path(&self, source_kind: &str, sink_kind: &str) -> bool {
-        let sinks: BTreeSet<&str> = self
-            .nodes
-            .iter()
-            .filter(|n| n.kind == sink_kind && self.node_is_enabled_in_graph(&n.id))
-            .map(|n| n.id.as_str())
-            .collect();
-        if sinks.is_empty() {
+        !self.nodes_between_kinds(&[source_kind], &[sink_kind], true).is_empty()
+    }
+
+    /// Returns true if there is a directed path from `start_id` to `target_id` suitable for
+    /// canonical recording upstream validation: every node along the path (including user-added
+    /// intermediate nodes like `core.glossary`) must be enabled, except canonical `upstream_chain`
+    /// nodes are only blocked by an explicit `enabled: false` (independent of `mic_chatbox.on`),
+    /// and canonical route edges between chain nodes may carry `enabled: Some(false)` when the
+    /// sibling chatbox/caption route is off.
+    fn has_canonical_recording_upstream_path(
+        &self,
+        start_id: &str,
+        target_id: &str,
+        upstream_chain: &[&str],
+    ) -> bool {
+        let node_ok = |id: &str| {
+            if upstream_chain.contains(&id) {
+                self.nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .is_some_and(|n| n.explicit_enabled() != Some(false))
+            } else {
+                self.node_is_enabled_in_graph(id)
+            }
+        };
+        let is_canonical_upstream_edge = |e: &GraphEdge| {
+            matches!(
+                (e.from[0].as_str(), e.to[0].as_str()),
+                ("in.mic", "asr.mic")
+                    | ("asr.mic", "tx.mic")
+                    | ("tx.mic", "tts.self")
+                    | ("in.chat", "tx.chat")
+                    | ("tx.chat", "tts.self")
+                    | ("in.speaker", "asr.speaker")
+                    | ("asr.speaker", "tx.speaker")
+                    | ("in.ocr", "tx.ocr")
+            )
+        };
+        if !node_ok(start_id) || !node_ok(target_id) {
             return false;
         }
-        for src in self
-            .nodes
-            .iter()
-            .filter(|n| n.kind == source_kind && self.node_is_enabled_in_graph(&n.id))
-        {
-            for &sink in &sinks {
-                if self.has_enabled_path_in_graph(&src.id, sink) {
-                    return true;
+        if start_id == target_id {
+            return true;
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(start_id);
+        queue.push_back(start_id);
+        while let Some(cur) = queue.pop_front() {
+            for e in &self.edges {
+                if e.from[0] == cur && (e.is_enabled() || is_canonical_upstream_edge(e)) {
+                    let next = e.to[0].as_str();
+                    if !node_ok(next) {
+                        continue;
+                    }
+                    if next == target_id {
+                        return true;
+                    }
+                    if visited.insert(next) {
+                        queue.push_back(next);
+                    }
                 }
             }
         }
@@ -1200,7 +1324,7 @@ impl FreeGraph {
     ///
     /// Both UI edits (node toggles, consent approval, wiring, deletion, templates, undo/redo,
     /// inspector changes) and schema 3 decode/save reconciliation use this derivation so the
-    /// same graph always produces the exact same runtime `routes` and `files`.
+    /// same graph always produces the exact same runtime `routes`, `files`, and `tab`.
     pub fn derive_runtime_state(
         &self,
         base_routes: &RouteSwitches,
@@ -1215,7 +1339,8 @@ impl FreeGraph {
         let mut tab: Option<String> = None;
         for (route_id, tx_id, src_kind, sink_kind) in ROUTE_SPECS {
             if let Some(r) = routes.get_mut(route_id) {
-                r.on = self.has_enabled_kind_path(src_kind, sink_kind);
+                let enabled_sub = self.nodes_between_kinds(&[src_kind], &[sink_kind], true);
+                r.on = !enabled_sub.is_empty();
                 if let Some(tx_node) = self.nodes.iter().find(|n| n.id == tx_id) {
                     r.translate = tx_node
                         .settings
@@ -1224,6 +1349,29 @@ impl FreeGraph {
                         .unwrap_or(r.translate);
                     if tab.is_none() {
                         tab = tx_node.settings.get("tab").and_then(Value::as_str).map(str::to_owned);
+                    }
+                } else {
+                    // For templates and custom graphs without canonical `tx.*` IDs, derive
+                    // `route.translate` from any `core.translate` node on the route's enabled path
+                    // (or structural path when all template nodes are still off).
+                    let path_nodes = if !enabled_sub.is_empty() {
+                        enabled_sub
+                    } else {
+                        self.nodes_between_kinds(&[src_kind], &[sink_kind], false)
+                    };
+                    let mut saw_tx = false;
+                    let mut any_translate = false;
+                    for n in &self.nodes {
+                        if n.kind == "core.translate"
+                            && path_nodes.contains(&n.id)
+                            && let Some(val) = n.settings.get("translate").and_then(Value::as_bool)
+                        {
+                            saw_tx = true;
+                            any_translate |= val;
+                        }
+                    }
+                    if saw_tx {
+                        r.translate = any_translate;
                     }
                 }
             }
@@ -1241,8 +1389,8 @@ impl FreeGraph {
     }
 
     /// Derives runtime `Project.files` bitmasks (`[mic, chat, speaker, ocr]`) purely from the
-    /// graph, covering both canonical `out.file.<source>.<fmt>` nodes and template/custom
-    /// `core.file.*` nodes (such as `tpl.srt` in the Streaming template).
+    /// graph, covering canonical `out.file.<source>.<fmt>` nodes, standalone explicitly-added
+    /// file outputs, and template/custom `core.file.*` nodes (such as `tpl.srt`).
     pub fn derive_files(&self) -> [u8; 4] {
         let mut file_bits = [0u8; 4];
         let only_canonical_files = !self.nodes.is_empty()
@@ -1282,20 +1430,18 @@ impl FreeGraph {
                     (1, true) => &["in.chat", "tx.chat", "tts.self"],
                     _ => &[],
                 };
+                let is_standalone =
+                    n.settings.get("standalone").and_then(Value::as_bool) == Some(true);
                 let active = if self.nodes.iter().any(|m| m.id == expected_upstream) {
-                    let chain_present_and_not_disabled = upstream_chain.iter().all(|cid| {
-                        self.nodes
-                            .iter()
-                            .find(|m| m.id == *cid)
-                            .is_some_and(|m| m.explicit_enabled() != Some(false))
+                    let root_ok = upstream_chain.first().is_none_or(|root| {
+                        self.has_canonical_recording_upstream_path(
+                            root,
+                            expected_upstream,
+                            upstream_chain,
+                        )
                     });
-                    let root_reaches_upstream = upstream_chain
-                        .first()
-                        .is_none_or(|root| self.is_reachable(root, expected_upstream));
-                    chain_present_and_not_disabled
-                        && root_reaches_upstream
-                        && self.has_enabled_path_in_graph(expected_upstream, &n.id)
-                } else if only_canonical_files {
+                    root_ok && self.has_enabled_path_in_graph(expected_upstream, &n.id)
+                } else if is_standalone || only_canonical_files {
                     true
                 } else {
                     source_kind_for_index(src_idx).is_some_and(|src_kind| {
@@ -1310,20 +1456,15 @@ impl FreeGraph {
             } else {
                 // Non-canonical file node (e.g., `tpl.srt` in Streaming template or user-added
                 // `node.file.srt.1`): map each enabled upstream recording source to its slot.
-                const SOURCE_KINDS: [(usize, &str); 4] = [
-                    (0, "core.mic"),
-                    (1, "core.chat"),
-                    (2, "core.speaker"),
-                    (3, "core.ocr"),
-                ];
-                for (src_idx, src_kind) in SOURCE_KINDS {
+                for src_idx in 0..4 {
                     if is_audio && src_idx >= 2 {
                         continue;
                     }
-                    if self
-                        .nodes
-                        .iter()
-                        .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+                    if let Some(src_kind) = source_kind_for_index(src_idx)
+                        && self
+                            .nodes
+                            .iter()
+                            .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
                     {
                         file_bits[src_idx] |= *bit;
                     }
@@ -2233,6 +2374,49 @@ mod tests {
                 .expect("spliced direct edge must exist");
             assert!(direct.is_enabled(), "enabled path from same source must not be lost (enabled_first={enabled_first})");
         }
+
+        // Thread 4 regression: existing enabled direct edge `ASR -> caption:text` must NOT be
+        // overwritten/disabled when splicing a disabled parallel `ASR -> glossary -> caption:text`.
+        let mut g_par = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let gl = g_par.add_node("core.glossary", [520, 140]).unwrap();
+        // Existing direct edge `tpl.asr:text -> tpl.caption:text` is enabled.
+        // Add parallel path `tpl.asr:text -> gl:text` (disabled) and `gl:text -> tpl.caption:text` (enabled).
+        g_par.edges.push(GraphEdge {
+            from: ["tpl.asr".into(), "text".into()],
+            to: [gl.clone(), "text".into()],
+            enabled: Some(false),
+        });
+        g_par.edges.push(GraphEdge {
+            from: [gl.clone(), "text".into()],
+            to: ["tpl.caption".into(), "text".into()],
+            enabled: None,
+        });
+        g_par.try_splice_remove_node(&gl).unwrap();
+        let direct = g_par
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tpl.asr" && e.to[0] == "tpl.caption" && e.to[1] == "text")
+            .expect("existing direct edge must remain");
+        assert!(direct.is_enabled(), "existing enabled direct edge must stay enabled after splicing disabled branch");
+
+        // Unrelated existing edge from a DIFFERENT source into the same downstream input port must
+        // cause splice to refuse without mutating the graph.
+        let mut g_diff = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let gl2 = g_diff.add_node("core.glossary", [520, 140]).unwrap();
+        let chat = g_diff.add_node("core.chat", [200, 200]).unwrap();
+        g_diff.edges.push(GraphEdge {
+            from: [chat.clone(), "text".into()],
+            to: [gl2.clone(), "text".into()],
+            enabled: None,
+        });
+        g_diff.edges.push(GraphEdge {
+            from: [gl2.clone(), "text".into()],
+            to: ["tpl.caption".into(), "text".into()],
+            enabled: None,
+        });
+        let before_diff = g_diff.clone();
+        assert_eq!(g_diff.try_splice_remove_node(&gl2), Err(GraphEditError::SpliceAmbiguousInputs));
+        assert_eq!(g_diff, before_diff, "refused splice must leave graph intact");
     }
 
     #[test]

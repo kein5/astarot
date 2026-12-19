@@ -77,22 +77,38 @@ pub enum DetailDrawer {
 /// Summary of what is currently live and who can hear or see it (always pinned outside canvas).
 #[derive(Debug, Clone, Default)]
 pub struct LiveAudienceSummary {
+    /// Localized display labels shown in the pinned audience strip.
     pub active_routes: Vec<String>,
     pub has_external_audience: bool,
     pub recording_files: Option<u64>,
+    /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
+    pub mic_chatbox_live: bool,
     /// Whether speaker listening (`core.active_features()[2]`) is actively feeding captions.
     pub listening_live: bool,
     /// Whether OCR chat reading (`core.active_features()[3]`) is actively feeding captions.
     pub ocr_live: bool,
+    /// Whether TTS (`core.active_features()[4]`) is actively running on the host.
+    pub tts_live: bool,
+    /// Whether RVC (`core.active_features()[5]`) is actively running on the host.
+    pub rvc_live: bool,
+    /// Whether voice output is actively routed to the virtual mic (`core.output`).
+    pub virtual_mic_live: bool,
+    /// Whether voice output is actively routed to local speakers (`core.speaker_output`).
+    pub local_speaker_live: bool,
 }
 
 impl LiveAudienceSummary {
-    /// Whether any runtime route, caption source, or file recording is currently live.
+    /// Whether any runtime route, caption source, voice stage, or file recording is currently live.
     pub fn any_live(&self) -> bool {
         !self.active_routes.is_empty()
             || self.recording_files.is_some()
+            || self.mic_chatbox_live
             || self.listening_live
             || self.ocr_live
+            || self.tts_live
+            || self.rvc_live
+            || self.virtual_mic_live
+            || self.local_speaker_live
     }
 }
 
@@ -428,43 +444,46 @@ impl NodeGraphViewState {
         self.toast.as_ref().map(|t| t.message.as_str())
     }
 
+    /// Captures the exact set of nodes actively live according to `audience` (never falling back
+    /// to all enabled nodes when `live_ids` is empty, so idle nodes never leak into the snapshot).
     fn capture_stop_snapshot_for_audience(
         project: &Project,
         audience: &LiveAudienceSummary,
     ) -> EmergencyStopSnapshot {
         let live_ids = compute_live_node_ids(project, audience);
-        let active_node_ids: Vec<String> = if !live_ids.is_empty() {
-            project
-                .graph
-                .nodes
-                .iter()
-                .filter(|n| live_ids.contains(&n.id))
-                .map(|n| n.id.clone())
-                .collect()
-        } else {
-            project
-                .graph
-                .nodes
-                .iter()
-                .filter(|n| project.graph.node_is_enabled(&n.id, &project.routes))
-                .map(|n| n.id.clone())
-                .collect()
-        };
+        let active_node_ids: Vec<String> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| live_ids.contains(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
         EmergencyStopSnapshot {
             active_node_ids,
             manual_overrides: BTreeSet::new(),
         }
     }
 
-    fn capture_stop_snapshot(project: &Project) -> EmergencyStopSnapshot {
-        Self::capture_stop_snapshot_for_audience(project, &LiveAudienceSummary::default())
+    fn capture_stop_snapshot_from_enabled(project: &Project) -> EmergencyStopSnapshot {
+        let active_node_ids: Vec<String> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| project.graph.node_is_enabled_in_graph(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        EmergencyStopSnapshot {
+            active_node_ids,
+            manual_overrides: BTreeSet::new(),
+        }
     }
 
-    /// Enters Emergency Stop immediately without altering individual node on/off settings.
+    /// Enters Emergency Stop immediately without altering individual node on/off settings
+    /// (test/offline helper when no live host `LiveAudienceSummary` is attached).
     pub fn trigger_emergency_stop(&mut self, project: &Project) {
         self.stop_pending = false;
         self.pending_stop_snapshot = None;
-        self.pre_stop_snapshot = Some(Self::capture_stop_snapshot(project));
+        self.pre_stop_snapshot = Some(Self::capture_stop_snapshot_from_enabled(project));
         self.emergency_stopped = true;
     }
 
@@ -1580,7 +1599,7 @@ impl NodeGraphViewState {
             ng::STATE_DRAFT
         } else if !is_applied {
             ng::STATE_UNAPPLIED
-        } else if cx.audience.active_routes.is_empty() {
+        } else if !cx.audience.any_live() {
             ng::STATE_STOPPED
         } else {
             ng::STATE_RUNNING
@@ -1621,12 +1640,19 @@ impl NodeGraphViewState {
                         });
 
                     if self.current_plan_id != 0 && project.unresolved.is_empty() {
-                        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                            ui.text_input(&mut draft.project.name)
-                                .w(inspector::INPUT_WIDTH_MEDIUM)
-                                .placeholder(tr!(flow_text::PLAN_NAME))
-                                .aria_label(tr!(flow_text::PLAN_NAME))
-                                .disabled(!unlocked);
+                        let mut next_name = self
+                            .drafts
+                            .get(&self.current_plan_id)
+                            .map_or_else(String::new, |d| d.project.name.clone());
+                        let name_resp = ui
+                            .text_input(&mut next_name)
+                            .w(inspector::INPUT_WIDTH_MEDIUM)
+                            .placeholder(tr!(flow_text::PLAN_NAME))
+                            .aria_label(tr!(flow_text::PLAN_NAME))
+                            .disabled(!unlocked)
+                            .response();
+                        if name_resp.changed() {
+                            self.rename_current_plan(next_name);
                         }
                     }
 
@@ -2363,6 +2389,22 @@ impl NodeGraphViewState {
         self.toast = Some(GraphToast { tone, message, can_undo: false, undo_target: None });
     }
 
+    /// Renames the currently open editable plan draft while recording undo history, advancing
+    /// `edit_seq`, and invalidating any prior delete/rewire toast Undo so clicking the old toast
+    /// Undo button can never revert the new workflow name.
+    fn rename_current_plan(&mut self, new_name: String) {
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
+            && draft.project.name != new_name
+        {
+            let prev = draft.project.clone();
+            draft.project.name = new_name;
+            draft.push_undo(prev);
+            if self.toast.as_ref().is_some_and(|t| t.can_undo) {
+                self.toast = None;
+            }
+        }
+    }
+
     fn apply_search_action(&mut self, action: SearchAction, project: &Project, right_drawer: bool) {
         match action {
             SearchAction::JumpToNode(id) => {
@@ -2514,116 +2556,61 @@ impl NodeGraphViewState {
     }
 }
 
-/// Collects all enabled nodes lying on at least one enabled path from any enabled `source_kind`
-/// node to any enabled `sink_kind` node (`forward(source_kind) ∩ backward(sink_kind)`).
-fn enabled_subgraph_between(
-    project: &Project,
-    source_kind: &str,
-    sink_kind: &str,
-) -> BTreeSet<String> {
-    let mut forward = BTreeSet::new();
-    let mut fq = std::collections::VecDeque::new();
-    for node in &project.graph.nodes {
-        if node.kind == source_kind
-            && project.graph.node_is_enabled_in_graph(&node.id)
-            && forward.insert(node.id.clone())
-        {
-            fq.push_back(node.id.clone());
-        }
-    }
-    while let Some(cur) = fq.pop_front() {
-        for e in &project.graph.edges {
-            if e.from[0] == cur
-                && e.is_enabled()
-                && project.graph.node_is_enabled_in_graph(&e.to[0])
-                && forward.insert(e.to[0].clone())
-            {
-                fq.push_back(e.to[0].clone());
-            }
-        }
-    }
-
-    let mut backward = BTreeSet::new();
-    let mut bq = std::collections::VecDeque::new();
-    for node in &project.graph.nodes {
-        if node.kind == sink_kind
-            && project.graph.node_is_enabled_in_graph(&node.id)
-            && backward.insert(node.id.clone())
-        {
-            bq.push_back(node.id.clone());
-        }
-    }
-    while let Some(cur) = bq.pop_front() {
-        for e in &project.graph.edges {
-            if e.to[0] == cur
-                && e.is_enabled()
-                && project.graph.node_is_enabled_in_graph(&e.from[0])
-                && backward.insert(e.from[0].clone())
-            {
-                bq.push_back(e.from[0].clone());
-            }
-        }
-    }
-
-    forward.intersection(&backward).cloned().collect()
-}
-
-/// Computes the exact set of node IDs actively participating in a live runtime output according
-/// to `audience`, keeping speaker listening (`listening_live`) and OCR (`ocr_live`) separated
-/// even though both share the caption display label.
+/// Computes the exact set of node IDs actively participating in a live runtime output directly
+/// from the host-reported live flags in [`LiveAudienceSummary`] (never reverse-parsing shared
+/// display labels). Unreported routes or idle sibling branches (such as typed chat when only mic
+/// is live, or OCR when only speaker listening is live) are never marked live.
 fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> BTreeSet<String> {
-    let chatbox_live = audience
-        .active_routes
-        .iter()
-        .any(|r| r == &ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
-    let vmic_live = audience
-        .active_routes
-        .iter()
-        .any(|r| r == &ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
-    let speaker_live = audience
-        .active_routes
-        .iter()
-        .any(|r| r == &ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
-    let files_live = audience.recording_files.is_some();
-
     let mut live = BTreeSet::new();
-    let mut queue = std::collections::VecDeque::new();
 
-    for node in &project.graph.nodes {
-        if !project.graph.node_is_enabled_in_graph(&node.id) {
-            continue;
-        }
-        let is_live_sink = match node.kind.as_str() {
-            "core.chatbox" => chatbox_live,
-            "core.output" => vmic_live,
-            "core.speaker_output" => speaker_live,
-            k if k.starts_with("core.file.") => files_live,
-            _ => false,
-        };
-        if is_live_sink && live.insert(node.id.clone()) {
-            queue.push_back(node.id.clone());
-        }
+    if audience.mic_chatbox_live {
+        live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.chatbox"], true));
     }
-
-    while let Some(cur) = queue.pop_front() {
-        for e in &project.graph.edges {
-            if e.to[0] == cur
-                && e.is_enabled()
-                && project.graph.node_is_enabled_in_graph(&e.from[0])
-                && live.insert(e.from[0].clone())
-            {
-                queue.push_back(e.from[0].clone());
-            }
-        }
-    }
-
-    // Separate speaker listening and OCR caption branches so running only listening never marks
-    // idle `in.ocr` as live (nor includes it in `pre_stop_snapshot`), and vice versa.
     if audience.listening_live {
-        live.extend(enabled_subgraph_between(project, "core.speaker", "core.caption"));
+        live.extend(project.graph.nodes_between_kinds(&["core.speaker"], &["core.caption"], true));
     }
     if audience.ocr_live {
-        live.extend(enabled_subgraph_between(project, "core.ocr", "core.caption"));
+        live.extend(project.graph.nodes_between_kinds(&["core.ocr"], &["core.caption"], true));
+    }
+
+    const TTS_KINDS: &[&str] = &["core.tts", "core.tts.voicevox", "core.tts.irodori"];
+    if audience.virtual_mic_live {
+        if audience.tts_live || !audience.rvc_live {
+            live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.output"], true));
+        }
+        if audience.rvc_live || !audience.tts_live {
+            live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.output"], true));
+        }
+    }
+    if audience.local_speaker_live {
+        if audience.tts_live || !audience.rvc_live {
+            live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.speaker_output"], true));
+        }
+        if audience.rvc_live || !audience.tts_live {
+            live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.speaker_output"], true));
+        }
+    }
+
+    if audience.recording_files.is_some() {
+        const FORMATS: [(&str, u8); 4] = [
+            ("core.file.txt", astarot_core::controller::messages::plan::files::TXT),
+            ("core.file.srt", astarot_core::controller::messages::plan::files::SRT),
+            ("core.file.translated_srt", astarot_core::controller::messages::plan::files::TRANSLATED),
+            ("core.file.wav", astarot_core::controller::messages::plan::files::WAV),
+        ];
+        for (src_idx, bits) in project.files.iter().enumerate() {
+            if *bits == 0 {
+                continue;
+            }
+            let Some(src_kind) = astarot_core::controller::messages::plan::free_graph::source_kind_for_index(src_idx) else {
+                continue;
+            };
+            for (file_kind, bit) in FORMATS {
+                if bits & bit != 0 {
+                    live.extend(project.graph.nodes_between_kinds(&[src_kind], &[file_kind], true));
+                }
+            }
+        }
     }
 
     live
@@ -3224,6 +3211,65 @@ mod tests {
         let unknown_live = compute_live_node_ids(&projects.default, &unknown_caption);
         assert!(!unknown_live.contains("in.speaker"));
         assert!(!unknown_live.contains("in.ocr"));
+
+        // 4. Thread 10 regression: mic-only chatbox live must NOT mark typed chat (`in.chat`/`tx.chat`)
+        //    as live or include them in `pre_stop_snapshot`, even when both routes are ON.
+        let mic_chatbox_only = LiveAudienceSummary {
+            active_routes: vec![ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()],
+            has_external_audience: true,
+            mic_chatbox_live: true,
+            ..LiveAudienceSummary::default()
+        };
+        let mic_live = compute_live_node_ids(&projects.default, &mic_chatbox_only);
+        assert!(mic_live.contains("in.mic"));
+        assert!(mic_live.contains("asr.mic"));
+        assert!(mic_live.contains("tx.mic"));
+        assert!(mic_live.contains("out.chatbox"));
+        assert!(!mic_live.contains("in.chat"), "idle typed chat must not be marked live when only mic runs");
+        assert!(!mic_live.contains("tx.chat"), "idle typed chat translate must not be marked live when only mic runs");
+        let mic_snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&projects.default, &mic_chatbox_only);
+        assert!(!mic_snap.active_node_ids.iter().any(|id| id == "in.chat" || id == "tx.chat"));
+
+        // 5. Thread 8 regression: when `audience.any_live()` is true (listening live) on a graph with
+        //    no enabled speaker->caption path, `capture_stop_snapshot_for_audience` must store an
+        //    empty active list rather than falling back to all enabled nodes.
+        let mut no_speaker_plan = projects.default.clone();
+        no_speaker_plan.graph.set_node_enabled("in.speaker", false).unwrap();
+        no_speaker_plan.sync_runtime_from_graph();
+        let empty_snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&no_speaker_plan, &listening_only);
+        assert!(
+            empty_snap.active_node_ids.is_empty(),
+            "live audience with empty live_ids must NOT fall back to all enabled nodes: {:?}",
+            empty_snap.active_node_ids
+        );
+    }
+
+    #[test]
+    fn workflow_rename_after_delete_invalidates_delete_toast_undo_and_preserves_new_name() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        let draft_id = view.current_plan_id();
+        let extra = view
+            .drafts
+            .get_mut(&draft_id)
+            .unwrap()
+            .project
+            .graph
+            .add_node("core.glossary", [520, 120])
+            .unwrap();
+
+        // 1. Delete node -> sets undoable toast targeting `(draft_id, seq_after_delete)`.
+        view.delete_node_in_draft(&extra, &projects);
+        assert!(view.toast.as_ref().is_some_and(|t| t.can_undo));
+        let seq_after_delete = view.drafts[&draft_id].edit_seq;
+
+        // 2. Rename workflow -> pushes undo, advances `edit_seq`, and invalidates the delete toast.
+        view.rename_current_plan("配信用・改".into());
+        assert_ne!(view.drafts[&draft_id].edit_seq, seq_after_delete);
+        assert!(view.toast.is_none(), "rename must clear prior delete toast Undo");
+        assert_eq!(view.drafts[&draft_id].project.name, "配信用・改");
     }
 
     #[test]

@@ -620,7 +620,10 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
         .expect("pre-stop snapshot recorded on StopAll")
         .active_node_ids
         .clone();
-    assert!(!captured_ids.is_empty());
+    assert!(
+        captured_ids.is_empty(),
+        "when no runtime feature is live before StopAll, snapshot must stay empty instead of falling back to idle enabled nodes"
+    );
 
     // Decision set 422: unwired restore control and promise MUST NOT appear while stopped.
     let tree = ctx.accessibility();
