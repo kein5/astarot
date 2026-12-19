@@ -136,7 +136,7 @@ impl AudioPlatform for TestAudio {
     }
 }
 
-fn services() -> Services {
+pub fn services() -> Services {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(NoAudio),
@@ -171,7 +171,15 @@ impl Run {
         Self::start_on(CorePlatform::Windows, change)
     }
 
+    pub fn start_with_hooks(change: impl FnOnce(&mut Value, &mut Services), hooks: Hooks) -> Self {
+        Self::start_on_with_hooks(CorePlatform::Windows, change, hooks)
+    }
+
     pub fn start_on(platform: CorePlatform, change: impl FnOnce(&mut Value, &mut Services)) -> Self {
+        Self::start_on_with_hooks(platform, change, Hooks::default())
+    }
+
+    fn start_on_with_hooks(platform: CorePlatform, change: impl FnOnce(&mut Value, &mut Services), hooks: Hooks) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
         let mut settings = json!({
@@ -183,10 +191,14 @@ impl Run {
         let mut services = services();
         change(&mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
-        Self::open(dir, services, platform)
+        Self::open_with_hooks(dir, services, platform, hooks)
     }
 
     fn open(dir: tempfile::TempDir, services: Services, platform: CorePlatform) -> Self {
+        Self::open_with_hooks(dir, services, platform, Hooks::default())
+    }
+
+    fn open_with_hooks(dir: tempfile::TempDir, services: Services, platform: CorePlatform, hooks: Hooks) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
@@ -199,7 +211,7 @@ impl Run {
         });
         options.watchdog = None;
         options.services = services;
-        let link = CoreLink::start(options, Hooks::default());
+        let link = CoreLink::start(options, hooks);
         Self { link, dir: Some(dir) }
     }
 

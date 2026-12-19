@@ -9,8 +9,9 @@
 //!   single key is taken too. Esc and Tab are never taken: Esc stops waiting, and Tab moves on.
 //! - Keys another action has already are refused. Windows and X11 also try the key before
 //!   saving it. Wayland submits one batch and shows what the desktop actually assigned.
-//! - The hotkeys are paused while the page is shown, so that a key pressed here only sets a key.
-//!   They are bound again, as saved, when another page is shown or the window closes.
+//! - The hotkeys are paused while the page is focused, so that a key pressed here only sets a key.
+//!   They are bound again, as saved, when the window loses focus, another page is shown or the
+//!   window closes.
 //!
 //! The page changes no key by being shown.
 
@@ -65,7 +66,8 @@ pub fn served_actions(config: &Config) -> Vec<&'static str> {
 
 /// The actions of the "Stop and mute" part, first on the page.
 const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
-/// The action of the "Quick Chat" part, in the page's "More settings" fold.
+/// The action of the "Quick Chat" part, shown on the Hotkeys page alongside "Stop and mute"
+/// because Quick Chat carries the default shortcut.
 const QUICK_CHAT: &str = "open_quick_chat";
 const QUICK_CHAT_KEYS: [&str; 3] = ["Ctrl", "Shift", "Q"];
 
@@ -455,9 +457,15 @@ impl HotkeysPage {
         }
     }
 
-    /// Draws the page. Hotkeys are paused while it is shown.
+    /// Draws the page. Hotkeys are paused only while the window holds focus so keys pressed
+    /// outside ASTAROT (including while the desktop's shortcut settings are open or the window is
+    /// minimized on Wayland) still work.
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        self.pause(hotkeys);
+        if ui.window_focused() {
+            self.pause(hotkeys);
+        } else {
+            self.left(config, link, hotkeys);
+        }
         let saved = config.hotkeys().hotkeys;
         let ready = link.is_some_and(CoreLink::is_ready);
         // One change at a time: every row waits while one is on its way.
@@ -465,7 +473,9 @@ impl HotkeysPage {
 
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
+                if self.paused {
+                    status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
+                }
                 desktop_controls(ui, theme, page, hotkeys);
                 if !hotkeys.is_supported() {
                     status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
@@ -477,19 +487,19 @@ impl HotkeysPage {
                 });
             });
         });
-        page.advanced(ui, |ui, page| {
-            page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
-                setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
-                    self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
-                    // The window opens from here too, with or without a key: as its hotkey
-                    // opens it, while the hotkeys are paused for this page.
-                    let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
-                    page.tab_stop(&open);
-                    if open.clicked() {
-                        self.open_quick_chat = true;
-                    }
-                });
+        page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
+            setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
+                self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
+                // The window opens from here too, with or without a key: as its hotkey
+                // opens it, while the hotkeys are paused for this page.
+                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
+                page.tab_stop(&open);
+                if open.clicked() {
+                    self.open_quick_chat = true;
+                }
             });
+        });
+        page.advanced(ui, |ui, page| {
             let features = config.read(keys::EXPERIMENTAL_FEATURES);
             if features.talk_ai_enabled() {
                 page.section(ui, sections::HOTKEYS_TALK, |ui, page| {

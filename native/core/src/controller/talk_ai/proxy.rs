@@ -903,6 +903,9 @@ impl Worker {
             return;
         }
         let capture = (core.services().transcription.capture)(core.config().environment());
+        if !core.audio_devices().saved(Source::Mic).auto {
+            core.audio_devices().refresh();
+        }
         let Some(target) = super::audio::microphone(core, capture.as_ref())
             .and_then(|mic| super::audio::capture_target(mic, capture.as_ref()))
         else {

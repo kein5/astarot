@@ -152,23 +152,21 @@ fn stream(
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(unavailable)?;
     let core = context.connect_rc(None).map_err(unavailable)?;
     let monitor = source.media_class == "Audio/Sink";
-    if monitor {
-        // The graph observer and the stream use different connections. A new
-        // server can reuse a serial between the graph check and this connect.
-        let cookie = Rc::new(std::cell::Cell::new(None));
-        let seen = cookie.clone();
-        let _listener = core.add_listener_local().info(move |info| seen.set(Some(info.cookie()))).register();
-        let start = Instant::now();
-        while cookie.get().is_none() {
-            if quit.load(Ordering::SeqCst) || start.elapsed() >= Duration::from_secs(3)
-                || mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0
-            {
-                return Err(Error::new(Code::AsrCaptureCoreError));
-            }
+    // The graph observer and the stream use different connections. A new
+    // server can reuse a serial between the graph check and this connect.
+    let cookie = Rc::new(std::cell::Cell::new(None));
+    let seen = cookie.clone();
+    let _listener = core.add_listener_local().info(move |info| seen.set(Some(info.cookie()))).register();
+    let start = Instant::now();
+    while cookie.get().is_none() {
+        if quit.load(Ordering::SeqCst) || start.elapsed() >= Duration::from_secs(3)
+            || mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0
+        {
+            return Err(Error::new(Code::AsrCaptureCoreError));
         }
-        if cookie.get() != Some(source.cookie) {
-            return Err(Error::new(Code::AsrCaptureEndpointChanged));
-        }
+    }
+    if cookie.get() != Some(source.cookie) {
+        return Err(Error::new(Code::AsrCaptureEndpointChanged));
     }
     let mut properties = pw::properties::properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
