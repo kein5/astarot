@@ -634,6 +634,7 @@ impl TtsPage {
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
                 }
+                self.downloads.register_scroll_anchors(page);
                 self.pressed.merge(action);
             });
         });

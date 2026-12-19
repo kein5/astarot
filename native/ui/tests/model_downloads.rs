@@ -612,3 +612,306 @@ fn recommendation_cards_explain_the_order_and_review_only_the_clicked_model() {
     stage.key(Key::Enter);
     assert_eq!(stage.app.downloads.reviewed(), None);
 }
+
+struct TxHost {
+    frame: astarot_ui::settings_frame::SettingsFrame,
+    config: Arc<Config>,
+    theme: SegalTheme,
+    page: astarot_ui::transcription_page::TranscriptionPage,
+    urls: RecordingUrlOpener,
+}
+
+impl App for TxHost {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        use astarot_ui::settings_frame::{FrameContext, PageId, PageUi};
+        let theme = self.theme;
+        let (width, _) = ui.window_size();
+        let config = Arc::clone(&self.config);
+        let cx = FrameContext { theme: &theme, config: &config, core: None, width, in_scroll: false, absent_sections: &[], kept_pages: &[] };
+        let mut frame = std::mem::take(&mut self.frame);
+        ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                if page.id() == PageId::Transcription {
+                    self.page.show(ui, &theme, page, &config, None, &self.urls, Instant::now());
+                }
+            });
+        });
+        self.frame = frame;
+    }
+}
+
+#[test]
+fn clicking_review_near_viewport_bottom_opens_review_in_grid_and_list() {
+    use astarot_ui::settings_frame::{PageId, SettingsFrame};
+    use astarot_ui::transcription_page::TranscriptionPage;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let payload: Value = serde_json::from_str(include_str!("../../../tests/contracts/core_payloads.json")).unwrap();
+    let full_catalog = payload["answers"]["/get/data/model_download_catalog"].clone();
+    let vad = full_catalog["models"].as_array().unwrap().iter().find(|m| m["id"] == "silero-vad-v62").unwrap();
+    let vad_review = tr!(model_catalog::REVIEW_NAMED, name = vad["name"].as_str().unwrap()).to_string();
+
+    for layout in ["list", "grid"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_config(dir.path());
+        config.write(keys::CATALOG_LAYOUT, layout.to_owned()).unwrap();
+        config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+
+        for extra_steps in [0, 1, 2, 4] {
+            let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+            let mut frame = SettingsFrame::new();
+            frame.open_page(PageId::Transcription);
+            let mut page = TranscriptionPage::new();
+            page.downloads_mut().set_for_test(&full_catalog, &json!({}));
+            let mut app = TxHost { frame, config: Arc::clone(&config), theme, page, urls: RecordingUrlOpener::default() };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(870.0, 654.0, 1.0).unwrap();
+            let start = Instant::now();
+            let mut ms = 0u64;
+            let mut step = |ctx: &mut Context, app: &mut TxHost, n: u32| {
+                for _ in 0..n {
+                    ms += 16;
+                    ctx.input.time = Some(start + Duration::from_millis(ms));
+                    let _ = ctx.frame(&mut target, app);
+                }
+            };
+            let btn_bounds = |ctx: &Context| {
+                ctx.accessibility()
+                    .nodes
+                    .into_iter()
+                    .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&vad_review))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap()
+            };
+            step(&mut ctx, &mut app, 4);
+            // Bring the button just inside the viewport bottom, then vary offset across extra_steps.
+            for _ in 0..20 {
+                if btn_bounds(&ctx).y1 <= 630.0 {
+                    break;
+                }
+                ctx.input.pointer = Some((500.0, 300.0));
+                ctx.input.scroll = 40.0;
+                step(&mut ctx, &mut app, 2);
+            }
+            for _ in 0..extra_steps {
+                ctx.input.pointer = Some((500.0, 300.0));
+                ctx.input.scroll = 50.0;
+                step(&mut ctx, &mut app, 2);
+            }
+            let before = btn_bounds(&ctx);
+            assert!(before.y0 >= 12.0 && before.y1 <= 642.0, "{layout} extra={extra_steps}: {before:?}");
+            let (cx, cy) = (((before.x0 + before.x1) / 2.0) as f32, ((before.y0 + before.y1) / 2.0) as f32);
+            ctx.input.pointer = Some((cx, cy));
+            step(&mut ctx, &mut app, 1);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            step(&mut ctx, &mut app, 1);
+            let after_down = btn_bounds(&ctx);
+            assert_eq!(after_down.y0, before.y0, "{layout} extra={extra_steps}: button shifted on pointer press");
+            (ctx.input.released, ctx.input.down) = (true, false);
+            step(&mut ctx, &mut app, 2);
+            assert_eq!(
+                app.page.downloads_mut().reviewed(),
+                Some("silero-vad-v62"),
+                "{layout} extra={extra_steps}: review must open on first click"
+            );
+        }
+        config.close();
+    }
+}
+
+#[test]
+fn download_start_progress_and_apply_keep_viewed_card_pinned_in_grid_and_list() {
+    use astarot_ui::settings_frame::{PageId, SettingsFrame};
+    use astarot_ui::transcription_page::TranscriptionPage;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let payload: Value = serde_json::from_str(include_str!("../../../tests/contracts/core_payloads.json")).unwrap();
+    let full_catalog = payload["answers"]["/get/data/model_download_catalog"].clone();
+    let vad = full_catalog["models"].as_array().unwrap().iter().find(|m| m["id"] == "silero-vad-v62").unwrap();
+    let vad_name = vad["name"].as_str().unwrap();
+    let first_asr = full_catalog["models"].as_array().unwrap().iter().find(|m| m["target"] == "asr").unwrap();
+    let asr_id = first_asr["id"].as_str().unwrap();
+    let asr_name = first_asr["name"].as_str().unwrap();
+
+    for layout in ["list", "grid"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_config(dir.path());
+        config.write(keys::CATALOG_LAYOUT, layout.to_owned()).unwrap();
+        config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Transcription);
+        let mut page = TranscriptionPage::new();
+        page.downloads_mut().set_for_test(&full_catalog, &json!({}));
+        let mut app = TxHost { frame, config: Arc::clone(&config), theme, page, urls: RecordingUrlOpener::default() };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(870.0, 654.0, 1.0).unwrap();
+        let start = Instant::now();
+        let mut ms = 0u64;
+        let mut step = |ctx: &mut Context, app: &mut TxHost, n: u32| {
+            for _ in 0..n {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(&mut target, app);
+            }
+        };
+        let label_y = |ctx: &Context, needle: &str| {
+            ctx.accessibility()
+                .nodes
+                .into_iter()
+                .find(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s.contains(needle)))
+                .and_then(|(_, n)| n.bounds())
+                .map(|b| b.y0 as f32)
+                .unwrap_or_else(|| panic!("missing label containing {needle}"))
+        };
+
+        step(&mut ctx, &mut app, 4);
+        for _ in 0..8 {
+            ctx.input.pointer = Some((500.0, 300.0));
+            ctx.input.scroll = 60.0;
+            step(&mut ctx, &mut app, 2);
+        }
+        let initial_vad_y = label_y(&ctx, vad_name);
+
+        // Download start -> progress -> ready -> applied (removes VAD_MISSING_NOTE above the catalog).
+        for (phase_name, state, set_vad) in [
+            ("start", json!({"jobs":{"silero-vad-v62":{"job_id":"j1","action":"download","phase":"downloading","received_bytes":0,"total_bytes":2300000}}}), false),
+            ("progress", json!({"jobs":{"silero-vad-v62":{"job_id":"j1","action":"download","phase":"downloading","received_bytes":1150000,"total_bytes":2300000}}}), false),
+            ("ready", json!({"jobs":{"silero-vad-v62":{"job_id":"j1","action":"download","phase":"ready","received_bytes":2300000,"total_bytes":2300000,"paths":{"model":"/tmp/silero_vad.onnx"}}},"downloaded":{"silero-vad-v62":{"model":"/tmp/silero_vad.onnx"}}}), false),
+            ("applied", json!({"jobs":{"silero-vad-v62":{"job_id":"j1","action":"download","phase":"applied","received_bytes":2300000,"total_bytes":2300000,"paths":{"model":"/tmp/silero_vad.onnx"}}},"downloaded":{"silero-vad-v62":{"model":"/tmp/silero_vad.onnx"}}}), true),
+        ] {
+            if set_vad {
+                let _ = config.update("SPEECH_SERVER_SETTINGS", |speech| {
+                    let mut next = speech.clone();
+                    next["profiles"]["asr"]["vad_model"] = json!("/tmp/silero_vad.onnx");
+                    next
+                });
+            }
+            app.page.downloads_mut().set_for_test(&full_catalog, &state);
+            step(&mut ctx, &mut app, 3);
+            let cur_y = label_y(&ctx, vad_name);
+            assert!(
+                (cur_y - initial_vad_y).abs() < 1.0,
+                "{layout} {phase_name}: VAD card shifted from {initial_vad_y} to {cur_y}"
+            );
+        }
+
+        // Now download an ASR model: DOWNLOAD_BUSY appears and disappears inside the VAD group above ASR.
+        let initial_asr_y = label_y(&ctx, asr_name);
+        for (phase_name, state) in [
+            ("asr_start", json!({"jobs":{(asr_id):{"job_id":"j2","action":"download","phase":"downloading","received_bytes":100,"total_bytes":1000}},"downloaded":{"silero-vad-v62":{"model":"/tmp/silero_vad.onnx"}}})),
+            ("asr_progress", json!({"jobs":{(asr_id):{"job_id":"j2","action":"download","phase":"downloading","received_bytes":600,"total_bytes":1000}},"downloaded":{"silero-vad-v62":{"model":"/tmp/silero_vad.onnx"}}})),
+            ("asr_ready", json!({"jobs":{(asr_id):{"job_id":"j2","action":"download","phase":"ready","received_bytes":1000,"total_bytes":1000,"paths":{"model":"/tmp/asr.gguf"}}},"downloaded":{"silero-vad-v62":{"model":"/tmp/silero_vad.onnx"},(asr_id):{"model":"/tmp/asr.gguf"}}})),
+        ] {
+            app.page.downloads_mut().set_for_test(&full_catalog, &state);
+            step(&mut ctx, &mut app, 3);
+            let cur_y = label_y(&ctx, asr_name);
+            assert!(
+                (cur_y - initial_asr_y).abs() < 1.0,
+                "{layout} {phase_name}: ASR card shifted from {initial_asr_y} to {cur_y}"
+            );
+        }
+        config.close();
+    }
+}
+
+#[test]
+fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
+    use astarot_ui::settings_frame::{PageId, SettingsFrame};
+    use astarot_ui::transcription_page::TranscriptionPage;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let payload: Value = serde_json::from_str(include_str!("../../../tests/contracts/core_payloads.json")).unwrap();
+    let full_catalog = payload["answers"]["/get/data/model_download_catalog"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let config = open_config(dir.path());
+    config.write(keys::CATALOG_LAYOUT, "list".to_owned()).unwrap();
+    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+
+    // 1. Layout switch button ("グリッド") near viewport bottom on TranscriptionPage fires on first click.
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let mut frame = SettingsFrame::new();
+    frame.open_page(PageId::Transcription);
+    let mut page = TranscriptionPage::new();
+    page.downloads_mut().set_for_test(&full_catalog, &json!({}));
+    let mut app = TxHost { frame, config: Arc::clone(&config), theme, page, urls: RecordingUrlOpener::default() };
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).unwrap();
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut step = |ctx: &mut Context, app: &mut TxHost, n: u32| {
+        for _ in 0..n {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        }
+    };
+    let button_bounds = |ctx: &Context, label: &str| {
+        ctx.accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+            .and_then(|(_, n)| n.bounds())
+    };
+    step(&mut ctx, &mut app, 4);
+
+    let grid_label = model_catalog::layout::GRID.to_string();
+    for _ in 0..10 {
+        if let Some(b) = button_bounds(&ctx, &grid_label)
+            && b.y1 <= 642.0
+            && b.y0 >= 480.0
+        {
+            break;
+        }
+        ctx.input.pointer = Some((500.0, 300.0));
+        ctx.input.scroll = 40.0;
+        step(&mut ctx, &mut app, 2);
+    }
+    let before_grid = button_bounds(&ctx, &grid_label).expect("grid layout button visible");
+    assert!(before_grid.y0 >= 12.0 && before_grid.y1 <= 642.0, "grid button bounds: {before_grid:?}");
+    let (gx, gy) = (((before_grid.x0 + before_grid.x1) / 2.0) as f32, ((before_grid.y0 + before_grid.y1) / 2.0) as f32);
+    ctx.input.pointer = Some((gx, gy));
+    step(&mut ctx, &mut app, 1);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    step(&mut ctx, &mut app, 1);
+    let after_down = button_bounds(&ctx, &grid_label).expect("grid button still present");
+    assert_eq!(after_down.y0, before_grid.y0, "layout switch must not scroll on pointer press");
+    (ctx.input.released, ctx.input.down) = (true, false);
+    step(&mut ctx, &mut app, 3);
+    assert_eq!(config.read(keys::CATALOG_LAYOUT), "grid", "grid layout switch must apply on first click");
+
+    // 2. "Show more" button near the viewport bottom in the paged full catalog fires on first click.
+    let mut stage = Stage::new(json!({}));
+    stage.target = Offscreen::new(640.0, 520.0, 1.0).unwrap();
+    stage.app.downloads.set_for_test(&voices(20), &json!({}));
+    stage.frames(4);
+    let more_label = astarot_i18n::keys::cpui::MORE_MODELS.to_string();
+    for _ in 0..40 {
+        if let Some(b) = stage.named(Role::Button, &more_label).first().and_then(|n| n.bounds())
+            && b.y1 <= 508.0
+            && b.y0 >= 12.0
+        {
+            break;
+        }
+        stage.ctx.input.pointer = Some((320.0, 260.0));
+        stage.ctx.input.scroll = 60.0;
+        stage.frames(2);
+    }
+    let before_more = stage.node(Role::Button, &more_label).bounds().unwrap();
+    assert!(!stage.says("Voice 13"));
+    let (mx, my) = (((before_more.x0 + before_more.x1) / 2.0) as f32, ((before_more.y0 + before_more.y1) / 2.0) as f32);
+    stage.ctx.input.pointer = Some((mx, my));
+    stage.frames(1);
+    (stage.ctx.input.pressed, stage.ctx.input.down) = (true, true);
+    stage.frames(1);
+    let after_more_down = stage.node(Role::Button, &more_label).bounds().unwrap();
+    assert_eq!(after_more_down.y0, before_more.y0, "Show more must not scroll on pointer press");
+    (stage.ctx.input.released, stage.ctx.input.down) = (true, false);
+    stage.frames(3);
+    assert!(stage.says("Voice 13"), "Show more must reveal additional models on first click");
+
+    config.close();
+}
