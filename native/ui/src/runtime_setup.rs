@@ -226,6 +226,11 @@ impl RuntimeSetup {
         *self = Self::default();
     }
 
+    /// Reads the runtime state again at the next look, as a screen shown again must.
+    pub fn read_state_again(&mut self) {
+        self.fetch.read_state_again();
+    }
+
     /// Whether a runtime fetched during this run waits for ASTAROT to start again before it can
     /// take effect.
     pub fn waits_for_restart(&self) -> bool {

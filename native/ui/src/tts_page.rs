@@ -296,7 +296,13 @@ impl TtsPage {
     #[doc(hidden)]
     pub fn set_model_options_for_test(&mut self, role: &str, state: Value, options: Value) {
         let index = if role == "multilingual" { 1 } else { 0 };
+        let key = state.get(role).and_then(|row| {
+            let generation = row.get("generation").and_then(Value::as_u64).unwrap_or(0);
+            let base_url = row.get("base_url").and_then(Value::as_str).unwrap_or_default().to_owned();
+            (!base_url.is_empty()).then_some((generation, base_url))
+        });
         self.server_state = Some(state);
+        self.model_options_asked[index] = key;
         self.model_options_data[index] = Some(options);
     }
 
@@ -334,6 +340,19 @@ impl TtsPage {
     /// Once a frame while the page is shown: sends the page's reads once it is shown, and takes
     /// the answers. Returns how long until the next look.
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
+        let live = link.is_ready().then(|| link.backend().core().speech_servers().state());
+        self.poll_with_servers(link, config, now, live)
+    }
+
+    /// Like [`Self::poll`], using `live_state` in place of `core.speech_servers().state()`, for
+    /// tests that exercise ready/stopped bundled speech server transitions without spawning a
+    /// speech.cpp binary.
+    #[doc(hidden)]
+    pub fn poll_with_server_state_for_test(&mut self, link: &CoreLink, config: &Config, now: Instant, live_state: Value) -> Option<Duration> {
+        self.poll_with_servers(link, config, now, Some(live_state))
+    }
+
+    fn poll_with_servers(&mut self, link: &CoreLink, config: &Config, now: Instant, live_servers: Option<Value>) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
             self.downloads.reset_for_link();
@@ -354,8 +373,9 @@ impl TtsPage {
             self.asked = true;
             self.read_devices(link);
             self.read_servers(link);
-            // Shown again: a model may have been downloaded from another page meanwhile.
+            // Shown again: a model or runtime may have been installed from another page meanwhile.
             self.downloads.read_state_again();
+            self.runtimes.read_state_again();
             self.voicevox_inventory = None;
             self.model_options_asked = [None, None];
         }
@@ -385,6 +405,13 @@ impl TtsPage {
         }
         if let Some(reply) = self.servers.poll(link) {
             self.server_state = reply.outcome.ok();
+        } else if !self.servers.is_pending() && self.server_state.is_some()
+            && let Some(live) = live_servers
+            && self.server_state.as_ref() != Some(&live)
+        {
+            // Keep bundled server state current while staying on the page so stopping or restarting
+            // a server immediately updates the readout and clears stale voice lists.
+            self.server_state = Some(live);
         }
         if let Some(reply) = self.engine_check.poll(link) {
             self.engine_result = Some(reply.outcome.unwrap_or_else(|error| json!({ "connected": false, "error_code": error.error_code().unwrap_or_default() })));
@@ -396,7 +423,8 @@ impl TtsPage {
         }
         let dl_wait = self.downloads.poll_with(link, Some(config), now);
         let rt_wait = self.runtimes.poll(link, now);
-        let mut voice = config.get("VOICE_SETTINGS");
+        let saved_voice = config.get("VOICE_SETTINGS");
+        let mut voice = saved_voice.clone();
         self.writes.apply_patch("tts.voice", &mut voice);
         let engine = engine_of(&voice);
         // In-app VOICEVOX reads local files only (no network, no worker start): check when entering
@@ -413,13 +441,12 @@ impl TtsPage {
             self.voicevox_inventory = None;
         }
         // Query `/get/data/tts_model_options` only for bundled speech.cpp servers already running.
+        // Never auto-query while a `tts.voice` save is unsettled or while the persisted setting
+        // still points to an external server, because the core reads persisted settings and would
+        // otherwise connect to the external URL without explicit user action.
+        let saved_engine = engine_of(&saved_voice);
+        let voice_settled = !self.writes.has_unsettled("tts.voice");
         for role in [Role::Japanese, Role::Multilingual] {
-            if role == Role::Japanese && engine != SPEECHCPP {
-                continue;
-            }
-            if voice.get(role.server_field()).and_then(Value::as_str) == Some("external") {
-                continue;
-            }
             let ready_server = self.server_state.as_ref().and_then(|state| {
                 let row = state.get(role.profile())?;
                 if row.get("state").and_then(Value::as_str) != Some("ready") {
@@ -429,9 +456,28 @@ impl TtsPage {
                 let base_url = row.get("base_url").and_then(Value::as_str).unwrap_or_default().to_owned();
                 (!base_url.is_empty()).then_some((generation, base_url))
             });
-            if let Some(key) = ready_server
-                && self.model_options_asked[role.index()].as_ref() != Some(&key)
-            {
+            let Some(key) = ready_server else {
+                // Server stopped or not ready: discard stale options so the field falls back to text input.
+                self.model_options_data[role.index()] = None;
+                self.model_options_asked[role.index()] = None;
+                continue;
+            };
+            if self.model_options_data[role.index()].as_ref().is_some_and(|row| {
+                row.get("server_generation").and_then(Value::as_u64) != Some(key.0)
+                    || row.get("base_url").and_then(Value::as_str) != Some(key.1.as_str())
+            }) {
+                self.model_options_data[role.index()] = None;
+            }
+            if !voice_settled {
+                continue;
+            }
+            if role == Role::Japanese && saved_engine != SPEECHCPP {
+                continue;
+            }
+            if saved_voice.get(role.server_field()).and_then(Value::as_str) != Some("bundled") {
+                continue;
+            }
+            if self.model_options_asked[role.index()].as_ref() != Some(&key) {
                 self.model_options_asked[role.index()] = Some(key);
                 self.read_model_options(link, role);
             }
@@ -715,6 +761,8 @@ impl TtsPage {
         let shown = voice_shown(&saved);
         let listed_voices = self.listed_model_voices(role, &server);
         if !listed_voices.is_empty() {
+            // The text field is not drawn while the list is shown: drop its stale typed text.
+            self.texts.forget(role.voice_row());
             let mut options = Vec::with_capacity(listed_voices.len() + 1);
             if !listed_voices.iter().any(|(id, _)| id == &saved) {
                 let display = if saved == "none" || saved.is_empty() {
