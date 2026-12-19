@@ -464,6 +464,7 @@ impl NodeGraphViewState {
         }
     }
 
+    #[cfg(test)]
     fn capture_stop_snapshot_from_enabled(project: &Project) -> EmergencyStopSnapshot {
         let active_node_ids: Vec<String> = project
             .graph
@@ -480,7 +481,8 @@ impl NodeGraphViewState {
 
     /// Enters Emergency Stop immediately without altering individual node on/off settings
     /// (test/offline helper when no live host `LiveAudienceSummary` is attached).
-    pub fn trigger_emergency_stop(&mut self, project: &Project) {
+    #[cfg(test)]
+    fn trigger_emergency_stop(&mut self, project: &Project) {
         self.stop_pending = false;
         self.pending_stop_snapshot = None;
         self.pre_stop_snapshot = Some(Self::capture_stop_snapshot_from_enabled(project));
@@ -1177,12 +1179,11 @@ impl NodeGraphViewState {
                         .response()
                 });
                 if stop_all.clicked() && can_stop_all {
-                    let preserve_existing = (self.emergency_stopped || self.stop_pending)
-                        && !cx.audience.any_live()
-                        && self.pre_stop_snapshot.is_some();
-                    if preserve_existing {
-                        self.pending_stop_snapshot = None;
-                    } else {
+                    // Repeat clicks still send StopAll, but idle frames cannot replace
+                    // a live snapshot while its acknowledgement is in flight.
+                    let preserve_existing = self.stop_pending
+                        || (self.emergency_stopped && self.pre_stop_snapshot.is_some());
+                    if cx.audience.any_live() || !preserve_existing {
                         let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
                         self.pending_stop_snapshot =
                             Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
@@ -3550,5 +3551,16 @@ mod tests {
             Some(first_snapshot.as_slice()),
             "second Stop All while idle must preserve original pre_stop_snapshot"
         );
+
+        // A new live session stops. A repeat click arrives after it goes idle but before the ack.
+        host.audience.ocr_live = true;
+        click_stop(&mut ctx, &mut target, &mut host);
+        host.audience = LiveAudienceSummary::default();
+        click_stop(&mut ctx, &mut target, &mut host);
+        host.projects.last_stop = Some((3, true));
+        let _ = ctx.frame(&mut target, &mut host);
+        let ids = &host.view.pre_stop_snapshot().unwrap().active_node_ids;
+        assert!(ids.iter().any(|id| id == "in.ocr"), "{ids:?}");
+        assert!(!ids.iter().any(|id| id == "in.speaker"));
     }
 }
