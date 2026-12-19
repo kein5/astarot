@@ -56,8 +56,13 @@ pub(super) fn load(env: &Environment) -> Decision {
 impl State {
     pub(super) fn failure_reason(&self, i: usize) -> Option<String> {
         let owner = self.owners[i].as_ref();
-        if owner.is_some_and(|o| o.session.uses_caption_child() && o.session.error().is_some()) {
-            return Some(FAILED.into());
+        if let Some(code) = owner.filter(|o| o.session.uses_caption_child()).and_then(|o| o.session.error()) {
+            use astarot_transcription::realtime::Code;
+            return Some(match code {
+                Code::AsrCaptureStreamCreateFailed | Code::AsrCaptureStartTimeout
+                | Code::RealtimeCaptureFailed | Code::RealtimeCaptureStopFailed => code.to_string(),
+                _ => FAILED.into(),
+            });
         }
         self.errors[i]
             .clone()

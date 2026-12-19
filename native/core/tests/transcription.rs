@@ -772,3 +772,44 @@ fn shutdown_stops_every_capture() {
     eventually("every capture stopped", || run.capture.running(Source::Mic) + run.capture.running(Source::Speaker) == 0);
     run.ui.stop();
 }
+
+#[test]
+fn losing_the_only_speaker_before_the_first_monitor_pass_stops_listening() {
+    let run = start_with(cloud(), windows(&[], None, &[("Speakers", "{s}")], Some("{s}")));
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("speaker opened", || run.capture.running(Source::Speaker) == 1);
+    let mark = run.ui.lines().len();
+    // No simulated read failure: the list notification alone must stop capture.
+    run.audio.set(windows(&[], None, &[], None));
+    run.audio.event(Topology::DeviceChanged);
+    eventually("speaker stopped", || run.capture.running(Source::Speaker) == 0);
+    run.audio.settle();
+    assert_eq!(run.ui.on(mark, "/run/selectable_speaker_device_list").len(), 1);
+    assert_eq!(run.ui.wait_endpoint(mark, "/set/disable/transcription_receive")["result"], false);
+    run.ui.stop();
+}
+
+#[test]
+fn the_first_monitor_pass_reports_an_unchanged_speaker_once_and_keeps_listening() {
+    let run = start_with(cloud(), windows(&[], None, &[("Speakers", "{s}")], Some("{s}")));
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("speaker opened", || run.capture.running(Source::Speaker) == 1);
+    let mark = run.ui.lines().len();
+    run.audio.settle();
+    assert_eq!(run.ui.on(mark, "/run/selectable_speaker_device_list").len(), 1);
+    assert!(run.ui.on(mark, "/set/disable/transcription_receive").is_empty());
+    assert_eq!(run.capture.running(Source::Speaker), 1);
+    run.ui.stop();
+}
+
+#[test]
+fn a_manual_mic_that_does_not_open_never_tries_a_second_device() {
+    let run = start(cloud());
+    run.ui.ok("/set/disable/auto_mic_select", None);
+    run.capture.refuse("{a}");
+    let mark = run.ui.send("/set/enable/transcription_send", None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/set/enable/transcription_send")["result"], false);
+    assert!(run.capture.opened().is_empty());
+    assert_eq!(run.ui.ok("/get/data/selected_mic_device", None), "Mic A");
+    run.ui.stop();
+}

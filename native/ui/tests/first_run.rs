@@ -43,6 +43,7 @@ impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let theme = self.theme;
         ui.column().fill().bg(theme.palette.canvas).children(|ui| {
+            self.first_run.return_button(ui);
             ui.button("behind the setup");
         });
         let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found);
@@ -272,6 +273,12 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::Button, rvc);
     assert_eq!(stage.app.outcomes.last().and_then(|outcome| outcome.open_page), Some(PageId::Rvc));
     assert!(!stage.app.first_run.is_open(), "the setup closes for the page");
+
+    stage.frames(3);
+    stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    assert!(stage.app.first_run.is_open());
+    assert_eq!(stage.app.first_run.step(), Step::Prepare);
+    assert!(stage.says(&text::found::HEADING.to_string()));
 
     // The virtual microphone's guide, from its row.
     let mut stage = Stage::new(Found { mic: None, virtual_mic: Some(false), desktop_captions: None });

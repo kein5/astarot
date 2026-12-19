@@ -11,7 +11,7 @@
 //!   the core's answer, the field cannot be edited and no other message is sent. A message the
 //!   core did not take stays in the field. With "clear the box after sending" on, the field is
 //!   emptied once the core has taken the message.
-//! - After five seconds without an answer, the window says so, and still sends nothing else.
+//! - After five seconds without an answer, the user can resume editing without sending again.
 //! - Over 144 characters a notice says so, as on the main screen. It does not hold the send back.
 //! - Esc closes the window. What is typed stays for the next time it opens.
 //!
@@ -47,6 +47,8 @@ pub fn quick_chat_window() -> Window {
 pub enum QuickChatAction {
     /// Send what is typed.
     Send,
+    /// Stop waiting for the receipt without sending again.
+    Edit,
     /// Close the window. What is typed stays.
     Close,
 }
@@ -120,7 +122,7 @@ impl QuickChat {
         let theme = cx.theme;
         let mut actions = Vec::new();
         let too_long = is_too_long(draft);
-        self.make_room(ui, theme, too_long);
+        self.make_room(ui, theme, too_long || matches!(cx.state, QuickChatState::Unconfirmed));
         // Esc closes the window, also from the field. A key that ends an IME composition is the
         // composition's.
         let composing = !ui.input().preedit.is_empty();
@@ -174,18 +176,29 @@ impl QuickChat {
                     send = true;
                 }
             }
+            let unconfirmed = matches!(cx.state, QuickChatState::Unconfirmed);
+            if unconfirmed {
+                status_readout(ui, theme, ReadoutTone::Warning, &text::QUICK_CHAT_UNCONFIRMED.to_string());
+            }
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let (tone, line) = match cx.state {
-                    QuickChatState::Idle => (None, if cx.enter_sends { text::HINT.to_string() } else { text::HINT_ENTER_NEWLINE.to_string() }),
-                    QuickChatState::WaitingForLogs => (Some(ReadoutTone::Info), astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string()),
-                    QuickChatState::NotReady => (Some(ReadoutTone::Info), own_text::NOT_READY.to_string()),
-                    QuickChatState::Sending => (None, text::SENDING.to_string()),
-                    QuickChatState::Unconfirmed => (Some(ReadoutTone::Warning), text::QUICK_CHAT_UNCONFIRMED.to_string()),
-                    QuickChatState::Refused(words) => (Some(ReadoutTone::Failed), words.to_owned()),
-                };
-                ui.column().w_fill().children(|ui| match tone {
-                    Some(tone) => status_readout(ui, theme, tone, &line),
-                    None => {
+                ui.column().w_fill().children(|ui| {
+                    let (tone, line) = match cx.state {
+                        QuickChatState::Unconfirmed => {
+                            if ui.button(astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()).small().outline().clicked() {
+                                actions.push(QuickChatAction::Edit);
+                                self.focus_next = true;
+                            }
+                            return;
+                        }
+                        QuickChatState::Idle => (None, if cx.enter_sends { text::HINT.to_string() } else { text::HINT_ENTER_NEWLINE.to_string() }),
+                        QuickChatState::WaitingForLogs => (Some(ReadoutTone::Info), astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string()),
+                        QuickChatState::NotReady => (Some(ReadoutTone::Info), own_text::NOT_READY.to_string()),
+                        QuickChatState::Sending => (None, text::SENDING.to_string()),
+                        QuickChatState::Refused(words) => (Some(ReadoutTone::Failed), words.to_owned()),
+                    };
+                    if let Some(tone) = tone {
+                        status_readout(ui, theme, tone, &line);
+                    } else {
                         ui.text(line).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                     }
                 });

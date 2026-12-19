@@ -1062,7 +1062,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // notice on every page except About; the diagnostic status footer stays hidden in normal mode.
         assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
-        assert_eq!(has("このページの変更はすぐに反映されます"), page != PageId::AboutVrct, "{}: {texts:?}", page.id());
+        let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+        assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
+        assert_eq!(has("このページの変更はすぐに反映されます"), !credentials && page != PageId::AboutVrct, "{}: {texts:?}", page.id());
         assert!(!texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
 }

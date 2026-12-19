@@ -66,15 +66,15 @@ pub fn run(binary: &Path, environment: &Environment, args: &[OsString], timeout:
     let mut command = command(binary, environment);
     command.args(args).env("SPEECH_NO_UPDATE_CHECK", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
     let started = Instant::now();
-    let mut child = command.spawn()?;
-    let stdout = child.stdout.take().map(|stream| {
+    let child = astarot_ops::process::OwnedChild::spawn(command)?;
+    let stdout = child.take_stdout().map(|stream| {
         std::thread::spawn(move || {
             let mut data = Vec::new();
             let _ = stream.take(STDOUT_LIMIT).read_to_end(&mut data);
             data
         })
     });
-    let stderr = child.stderr.take().map(|stream| {
+    let stderr = child.take_stderr().map(|stream| {
         std::thread::spawn(move || {
             let mut data = Vec::new();
             let _ = stream.take(STDERR_LIMIT).read_to_end(&mut data);
@@ -90,15 +90,13 @@ pub fn run(binary: &Path, environment: &Environment, args: &[OsString], timeout:
                 timed_out = Instant::now() >= deadline;
                 cancelled = cancel.load(Ordering::SeqCst);
                 if timed_out || cancelled {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    let _ = child.kill_and_reap(Duration::from_millis(500));
                     break None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.kill_and_reap(Duration::from_millis(500));
                 break None;
             }
         }

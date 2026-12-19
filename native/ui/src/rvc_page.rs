@@ -21,10 +21,12 @@
 //! The text to speech switch is not touched: the voice changer and text to speech start and stop
 //! apart (CT-22).
 
+use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::{advanced_settings, side_menu_labels};
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::rvc as own_text;
 use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
@@ -35,7 +37,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
-use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, said_under, text_field};
+use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, said_under, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// How often the direct voice state is read while the page is shown.
@@ -59,11 +61,12 @@ pub mod rows {
     pub const HIGHPASS: &str = "rvc.rvc_highpass";
 }
 
-/// The paths, each with what its picker shows.
-const PATHS: [(&str, &str, Key, Option<&str>); 3] = [
-    ("rvc_runtime", rows::RUNTIME, voice::VC_RVC_RUNTIME, None),
-    ("rvc_model", rows::MODEL, voice::VC_RVC_MODEL, Some("pth")),
-    ("rvc_index", rows::INDEX, voice::VC_RVC_INDEX, Some("index")),
+/// The paths, each with what its picker shows and what its empty field says. The runtime and
+/// the model are needed to start; the index is the one a user may leave out.
+const PATHS: [(&str, &str, Key, Option<&str>, Key); 3] = [
+    ("rvc_runtime", rows::RUNTIME, voice::VC_RVC_RUNTIME, None, placeholder_text::RVC_RUNTIME),
+    ("rvc_model", rows::MODEL, voice::VC_RVC_MODEL, Some("pth"), placeholder_text::RVC_MODEL),
+    ("rvc_index", rows::INDEX, voice::VC_RVC_INDEX, Some("index"), placeholder_text::RVC_INDEX),
 ];
 
 /// What the conversion does now, as its status line says it.
@@ -507,7 +510,7 @@ impl RvcPage {
     /// The saved settings, as the core keeps them now: a change saved a moment ago is in them
     /// before the next read of the state.
     fn saved(&self, config: &Config) -> Value {
-        with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS))
+        self.writes.latest(SETTINGS_ROW).cloned().unwrap_or_else(|| with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)))
     }
 
     /// Saves the whole settings with `name` set to `value`. False when it could not be sent now:
@@ -533,7 +536,11 @@ impl RvcPage {
             },
         };
         let Some(value) = value else {
-            self.texts.set_problem(id, Some(voice_ui::INVALID_RVC_NUMBERS.to_string()));
+            let (min, max) = limits(id);
+            let words = if id == rows::INDEX_RATE { feedback::BLEND_RANGE.to_string() } else {
+                tr!(feedback::INTEGER_RANGE, min = min.to_string(), max = max.to_string()).to_string()
+            };
+            self.texts.set_problem(id, Some(words));
             return;
         };
         if self.save(config, link, name, value) {
@@ -552,7 +559,7 @@ impl RvcPage {
         let saved = self.saved(config);
         let busy = self.busy();
         let saving = self.writes.is_pending(SETTINGS_ROW);
-        let locked = !ready || busy || saving;
+        let locked = !ready || busy;
         let status = Status::of(&self.state);
         let to_device = self.state.get("output_route").and_then(Value::as_str) == Some("device");
         let voice_settings = config.read_json(keys::VOICE_SETTINGS);
@@ -575,7 +582,7 @@ impl RvcPage {
                 // Choosing RVC is its own press: saving another field never switches the mode.
                 if needs_selection(&saved) {
                     let label = voice_ui::SELECT_RVC_LABEL.to_string();
-                    let description = voice_ui::SELECT_RVC_PENDING.to_string();
+                    let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
                         land(ui, page, rows::SELECT, &button, locked);
@@ -626,7 +633,10 @@ impl RvcPage {
                         }
                     } else {
                         let prepare = ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).response();
-                        page.tab_stop(&prepare);
+                        if !locked { page.tab_stop(&prepare); }
+                        if busy {
+                            status_readout(ui, theme, ReadoutTone::Info, &feedback::STOP_CONVERSION.to_string());
+                        }
                         if prepare.clicked()
                             && !locked
                             && let Some(link) = link
@@ -638,14 +648,15 @@ impl RvcPage {
                     }
                 }
                 // One's own model and runtime: the paths, typed or picked.
-                for (name, id, label, extension) in PATHS {
+                for (name, id, label, extension, placeholder) in PATHS {
+                    let placeholder = placeholder.to_string();
                     let label = label.to_string();
                     let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
                     let (mut focused, mut submitted) = (false, false);
                     setting_row_with_focus(ui, theme, &label, None, |ui| {
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                let spec = TextSpec { id, name: &label, description: None, saved: &saved_path, width: None, disabled: locked, pending: saving };
+                                let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
                                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                                 let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
                                 let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
@@ -677,9 +688,10 @@ impl RvcPage {
                 if self.picker_missing {
                     status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
                 }
-                // Pitch and blend.
-                for (name, id, label) in [("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH), ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE)] {
-                    self.number_row(ui, theme, page, config, link, name, id, label, &saved, locked, saving);
+                // Pitch and blend. The blend's label already carries its range, and it is the
+                // one number here whose label does.
+                for (name, id, label, placeholder) in [("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH, Some(range_placeholder(-24, 24))), ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE, None)] {
+                    self.number_row(ui, theme, page, config, link, name, id, label, &saved, locked, saving, placeholder);
                 }
                 if !numbers_valid(&saved) {
                     status_readout(ui, theme, ReadoutTone::Failed, &voice_ui::INVALID_RVC_NUMBERS.to_string());
@@ -701,7 +713,7 @@ impl RvcPage {
                     ui,
                     theme,
                     page,
-                    ChoiceRow { id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
+                    ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
                 ) {
                     self.choose(picked);
                 }
@@ -796,18 +808,24 @@ impl RvcPage {
                         ui,
                         theme,
                         page,
-                        ChoiceRow { id: rows::DEVICE, label: voice::VC_RVC_DEVICE, description: None, value: &device, options: &devices, disabled: locked, refusal: None },
+                        ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::DEVICE, label: voice::VC_RVC_DEVICE, description: None, value: &device, options: &devices, disabled: locked, refusal: None },
                     ) && let Some(link) = link
                     {
                         self.save(config, link, "rvc_device", json!(picked));
                     }
-                    self.number_row(ui, theme, page, config, link, "rvc_threads", rows::THREADS, voice::VC_RVC_THREADS, &saved, locked, saving);
+                    // 0 is automatic, but an empty field is refused and does not mean automatic,
+                    // so the range is what the empty field says.
+                    self.number_row(ui, theme, page, config, link, "rvc_threads", rows::THREADS, voice::VC_RVC_THREADS, &saved, locked, saving, Some(range_placeholder(0, MAX_THREADS)));
                     let label = voice::VC_RVC_HIGHPASS.to_string();
                     let on = saved["rvc_highpass"].as_bool().unwrap_or(true);
                     let mut pressed = false;
-                    setting_row_with_focus(ui, theme, &label, None, |ui| {
+                    let reason = busy.then(|| feedback::STOP_CONVERSION.to_string());
+                    if let Some(words) = &reason {
+                        status_readout(ui, theme, ReadoutTone::Info, words);
+                    }
+                    setting_row_with_focus(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
-                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), ..SwitchOptions::default() });
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), description: reason.as_deref(), ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
                         pressed = response.changed() && !locked;
                         response.focused()
@@ -853,6 +871,7 @@ impl RvcPage {
         saved: &Value,
         locked: bool,
         saving: bool,
+        placeholder: Option<String>,
     ) {
         let label = label.to_string();
         let shown = match &saved[name] {
@@ -862,8 +881,9 @@ impl RvcPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &label, description: None, saved: &shown, width: Some(120.0), disabled: locked, pending: saving };
+                let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: Some(limits(id)), id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                if id == rows::THREADS { ui.text(feedback::AUTOMATIC).text_color(theme.palette.secondary_text); }
                 said_under(ui, theme, None, self.texts.problem(id));
             });
             focused
@@ -983,5 +1003,14 @@ mod tests {
         assert_eq!(options["device"], "cuda");
         assert_eq!(options["threads"], 0);
         assert_eq!(options["highpass"], true);
+    }
+}
+
+
+fn limits(id: &str) -> (i64, i64) {
+    match id {
+        rows::PITCH => (-24, 24),
+        rows::INDEX_RATE => (0, 1),
+        _ => (0, MAX_THREADS),
     }
 }
