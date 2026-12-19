@@ -61,6 +61,12 @@ impl GpuMemory {
         }
     }
 
+    /// The GPUs of the latest reading without starting a new measurement.
+    pub(super) fn cached_gpus(&self) -> Option<Vec<Gpu>> {
+        let state = self.state.lock().unwrap();
+        state.measured.filter(|_| state.error.is_none()).map(|_| state.gpus.clone())
+    }
+
     /// The GPUs of the latest reading and when it ended, starting the next one when it is due,
     /// for the resource readout (#1924): one reading serves it and the flow panel. `None` until a
     /// reading has ended, and when the GPUs cannot be read.
