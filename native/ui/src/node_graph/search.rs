@@ -98,7 +98,8 @@ pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
     }
 }
 
-/// Builds ordered metadata for every node in `project` following [`FreeGraph::logical_order`].
+/// Builds ordered metadata for every node in `project` following
+/// [`astarot_core::controller::messages::plan::free_graph::FreeGraph::logical_order`].
 pub fn build_node_catalog(project: &Project) -> Vec<NodeMeta> {
     let order = project.graph.logical_order();
     let mut catalog = Vec::with_capacity(order.len());
