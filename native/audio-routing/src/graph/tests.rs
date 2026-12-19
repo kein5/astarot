@@ -367,3 +367,69 @@ fn bluetooth_requires_a_connected_matching_parent_and_its_own_monitor() {
     }
     assert_eq!(speaker_devices(&data), (vec![], None));
 }
+
+#[test]
+fn select_source_and_microphone_devices_reject_virtual_and_ambiguous_nodes() {
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let base = || {
+        vec![
+            json!({"type": CORE, "info": {"cookie": 3648287801u64}}),
+            node(
+                96,
+                solocast,
+                "Audio/Source",
+                json!(70),
+                json!({
+                    "node.description": "HyperX SoloCast Analog Stereo",
+                    "device.api": "alsa",
+                    "device.id": 100,
+                    "factory.name": "api.alsa.pcm.source",
+                    "device.bus": "usb",
+                    "node.virtual": false,
+                }),
+            ),
+            json!({"id": 100, "type": DEVICE, "info": {"props": {
+                "media.class": "Audio/Device", "device.api": "alsa", "device.bus": "usb"
+            }}}),
+        ]
+    };
+
+    // Real physical microphone is accepted even when serial changes (70 -> 478).
+    let (rows, default) = microphone_devices(&base());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].node_name.as_deref(), Some(solocast));
+    assert_eq!(rows[0].endpoint_id.as_deref(), Some("3648287801:70:alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo"));
+    assert_eq!(default.as_ref().and_then(|d| d.node_name.as_deref()), Some(solocast));
+
+    // Virtual / loopback / null-sink / virtual-bus / app-owned microphones are refused.
+    for (key, value) in [
+        ("node.virtual", json!(true)),
+        ("node.loopback", json!(true)),
+        ("node.link-group", json!("loopback-6142-29")),
+        ("factory.name", json!("support.null-audio-sink")),
+        ("device.bus", json!("virtual")),
+        ("vrct.asr.capture", json!("v1")),
+    ] {
+        let mut data = base();
+        data[1]["info"]["props"][key] = value;
+        assert!(select_source(&data, solocast).is_err(), "{key}");
+        assert!(microphone_devices(&data).0.is_empty(), "{key}");
+    }
+
+    // Virtual parent Audio/Device also disqualifies the node.
+    for (key, value) in [("node.virtual", json!(true)), ("device.bus", json!("virtual"))] {
+        let mut data = base();
+        data[2]["info"]["props"][key] = value;
+        assert!(select_source(&data, solocast).is_err(), "parent {key}");
+        assert!(microphone_devices(&data).0.is_empty(), "parent {key}");
+    }
+
+    // Two nodes sharing the same node.name are ambiguous and neither is offered.
+    let mut duplicate = base();
+    let mut second = duplicate[1].clone();
+    second["id"] = json!(97);
+    second["info"]["props"]["object.serial"] = json!(478);
+    duplicate.push(second);
+    assert_eq!(select_source(&duplicate, solocast).unwrap_err(), Error::new(Code::SourceBridgeEndpointMissingOrAmbiguous));
+    assert!(microphone_devices(&duplicate).0.is_empty());
+}

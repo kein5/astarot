@@ -532,3 +532,138 @@ fn missing_manual_mic_survives_startup_refresh_and_shutdown() {
     }
     ui.stop();
 }
+
+#[test]
+fn pipewire_mic_and_speaker_survive_serial_cookie_refresh_and_keep_missing_disconnected() {
+    use astarot_audio_routing::snapshot::{DefaultMic, Host, RawLists};
+
+    let mic_node = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let other_mic_node = "alsa_input.pci-0000_00_1f.3.analog-stereo";
+    let spk_node = "bluez_output.E4_DC_43_13_CA_B0.1";
+    let other_spk_node = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+
+    let pw_lists = |cookie: u32, mic_serial: Option<u64>, spk_serial: Option<u64>| {
+        let mut mics = vec![Device {
+            index: 0,
+            name: "Built-in Audio".into(),
+            node_name: Some(other_mic_node.into()),
+            object_serial: Some(10),
+            endpoint_id: Some(format!("{cookie}:10:{other_mic_node}")),
+            ..Device::default()
+        }];
+        if let Some(serial) = mic_serial {
+            mics.push(Device {
+                index: 1,
+                name: "HyperX SoloCast Analog Stereo".into(),
+                node_name: Some(mic_node.into()),
+                object_serial: Some(serial),
+                endpoint_id: Some(format!("{cookie}:{serial}:{mic_node}")),
+                ..Device::default()
+            });
+        }
+        let mut speakers = vec![Device {
+            index: 0,
+            name: "Built-in Speakers".into(),
+            host_api: Some("PipeWire".into()),
+            node_name: Some(other_spk_node.into()),
+            object_serial: Some(20),
+            endpoint_id: Some(format!("{cookie}:20:{other_spk_node}")),
+            is_loopback: Some(true),
+            ..Device::default()
+        }];
+        if let Some(serial) = spk_serial {
+            speakers.push(Device {
+                index: 1,
+                name: "HUAWEI FreeBuds Neo".into(),
+                host_api: Some("PipeWire".into()),
+                node_name: Some(spk_node.into()),
+                object_serial: Some(serial),
+                endpoint_id: Some(format!("{cookie}:{serial}:{spk_node}")),
+                is_loopback: Some(true),
+                ..Device::default()
+            });
+        }
+        RawLists {
+            default_mic_device: DefaultMic { host: Host { index: 0, name: "PipeWire".into() }, device: mics[0].clone() },
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_speaker_device: speakers[0].clone(),
+            speaker_devices: speakers,
+        }
+    };
+
+    // 1. Existing 0.9.x stable mic ID + 0.10.0-beta.1 ephemeral speaker ID survive serial/cookie change and refresh.
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeAudio::with(pw_lists(3648287801, Some(70), Some(447)));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{mic_node}"),
+        "AUTO_SPEAKER_SELECT": false,
+        "SELECTED_SPEAKER_DEVICE": "HUAWEI FreeBuds Neo",
+        "SELECTED_SPEAKER_DEVICE_ID": format!("speaker:PipeWire:3648287801:447:{spk_node}"),
+    });
+    let ui = start_in(&fake, Some(saved), Some(dir.path()));
+    ui.ready();
+    fake.settle();
+    let devices = ui.backend.core().audio_devices();
+    assert_eq!(devices.selected(Source::Mic).unwrap().endpoint_id.as_deref(), Some(format!("3648287801:70:{mic_node}").as_str()));
+    assert_eq!(devices.selected(Source::Speaker).unwrap().endpoint_id.as_deref(), Some(format!("3648287801:447:{spk_node}").as_str()));
+
+    // Running capture pinned to serial=70 must NOT migrate when serial changes to 478.
+    let capture = Arc::new(Capture::default());
+    *capture.active.lock().unwrap() = devices.selected(Source::Mic);
+    devices.set_capture_owner(capture.clone());
+    ui.backend.core().config().put("ENABLE_TRANSCRIPTION_SEND", json!(true));
+    fake.set(pw_lists(3648287801, Some(478), Some(512)));
+    fake.event(Topology::DeviceChanged);
+    fake.settle();
+    assert_eq!(*capture.lost.lock().unwrap(), [Source::Mic], "running capture stops instead of migrating onto serial 478");
+    assert!(capture.moved.lock().unwrap().is_empty(), "must not reconfigure onto replacement incarnation");
+
+    // Idle after stop: serial and cookie changes + refresh still resolve to the real mic and speaker.
+    ui.backend.core().config().put("ENABLE_TRANSCRIPTION_SEND", json!(false));
+    fake.set(pw_lists(999999999, Some(478), Some(512)));
+    devices.refresh();
+    assert_eq!(devices.selected(Source::Mic).unwrap().id.as_deref(), Some(format!("pipewire:{mic_node}").as_str()));
+    assert_eq!(devices.selected(Source::Mic).unwrap().endpoint_id.as_deref(), Some(format!("999999999:478:{mic_node}").as_str()));
+    assert_eq!(devices.selected(Source::Speaker).unwrap().id.as_deref(), Some(format!("pipewire:{spk_node}").as_str()));
+    assert_eq!(devices.selected(Source::Speaker).unwrap().endpoint_id.as_deref(), Some(format!("999999999:512:{spk_node}").as_str()));
+    ui.stop();
+
+    // 2. Truly missing manual PipeWire mic & speaker (including beta.1 ephemeral IDs) stay disconnected,
+    //    never fall back to the default, and never overwrite config.json.
+    for (mic_id, spk_id) in [
+        (format!("pipewire:{mic_node}"), format!("pipewire:{spk_node}")),
+        (format!("mic:PipeWire:3648287801:70:{mic_node}"), format!("speaker:PipeWire:3648287801:447:{spk_node}")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeAudio::with(pw_lists(3648287801, None, None));
+        let saved = json!({
+            "AUTO_MIC_SELECT": false,
+            "SELECTED_MIC_HOST": "PipeWire",
+            "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+            "SELECTED_MIC_DEVICE_ID": mic_id,
+            "AUTO_SPEAKER_SELECT": false,
+            "SELECTED_SPEAKER_DEVICE": "HUAWEI FreeBuds Neo",
+            "SELECTED_SPEAKER_DEVICE_ID": spk_id,
+        });
+        let ui = start_in(&fake, Some(saved.clone()), Some(dir.path()));
+        ui.ready();
+        fake.settle();
+        let devices = ui.backend.core().audio_devices();
+        devices.refresh();
+        devices.reconcile(Source::Mic, None, true);
+        devices.reconcile(Source::Speaker, None, true);
+        assert_eq!(devices.selected(Source::Mic), None);
+        assert_eq!(devices.target(Source::Mic, true), None);
+        assert_eq!(devices.selected(Source::Speaker), None);
+        assert_eq!(devices.target(Source::Speaker, true), None);
+        assert_eq!(ui.ok("/run/shutdown", None), true);
+        let written = ui.saved();
+        for (key, value) in saved.as_object().unwrap() {
+            assert_eq!(&written[key], value, "{key}");
+        }
+        ui.stop();
+    }
+}

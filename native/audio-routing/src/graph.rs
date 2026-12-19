@@ -138,12 +138,11 @@ pub fn endpoint(graph: &[Value], name: &str, media_class: &str) -> Result<Endpoi
     Ok(Endpoint { cookie, serial, name: name.to_owned(), media_class: media_class.to_owned() })
 }
 
-/// The input named `name`, refusing anything that feeds the virtual microphone.
+/// The input named `name`, refusing virtual/loopback nodes and anything that feeds the virtual microphone.
 pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
     let source = endpoint(graph, name, "Audio/Source")?;
     let item = node(graph, name)?;
-    let marked = props(item).is_some_and(has_route_marker);
-    if is_virtual_name(name) || marked {
+    if is_virtual_name(name) || is_own_name(name) || is_virtual_node(item) || has_virtual_parent(graph, item) {
         return Err(Error::new(Code::SourceBridgeFeedbackSource));
     }
     Ok(source)
@@ -407,6 +406,25 @@ fn routed_or_virtual(item: &Value) -> bool {
         || prop(item, "node.loopback").is_some_and(|v| v != false)
         || prop(item, "node.link-group").is_some()
         || props(item).is_some_and(has_route_marker)
+}
+
+/// Whether `item` is a virtual, loopback, null-sink, or app-marked node.
+pub fn is_virtual_node(item: &Value) -> bool {
+    routed_or_virtual(item)
+        || prop_str(item, "factory.name") == Some("support.null-audio-sink")
+        || prop(item, "vrct.asr.capture").is_some()
+        || prop_str(item, "device.bus") == Some("virtual")
+}
+
+fn has_virtual_parent(graph: &[Value], item: &Value) -> bool {
+    let Some(id) = prop(item, "device.id").and_then(as_int) else {
+        return false;
+    };
+    graph.iter().any(|obj| {
+        obj.get("id").and_then(as_int) == Some(id)
+            && kind(obj) == Some(DEVICE)
+            && (routed_or_virtual(obj) || prop_str(obj, "device.bus") == Some("virtual"))
+    })
 }
 
 /// PipeWire puts the bus on the Device. A bus copied to a node cannot stand
