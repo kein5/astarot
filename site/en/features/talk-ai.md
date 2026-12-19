@@ -15,9 +15,11 @@ Charges depend on your plan with the service.
 
 1. Open Settings → Talk AI. Under "AI service", choose a service and enter the API key or server address it requires. For Gemini Live, enter the model name too.
 2. Under "Conversation use", select "Game", "Stream" or "Game and stream".
-3. Choose a device under "Game output" or "Stream output". If you selected both uses, choose a device for each. Both default to "System output (local)".
-4. Select "Start conversation". Check the service address and the device for each use. If you chose a virtual microphone, other people may hear the answers and you cannot share your screen. Select "Share answers through the selected virtual mics" to confirm.
+3. Choose a device under "Game output" or "Stream output". If you selected both uses, choose a device for each. Both default to "System output".
+4. Select "Start conversation". Check the service address and each device. Other people may hear answers through a virtual microphone. ASTAROT also asks for confirmation when it cannot verify that an output is local. This includes all Windows outputs. In either case, screen sharing is unavailable. If you agree, select "Allow others to hear answers through these outputs".
 5. Select "Agree and start". To end the conversation, select "End conversation" on the band at the top of the window.
+
+On Linux, if the output changes before you connect, check the new device and confirm again. If ASTAROT cannot identify the output, it will not connect. Check your audio settings, then leave the Talk AI page and reopen it.
 
 ### Show the AI's avatar
 
@@ -26,8 +28,9 @@ Before starting the conversation, go to "The AI's avatar" and select "Choose a V
 ### Share your screen
 
 1. Choose a service that accepts images and use local outputs for all answers. For vLLM-Omni, turn on "Allow screen sharing with this server" if the model accepts images.
-2. Start the conversation as described above. Once connected, go to "Screen sharing", choose "Screen to show" and select "Start screen sharing".
-3. Check the destination, source, interval and picture size. Select "Agree and share". If your system asks, choose the window or monitor to share.
+2. Before starting the conversation, go to "Screen sharing" and choose the type of screen under "Screen to show". You can also change this choice while connected, before sharing starts.
+3. Start the conversation as described above. Once connected, select "Start screen sharing".
+4. Check the destination, source, interval and picture size. Select "Agree and share". If your system asks, choose the window or monitor to share.
 
 Cancelling the system picker or stopping screen sharing ends the conversation.
 
@@ -73,7 +76,7 @@ To have the AI answer people who call you by name in VRChat while you are away o
 2. Press "Start conversation". A confirmation screen shows what is sent, where it goes and how to stop. Nothing is sent until you agree. No hotkey starts a conversation.
 3. Speak into your microphone. With vLLM-Omni, press "Done speaking" (or its hotkey) when you finish a turn.
 4. While a conversation is open, a band at the top of the main and settings windows shows what is being sent. When no ASTAROT window is on screen, a small pill at the top right of the screen shows it too and ends the conversation with one press.
-5. To stop the current spoken answer without ending the conversation, press "Stop the answer" in the tray's control panel (or use the "Stop the Talk AI answer" hotkey). "Mute ASTAROT's audio output" also silences an answer played into the virtual microphone while keeping the conversation open.
+5. To stop the current spoken answer without ending the conversation, press "Stop the answer" in the tray's control panel (or use the "Stop the Talk AI answer" hotkey). "Mute ASTAROT's audio output" silences answers on all Windows outputs and on Linux outputs that require sharing consent.
 6. To end the conversation, press "End conversation" on the Talk AI page, on the top band, in the control panel or on the screen-corner pill, choose "End Talk AI" in the tray menu, or press the "End the Talk AI conversation" hotkey ([Quick Chat and hotkeys](./quick-chat#hotkeys)).
 
 To change the service, or the screen interval, picture size or picture detail, end the conversation first.

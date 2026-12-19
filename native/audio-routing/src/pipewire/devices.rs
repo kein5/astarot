@@ -1,9 +1,6 @@
 //! The device lists of the device manager on Linux.
 //!
-//! Port of `DeviceManager._linuxMicDevices`: the PipeWire inputs that can be forwarded
-//! or converted, under one host named `PipeWire`. There is no PortAudio on Linux, so
-//! there are no speaker rows, and changes are found by polling (every two seconds,
-//! as before).
+//! Microphones and physical speaker monitors come from the same graph snapshot.
 
 use std::sync::Arc;
 
@@ -29,14 +26,20 @@ impl DeviceBackend for PipeWireBackend {
     fn enumerate(&self) -> RawLists {
         // An unreadable graph lists nothing, as a missing pw-dump did.
         let Ok(graph) = crate::pipewire::read_graph_data(true, None) else { return RawLists::none() };
-        match microphone_devices(&graph) {
+        let mut lists = match microphone_devices(&graph) {
             (devices, Some(default)) if !devices.is_empty() => RawLists {
                 mic_devices: vec![(PIPEWIRE_MIC_HOST.to_owned(), devices)],
                 default_mic_device: DefaultMic { host: Host { index: 0, name: PIPEWIRE_MIC_HOST.to_owned() }, device: default },
                 ..RawLists::none()
             },
             _ => RawLists::none(),
+        };
+        let (speakers, default) = crate::graph::speaker_devices(&graph);
+        lists.speaker_devices = speakers;
+        if let Some(default) = default {
+            lists.default_speaker_device = default;
         }
+        lists
     }
 
     fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {

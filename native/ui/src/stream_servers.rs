@@ -24,6 +24,7 @@ use std::net::Ipv4Addr;
 use astarot_core::config::{Config, Setting, keys};
 use astarot_i18n::keys::backend_errors;
 use astarot_i18n::keys::config_page::advanced_settings as text;
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::path_picker;
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
@@ -34,7 +35,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::gpu_report::encode_component;
-use crate::setting_rows::{SwitchRow, TextRow, TextSpec, Texts, Writes, land, said_under, switch_row, text_field, text_row};
+use crate::setting_rows::{SwitchRow, TextRow, TextSpec, Texts, Writes, example_placeholder, land, range_placeholder, said_under, switch_row, text_field, text_row};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the two groups, by their ids among the settings the search finds.
@@ -297,7 +298,7 @@ impl StreamServers {
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService) {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return;
@@ -469,10 +470,13 @@ impl StreamServers {
                     },
                 );
                 let row = TextRow {
+                    blocked: None,
+                    range: None,
                     id: rows::HOST,
                     label: text::websocket_host::LABEL,
                     description: Some(text::websocket_host::DESC),
                     saved: &host,
+                    placeholder: Some(example_placeholder("127.0.0.1")),
                     width: 200.0,
                     disabled: !ready,
                     pending: self.writes.is_pending(rows::HOST),
@@ -490,13 +494,23 @@ impl StreamServers {
                     (rows::TLS_CERT, text::websocket_tls_cert_file::LABEL, text::websocket_tls_cert_file::DESC, &saved.0),
                     (rows::TLS_KEY, text::websocket_tls_key_file::LABEL, text::websocket_tls_key_file::DESC, &saved.1),
                 ];
+                // Both empty is the state that keeps the server on your PC. One of the two
+                // alone is not sent, so the empty half of a half-filled pair does not promise
+                // that state.
+                let pair_empty = fields.iter().all(|(id, _, _, saved)| {
+                    // What is typed, where the field was changed; the saved path otherwise, so
+                    // that a change from another screen is not read a frame late.
+                    let current = if self.texts.is_changed(id) { self.texts.text(id).unwrap_or(saved) } else { saved };
+                    current.trim().is_empty()
+                });
+                let tls_placeholder = pair_empty.then(|| placeholder_text::TLS_EMPTY.to_string());
                 for (id, label_key, description, saved) in fields {
                     let label = label_key.to_string();
                     let description = description.to_string();
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let mut focused = false;
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { id, name: &label, description: Some(&description), saved, width: None, disabled: !ready, pending };
+                            let spec = TextSpec { blocked: None, range: None, id, name: &label, description: Some(&description), saved, placeholder: tls_placeholder.as_deref(), width: None, disabled: !ready, pending };
                             let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
@@ -652,10 +666,15 @@ impl StreamServers {
 fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &Writes, config: &Config, ready: bool, color: &Color, typed: &mut Vec<(&'static str, String)>) {
     let saved: String = config.read(color.key);
     let row = TextRow {
+        blocked: None,
+        range: None,
         id: color.id,
         label: color.label,
         description: None,
         saved: &saved,
+        // The label already gives the shape, and the default color shown faintly would look
+        // like the color in use.
+        placeholder: None,
         width: 140.0,
         disabled: !ready,
         pending: writes.is_pending(color.id),
@@ -669,11 +688,18 @@ fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: 
 #[allow(clippy::too_many_arguments)]
 fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &Writes, config: &Config, ready: bool, number: &Number, typed: &mut Vec<(&'static str, String)>) {
     let saved = config.read(number.key).to_string();
+    // A port's range is nowhere on the screen: its row has no hint. The numbers of the OBS
+    // page each carry their range in the hint that opens while the field has the keyboard,
+    // which is the only time a saved number can be empty.
+    let placeholder = matches!(number.id, rows::PORT | rows::OBS_PORT).then(|| range_placeholder(number.min, number.max));
     let row = TextRow {
+        blocked: None,
+        range: Some((number.min, number.max)),
         id: number.id,
         label: number.label,
         description: number.description,
         saved: &saved,
+        placeholder,
         width: 140.0,
         disabled: !ready,
         pending: writes.is_pending(number.id),

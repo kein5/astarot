@@ -36,11 +36,12 @@ use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Map, Value, json};
 
-use crate::core_link::voice_settings::{TtsPatch, TtsWrite};
+use astarot_i18n::keys::cpui::settings::translation as feedback;
+use crate::core_link::voice_settings::TtsPatch;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::runtime_setup::RuntimeSetup;
-use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
+use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -196,7 +197,6 @@ pub struct TtsPage {
     voicevox_open: bool,
     voicevox_auto_opened: bool,
     /// The change of the settings on its way, and why the last one was refused.
-    voice_write: TtsWrite,
     voice_refusal: Option<String>,
     /// The output devices the core listed, and why it could not list them.
     devices: RequestSlot,
@@ -245,7 +245,6 @@ impl Default for TtsPage {
             multilingual_open: true,
             voicevox_open: false,
             voicevox_auto_opened: false,
-            voice_write: TtsWrite::default(),
             voice_refusal: None,
             devices: RequestSlot::default(),
             device_list: None,
@@ -316,16 +315,15 @@ impl TtsPage {
 
     /// Whether a change of the settings waits for the core's answer.
     pub fn is_saving(&self) -> bool {
-        self.voice_write.is_pending()
+        self.writes.is_pending("tts.voice")
     }
 
     /// At the end of the app: whether a change sent from the page still waits for the core's
     /// answer. The app waits for it before it stops the core.
     pub fn waits(&mut self, link: &CoreLink) -> bool {
-        let _ = self.voice_write.poll(link);
         // Also a switch of the page's own rows, such as starting the server at start.
         self.writes.poll(link);
-        self.voice_write.is_pending() || self.writes.has_pending()
+        self.writes.has_pending()
     }
 
     /// The last answer of an engine's check.
@@ -342,6 +340,7 @@ impl TtsPage {
             self.runtimes.reset_for_link();
             *self = Self {
                 was_ready: ready,
+                writes: self.writes.disconnected(),
                 downloads: std::mem::take(&mut self.downloads),
                 runtimes: std::mem::take(&mut self.runtimes),
                 ..Self::default()
@@ -361,8 +360,11 @@ impl TtsPage {
             self.model_options_asked = [None, None];
         }
         self.writes.poll(link);
-        if let Some(reply) = self.voice_write.poll(link) {
-            self.voice_refusal = reply.err().map(|error| voice_words(&error, TtsWrite::ENDPOINT));
+        if self.writes.take_ended("tts.voice") || self.writes.refusal("tts.voice").is_some() {
+            self.voice_refusal = self.writes.refusal_code("tts.voice")
+                .and_then(|code| errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]))
+                .filter(|key| key.variables().is_empty()).map(|key| key.to_string())
+                .or_else(|| self.writes.refusal("tts.voice").map(str::to_owned));
         }
         if let Some(reply) = self.devices.poll(link) {
             match reply.outcome {
@@ -394,7 +396,8 @@ impl TtsPage {
         }
         let dl_wait = self.downloads.poll_with(link, Some(config), now);
         let rt_wait = self.runtimes.poll(link, now);
-        let voice = config.get("VOICE_SETTINGS");
+        let mut voice = config.get("VOICE_SETTINGS");
+        self.writes.apply_patch("tts.voice", &mut voice);
         let engine = engine_of(&voice);
         // In-app VOICEVOX reads local files only (no network, no worker start): check when entering
         // the page with it and whenever its runtime or downloaded voice packs change.
@@ -434,7 +437,7 @@ impl TtsPage {
             }
         }
         let wait = min_wait(dl_wait, rt_wait);
-        let waiting = self.voice_write.is_pending()
+        let waiting = self.writes.is_pending("tts.voice")
             || self.devices.is_pending()
             || self.servers.is_pending()
             || self.engine_check.is_pending()
@@ -450,7 +453,8 @@ impl TtsPage {
     /// keyboard leaves its field, and the page reads again when it is shown next. Its host calls
     /// this for every frame that draws another page.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
-        let voice = config.get("VOICE_SETTINGS");
+        let mut voice = config.get("VOICE_SETTINGS");
+        self.writes.apply_patch("tts.voice", &mut voice);
         let mut fields = Map::new();
         for (id, typed) in self.texts.take_left() {
             if let Some((field, value)) = text_change(id, &typed, &voice) {
@@ -500,9 +504,9 @@ impl TtsPage {
         self.runtimes.has(VOICEVOX_RUNTIME)
     }
 
-    /// Sends a change of the settings: only the fields it changes. Not while another one waits.
+    /// Sends a change of the settings: only the fields it changes. Later edits wait behind the first patch.
     fn send_voice(&mut self, link: &CoreLink, fields: Value) -> bool {
-        if !link.is_ready() || self.voice_write.is_pending() {
+        if !link.is_ready() {
             return false;
         }
         let Some(patch) = TtsPatch::new(fields) else {
@@ -510,17 +514,17 @@ impl TtsPage {
             return false;
         };
         self.voice_refusal = None;
-        self.voice_write.send(link, patch);
-        true
+        patch.write(link, &mut self.writes)
     }
 
     /// Draws what is read aloud, where it plays and the engine that reads Japanese: the rows the
     /// virtual microphone's row follows.
     pub fn show_main(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
-        let voice = config.get("VOICE_SETTINGS");
+        let mut voice = config.get("VOICE_SETTINGS");
+        self.writes.apply_patch("tts.voice", &mut voice);
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let ready = link.is_some_and(CoreLink::is_ready);
-        let off = !ready || self.voice_write.is_pending();
+        let off = !ready;
         let mut change: Option<Value> = None;
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
@@ -528,7 +532,7 @@ impl TtsPage {
                 describe(ui, theme, &own_text::DESCRIPTION.to_string());
                 let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = of("mode");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: None }) {
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: None }) {
                     change = Some(json!({ "mode": chosen }));
                 }
                 // The slot matters only while something translated is read.
@@ -537,7 +541,7 @@ impl TtsPage {
                 let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
                 let slots = translation_slots(targets.tab(&tab));
                 let slot = of("target_slot");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: (!translated).then_some(feedback::TRANSLATED_ONLY), id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
                     change = Some(json!({ "target_slot": chosen }));
                 }
                 if let Some(fields) = self.show_output(ui, theme, page, &voice, link, off) {
@@ -559,9 +563,10 @@ impl TtsPage {
     /// Draws the engine that reads Japanese and the servers of speech.cpp with their voices: the
     /// rows that follow the virtual microphone's row.
     pub fn show_engines(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
-        let voice = config.get("VOICE_SETTINGS");
+        let mut voice = config.get("VOICE_SETTINGS");
+        self.writes.apply_patch("tts.voice", &mut voice);
         let ready = link.is_some_and(CoreLink::is_ready);
-        let off = !ready || self.voice_write.is_pending();
+        let off = !ready;
         let mut change: Option<Value> = None;
 
         page.section(ui, sections::TTS_ENGINE, |ui, page| {
@@ -587,7 +592,7 @@ impl TtsPage {
                 } else {
                     voice_ui::engine::DESCRIPTION_SPEECHCPP
                 };
-                let row = ChoiceRow { id: rows::ENGINE, label: voice_ui::engine::LABEL, description: Some(description), value: &engine, options: &engines, disabled: off, refusal: None };
+                let row = ChoiceRow { blocked: None, id: rows::ENGINE, label: voice_ui::engine::LABEL, description: Some(description), value: &engine, options: &engines, disabled: off, refusal: None };
                 if let Some(chosen) = choice_row(ui, theme, page, row) {
                     change = Some(engine_change(&chosen));
                     // The engine chosen is checked at once, as the shipping page does: the user
@@ -674,7 +679,7 @@ impl TtsPage {
         let server = if of(role.server_field()) == "external" { "external" } else { "bundled" }.to_owned();
         let servers = [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)].map(|(id, name)| (id.to_owned(), name.to_string()));
         let mut change = None;
-        let row = ChoiceRow { id: role.server_row(), label: role.server_label(), description: None, value: &server, options: &servers, disabled: off, refusal: None };
+        let row = ChoiceRow { blocked: None, id: role.server_row(), label: role.server_label(), description: None, value: &server, options: &servers, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ (role.server_field()): chosen }));
         }
@@ -692,6 +697,7 @@ impl TtsPage {
                 ("w768-48k", own_text::DECODER_W768),
             ].map(|(id, label)| (id.to_owned(), label.to_string()));
             let row = ChoiceRow {
+                blocked: None,
                 id: rows::CODEC_DECODER,
                 label: own_text::CODEC_DECODER,
                 description: Some(own_text::CODEC_DECODER_DESC),
@@ -720,6 +726,7 @@ impl TtsPage {
             }
             options.extend(listed_voices);
             let row = ChoiceRow {
+                blocked: None,
                 id: role.voice_row(),
                 label: role.voice_label(),
                 description: None,
@@ -734,7 +741,10 @@ impl TtsPage {
         } else {
             let takes_caption = pdd || model.as_deref() == Some("irodori-v5-q8");
             let hint = if takes_caption { own_text::REFERENCE_HINT } else { voice_ui::VOICE_LIST_HINT };
-            if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off) {
+            // An empty voice is no reference recording in both roles. The multilingual default
+            // name is not shown: clearing the field saves "none", so the name would promise a
+            // voice that is not in use.
+            if let Some(typed) = self.edit_text(ui, theme, page, role.voice_row(), role.voice_label(), &hint.to_string(), shown, off, Some(voice_ui::VOICE_NONE.to_string())) {
                 match voice_to_save(&typed) {
                     Some(name) if name != saved => {
                         self.texts.sent(role.voice_row());
@@ -749,7 +759,7 @@ impl TtsPage {
         if role == Role::Japanese {
             if takes_caption && shown.is_empty() {
                 let caption = of("japanese_voice_caption");
-                if let Some(typed) = self.edit_text(ui, theme, page, rows::VOICE_CAPTION, own_text::VOICE_CAPTION, &own_text::VOICE_CAPTION_DESC.to_string(), &caption, off) {
+                if let Some(typed) = self.edit_text(ui, theme, page, rows::VOICE_CAPTION, own_text::VOICE_CAPTION, &own_text::VOICE_CAPTION_DESC.to_string(), &caption, off, Some(example_placeholder(&voice_ui::VOICE_CAPTION_EXAMPLE.to_string()))) {
                     if valid_voice_caption(typed.trim()) {
                         self.texts.sent(rows::VOICE_CAPTION);
                         if typed.trim() != caption {
@@ -771,10 +781,11 @@ impl TtsPage {
     /// settings". Answers the page the user asked to go to.
     #[allow(clippy::too_many_arguments)]
     pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) -> Option<PageId> {
-        let voice = config.get("VOICE_SETTINGS");
+        let mut voice = config.get("VOICE_SETTINGS");
+        self.writes.apply_patch("tts.voice", &mut voice);
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let ready = link.is_some_and(CoreLink::is_ready);
-        let off = !ready || self.voice_write.is_pending();
+        let off = !ready;
         let engine = engine_of(&voice);
         let mut change: Option<Value> = None;
         let mut open: Option<&'static str> = None;
@@ -794,7 +805,7 @@ impl TtsPage {
                         open = open.or(link_asked);
                     }
                     for (role, shown) in [(Role::Japanese, japanese_external), (Role::Multilingual, multilingual_external)] {
-                        if shown && let Some(fields) = self.show_url(ui, theme, page, &voice, off, role.url_row(), role.url_field(), role.url_label(), "http://127.0.0.1:8080") {
+                        if shown && let Some(fields) = self.show_url(ui, theme, page, &voice, off, role.url_row(), role.url_field(), role.url_label(), role.url_example()) {
                             change = Some(fields);
                         }
                     }
@@ -923,6 +934,7 @@ impl TtsPage {
         let disabled = !ready || self.downloads.is_busy() || downloaded.is_empty() || busy_message.is_some();
         let description = if downloaded.is_empty() && !self.downloads.models().is_empty() { own_text::MODEL_NONE } else { own_text::MODEL_DESC };
         let row = ChoiceRow {
+            blocked: None,
             id: role.model_row(),
             label: role.model_label(),
             description: Some(description),
@@ -1000,13 +1012,13 @@ impl TtsPage {
         });
         // "Check again" pressed as the address was changed checks the new address once it is
         // saved; a refused address is said, and nothing is checked.
-        if recheck && (change.is_some() || self.voice_write.is_pending()) {
+        if recheck && (change.is_some() || self.writes.is_pending("tts.voice")) {
             self.check_after_save = Some(engine.id);
         } else if recheck && let Some(link) = link {
             self.check_engine(link, engine.id, &saved_url);
             ui.request_repaint();
         }
-        if self.check_after_save == Some(engine.id) && change.is_none() && !self.voice_write.is_pending() {
+        if self.check_after_save == Some(engine.id) && change.is_none() && !self.writes.is_pending("tts.voice") {
             self.check_after_save = None;
             if self.voice_refusal.is_none()
                 && let Some(link) = link
@@ -1029,7 +1041,7 @@ impl TtsPage {
             let part = |name: &str| listed.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
             options.push((part("id"), tr!(own_text::ENGINE_VOICE, speaker = part("speaker"), style = part("style")).to_string()));
         }
-        let row = ChoiceRow { id: rows::ENGINE_VOICE, label: voice_ui::engine::VOICE, description: None, value: &saved, options: &options, disabled: off || options.len() < 2, refusal: None };
+        let row = ChoiceRow { blocked: (options.len() < 2).then_some(feedback::CHECK_VOICES), id: rows::ENGINE_VOICE, label: voice_ui::engine::VOICE, description: None, value: &saved, options: &options, disabled: off || options.len() < 2, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             let listed = voices.iter().find(|listed| listed.get("id").and_then(Value::as_str) == Some(chosen.as_str()));
             let part = |name: &str| listed.and_then(|listed| listed.get(name)?.as_str()).unwrap_or_default().to_owned();
@@ -1091,6 +1103,7 @@ impl TtsPage {
             let device = voice.get("voicevox_core_device").and_then(Value::as_str).filter(|d| !d.is_empty()).unwrap_or("gpu").to_owned();
             let devices = [("gpu", voicevox_text::DEVICE_GPU), ("cpu", voicevox_text::DEVICE_CPU)].map(|(id, name)| (id.to_owned(), name.to_string()));
             let row = ChoiceRow {
+                blocked: None,
                 id: rows::VOICEVOX_DEVICE,
                 label: voicevox_text::DEVICE,
                 description: Some(voicevox_text::DEVICE_HINT),
@@ -1120,6 +1133,7 @@ impl TtsPage {
             options.push((part("id"), tr!(own_text::ENGINE_VOICE, speaker = part("speaker"), style = part("style")).to_string()));
         }
         let row = ChoiceRow {
+            blocked: (options.len() < 2 && checking).then_some(feedback::LOADING),
             id: rows::VOICEVOX_VOICE,
             label: voice_ui::engine::VOICE,
             description: None,
@@ -1263,20 +1277,25 @@ impl TtsPage {
     #[allow(clippy::too_many_arguments)]
     fn show_url(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, voice: &Value, off: bool, row: &'static str, field: &'static str, label: Key, example: &str) -> Option<Value> {
         let saved = voice.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let description = if row == rows::ENGINE_URL { voice_ui::engine::URL_HINT.to_string() } else { tr!(voice_ui::EXAMPLE, value = example).to_string() };
-        let typed = self.edit_text(ui, theme, page, row, label, &description, &saved, off)?;
+        let description = if row == rows::ENGINE_URL { voice_ui::engine::URL_HINT.to_string() } else { example_placeholder(example) };
+        // The Japanese address keeps no placeholder: its default is that address, so the
+        // field is empty only while it is being retyped, and its hint then gives the example.
+        // The multilingual default is empty for good, and an installed engine's hint names
+        // no address at all.
+        let placeholder = (row != rows::JAPANESE_URL).then(|| example_placeholder(example));
+        let typed = self.edit_text(ui, theme, page, row, label, &description, &saved, off, placeholder)?;
         self.texts.sent(row);
         let typed = typed.trim().to_owned();
         (typed != saved).then(|| json!({ field: typed }))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn edit_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: &'static str, label: Key, description: &str, saved: &str, off: bool) -> Option<String> {
+    fn edit_text(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: &'static str, label: Key, description: &str, saved: &str, off: bool, placeholder: Option<String>) -> Option<String> {
         let name = label.to_string();
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: row, name: &name, description: Some(description), saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { blocked: None, range: None, id: row, name: &name, description: Some(description), saved, placeholder: placeholder.as_deref(), width: None, disabled: off, pending: self.writes.is_pending("tts.voice") };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(row));
             });
@@ -1331,7 +1350,7 @@ impl TtsPage {
         let mut change = None;
         let monitor = if of("monitor") == "on" { "on" } else { "off" }.to_owned();
         let choices = [("off", voice::MONITOR_OFF), ("on", voice::MONITOR_ON)].map(|(id, name)| (id.to_owned(), name.to_string()));
-        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::MONITOR, label: voice::MONITOR, description: None, value: &monitor, options: &choices, disabled: off, refusal: None }) {
+        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MONITOR, label: voice::MONITOR, description: None, value: &monitor, options: &choices, disabled: off, refusal: None }) {
             change = Some(json!({ "monitor": chosen }));
         }
         let on = monitor == "on";
@@ -1349,7 +1368,7 @@ impl TtsPage {
                 option.1 = tr!(own_text::MONITOR_SAME_AS_OUTPUT, device = device).to_string();
             }
         }
-        let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || self.device_list.is_none(), refusal: None };
+        let row = ChoiceRow { blocked: self.device_list.is_none().then_some(if self.device_error.is_some() { feedback::LIST_FAILED } else { feedback::LOADING }), id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || self.device_list.is_none(), refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "monitor_device": chosen }));
         }
@@ -1361,7 +1380,7 @@ impl TtsPage {
             // i18n-exempt: a percentage
             format!("{value}%")
         };
-        let row = SliderRow { id: rows::MONITOR_VOLUME, label: voice::MONITOR_VOLUME, description: None, value: volume, min: 0, max: 100, step: 5, said: &said, disabled: off || !on, refusal: None };
+        let row = SliderRow { blocked: (!on).then_some(feedback::MONITOR_FIRST), id: rows::MONITOR_VOLUME, label: voice::MONITOR_VOLUME, description: None, value: volume, min: 0, max: 100, step: 5, said: &said, disabled: off || !on, refusal: None };
         if let Some(value) = slider_row(ui, theme, page, &mut self.sliders, row) {
             change = Some(json!({ "monitor_volume": value.to_string() }));
         }
@@ -1375,7 +1394,7 @@ impl TtsPage {
         let mut change = None;
         let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
         let mic_mode = of("mic_mode");
-        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::MIC_MODE, label: voice::MIC_MODE, description: Some(voice::MIC_HINT), value: &mic_mode, options: &modes, disabled: off, refusal: None }) {
+        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MIC_MODE, label: voice::MIC_MODE, description: Some(voice::MIC_HINT), value: &mic_mode, options: &modes, disabled: off, refusal: None }) {
             change = Some(json!({ "mic_mode": chosen }));
         }
         // Mixing the direct input with speech is not offered while the conversion is on: the
@@ -1386,12 +1405,12 @@ impl TtsPage {
         if conversion != "on" || policy == "mix" {
             policies.push(("mix".to_owned(), voice::DIRECT_MIX.to_string()));
         }
-        let row = ChoiceRow { id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off, refusal: None };
+        let row = ChoiceRow { blocked: None, id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "direct_policy": chosen }));
         }
         let conversions = [("off", voice::CONVERSION_OFF), ("on", voice::CONVERSION_ON)].map(|(id, name)| (id.to_owned(), name.to_string()));
-        let row = ChoiceRow { id: rows::CONVERSION, label: voice::CONVERSION, description: Some(voice::CONVERSION_HINT), value: &conversion, options: &conversions, disabled: off, refusal: None };
+        let row = ChoiceRow { blocked: None, id: rows::CONVERSION, label: voice::CONVERSION, description: Some(voice::CONVERSION_HINT), value: &conversion, options: &conversions, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(conversion_change(&chosen, &policy));
         }
@@ -1484,6 +1503,15 @@ impl Role {
         match self {
             Role::Japanese => rows::JAPANESE_URL,
             Role::Multilingual => rows::MULTILINGUAL_URL,
+        }
+    }
+    /// The address the row gives as its example. The two roles name different ports: the core
+    /// stops a multilingual server at the Japanese address, so one example for both would
+    /// walk the user into that refusal.
+    fn url_example(self) -> &'static str {
+        match self {
+            Role::Japanese => "http://127.0.0.1:8080",
+            Role::Multilingual => "http://127.0.0.1:8081",
         }
     }
     fn url_label(self) -> Key {

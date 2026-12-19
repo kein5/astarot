@@ -120,6 +120,12 @@ impl MessageBox {
         self.send.is_pending()
     }
 
+    /// Forget only the receipt. The core may already have sent the message.
+    pub(crate) fn resume_editing(&mut self) {
+        self.send.cancel();
+        self.sent = None;
+    }
+
     /// Why the last message was not sent, in words, until the next send.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()

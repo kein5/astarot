@@ -189,7 +189,7 @@ impl VrchatPage {
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, offered: std::mem::take(&mut self.offered), ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), offered: std::mem::take(&mut self.offered), ..Self::default() };
         }
         // What the core last said of the reception, also before it is ready: it says it while it
         // starts. The link keeps the newest of these lines however many others came since, so a

@@ -186,6 +186,10 @@ impl DeviceManager {
         let factory: TrackerFactory = Box::new(move || Arc::new(ActiveEndpointTracker::new(Flow::Render, meters.clone(), Some(audio_op_lock()), tracker_reporter.clone())));
         let manager = Self::with_tracker_factory(backend, reporter, factory);
         manager.update();
+        // Keep the initial flags pending for subscribers. The first monitoring pass
+        // compares against this enumeration and reports each list once, even if
+        // its last device has disappeared by then.
+        manager.apply_device_diffs();
         manager
     }
 

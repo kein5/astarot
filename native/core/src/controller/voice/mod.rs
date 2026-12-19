@@ -490,6 +490,9 @@ impl Voice {
         };
         let speech = LeveledSpeech { router: AudioRouter::new(Arc::new(factory)), volume: volume_of(config, keys::TTS_OUTPUT_VOLUME) };
         let mut options = BusOptions::new(Arc::new(speech));
+        // A minute of PCM plus time for generation. The client separately
+        // bounds each gap even when the server keeps its port open.
+        options.speechcpp_timeout = Some(Duration::from_secs(90));
         let owner = Arc::downgrade(core);
         options.audio_tap = Some(Arc::new(move |event, frame| {
             if let Some(core) = owner.upgrade() {
@@ -1328,9 +1331,36 @@ impl Voice {
         ok(core.config().read_json(SETTINGS_KEY))
     }
 
-    fn output_devices(&self, core: &Core) -> Reply {
+    fn output_devices(&self, core: &Core, talk: bool) -> Reply {
         let settings = self.bus.settings();
+        if talk {
+            // Refresh both sides of the review, off the UI thread.
+            core.audio_devices().refresh();
+            use astarot_audio_routing::graph;
+            let unavailable = || ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() }));
+            match core.services().audio.talk_graph() {
+                Err(_) => return unavailable(),
+                Ok(Some(data)) => {
+                    let Ok(outputs) = graph::enumerate_outputs(&data) else { return unavailable() };
+                    let devices: Vec<_> = outputs.into_iter().filter_map(|d| {
+                        let endpoint = graph::endpoint(&data, &d.id, "Audio/Sink").ok()?;
+                        Some(json!({"id": d.id, "label": d.label, "identity": [endpoint.cookie, endpoint.serial]}))
+                    }).collect();
+                    return ok(json!({
+                        "devices": devices, "pipewire": true, "default": graph::current_sink(&data),
+                        "local": super::messages::plan::conversation::local_outputs(&data), "error": null,
+                    }));
+                }
+                Ok(None) => {}
+            }
+        }
         match core.audio_devices().outputs(&[settings.output_device.clone(), settings.monitor_device.clone()]) {
+            Ok(devices) if talk => ok(json!({
+                "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(),
+                "local": core.services().audio.local_playback(),
+                "default": core.services().audio.default_playback(),
+                "error": null,
+            })),
             Ok(devices) => ok(json!({ "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(), "error": null })),
             Err(_) => ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() })),
         }
@@ -1748,6 +1778,16 @@ impl Voice {
     /// the user has not picked another input on the RVC page.
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
         let config = core.config();
+        if !config.read(keys::AUTO_MIC_SELECT) {
+            let mic = core.audio_devices().selected(super::audio_devices::Source::Mic)?;
+            if self.windows {
+                let identity = astarot_audio_routing::naming::microphone_identity(mic.endpoint_id.as_ref()?, &mic.name);
+                return sources.iter().find(|s| s.id.name == identity).map(|s| s.id.clone());
+            }
+            let endpoint = astarot_audio_routing::graph::node_endpoint(&mic)?;
+            let id = SourceId::from(&endpoint);
+            return sources.iter().any(|s| s.id == id).then_some(id);
+        }
         let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
         if !self.windows {
@@ -2493,7 +2533,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/voice_status", OPEN, |core, _| with_voice(core, |voice| ok(voice.status())));
     b.command("/get/data/tts_model_options", OPEN, |core, query| with_voice(core, |voice| voice.model_options(core, query)));
     b.command("/get/data/tts_engine_voices", OPEN, |core, query| with_voice(core, |voice| voice.engine_voices(query)));
-    b.with("/get/data/voice_output_devices", OPEN, |core, _| with_voice(core, |voice| voice.output_devices(core)));
+    b.with("/get/data/voice_output_devices", OPEN, |core, data| with_voice(core, |voice| voice.output_devices(core, data["talk_ai"] == true)));
     // The stop requests are answered as they arrive (`IMMEDIATE_ENDPOINTS`).
     b.with("/run/stop_voice", OPEN, |core, _| with_voice(core, |voice| voice.stop_voice(core)));
     b.command("/run/enable_tts", OPEN, |core, on| with_voice(core, |voice| voice.enable_tts(core, on)));

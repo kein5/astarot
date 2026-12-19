@@ -136,6 +136,15 @@ pub trait CapturePlatform: Send + Sync {
         on_audio: OnAudio,
         on_error: OnError,
     ) -> Result<Box<dyn Capture>, CaptureError>;
+    /// A realtime stop can precede the return of the microphone permission dialog.
+    #[cfg(windows)]
+    fn open_realtime(
+        &self, source: Source, target: &Target, timeout: Duration, on_audio: OnAudio, on_error: OnError,
+        _start: astarot_audio_routing::wasapi::capture::DeviceStart,
+    ) -> Result<Box<dyn Capture>, CaptureError> {
+        self.open(source, target, timeout, on_audio, on_error)
+    }
+
     /// The endpoints realtime recognition may pick (`enumerate_endpoints`): endpoint, label.
     fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError>;
     /// The system's default endpoint of a source (`default_endpoint`). Errors:
@@ -318,7 +327,7 @@ mod windows_capture {
         }
     }
 
-    pub fn open(source: Source, target: &Target, timeout: Duration, mut on_audio: OnAudio, mut on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
+    pub fn open(source: Source, target: &Target, timeout: Duration, mut on_audio: OnAudio, mut on_error: OnError, start: astarot_audio_routing::wasapi::capture::DeviceStart) -> Result<Box<dyn Capture>, CaptureError> {
         let device = match target {
             Target::Device(device) => {
                 DeviceTarget::EndpointId(device.endpoint_id.clone().ok_or(Code::AsrCaptureEndpointMissing)?)
@@ -334,7 +343,7 @@ mod windows_capture {
         let told = Box::new(move |error: &astarot_audio_routing::Error| {
             on_error(&CaptureError::from(error.clone()));
         });
-        let (capture, _) = DeviceCapture::start(device, source == Source::Speaker, fill_silence, timeout, deliver, told)?;
+        let (capture, _) = DeviceCapture::start_guarded(device, source == Source::Speaker, fill_silence, timeout, deliver, told, start)?;
         Ok(Box::new(Wasapi(capture)))
     }
 
@@ -349,6 +358,14 @@ mod windows_capture {
 }
 
 impl CapturePlatform for NativeCapture {
+    #[cfg(windows)]
+    fn open_realtime(
+        &self, source: Source, target: &Target, timeout: Duration, on_audio: OnAudio, on_error: OnError,
+        start: astarot_audio_routing::wasapi::capture::DeviceStart,
+    ) -> Result<Box<dyn Capture>, CaptureError> {
+        windows_capture::open(source, target, timeout, on_audio, on_error, start)
+    }
+
     fn open(
         &self,
         source: Source,
@@ -359,14 +376,19 @@ impl CapturePlatform for NativeCapture {
     ) -> Result<Box<dyn Capture>, CaptureError> {
         #[cfg(windows)]
         {
-            windows_capture::open(source, target, timeout, on_audio, on_error)
+            windows_capture::open(source, target, timeout, on_audio, on_error, Default::default())
         }
         #[cfg(target_os = "linux")]
         {
             let _ = timeout;
             match target {
                 Target::Endpoint(endpoint) => crate::linux::open(endpoint, source, on_audio, on_error),
-                // The recorder (the cloud engines) read PyAudioWPatch, which is Windows only.
+                // A volume check uses the same sink monitor as realtime listening.
+                Target::Device(device) if source == Source::Speaker => {
+                    let endpoint = astarot_audio_routing::graph::speaker_endpoint(device).ok_or(Code::AsrCaptureEndpointMissing)?;
+                    crate::linux::open(&endpoint, source, on_audio, on_error)
+                }
+                // The microphone recorder uses WASAPI.
                 Target::Device(_) => Err(Code::AsrCaptureWindowsOnly.into()),
             }
         }

@@ -129,7 +129,7 @@ impl Budget {
 }
 
 impl Block {
-    fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         if value.get("ready").and_then(Value::as_bool) != Some(false) {
             return None;
         }
@@ -388,6 +388,7 @@ pub struct FeatureSwitches {
     listening_held: bool,
     /// The voice pipeline's last error seen, to tell a new one.
     seen_error: Option<String>,
+    seen_tts_refusals: u64,
     was_ready: bool,
     refusal: Option<SwitchRefusal>,
     /// The blocked switch whose reason is shown: the one last pressed.
@@ -435,6 +436,10 @@ impl FeatureSwitches {
         if let Some(snap) = inputs.realtime {
             self.translation.observe(snap.translation_enabled);
             self.tts.observe(snap.tts_enabled);
+            if self.seen_tts_refusals != snap.tts_start_refusals {
+                self.seen_tts_refusals = snap.tts_start_refusals;
+                self.tts = Asked::default();
+            }
             if snap.last_error != self.seen_error {
                 self.seen_error.clone_from(&snap.last_error);
                 if snap.last_error.is_some() {
@@ -547,8 +552,7 @@ impl FeatureSwitches {
 
     fn take_rvc_answers(&mut self, link: &CoreLink) {
         if let Some(reply) = self.rvc_sources.poll(link) {
-            // The input chosen on the voice changer's page, while the core lists it; else the
-            // one the core prefers.
+            // Only use the preferred input when the user has not chosen a specific one.
             let chosen = self.rvc_source.clone();
             let source = reply.outcome.ok().and_then(|sources| {
                 let failed = sources.get("error").is_some_and(|error| !error.is_null());
@@ -556,7 +560,7 @@ impl FeatureSwitches {
                     return None;
                 }
                 let listed = |id: &Value| sources.get("sources").and_then(Value::as_array).is_some_and(|list| list.iter().any(|source| source.get("id") == Some(id)));
-                chosen.filter(listed).or_else(|| sources.get("preferred").filter(|preferred| !preferred.is_null()).cloned())
+                chosen.or_else(|| sources.get("preferred").cloned()).filter(listed)
             });
             match (source, self.direct.rvc_options()) {
                 (Some(source), Some(options)) => {
@@ -622,7 +626,10 @@ impl FeatureSwitches {
         let starting = starting || waiting;
         let block = (!on && !pending).then(|| self.blocks.get(feature.id()).cloned()).flatten();
         let mic_runs = feature == Feature::MicInput && snap.is_some_and(mic_on_or_pending);
-        let (status, level) = if mic_runs { self.mic_status(on, inputs) } else { (None, None) };
+        let (status, level) = if mic_runs { self.mic_status(on, inputs) } else if pending && feature != Feature::MicInput {
+            use astarot_i18n::keys::cpui::safeguard;
+            (Some(if starting { safeguard::STARTING } else { safeguard::STOPPING }), None)
+        } else { (None, None) };
         SwitchView { feature, on, pending, starting, waiting, block, status, level }
     }
 
@@ -1022,6 +1029,20 @@ mod tests {
         assert!(!asked.pending(true, now + Duration::from_millis(100)), "the core reports what was asked for");
         assert!(!asked.pending(false, now + SWITCH_WAITS), "not answered in time: the switch is the core's again");
         assert!(!Asked::default().pending(false, now));
+    }
+
+    #[test]
+    fn a_switch_shows_the_direction_only_while_the_change_is_pending() {
+        use astarot_i18n::keys::cpui::safeguard;
+        let now = Instant::now();
+        let mut switches = FeatureSwitches::new();
+        for feature in [Feature::Translation, Feature::Tts] {
+            switches.note_asked(feature, true, now);
+            assert_eq!(switches.view(feature, &no_inputs(), now).status, Some(safeguard::STARTING));
+            assert_eq!(switches.view(feature, &no_inputs(), now + SWITCH_WAITS).status, None);
+        }
+        switches.rvc_stopping = true;
+        assert_eq!(switches.view(Feature::Rvc, &no_inputs(), now).status, Some(safeguard::STOPPING));
     }
 
     #[test]

@@ -148,7 +148,7 @@ impl CaptionsPage {
     pub fn poll_support(&mut self, link: &CoreLink) {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return;
