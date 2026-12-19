@@ -268,6 +268,7 @@ pub struct SettingsApp {
     // Diagnostics & virtualized setting list state.
     save_state: Arc<Mutex<SaveCallbackState>>,
     active_save_failure: Option<String>,
+    pending_rows: std::collections::BTreeSet<&'static str>,
     unreadable_backup: Option<PathBuf>,
     save_count: u32,
     status_tone: ReadoutTone,
@@ -308,6 +309,7 @@ pub struct SettingsApp {
     telemetry: Telemetry,
     /// The first-run setup, over the settings while it is open.
     first_run: FirstRun,
+    ask_quit: bool,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     /// The models of one's own, under the model list.
@@ -612,6 +614,7 @@ impl SettingsApp {
             check_software_updates: true,
             save_state,
             active_save_failure: None,
+            pending_rows: Default::default(),
             unreadable_backup: None,
             save_count: 0,
             status_tone: ReadoutTone::Info,
@@ -648,6 +651,7 @@ impl SettingsApp {
             },
             telemetry: Telemetry::new(),
             first_run: FirstRun::new(),
+            ask_quit: false,
             downloads: ModelDownloads::new(),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
@@ -1017,6 +1021,42 @@ impl SettingsApp {
         }
     }
 
+    fn work_in_progress(&mut self) -> bool {
+        self.config.holds_unsaved_change() && (!self.pending_rows.is_empty() || self.config.persistence_status().is_failed())
+            || self.io_flow.files_pending()
+            || self.realtime.as_ref().is_some_and(|controller| {
+                let status = controller.backend().core().file_status();
+                status.active.is_some() || status.stopping || !status.finalizing.is_empty()
+            })
+            || self.core_link.as_ref().is_some_and(|link| talk_ai::visible(&link.talk_ai()))
+            || self.updater.fetch_progress().is_some()
+            || self.runtimes.is_busy()
+            || self.downloads.busy_on_exit()
+            || self.transcription_page.downloads_mut().busy_on_exit()
+            || self.tts_page.downloads_mut().busy_on_exit()
+            || self.translation_page.downloads_mut().busy_on_exit()
+            || self.ocr.downloads_mut().busy_on_exit()
+    }
+
+    fn confirm_quit(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        use astarot_i18n::keys::cpui::safeguard;
+        const QUIT: &str = "quit-busy";
+        if std::mem::take(&mut self.ask_quit) && !ui.is_dialog_open(QUIT) {
+            ui.open_dialog(QUIT);
+        }
+        if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
+            Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
+            self.finish_quit();
+            ui.quit();
+        }
+    }
+
+    fn finish_quit(&mut self) {
+        self.save_llm_instructions_on_leaving();
+        self.save_typed_before_exit();
+        self.shutdown_on_exit();
+    }
+
     fn shutdown_on_exit(&self) {
         if let Some(clock) = &self.voice_clock {
             clock.stop();
@@ -1152,6 +1192,9 @@ impl SettingsApp {
         let status = self.config.persistence_status();
         let was_failed = self.active_save_failure.is_some();
         self.active_save_failure = status.failure_reason;
+        if self.active_save_failure.is_none() && !self.config.holds_unsaved_change() {
+            self.pending_rows.clear();
+        }
         if was_failed && self.active_save_failure.is_none() {
             self.last_error = None;
             self.status_tone = ReadoutTone::Active;
@@ -1285,6 +1328,11 @@ impl SettingsApp {
         }
     }
 
+    fn record_row_change(&mut self, row: &'static str, description: impl Into<String>) {
+        self.pending_rows.insert(row);
+        self.record_write_ok(description);
+    }
+
     fn record_write_ok(&mut self, description: impl Into<String>) {
         self.last_error = None;
         self.status_tone = ReadoutTone::Active;
@@ -1358,7 +1406,7 @@ impl SettingsApp {
             };
         if saved {
             self.llm_instructions_problem = None;
-            self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
+            self.record_row_change("translation.instructions", tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
         } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
             // The shared Tauri locale text says "500"; keep it in step with the schema limit.
             const _: () = assert!(schema::LLM_INSTRUCTIONS_MAX_CHARS == 500);
@@ -1442,7 +1490,7 @@ impl SettingsApp {
                 self.compute_type_options =
                     build_compute_type_options(&stored.compute_types, &self.compute_type);
                 let device = &stored.device_name;
-                self.record_write_ok(if stored.restart_required {
+                self.record_row_change("translation.compute_device", if stored.restart_required {
                     tr!(text::status::COMPUTE_DEVICE_CHANGED_RESTART, device = device).to_string()
                 } else {
                     tr!(text::status::COMPUTE_DEVICE_CHANGED, device = device).to_string()
@@ -1451,7 +1499,7 @@ impl SettingsApp {
             Err(_) => {
                 self.selected_compute_device_key = self.persisted_compute_device_key.clone();
                 self.record_write_err(
-                    keys::SELECTED_TRANSLATION_COMPUTE_DEVICE.name(),
+                    &config_page::translation::translation_compute_device::LABEL.to_string(),
                     text::status::REFUSED_COMPUTE_DEVICE,
                 );
             }
@@ -1470,14 +1518,14 @@ impl SettingsApp {
             Ok(stored) => {
                 self.compute_type = stored.clone();
                 self.persisted_compute_type = stored.clone();
-                self.record_write_ok(
+                self.record_row_change("translation.compute_type",
                     tr!(text::status::COMPUTE_TYPE_CHANGED, compute_type = stored).to_string(),
                 );
             }
             Err(_) => {
                 self.compute_type = self.persisted_compute_type.clone();
                 self.record_write_err(
-                    keys::SELECTED_TRANSLATION_COMPUTE_TYPE.name(),
+                    &compute_text::LABEL_TYPE.to_string(),
                     text::status::REFUSED_COMPUTE_TYPE,
                 );
             }
@@ -1493,13 +1541,14 @@ impl SettingsApp {
                 self.persisted_font_family = stored.clone();
                 self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
-                self.record_write_ok(
+                self.record_row_change("display.font",
                     tr!(text::status::FONT_CHANGED, font = font_summary(&self.font_config))
                         .to_string(),
                 );
             }
             Err(_) => {
-                self.record_write_err(keys::FONT_FAMILY.name(), text::status::REFUSED_VALUE);
+                self.font_family = self.persisted_font_family.clone();
+                self.record_write_err(&config_page::appearance::font_family::LABEL.to_string(), text::status::REFUSED_VALUE);
             }
         }
     }
@@ -1572,12 +1621,13 @@ impl SettingsApp {
                 self.theme = theme;
                 self.applied_theme = applied;
                 ui.set_theme(self.theme.to_cpui_theme());
-                self.record_write_ok(
+                self.record_row_change("display.scaling",
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
                 );
             }
             Err(_) => {
-                self.record_write_err(keys::UI_SCALING.name(), text::status::REFUSED_RANGE);
+                self.ui_scaling = self.persisted_ui_scaling;
+                self.record_write_err(&config_page::appearance::ui_size::LABEL.to_string(), text::status::REFUSED_RANGE);
             }
         }
     }
@@ -1611,6 +1661,9 @@ impl App for SettingsApp {
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
+        if !self.pending_rows.is_empty() && self.active_save_failure.is_none() {
+            ui.request_repaint_after(Duration::from_millis(250));
+        }
 
         if !self.appearance_initialized {
             self.appearance_initialized = true;
@@ -1818,6 +1871,7 @@ impl App for SettingsApp {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
+                self.first_run.return_button(ui);
                 // Keep both voice actions visible while the rest of the page scrolls.
                 ui.row().w_fill().px(12.0).py(6.0).bg(backdrop).children(&mut actions);
                 let (_, area) = ui.scroll()
@@ -1894,6 +1948,7 @@ impl App for SettingsApp {
                 .bg(backdrop)
                 .children(|ui| {
                     self.talk_frame(ui, false);
+                    self.first_run.return_button(ui);
                     render_settings_top_bar(
                         ui,
                         &theme,
@@ -2087,13 +2142,16 @@ impl App for SettingsApp {
                     self.foreground = stored;
                     self.main_on_top = Some(stored);
                     ui.set_always_on_top(stored);
-                    self.record_write_ok(if stored {
+                    self.record_row_change("display.foreground", if stored {
                         tr!(text::status::FOREGROUND_ON).to_string()
                     } else {
                         tr!(text::status::FOREGROUND_OFF).to_string()
                     });
                 }
-                Err(_) => self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE),
+                Err(_) => {
+                    self.foreground = self.config.read(keys::ENABLE_FOREGROUND);
+                    self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
+                }
             }
         }
         if auto_clear_changed {
@@ -2103,14 +2161,15 @@ impl App for SettingsApp {
             {
                 Ok(stored) => {
                     self.auto_clear_message_box = stored;
-                    self.record_write_ok(if stored {
+                    self.record_row_change("display.auto_clear", if stored {
                         tr!(text::status::AUTO_CLEAR_ON).to_string()
                     } else {
                         tr!(text::status::AUTO_CLEAR_OFF).to_string()
                     });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::AUTO_CLEAR_MESSAGE_BOX.name(), text::status::REFUSED_UPDATE)
+                    self.auto_clear_message_box = self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX);
+                    self.record_write_err(&config_page::others::auto_clear_the_message_box::LABEL.to_string(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -2121,14 +2180,15 @@ impl App for SettingsApp {
             {
                 Ok(stored) => {
                     self.show_resend_button = stored;
-                    self.record_write_ok(if stored {
+                    self.record_row_change("display.resend_button", if stored {
                         tr!(text::status::RESEND_BUTTON_ON).to_string()
                     } else {
                         tr!(text::status::RESEND_BUTTON_OFF).to_string()
                     });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), text::status::REFUSED_UPDATE)
+                    self.show_resend_button = self.config.read(keys::SHOW_RESEND_BUTTON);
+                    self.record_write_err(&config_page::appearance::show_resend_button::LABEL.to_string(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -2244,6 +2304,8 @@ impl App for SettingsApp {
             self.show_startup_failure(ui, &theme, &link);
         }
 
+        self.confirm_quit(ui, &theme);
+
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
@@ -2282,6 +2344,10 @@ impl App for SettingsApp {
                 self.message.left(&link);
             }
             return true;
+        }
+        if !self.close_hides_to_tray() && self.work_in_progress() {
+            self.ask_quit = true;
+            return false;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         // So is what is typed on the advanced page, also when the app stays in the tray.
@@ -2995,6 +3061,11 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                QuickChatAction::Edit => {
+                    self.quick_message.resume_editing();
+                    self.quick_sent_at = None;
+                    ui.request_repaint();
+                }
                 QuickChatAction::Close => {
                     self.quick_chat_closed();
                     ui.close_window();
@@ -3051,8 +3122,14 @@ impl SettingsApp {
         // text to speech that could not start). A start the user took back is no failure.
         let (switch_refusal, switch_refusal_page) = if let Some(refusal) = self.switches.refusal() {
             (Some(refusal.words()), Some(refusal.page()))
-        } else if let Some(snap) = realtime_snap.as_ref().filter(|snap| snap.last_error_code.as_deref() != Some("tts_enable_cancelled")) {
-            (snap.last_error.clone(), snap.last_error_page)
+        } else if let Some(snap) = realtime_snap.as_ref() {
+            if let Some(key) = snap.tts_start_error {
+                (Some(key.to_string()), Some(PageId::Tts))
+            } else if snap.last_error_code.as_deref() != Some("tts_enable_cancelled") {
+                (snap.last_error.clone(), snap.last_error_page)
+            } else {
+                (None, None)
+            }
         } else {
             (None, None)
         };
@@ -3206,7 +3283,7 @@ impl SettingsApp {
                     // in its next frame.
                     let on: bool = self.config.read(keys::ENABLE_FOREGROUND);
                     if self.config.write(keys::ENABLE_FOREGROUND, !on).is_err() {
-                        self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE);
+                        self.record_write_err(&text::display::FOREGROUND.to_string(), text::status::REFUSED_UPDATE);
                     }
                     ui.request_repaint();
                 }
@@ -3302,10 +3379,11 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Quit => {
-                // As closing the window: what is typed in the instructions' field is saved first.
-                self.save_llm_instructions_on_leaving();
-                self.save_typed_before_exit();
-                self.shutdown_on_exit();
+                if self.work_in_progress() {
+                    self.ask_quit = true;
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.finish_quit();
                 CommandEffect::Quit
             }
             AppCommand::Restart => {
@@ -3399,6 +3477,20 @@ impl SettingsApp {
         clicked_row: &mut Option<usize>,
         list_response: &mut Option<Response>,
     ) {
+        let pending_rows = self.pending_rows.clone();
+        let save_state = match self.active_save_failure.as_deref() {
+            Some("load_failed") => text::status::UNSAVED_FILE,
+            Some(_) => text::status::RETRYING_FILE,
+            None => text::status::SAVING_FILE,
+        };
+        // Keep the control's accessible name stable. Its state must also be visible
+        // without hovering over the description icon.
+        let row_label = |id: &str, label: &str| {
+            if !pending_rows.contains(id) {
+                return label.to_owned();
+            }
+            format!("{label} · {save_state}")
+        };
         // Surface any unreadable-config backup notice prominently above the form groups.
         if let Some(ref backup_path) = self.unreadable_backup {
             let notice = format_unreadable_backup_message(backup_path);
@@ -3407,18 +3499,12 @@ impl SettingsApp {
 
         // What speech recognition still needs on this PC, pointing straight to the model section
         // below. If first-run setup is still suggested, keep a quiet button to reopen it.
-        if page.id() == PageId::Transcription
-            && self.core_link.as_ref().is_some_and(|link| link.is_ready())
-            && let first_run::Recognition::NeedsSetup { model, vad } = first_run::recognition_of(&self.config)
-        {
-            let guidance = match (model, vad) {
-                (true, true) => text::transcription::SETUP_NEEDS_BOTH,
-                (true, false) => text::transcription::SETUP_NEEDS_MODEL,
-                (false, true) => text::transcription::SETUP_NEEDS_VAD,
-                (false, false) => text::transcription::CHOOSE_ENGINE,
-            };
+        let setup = (page.id() == PageId::Transcription && self.core_link.as_ref().is_some_and(|link| link.is_ready()))
+            .then(|| first_run::recognition_of(&self.config));
+        let missing = setup.and_then(recognition_guidance);
+        if let Some(guidance) = missing {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                if (model || vad) && self.config.transcription().engine.is_none() {
+                if guidance != text::transcription::CHOOSE_ENGINE && self.config.transcription().engine.is_none() {
                     ui.text(tr!(text::transcription::CHOOSE_ENGINE)).text_size(theme.typography.description);
                 }
                 status_readout(ui, theme, ReadoutTone::Warning, &guidance.to_string());
@@ -3522,14 +3608,15 @@ impl SettingsApp {
 
                     let now = Instant::now();
                     let inputs = SwitchInputs { realtime: Some(snap), muted: self.voice.state().muted() };
-                    if let Some(link) = self.core_link.clone() {
-                        self.switches.poll(&link, now, &inputs);
+                    if let Some(link) = &self.core_link {
+                        self.switches.poll(link, now, &inputs);
+                        ui.request_repaint_after(self.switches.next_poll(now));
                     }
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
                     let desc: &str = &if !known {
-                        astarot_i18n::keys::common::LOADING.to_string()
+                        text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
                         block.words()
                     } else if waiting_for_logs && !snap.mic_active {
@@ -3555,9 +3642,9 @@ impl SettingsApp {
                                         snap.phase,
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
-                                let start_resp = ui
-                                    .button(tr!(text::voice_route::START))
-                                    .primary()
+                                let start = ui.button(tr!(text::voice_route::START));
+                                let start_resp = (if can_start { start.primary() } else { start.outline() })
+                                    .tooltip(desc)
                                     .disabled(!can_start)
                                     .aria_description(desc)
                                     .response();
@@ -3734,7 +3821,7 @@ impl SettingsApp {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
-            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label("translation.instructions", label), Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui
@@ -3781,7 +3868,7 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
             let waits = self.compute_device_waits_for_restart();
-            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui
@@ -3801,7 +3888,7 @@ impl SettingsApp {
 
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
             let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
-            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
                 let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
                 page.reveal_target(ui, "translation.compute_type", &response);
                 response.focused()
@@ -3841,7 +3928,7 @@ impl SettingsApp {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
             let waits = self.font_waits_for_restart();
-            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label("display.font", label), Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).aria_description(desc).response();
@@ -3856,7 +3943,7 @@ impl SettingsApp {
 
             let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::ui_size::LABEL).to_string();
-            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label("display.scaling", label), Some(desc), |ui| {
                 let mut focused = false;
                 // A sibling can overflow on the first layout pass. Bound the row by the window too.
                 const MIN_TRACK_WITH_VALUE: f32 = 160.0;
@@ -3923,7 +4010,7 @@ impl SettingsApp {
             let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
-                setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
+                setting_row_with_focus(ui, theme, &row_label(id, &label), desc.as_deref(), |ui| {
                     let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() });
                     page.reveal_target(ui, id, &response);
                     if response.changed() {
@@ -4470,6 +4557,9 @@ fn render_voice_actions(
         if mute.changed() {
             *toggle_mute_clicked = true;
         }
+        if voice.speech_active() {
+            ui.text(voice_ui::SPEECH_ACTIVE);
+        }
     });
 }
 
@@ -4500,11 +4590,15 @@ fn render_settings_top_bar(
 
                 actions(ui);
 
-                // Every settings page except About says changes apply at once; while a change waits
-                // for a restart, every page says so instead (`DESIGN.md`).
+                // Keep the credential exception visible even when a restart is pending.
                 if waits_for_restart || current_page != PageId::AboutVrct {
-                    let notice = if waits_for_restart {
+                    let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+                    let notice = if waits_for_restart && keys {
+                        astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
+                    } else if waits_for_restart {
                         tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
+                    } else if keys {
+                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     } else {
                         tr!(voice_ui::APPLIES_NOW).to_string()
                     };
@@ -4689,12 +4783,31 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
     }
 }
 
+fn recognition_guidance(state: first_run::Recognition) -> Option<Key> {
+    use first_run::Recognition::*;
+    use text::transcription::*;
+    match state {
+        NeedsSetup { model: true, vad: true } => Some(SETUP_NEEDS_BOTH),
+        NeedsSetup { model: true, vad: false } => Some(SETUP_NEEDS_MODEL),
+        NeedsSetup { model: false, vad: true } => Some(SETUP_NEEDS_VAD),
+        NeedsSetup { model: false, vad: false } => Some(CHOOSE_ENGINE),
+        Unknown => Some(text::translation::LOADING),
+        Cloud | OwnServer | Ready => None,
+    }
+}
+
 /// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
         tr!(text::status::SAVE_BLOCKED).to_string()
     } else {
-        tr!(text::status::SAVE_FAILED, reason = reason).to_string()
+        let advice = match reason {
+            "permission_denied" => text::status::SAVE_PERMISSION,
+            "disk_full" => text::status::SAVE_SPACE,
+            "read_only" => text::status::SAVE_READ_ONLY,
+            _ => text::status::SAVE_WRITE,
+        };
+        tr!(text::status::SAVE_FAILED, reason = advice.to_string()).to_string()
     }
 }
 
@@ -4877,6 +4990,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recognition_start_uses_the_setup_banner_until_the_engine_is_ready() {
+        use first_run::Recognition::*;
+        use text::transcription::*;
+        for (model, vad, reason) in [
+            (true, true, SETUP_NEEDS_BOTH), (true, false, SETUP_NEEDS_MODEL),
+            (false, true, SETUP_NEEDS_VAD), (false, false, CHOOSE_ENGINE),
+        ] {
+            assert_eq!(recognition_guidance(NeedsSetup { model, vad }), Some(reason));
+        }
+        for ready in [Cloud, OwnServer, Ready] {
+            assert_eq!(recognition_guidance(ready), None);
+        }
+    }
+
+    #[test]
     fn a_model_deadline_wakes_the_app_without_a_window_frame() {
         let (send, receive) = mpsc::channel();
         let timer = model_timer(Waker::new(move || { let _ = send.send(()); })).unwrap();
@@ -4968,6 +5096,44 @@ mod tests {
     }
 
     #[test]
+    fn a_file_failure_marks_the_edited_row_until_a_successful_write() {
+        let (dir, mut app) = settings_for_test();
+        let path = dir.path().join("config.json");
+        assert_eq!(app.config.try_save_now(), SaveOutcome::Saved);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let value = !app.show_resend_button;
+        app.config.write(keys::SHOW_RESEND_BUTTON, value).unwrap();
+        app.record_row_change("display.resend_button", "changed");
+        assert!(matches!(app.save_now(), SaveOutcome::Failed { .. }));
+        assert!(app.pending_rows.contains("display.resend_button"));
+        assert!(app.active_save_failure.is_some());
+        assert!(app.work_in_progress());
+        assert_eq!(app.config.read(keys::SHOW_RESEND_BUTTON), value);
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(app.save_now(), SaveOutcome::Saved);
+        assert!(app.pending_rows.is_empty());
+        assert!(app.active_save_failure.is_none());
+        assert!(!app.work_in_progress());
+    }
+
+    #[test]
+    fn quitting_during_a_download_keeps_the_app_open_until_confirmed() {
+        let (_dir, mut app) = settings_for_test();
+        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
+            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
+        }));
+        for _ in 0..2 {
+            assert_ne!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+            assert!(app.ask_quit);
+        }
+        assert!(!app.close_requested(Window::MAIN));
+        assert!(!app.ended);
+        let (_dir, mut idle) = settings_for_test();
+        assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    }
+
+    #[test]
     fn stale_usage_choices_cannot_replace_a_newer_selection() {
         use crate::settings_frame::usage::{Environment, Purpose, Usage, save_environment, save_purposes};
 
@@ -5017,6 +5183,8 @@ mod tests {
             send_to_chatbox: false,
             tts_enabled: false,
             tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
             caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: false,

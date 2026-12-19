@@ -273,6 +273,17 @@ fn initial_inference_can_exceed_subsequent_read_timeout() {
 }
 
 #[test]
+fn a_slow_first_batch_allows_a_longer_gap_before_the_next_pcm() {
+    let server = PcmServer::start(ServerOptions {
+        chunks: vec![vec![1, 0], vec![2, 0]],
+        before_chunk: Some(Arc::new(|i| thread::sleep(millis(if i == 0 { 900 } else { 2200 })))),
+        ..Default::default()
+    });
+    let frames = speak(&server.url).unwrap();
+    assert_eq!(frames.iter().flat_map(|f| f.pcm().iter().copied()).collect::<Vec<_>>(), [1, 0, 2, 0]);
+}
+
+#[test]
 fn read_timeout_is_short_again_after_first_pcm() {
     let release = Event::new();
     let gate = release.clone();

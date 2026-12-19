@@ -1245,6 +1245,30 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
 }
 // ------------------------------------------------------------------------- the Device page
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_recreated_speaker_is_disconnected_until_selected_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    let choice = "Speaker device: Device";
+    let warning = "Select a speaker again or turn on Auto select.";
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.app.config.store_json(keys::SELECTED_SPEAKER_DEVICE, serde_json::json!("Headset"));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "speaker:PipeWire:7:11:usb".into()).unwrap();
+    let replacement = "speaker:PipeWire:7:12:usb";
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[(replacement, "Headset")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Disconnected · Headset"));
+    assert!(stage.says(warning));
+    assert!(!stage.app.device.is_checking(Source::Speaker));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, replacement.to_owned()).unwrap();
+    stage.frames(3);
+    assert!(!stage.says(warning));
+}
+
 #[test]
 fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -1364,7 +1388,7 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device."));
+    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));

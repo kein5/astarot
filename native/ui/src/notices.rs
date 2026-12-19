@@ -89,6 +89,8 @@ fn lookup_error_text(code: &str, result: &Value) -> Option<String> {
     match code {
         "mic_caption_permission_required" => return Some(realtime_text::CAPTION_PERMISSION_REQUIRED.to_string()),
         "mic_caption_worker_failed" => return Some(realtime_text::CAPTION_WORKER_FAILED.to_string()),
+        "realtime_capture_stop_failed" => return Some(realtime_text::MIC_STOP_UNCONFIRMED.to_string()),
+        "asr_capture_stream_create_failed" => return Some(realtime_text::MIC_OPEN_FAILED.to_string()),
         _ => {}
     }
     if let Some(key) = errors::key_in("realtime_toggle", code).filter(|key| key.variables().is_empty()) {
@@ -143,6 +145,7 @@ pub fn refusal_page(code: Option<&str>, reason: Option<&str>, fallback: Option<P
             | "AUDIO_OPEN_ERROR"
             | "AUDIO_READ_ERROR"
             | "realtime_capture_failed"
+            | "realtime_capture_stop_failed"
             | "asr_capture_stream_create_failed"
             | "asr_capture_start_timeout"
             | "rvc_route"

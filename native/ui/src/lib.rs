@@ -18,6 +18,7 @@ pub mod device_page;
 pub mod dialogs;
 pub mod experimental_page;
 pub mod feature_switches;
+mod confirm;
 pub mod fetch_flow;
 pub mod first_run;
 pub mod gpu_report;

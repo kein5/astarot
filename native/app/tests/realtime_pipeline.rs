@@ -177,6 +177,7 @@ fn quiet(ms: u64) -> Sound {
 
 #[derive(Clone, Default)]
 struct FakeCapture {
+    refuse_open: bool,
     script: Arc<Mutex<VecDeque<Sound>>>,
     opened: Arc<Mutex<Vec<(CaptureSource, String)>>>,
     endpoints: Arc<Mutex<Vec<(Endpoint, String)>>>,
@@ -239,6 +240,10 @@ impl CapturePlatform for FakeCapture {
             CaptureTarget::Endpoint(ep) => ep.name.clone(),
         };
         self.opened.lock().unwrap().push((source, id));
+        if self.refuse_open {
+            // WASAPI returns this code on initialize_failed.
+            return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::AsrCaptureStreamCreateFailed).into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let script = Arc::clone(&self.script);
@@ -1240,10 +1245,25 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
             .expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
-        assert!(ctx.frame(&mut target, &mut app).drawn);
-        let _ = ctx.frame(&mut target, &mut app);
-        let nodes = ctx.accessibility().nodes;
+        let mut start_disabled = false;
+        let expected_block = astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string();
+        let mut nodes = Vec::new();
+        wait_until(Duration::from_secs(5), "start blocked by core feature_readiness", || {
+            let _ = ctx.frame(&mut target, &mut app);
+            nodes = ctx.accessibility().nodes;
+            if let Some((_, start)) = nodes
+                .iter()
+                .find(|(_, node)| node.role() == cpui::accesskit::Role::Button && node.label() == Some(expected[5]))
+            {
+                start_disabled = start.is_disabled();
+                start_disabled && start.description() == Some(expected_block.as_str())
+            } else {
+                false
+            }
+        });
+        assert!(start_disabled, "{language}: an unset engine must block start");
         let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
+        assert!(texts.iter().any(|text| text.contains("Silero VAD")), "{language}: setup banner still names Silero VAD");
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
         }
@@ -1684,7 +1704,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
         "AUTO_MIC_SELECT": false,
         "SELECTED_MIC_HOST": WASAPI,
         "SELECTED_MIC_DEVICE": "Mic C",
-        "SELECTED_MIC_DEVICE_ID": format!("win:{WASAPI}:{{c}}"),
+        "SELECTED_MIC_DEVICE_ID": format!("mic:{WASAPI}:{{c}}"),
         "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
         "REALTIME_ASR_SETTINGS": {
             "server": "external",
@@ -1972,15 +1992,29 @@ mod talk_page;
 // transport together. Only the microphone, speaker and peer are stand-ins.
 #[test]
 fn talk_ai_waits_for_each_band_before_connecting_and_recording() {
-    check_talk_bands(false);
+    check_talk_bands(false, false);
 }
 
 #[test]
 fn talk_ai_reviews_the_screen_separately_and_waits_for_the_source_band() {
-    check_talk_bands(true);
+    check_talk_bands(true, false);
 }
 
-fn check_talk_bands(share: bool) {
+#[test]
+fn talk_ai_reports_the_microphone_when_the_server_answered_but_capture_cannot_open() {
+    check_talk_bands(false, true);
+}
+
+#[test]
+fn capture_failure_without_an_avatar_still_names_the_microphone() {
+    check_talk_with_avatar(false, true, false);
+}
+
+fn check_talk_bands(share: bool, refuse_open: bool) {
+    check_talk_with_avatar(share, refuse_open, true);
+}
+
+fn check_talk_with_avatar(share: bool, refuse_open: bool, avatar: bool) {
     use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     use cpui::accesskit::Role;
@@ -2001,10 +2035,11 @@ fn check_talk_bands(share: bool) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
-    let capture = FakeCapture::default();
-    let run = Run::start_with(|settings, services| {
+    let capture = FakeCapture { refuse_open, ..Default::default() };
+    let platform = if share { CorePlatform::Linux } else { CorePlatform::Windows };
+    let run = Run::start_on(platform, |settings, services| {
         settings["EXPERIMENTAL_FEATURES"] = json!({"talk_ai_conversation": true});
-        settings["TALK_AI_AVATAR_OVERLAY"] = true.into();
+        settings["TALK_AI_AVATAR_OVERLAY"] = avatar.into();
         settings["TALK_AI_AVATAR_MODEL"] = json!(broken);
         settings["TALK_AI_LOCAL_VISION"] = share.into();
         services.talk_ai.screen = Arc::new(|source, _| {
@@ -2049,6 +2084,12 @@ fn check_talk_bands(share: bool) {
     let stream = client.unwrap().0;
     stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(support::TIMEOUT)).unwrap();
+    if refuse_open {
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("connecting", |s| s.says("Connecting to vLLM-Omni"));
+        assert!(page.find(Role::Button, "Start conversation").is_none());
+        assert!(!page.node(Role::Button, "End conversation").is_disabled());
+    }
     let mut socket = tungstenite::accept(stream).unwrap();
     socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
     let read = |message: Message| serde_json::from_str::<serde_json::Value>(message.to_text().unwrap()).unwrap();
@@ -2059,7 +2100,25 @@ fn check_talk_bands(share: bool) {
     assert!(capture.opened().is_empty());
     stage.frames(1);
     assert!(stage.says("vLLM-Omni"));
+    let sync_start = Instant::now();
     stage.app.sync_talk_band(true);
+    if refuse_open {
+        let sync_time = sync_start.elapsed();
+        eventually("failed microphone", || {
+            let view = link.talk_ai();
+            assert!(!matches!(view.phase, Phase::Stopping | Phase::Idle),
+                "stopped before reporting the microphone failure: avatar={avatar}, sync={sync_time:?}, opened={:?}, phase={:?}",
+                capture.opened(), view.phase);
+            view.phase == Phase::Failed
+        });
+        assert_eq!(link.talk_ai().error.as_deref(), Some("talk_microphone_failed"));
+        assert_eq!(capture.opened().len(), 1);
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("microphone advice", |s| s.says("Your voice could not be captured"));
+        assert!(!page.says("Check that vLLM-Omni is running"));
+        assert!(!page.says("Check the service, key and audio devices"));
+        return;
+    }
     assert_eq!(read(socket.read().unwrap())["type"], "input_audio_buffer.append");
     eventually("sending", || link.talk_ai().sending_audio);
     let error = astarot_i18n::keys::talk_ai::avatar::problem::AVATAR_MODEL_NOT_VRM.to_string();

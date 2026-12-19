@@ -94,7 +94,7 @@ fn file_warning(gaps: bool, relocated: bool, saving: bool) -> Option<astarot_i18
 
 fn file_notices(files: &FileStatus) -> (Option<String>, Option<String>) {
     use astarot_i18n::keys::io_flow as words;
-    let warning = file_warning(!files.gaps.is_empty(), !files.relocated.is_empty(), files.active.is_some())
+    let warning = file_warning(!files.gaps.is_empty() || !files.finalize_failed.is_empty(), !files.relocated.is_empty(), files.active.is_some())
         .map(|key| key.to_string());
     let numbers = |ids: &[u64]| ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
     let mut lines = Vec::new();

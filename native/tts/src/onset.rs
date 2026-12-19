@@ -10,7 +10,7 @@
 //!
 //! Only the leading part changes, and at most [`LIMIT_MS`] of it: a quiet start that never
 //! reaches the threshold within that time plays from there as it is, and a stream that ends
-//! before its first sound passes what was kept. The scheduler applies it to speech.cpp only;
+//! before its first sound passes what was kept. The scheduler applies it to speech.cpp and in-app VOICEVOX;
 //! the installed engines (ADR-008) keep the silence their own settings put before the voice
 //! (COEIROINK's `prePhonemeLength`).
 
