@@ -57,7 +57,7 @@ use astarot_talk_ai::proxy::address::{MAX_NAMES, valid_name};
 use astarot_talk_ai::proxy::{
     Cancel, Effect, Entry, Heard, Input, Machine, Outcome, ProxyEngine, Role, Settings, State, Transcript, prompt,
 };
-use astarot_transcription::capture::{Source, Target};
+use astarot_transcription::capture::Source;
 use astarot_transcription::pcm;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -903,12 +903,8 @@ impl Worker {
             return;
         }
         let capture = (core.services().transcription.capture)(core.config().environment());
-        let Some(target) = core
-            .audio_devices()
-            .target(Source::Mic, true)
-            .filter(|device| !device.is_no_device())
-            .map(Target::Device)
-            .or_else(|| capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint))
+        let Some(target) = super::audio::microphone(core, capture.as_ref())
+            .and_then(|mic| super::audio::capture_target(mic, capture.as_ref()))
         else {
             return;
         };

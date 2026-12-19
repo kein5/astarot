@@ -81,9 +81,8 @@ struct Owner {
     /// The device the session records, by the name the device list shows it with (#1314, M-6):
     /// the inputs and outputs panel says which microphone and which output the captions use.
     device: String,
-    /// The endpoint it records, by its name: a change of the Device page's choice starts a
-    /// session that follows it again only when the choice now names another (#1510).
-    endpoint: String,
+    /// Include the server and node incarnation when following a speaker change.
+    endpoint: Endpoint,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -296,12 +295,22 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
     }
 }
 
-/// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
-/// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
-/// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
-fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
+/// Match the PipeWire node lifetime or native WASAPI microphone ID. Only legacy lists
+/// without native identities use a unique label (#1510).
+pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
+        if device.is_loopback == Some(true) || device.endpoint_id.is_some() {
+            let wanted = astarot_audio_routing::graph::node_endpoint(device)?;
+            return listed.iter().any(|(endpoint, _)| *endpoint == wanted).then_some(wanted);
+        }
         return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+    }
+    if device.is_loopback == Some(false) && let Some(id) = &device.endpoint_id {
+        let exact = astarot_audio_routing::naming::microphone_identity(id, &device.name);
+        if listed.iter().any(|(e, _)| astarot_audio_routing::naming::device_host(&e.name)
+            .is_some_and(|host| host.starts_with("Windows WASAPI:"))) {
+            return listed.iter().find(|(e, _)| e.name == exact).map(|(e, _)| e.clone());
+        }
     }
     let label = device.name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&device.name);
     let mut named = listed.iter().filter(|(_, listed)| listed == label);
@@ -873,7 +882,15 @@ impl Core {
             return false;
         }
         let dir = direction(source);
-        let active = Self::realtime_active(&self.realtime().state(), source);
+        let active = {
+            let state = self.realtime().state();
+            // Keep the previous indication until the OS confirms exit.
+            // This does not authorize any further delivery.
+            if state.owners[i].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping()) {
+                return false;
+            }
+            Self::realtime_active(&state, source)
+        };
         if active != toggle.shown[i] {
             toggle.shown[i] = active;
             match reason.filter(|_| !active) {
@@ -1122,7 +1139,7 @@ impl Core {
     /// The endpoint a source's captions open. While the source follows the Device page (#1510),
     /// the device the recorder opens there (`AudioDevices::target`): the system default while Auto
     /// Select follows it, else the chosen row's endpoint, or the system default when the page lists
-    /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
+    /// none and no monitor is pinned. Otherwise the input chosen in the realtime
     /// settings. It asks the system for its lists: never called under the state's lock. A failure
     /// is the start's reason (`details.reason`): the capture's own code, or the core's.
     fn capture_endpoint(&self, input: &RealtimeInput, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
@@ -1145,6 +1162,7 @@ impl Core {
             return match selection::target(&self.audio_devices().snapshot(), source, saved, true) {
                 Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
                     .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
+                _ if source == Source::Mic || saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
@@ -1359,9 +1377,14 @@ impl Core {
 
     /// `_disableRealtimeToggle`.
     pub(crate) fn disable_realtime_toggle(self: &Arc<Self>, source: Source) -> Reply {
-        self.invalidate_locked(&mut self.realtime().state(), source);
+        let unconfirmed = {
+            let mut state = self.realtime().state();
+            self.invalidate_locked(&mut state, source);
+            state.owners[index(source)].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping())
+        };
         self.publish_realtime_toggle(source, None);
-        ok(json!(false))
+        // The microphone switch already treats true as an unconfirmed stop.
+        ok(json!(unconfirmed))
     }
 
     /// The Device page's choice of `source` was saved ([`super::audio_devices::AudioDevices::on_choice`]):
@@ -1404,7 +1427,9 @@ impl Core {
             return;
         }
         let platform = (self.services().transcription.capture)(self.config().environment());
-        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| wanted.name == recorded) {
+        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| {
+            wanted == recorded
+        }) {
             return;
         }
         // Talk AI holds the microphone: the session it left running stays as it is.
@@ -1658,7 +1683,7 @@ impl Core {
             drop(state);
             return Err(fail_start(super::microphone::IN_USE.as_str()));
         }
-        let recorded = endpoint.name.clone();
+        let recorded = endpoint.clone();
         let hint = given_hint(&options);
         let boundary = if source == Source::Mic { self.transcription().mic_boundary.clone() } else { Arc::default() };
         let weak = Arc::downgrade(self);
@@ -1874,6 +1899,11 @@ impl Core {
                 }
                 if let Some(plan) = plan {
                     plan.lock().unwrap_or_else(|e| e.into_inner()).ended();
+                }
+                // Delivery can finish before the session has reaped its child.
+                // Wait here, outside the controller and plan locks.
+                while session.caption_worker_stopping() {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 core.realtime_ended(source, generation);
             })
@@ -2447,6 +2477,38 @@ mod tests {
     }
 
     #[test]
+    fn a_same_name_microphone_must_have_the_selected_identity() {
+        let mut device = Device {
+            name: "Headset".into(), node_name: Some("usb".into()), object_serial: Some(11),
+            endpoint_id: Some("7:11:usb".into()), ..Device::default()
+        };
+        let listed = |cookie, serial, name: &str| [(Endpoint {
+            cookie, serial, name: name.into(), media_class: "Audio/Source".into()
+        }, "Headset".into())];
+        assert!(endpoint_of_device(&listed(7, 11, "usb"), &device).is_some());
+        assert_eq!(endpoint_of_device(&listed(7, 12, "usb"), &device), None);
+        assert_eq!(endpoint_of_device(&listed(8, 11, "usb"), &device), None);
+        device.node_name = None;
+        device.is_loopback = Some(false);
+        device.endpoint_id = Some("{a}".into());
+        let windows = |id| listed(1, 0, &astarot_audio_routing::naming::microphone_identity(id, "Headset"));
+        assert!(endpoint_of_device(&windows("{a}"), &device).is_some());
+        assert_eq!(endpoint_of_device(&windows("{b}"), &device), None);
+    }
+
+    #[test]
+    fn a_same_name_sink_on_another_server_or_with_a_new_serial_is_not_the_chosen_monitor() {
+        let device = Device {
+            node_name: Some("alsa:usb".into()), object_serial: Some(11), is_loopback: Some(true),
+            endpoint_id: Some("7:11:alsa:usb".into()), ..Device::default()
+        };
+        let listed = |cookie, serial| [(Endpoint { cookie, serial, name: "alsa:usb".into(), media_class: "Audio/Sink".into() }, "USB".into())];
+        assert_eq!(endpoint_of_device(&listed(7, 11), &device), Some(listed(7, 11)[0].0.clone()));
+        assert_eq!(endpoint_of_device(&listed(7, 12), &device), None);
+        assert_eq!(endpoint_of_device(&listed(8, 11), &device), None);
+    }
+
+    #[test]
     fn a_device_page_row_finds_its_endpoint_by_node_on_linux_and_by_name_on_windows() {
         // #1510: the captions open the device the Device page chose. A Linux row names its PipeWire
         // node; a Windows row is listed under the endpoint's name, a speaker's with " [Loopback]".
@@ -2767,9 +2829,9 @@ mod tests {
         };
         let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
-        let session = Session::new(source, options, endpoint, platform);
+        let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
+        let owner = Owner { starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint };
         state.owners[i] = Some(owner);
         session
     }

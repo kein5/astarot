@@ -227,7 +227,7 @@ fn auto_select_follows_the_os_default_until_it_is_turned_off() {
 }
 
 #[test]
-fn the_lists_follow_unplugged_devices_and_a_lost_choice_falls_back() {
+fn the_lists_follow_unplugged_devices_and_keep_a_manual_choice() {
     let fake = FakeAudio::with(pc());
     let mut saved = manual();
     saved["SELECTED_MIC_HOST"] = json!("Windows WASAPI");
@@ -246,16 +246,16 @@ fn the_lists_follow_unplugged_devices_and_a_lost_choice_falls_back() {
     let at = |name: &str| order.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name} was sent"));
     assert!(at("/run/selectable_mic_host_list") < at("/run/selected_mic_device"));
     assert!(at("/run/selected_mic_device") < at("/run/selectable_mic_device_list"));
-    assert_eq!(ui.on(mark, "/run/selected_mic_device")[0]["result"], "Headset Mic", "the unplugged choice falls back to the default");
-    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), H);
+    assert_eq!(ui.on(mark, "/run/selected_mic_device")[0]["result"], "Mic A", "a manual choice stays disconnected");
+    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), A);
     assert_eq!(ui.ok("/get/data/selectable_mic_device_options", None), json!([{ "id": H, "label": "Headset Mic" }]));
 
-    // Plugged in again: listed again, the fallback stays chosen.
+    // Plugged in again: listed again, the saved identity stays chosen.
     let mark = ui.lines().len();
     fake.set(pc());
     fake.event(Topology::DeviceChanged);
     ui.wait_from(mark, "the microphone list again", |l| l["endpoint"] == "/run/selectable_mic_device_list" && l["result"] == json!(["Mic A", "Headset Mic"]));
-    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), H);
+    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), A);
     ui.stop();
 }
 
@@ -307,8 +307,7 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     assert_eq!((snapshot["/get/data/selected_mic_device_id"].clone(), snapshot["/get/data/selected_speaker_device_id"].clone()), (json!(usb), json!(P)));
     ui.stop();
 
-    // A device that is gone is not guessed: the saved host stays until the lists are watched,
-    // then the default takes over as in Python.
+    // A device that is gone is not guessed: the old host and identity survive monitoring too.
     let mut saved = manual();
     saved["SELECTED_MIC_HOST"] = json!("MME");
     saved["SELECTED_MIC_DEVICE"] = json!("Old Mic");
@@ -320,10 +319,10 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     assert_eq!(snapshot["/get/data/selectable_mic_device_list"], json!(["NoDevice"]));
     let mark = ui.lines().len();
     fake.event(Topology::DeviceChanged);
-    ui.wait_from(mark, "the fallback host", |l| l["endpoint"] == "/run/selected_mic_host" && l["result"] == "Windows WASAPI");
+    ui.wait_from(mark, "the saved host", |l| l["endpoint"] == "/run/selected_mic_host" && l["result"] == "MME");
     // The host is told before the device is saved; read the choice once the change is over.
     fake.settle();
-    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), A);
+    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), "mic:MME:{old}");
     ui.stop();
 }
 
@@ -510,5 +509,26 @@ fn a_running_capture_is_moved_and_its_own_switch_is_reported() {
     fake.settle();
     let lost = capture.lost.lock().unwrap().clone();
     assert!(!lost.is_empty() && lost.iter().all(|s| *s == Source::Mic), "{lost:?}");
+    ui.stop();
+}
+#[test]
+fn missing_manual_mic_survives_startup_refresh_and_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeAudio::with(windows(&[("Mic A", "{other}")], Some("{other}"), &[], None));
+    let saved = json!({"AUTO_MIC_SELECT":false, "SELECTED_MIC_HOST":"Windows WASAPI",
+        "SELECTED_MIC_DEVICE":"Mic A", "SELECTED_MIC_DEVICE_ID":A});
+    let ui = start_in(&fake, Some(saved.clone()), Some(dir.path()));
+    ui.ready();
+    fake.settle();
+    let devices = ui.backend.core().audio_devices();
+    devices.reconcile(Source::Mic, None, true);
+    assert_eq!(ui.ok("/set/data/selected_mic_host", Some(json!("Windows WASAPI"))), "Windows WASAPI");
+    assert_eq!(devices.target(Source::Mic, true), None);
+    assert_eq!(devices.selected(Source::Mic), None);
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    let written = ui.saved();
+    for (key, value) in saved.as_object().unwrap() {
+        assert_eq!(&written[key], value, "{key}");
+    }
     ui.stop();
 }

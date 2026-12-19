@@ -587,6 +587,7 @@ pub struct ModelDownloads {
     start_error: Option<String>,
     interrupted: bool,
     review: Option<Review>,
+    cancel_target: Option<(String, String)>,
     breakdown_open: bool,
     /// What the core refused of the last start, check, apply or cancel, by its code.
     refusal: Option<Refusal>,
@@ -724,6 +725,11 @@ impl ModelDownloads {
                     && !self.released_job.as_ref().is_some_and(|(model, key)| model == id && *key == job.job_id)
                     && !self.applying.iter().any(|apply| apply.expired && apply.id == *id && apply.job_id == job.job_id)
             })
+    }
+
+    /// A job whose progress stalled can still be writing its partial file.
+    pub(crate) fn busy_on_exit(&self) -> bool {
+        self.is_busy() || self.jobs.values().any(Job::is_active)
     }
 
     /// Whether a download, check, apply or companion VAD step is still in progress and should keep
@@ -867,7 +873,7 @@ impl ModelDownloads {
             if list.fetch.progress_unavailable() {
                 list.abandon_stalled_progress();
             }
-            list.is_busy() || list.jobs.values().any(Job::is_active)
+            list.busy_on_exit()
         }, Self::reset_for_link, Self::finish_late_command);
         if !link.is_ready() {
             fetch_flow::sync_ready(self, false, Self::reset_for_link);
@@ -2194,8 +2200,38 @@ impl ModelDownloads {
         if let Some(id) = pressed.review {
             self.open_review_for(ui, &id, config);
         }
-        if let (Some(id), Some(link)) = (pressed.cancel, link) {
-            self.cancel(link, &id, now);
+        use astarot_i18n::keys::cpui::safeguard;
+        const CANCEL: &str = "cancel-model-download";
+        if let Some(id) = pressed.cancel
+            && let Some(job) = self.cancellable_job(&id)
+        {
+            // Verifying an existing file has no partial download to lose.
+            if job.action == "verify" {
+                if let Some(link) = link {
+                    self.cancel(link, &id, now);
+                }
+            } else {
+                self.cancel_target = Some((id, job.job_id.clone()));
+                ui.open_dialog(CANCEL);
+            }
+        }
+        if let Some((id, job_id)) = self.cancel_target.take()
+            && ui.is_dialog_open(CANCEL)
+        {
+            // A replacement job for the same model needs its own confirmation.
+            if let Some(link) = link
+                && self.cancellable_job(&id).is_some_and(|job| job.job_id == job_id)
+                && let Some(model) = self.models.iter().find(|model| model.id == id)
+            {
+                let title = tr!(safeguard::CANCEL_DOWNLOAD, name = &model.name).to_string();
+                if crate::confirm::ask(ui, theme, CANCEL, &title, Some(&safeguard::CANCEL_SCOPE.to_string()), &safeguard::STOP_DOWNLOAD.to_string()) {
+                    self.cancel(link, &id, now);
+                } else if ui.is_dialog_open(CANCEL) {
+                    self.cancel_target = Some((id, job_id));
+                }
+            } else {
+                ui.close_dialog(CANCEL);
+            }
         }
         if let (Some((id, speaker)), Some(link), Some(config)) = (pressed.apply, link, config) {
             self.use_model(link, &id, speaker, config, now);

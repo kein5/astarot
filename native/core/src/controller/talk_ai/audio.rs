@@ -14,9 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
+type Identity = (u32, u64);
+
 enum Destination {
-    Headphones(String),
-    Virtual(String),
+    Headphones(String, Option<Identity>),
+    Virtual(String, Option<Identity>),
 }
 
 #[derive(Default)]
@@ -136,6 +138,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     // the system's default may have to be read from the device.
     let capture = (core.services().transcription.capture)(core.config().environment());
     let microphone = microphone(core, capture.as_ref());
+    let local = core.services().audio.local_playback();
     let (state, lease, destination, epoch) = {
         let session = core.talk_ai.lock().unwrap();
         let (Some(state), Some(_)) = (&session.state, &session.talk) else {
@@ -149,36 +152,46 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             if state.audio.is_some() {
                 return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
             }
+            if data["indicator_visible"] != true {
+                return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
+            }
+            if let Some(expected) = &state.reviewed_mic {
+                let actual = match &microphone {
+                    Some(Target::Device(device)) => super::super::audio_devices::AudioDevices::mic_binding(device),
+                    _ => None,
+                };
+                if actual.as_ref() != Some(expected) {
+                    return invalid(UiErrorCode::TalkMicrophoneMissing.as_str());
+                }
+            }
             state.answers.clone()
         };
-        if data["indicator_visible"] != true {
-            return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
-        }
         let epoch = answers.as_ref().map(|plan| plan.epoch);
         let destination = if let Some(plan) = answers {
             if plan.epoch != core.delivery_epoch() || data.get("output").is_some() || data.get("share_output").is_some() {
                 return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
             }
             plan.devices()
-                .map(|id| {
-                    if shared_device(id) {
-                        Destination::Virtual(id.into())
+                .enumerate()
+                .map(|(index, id)| {
+                    if plan.shares(id) {
+                        Destination::Virtual(id.into(), plan.identity(index))
                     } else {
-                        Destination::Headphones(id.into())
+                        Destination::Headphones(id.into(), plan.identity(index))
                     }
                 })
                 .collect::<Vec<_>>()
         } else {
             vec![match &data["output"] {
-                Value::Null => Destination::Headphones(String::new()),
+                Value::Null => Destination::Headphones(String::new(), None),
                 Value::String(device) if device.len() <= 1024 && !device.chars().any(char::is_control) => {
-                    if shared_device(device) {
+                    if shared_device(device, &local) {
                         if data["share_output"] != true {
                             return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
                         }
-                        Destination::Virtual(device.clone())
+                        Destination::Virtual(device.clone(), None)
                     } else {
-                        Destination::Headphones(device.clone())
+                        Destination::Headphones(device.clone(), None)
                     }
                 }
                 _ => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
@@ -231,7 +244,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         sending: AtomicBool::new(false),
         review: Some(state.lock().unwrap().review.clone()),
         planned_return: handover.is_some(),
-        shares_output: destination.iter().any(|d| matches!(d, Destination::Virtual(_))),
+        shares_output: destination.iter().any(|d| matches!(d, Destination::Virtual(_, _))),
         epoch,
         overrun: AtomicBool::new(false),
         playback: Mutex::default(),
@@ -339,20 +352,21 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
     let failed = |_| UiErrorCode::TalkOutputFailed.as_str();
     let mut outputs = Vec::new();
     let mut opened: Vec<String> = Vec::new();
+    let local = core.services().audio.local_playback();
     let mut default = None;
     for destination in destinations {
-        let shared = matches!(destination, Destination::Virtual(_));
+        let shared = matches!(destination, Destination::Virtual(_, _));
         let id = match destination {
-            Destination::Headphones(id) if id.is_empty() => {
+            Destination::Headphones(id, _) if id.is_empty() => {
                 if default.is_none() {
                     default = Some(voice.default_monitor().map_err(failed)?);
                 }
                 default.as_deref().unwrap()
             }
-            Destination::Headphones(id) | Destination::Virtual(id) => id,
+            Destination::Headphones(id, _) | Destination::Virtual(id, _) => id,
         };
         // A change of OS default can never turn a local choice into sharing.
-        if shared != shared_device(id) {
+        if shared != shared_device(id, &local) {
             return Err(UiErrorCode::TalkOutputConsentRequired.as_str());
         }
         if opened
@@ -361,7 +375,12 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
         {
             continue;
         }
-        let output = if shared {
+        let identity = match destination {
+            Destination::Headphones(_, identity) | Destination::Virtual(_, identity) => *identity,
+        };
+        let output = if let Some(identity) = identity {
+            voice.bound_answer(id, RATE, identity, shared)
+        } else if shared {
             voice.speech_output(id, RATE, 1)
         } else {
             let exclude = if cfg!(windows) {
@@ -371,12 +390,12 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
                     .map_err(failed)?
                     .into_iter()
                     .map(|d| d.id)
-                    .filter(|id| shared_device(id))
+                    .filter(|id| shared_device(id, &local))
                     .collect()
             } else {
                 Vec::new()
             };
-            (voice.monitor_output())(id, RATE, 1, &exclude)
+            voice.local_answer(id, RATE, &exclude)
         }
         .map_err(failed)?;
         outputs.push(Sink { shared, output });
@@ -386,13 +405,28 @@ fn open_output(core: &Core, destinations: &[Destination]) -> Result<Outputs, &'s
 }
 
 /// The microphone the conversation records: the one of the Device page (the chosen one, or the
-/// default it follows), else the system's default endpoint. `None` when there is none.
-fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
+/// default it follows). Only Auto Select may use the system's default endpoint. `None` when there is none.
+pub(super) fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
     core.audio_devices()
         .target(Source::Mic, true)
         .filter(|device| !device.is_no_device())
         .map(Target::Device)
-        .or_else(|| capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint))
+        .or_else(|| {
+            if !core.audio_devices().saved(Source::Mic).auto { return None; }
+            capture.default_endpoint(Source::Mic).ok().map(Target::Endpoint)
+        })
+}
+
+/// Keep the device label for feedback checks, then open the PipeWire node by
+/// identity. A vanished node must not redirect capture to a different microphone.
+pub(super) fn capture_target(target: Target, capture: &dyn CapturePlatform) -> Option<Target> {
+    if let Target::Device(device) = &target
+        && device.node_name.is_some()
+    {
+        let listed = capture.endpoints(Source::Mic).ok()?;
+        return super::super::realtime_asr::endpoint_of_device(&listed, device).map(Target::Endpoint);
+    }
+    Some(target)
 }
 
 /// Whether `microphone` records what the answer is played into, so the conversation would hear
@@ -403,7 +437,7 @@ fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
 /// cable only when it is shared: a cable's name is a `Virtual` destination, and the system's
 /// output is refused when it is a cable (`open_monitor_output`).
 fn hears_the_answer(microphone: &Target, destination: &Destination) -> bool {
-    let Destination::Virtual(output) = destination else {
+    let Destination::Virtual(output, _) = destination else {
         return false;
     };
     let (name, node) = match microphone {
@@ -425,7 +459,7 @@ fn run(
     let Some(app) = core.upgrade() else {
         return Ok(());
     };
-    let target = microphone.ok_or(UiErrorCode::TalkMicrophoneMissing.as_str())?;
+    let target = microphone.and_then(|mic| capture_target(mic, capture.as_ref())).ok_or(UiErrorCode::TalkMicrophoneMissing.as_str())?;
     let mut output = Some(open_output(&app, &destination)?);
     drop(app);
     if audio.stopped.load(Ordering::Acquire) {
@@ -434,6 +468,7 @@ fn run(
     }
     let mic_fault = Arc::new(AtomicBool::new(false));
     let fault = Arc::clone(&mic_fault);
+    let capture_failed = Arc::clone(&mic_fault);
     let mut resample = None;
     let mut pending = Vec::new();
     let mut microphone = capture
@@ -444,7 +479,7 @@ fn run(
             Box::new({
                 let (talk, core, audio) = (talk.clone(), core.clone(), audio.clone());
                 move |samples, rate, channels, _| {
-                    if audio.stopped.load(Ordering::Acquire) {
+                    if capture_failed.load(Ordering::Acquire) || audio.stopped.load(Ordering::Acquire) {
                         return false;
                     }
                     let Some(app) = core.upgrade() else { return false };
@@ -476,7 +511,7 @@ fn run(
                     };
                     const FRAME: usize = RATE as usize / 50;
                     for block in pending.chunks_exact(FRAME) {
-                        if audio.stopped.load(Ordering::Acquire) || audio.epoch.is_some_and(|e| app.delivery_epoch() != e) {
+                        if capture_failed.load(Ordering::Acquire) || audio.stopped.load(Ordering::Acquire) || audio.epoch.is_some_and(|e| app.delivery_epoch() != e) {
                             return false;
                         }
                         let bytes = pcm::bytes(block);
@@ -765,8 +800,8 @@ mod tests {
             &Weak::new(),
             &audio,
             vec![
-                Destination::Headphones(String::new()),
-                Destination::Virtual("astarot.managed.tts".into()),
+                Destination::Headphones(String::new(), None),
+                Destination::Virtual("astarot.managed.tts".into(), None),
             ],
             &chunks,
             &AtomicBool::new(false),
@@ -813,9 +848,9 @@ mod tests {
                 .iter()
                 .map(|&shared| {
                     if shared {
-                        Destination::Virtual("astarot.managed.tts".into())
+                        Destination::Virtual("astarot.managed.tts".into(), None)
                     } else {
-                        Destination::Headphones(String::new())
+                        Destination::Headphones(String::new(), None)
                     }
                 })
                 .collect();

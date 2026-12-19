@@ -57,30 +57,43 @@ impl Batch {
 
 // Keep only notification data after a worker exits. A later save must not
 // discard a path or gap the user has not yet reviewed.
+#[derive(Default)]
 struct Warnings {
     id: u64,
     gaps: Vec<(String, u64)>,
+    partial: Vec<String>,
+    finalize_failed: Vec<String>,
+    no_audio: Vec<String>,
     cleanup: Vec<String>,
     relocated: Vec<PathBuf>,
 }
 
 impl Warnings {
     fn read(batch: &Batch) -> Self {
-        let mut warnings = Self { id: batch.id, gaps: Vec::new(), cleanup: Vec::new(), relocated: Vec::new() };
-        for (_, progress) in &batch.workers {
-            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
-            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
-        }
+        let mut warnings = Self { id: batch.id, ..Self::default() };
         for (name, at) in &batch.results {
             let at = at.load(Relaxed);
             if at != GOOD {
                 warnings.gaps.push((name.clone(), at));
             }
         }
+        for (_, progress) in &batch.workers {
+            match &*progress.recording.lock().unwrap() {
+                Some(InterruptedRecording::FinalizeFailed(name)) => warnings.finalize_failed.push(name.clone()),
+                Some(InterruptedRecording::Playable(name)) => warnings.partial.push(name.clone()),
+                Some(InterruptedRecording::NoAudio(name)) => warnings.no_audio.push(name.clone()),
+                None => {}
+            }
+            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
+            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
+        }
         warnings
     }
 
     fn show(&self, status: &mut FileStatus) {
+        status.no_audio.extend(self.no_audio.iter().cloned());
+        status.finalize_failed.extend(self.finalize_failed.iter().cloned());
+        status.partial.extend(self.partial.iter().cloned());
         status.gaps.extend(self.gaps.iter().cloned());
         status.cleanup.extend(self.cleanup.iter().cloned());
         status.relocated.extend(self.relocated.iter().map(|path| (self.id, path.clone())));
@@ -94,7 +107,7 @@ impl State {
                 return true;
             }
             let result = Warnings::read(batch);
-            let complete = result.gaps.is_empty() && result.relocated.is_empty();
+            let complete = result.gaps.is_empty() && result.finalize_failed.is_empty() && result.relocated.is_empty();
             if complete {
                 self.finished.push(batch.id);
                 if self.finished.len() > 3 {
@@ -117,6 +130,9 @@ pub struct FileStatus {
     pub finished: Vec<u64>,
     pub warning_ids: Vec<u64>,
     pub gaps: Vec<(String, u64)>,
+    pub partial: Vec<String>,
+    pub finalize_failed: Vec<String>,
+    pub no_audio: Vec<String>,
     pub cleanup: Vec<String>,
     pub relocated: Vec<(u64, PathBuf)>,
 }
@@ -132,10 +148,18 @@ struct Output {
     tx: SyncSender<Packet>,
     progress: Arc<Progress>,
 }
+enum InterruptedRecording {
+    Playable(String),
+    FinalizeFailed(String),
+    NoAudio(String),
+}
+
 struct Progress {
     cleanup: Mutex<Vec<String>>,
     relocated: Mutex<Vec<PathBuf>>,
     missing: Arc<AtomicU64>,
+    interrupted: AtomicU64,
+    recording: Mutex<Option<InterruptedRecording>>,
     audio_us: AtomicU64,
 }
 struct Packet {
@@ -154,6 +178,8 @@ impl Progress {
             cleanup: Mutex::default(),
             relocated: Mutex::default(),
             missing: Arc::new(AtomicU64::new(GOOD)),
+            interrupted: AtomicU64::new(GOOD),
+            recording: Mutex::default(),
             audio_us: AtomicU64::new(0),
         }
     }
@@ -360,7 +386,9 @@ impl Core {
         for out in run.outputs.iter().filter(|o| o.source == source && o.kind == WAV && o.progress.live()) {
             let at = run.start.elapsed().as_millis() as u64;
             let Some(frame) = frame else {
-                out.progress.fail(at);
+                // The producer stopped. Disconnect it, but let the writer drain
+                // queued PCM and publish just as it does on an explicit stop.
+                out.progress.interrupted.store(at, Relaxed);
                 continue;
             };
             let us = (frame.pcm().len() as u64 * 500_000)
@@ -371,8 +399,7 @@ impl Core {
             }
             out.send(Packet { at, end: at, data: Data::Audio(frame.clone(), us) });
         }
-        // Disconnect a failed branch even if the worker is waiting for its first packet.
-        run.outputs.retain(|out| out.progress.live());
+        run.outputs.retain(|out| out.progress.live() && out.progress.interrupted.load(Relaxed) == GOOD);
     }
 
     pub(crate) fn file_text(
@@ -548,9 +575,32 @@ fn write_stream(
         if !progress.live() {
             return Ok(());
         }
-        let _confirmed = folder.open()?;
-        publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)?;
+        let result = folder.open().and_then(|_confirmed| {
+            publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)
+        });
+        // Only the last segment has drained the channel. Earlier failures
+        // leave queued audio unwritten and still need the gap warning.
+        if result.is_err() && kind == WAV && packets.peek().is_none() {
+            let name = part.file_name().unwrap().to_string_lossy().into_owned();
+            *progress.recording.lock().unwrap() = Some(InterruptedRecording::FinalizeFailed(name));
+            let interrupted = progress.interrupted.load(Relaxed);
+            if interrupted != GOOD {
+                progress.fail(interrupted);
+            }
+            return Ok(());
+        }
+        result?;
         segment += 1;
+    }
+    let interrupted = progress.interrupted.load(Relaxed);
+    if interrupted != GOOD {
+        let name = path.to_string_lossy().into_owned();
+        *progress.recording.lock().unwrap() = Some(if segment > 0 {
+            InterruptedRecording::Playable(name)
+        } else {
+            InterruptedRecording::NoAudio(name)
+        });
+        progress.fail(interrupted);
     }
     Ok(())
 }
@@ -876,6 +926,86 @@ mod tests {
     }
 
     #[test]
+    fn a_wav_name_collision_keeps_all_samples_and_does_not_report_missing_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut p = core.default_project().duplicate("copy".into());
+        p.files[1] = WAV;
+        let p = core.save_project(p).unwrap();
+        assert!(core.select_project(p.clone(), core.delivery_epoch()));
+        let old = dir.path().join("astarot-old.wav.part");
+        fs::write(&old, b"untouched").unwrap();
+        core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+        let name = core.delivery.files.state.lock().unwrap().batches[0].results[0].0.clone();
+        let id = core.file_status().active;
+        let audio = AudioFrame::mono(vec![42; 14400], 24000).unwrap();
+        for _ in 0..3 {
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+        }
+        fs::create_dir(dir.path().join(&name)).unwrap();
+        core.stop_files();
+        core.finish_files();
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let parent = folder.open().unwrap();
+        let parts = folder.parts(&parent).unwrap();
+        let part = format!("{name}.part");
+        let wav = fs::read(folder.path(&parts).join(&part)).unwrap();
+        assert_eq!(&wav[44..], audio.pcm().repeat(3));
+        assert_eq!(wav.len(), 43244);
+        let status = core.file_status();
+        assert!(status.finished.is_empty());
+        assert!(status.gaps.is_empty(), "{:?}", status.gaps);
+        assert_eq!(status.finalize_failed, [part.clone()]);
+        assert_eq!(status.warning_ids, [id.unwrap()]);
+        core.acknowledge_file_warnings(&status.warning_ids);
+        assert!(core.file_status().warning_ids.is_empty());
+        assert_eq!(fs::read(&old).unwrap(), b"untouched");
+        assert_eq!(fs::read(folder.path(&parts).join(&part)).unwrap(), wav);
+    }
+
+    #[test]
+    fn interrupted_speech_publishes_only_the_received_pcm_and_keeps_text_live() {
+        for received in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path(), Services::default());
+            let mut p = core.default_project().duplicate("copy".into());
+            p.files[1] = TXT | WAV;
+            let p = core.save_project(p).unwrap();
+            assert!(core.select_project(p.clone(), core.delivery_epoch()));
+            core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+            let id = core.file_status().active;
+            let audio = AudioFrame::mono(vec![42; 800], 8000).unwrap();
+            if received {
+                for _ in 0..3 {
+                    core.file_audio("chat", i64::MAX, id, Some(&audio));
+                }
+            }
+            core.file_audio("chat", i64::MAX, id, None);
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+            core.file_text("chat", Instant::now(), None, Some("next"), false);
+            core.stop_files();
+            core.finish_files();
+            let status = core.file_status();
+            assert_eq!(status.gaps.len(), 1);
+            assert!(status.finished.is_empty());
+            assert_eq!(status.partial.len(), usize::from(received));
+            assert_eq!(status.no_audio.len(), usize::from(!received));
+            assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");
+            assert!(unfinished(dir.path()).unwrap().names.is_empty());
+            if received {
+                assert_eq!(status.partial[0], status.gaps[0].0);
+                let wav = wait_for(dir.path(), "chat.wav");
+                assert_eq!(&wav[44..], audio.pcm().repeat(3));
+                assert_eq!(&wav[4..8], &2436u32.to_le_bytes());
+                assert_eq!(&wav[40..44], &2400u32.to_le_bytes());
+            } else {
+                assert_eq!(status.no_audio[0], status.gaps[0].0);
+                assert!(!dir.path().join(&status.gaps[0].0).exists());
+            }
+        }
+    }
+
+    #[test]
     fn an_audio_overflow_does_not_stop_text_or_change_the_selected_plan() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
@@ -887,6 +1017,7 @@ mod tests {
         core.file_audio("chat", i64::MAX, core.file_status().active, Some(&AudioFrame::mono(vec![0; 32002], 8000).unwrap()));
         assert!(core.saving_files());
         assert!(core.incomplete_files()[0].0.ends_with("chat.wav"));
+        assert!(core.file_status().no_audio.is_empty());
         core.process_message(&crate::controller::messages::CHAT, "next", None, None, None, None);
         core.stop_files();
         assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");
