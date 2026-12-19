@@ -82,7 +82,7 @@ pub enum Reason {
     TranslationUnavailable,
     /// ...and is being downloaded.
     TranslationDownloading,
-    /// No speech recognition engine is chosen (non-realtime transcription on Windows).
+    /// No speech recognition engine is chosen yet (`SELECTED_TRANSCRIPTION_ENGINE` is unset).
     AsrEngine,
     /// The bundled speech recognition server lacks its model or its voice activity model.
     AsrModels,
@@ -193,7 +193,7 @@ pub enum Recognition {
     /// Static preconditions are satisfied.
     #[default]
     Ready,
-    /// Non-realtime recognition with no engine chosen (`TRANSCRIPTION_ENGINE_NOT_SELECTED`).
+    /// No speech recognition engine is chosen (`TRANSCRIPTION_ENGINE_NOT_SELECTED`).
     EngineUnset,
     /// Local caption worker permission approval or repair is required (`mic_caption_permission_required`).
     CaptionPermission,
@@ -509,12 +509,11 @@ fn recognition_readiness(
     permission_required: bool,
     bundled_files_valid: bool,
 ) -> Recognition {
+    if engine.as_str().is_none_or(|value| !filled(value)) {
+        return Recognition::EngineUnset;
+    }
     if !realtime_toggles {
-        return if engine.as_str().is_none_or(|value| !filled(value)) {
-            Recognition::EngineUnset
-        } else {
-            Recognition::Ready
-        };
+        return Recognition::Ready;
     }
     if permission_required {
         return Recognition::CaptionPermission;
@@ -718,6 +717,13 @@ mod tests {
     }
 
     #[test]
+    fn unselected_engine_blocks_both_speech_recognition_switches() {
+        let inputs = Inputs { recognition: [Recognition::EngineUnset; 2], ..Inputs::default() };
+        assert_eq!(reasons(&inputs), [("transcription_send", Reason::AsrEngine), ("transcription_receive", Reason::AsrEngine)]);
+        assert!(blocks(&inputs).values().all(|block| block.action == Some(Action::Transcription)));
+    }
+
+    #[test]
     fn missing_recognition_models_block_both_speech_recognition_switches() {
         let inputs = Inputs { recognition: [Recognition::BundledModelsMissing; 2], ..Inputs::default() };
         assert_eq!(reasons(&inputs), [("transcription_send", Reason::AsrModels), ("transcription_receive", Reason::AsrModels)]);
@@ -812,13 +818,20 @@ mod tests {
         let check = |rt_toggles, eng: &Value, rt: &RealtimeAsrSettings, srv: &SpeechServerSettings, perm, files_ok| {
             recognition_readiness(rt_toggles, eng, rt, srv, Source::Mic, Profile::Asr, perm, files_ok)
         };
+        // Unselected engine (null, empty, or whitespace) always reports EngineUnset first on both
+        // realtime (Linux / Windows SpeechCpp) and non-realtime paths, even when models or other
+        // prerequisites are ready or missing.
+        for unset in [json!(null), json!(""), json!("   ")] {
+            assert_eq!(check(true, &unset, &bundled, &asr("a.gguf", "v.gguf"), true, true), Recognition::EngineUnset);
+            assert_eq!(check(true, &unset, &bundled, &asr("", ""), false, false), Recognition::EngineUnset);
+            assert_eq!(check(false, &unset, &bundled, &asr("", ""), false, false), Recognition::EngineUnset);
+        }
         assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), false, true), Recognition::Ready);
         assert_eq!(check(true, &engine, &bundled, &asr("", "v.gguf"), false, false), Recognition::BundledModelsMissing);
         assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "  "), false, false), Recognition::BundledModelsMissing);
         assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), false, false), Recognition::BundledModelInvalid);
-        // Linux (realtime_toggles == true) still checks bundled models even when engine is null or cloud.
-        assert_eq!(check(true, &json!(null), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
-        assert_eq!(check(true, &json!("Google"), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
+        // Linux (realtime_toggles == true) with a cloud engine selected still checks bundled models.
+        assert_eq!(check(true, &json!("OpenAI_Whisper"), &bundled, &asr("", ""), false, false), Recognition::BundledModelsMissing);
         // External server needs both a valid local base_url and a non-empty model name.
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })), &asr("a.gguf", "v.gguf"), false, true), Recognition::ExternalModelMissing);
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "external", "base_url": "https://example.invalid", "model": "qwen" })), &asr("", ""), false, false), Recognition::ExternalServerInvalid);
@@ -826,9 +839,8 @@ mod tests {
         // Missing pinned endpoint and missing caption permission block before start.
         assert_eq!(check(true, &engine, &realtime(json!({ "server": "bundled", "mic": { "follow_devices": false, "follow_default": false, "endpoint": null } })), &asr("a.gguf", "v.gguf"), false, true), Recognition::EndpointMissing);
         assert_eq!(check(true, &engine, &bundled, &asr("a.gguf", "v.gguf"), true, true), Recognition::CaptionPermission);
-        // Non-realtime (Windows without SpeechCpp): requires an engine to be selected.
-        assert_eq!(check(false, &json!(null), &bundled, &asr("", ""), false, false), Recognition::EngineUnset);
-        assert_eq!(check(false, &json!("Google"), &bundled, &asr("", ""), false, false), Recognition::Ready);
+        // Non-realtime (Windows with a cloud engine selected): ready once an engine is selected.
+        assert_eq!(check(false, &json!("OpenAI_Whisper"), &bundled, &asr("", ""), false, false), Recognition::Ready);
     }
 
     /// The speech servers' settings with these profiles, as their check keeps them.

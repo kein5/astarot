@@ -901,7 +901,11 @@ impl Config {
         self.wake.notify_all();
     }
 
-    pub(super) fn load(&self, quick_chat_default: Option<fn(&Value) -> Option<Value>>) {
+    pub(super) fn load(
+        &self,
+        quick_chat_default: Option<fn(&Value) -> Option<Value>>,
+        linux_locale_language: Option<&'static str>,
+    ) {
         {
             let mut state = self.state.lock().unwrap();
             state.file.loaded = false;
@@ -910,7 +914,7 @@ impl Config {
         let result = self.read_file();
         match result {
             Ok(data) => {
-                self.apply_saved(data);
+                self.apply_saved(data, linux_locale_language);
                 if let Some(default) = quick_chat_default {
                     self.migrate_quick_chat_hotkey(default);
                 }
@@ -985,7 +989,7 @@ impl Config {
     }
 
     /// `_loadConfig` after the file was read.
-    fn apply_saved(&self, mut data: Map<String, Value>) {
+    fn apply_saved(&self, mut data: Map<String, Value>, linux_locale_language: Option<&'static str>) {
         let saved = data.clone();
         self.state.lock().unwrap().file.saved = data.clone();
         if let Some(voice) = data.get_mut("VOICE_SETTINGS").and_then(Value::as_object_mut) {
@@ -1071,6 +1075,7 @@ impl Config {
             let channel = if ["-beta", "-rc"].iter().any(|m| self.env.version.contains(m)) { "beta" } else { "stable" };
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }
+        self.apply_linux_locale_language(&saved, linux_locale_language);
         self.apply_installer_language();
     }
 
@@ -1209,6 +1214,19 @@ impl Config {
         }
     }
 
+    /// On a fresh Linux profile (no saved `config.json`), infer the initial `UI_LANGUAGE` from
+    /// `LC_MESSAGES` then `LANG`, falling back to `"en"` when unrecognized. Existing profiles
+    /// keep their saved language untouched.
+    fn apply_linux_locale_language(&self, saved: &Map<String, Value>, override_language: Option<&'static str>) {
+        if self.env.platform != super::Platform::Linux || !saved.is_empty() {
+            return;
+        }
+        let language = override_language.unwrap_or_else(linux_ui_language_from_env);
+        if language != "en" {
+            self.set_loading("UI_LANGUAGE", json!(language));
+        }
+    }
+
     /// The UI language the installer chose, written as a plain marker next to the app; used once.
     fn apply_installer_language(&self) {
         let marker = self.env.app_dir.join("installer_language.txt");
@@ -1232,6 +1250,47 @@ impl Drop for Config {
         }
         self.wake.notify_all();
     }
+}
+
+/// Infers a supported UI language tag (`"ja"` or `"en"`) from POSIX locale environment values.
+///
+/// Precedence:
+/// 1. `LC_MESSAGES` when present and non-empty (after trimming whitespace).
+/// 2. `LANG` when present and non-empty (after trimming whitespace).
+/// 3. `"en"` otherwise.
+///
+/// A locale string such as `ja_JP.UTF-8@euro` or `ja-JP` is stripped at `@`, then `.`, then split
+/// at `_` or `-` to obtain the lowercase primary language subtag. `"ja"` maps to `"ja"`; `"en"`,
+/// `"c"`, `"posix"`, and any unsupported or malformed value fall back to `"en"`.
+pub fn infer_linux_ui_language(lc_messages: Option<&str>, lang: Option<&str>) -> &'static str {
+    let raw = [lc_messages, lang]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty());
+    let Some(raw) = raw else {
+        return "en";
+    };
+    let without_modifier = raw.split('@').next().unwrap_or(raw);
+    let without_codeset = without_modifier.split('.').next().unwrap_or(without_modifier);
+    let primary = without_codeset
+        .split(['_', '-'])
+        .next()
+        .unwrap_or(without_codeset)
+        .trim();
+    if primary.eq_ignore_ascii_case("ja") {
+        "ja"
+    } else {
+        "en"
+    }
+}
+
+/// Reads `LC_MESSAGES` and `LANG` from the process environment and maps them with
+/// [`infer_linux_ui_language`].
+pub fn linux_ui_language_from_env() -> &'static str {
+    let lc_messages = std::env::var("LC_MESSAGES").ok();
+    let lang = std::env::var("LANG").ok();
+    infer_linux_ui_language(lc_messages.as_deref(), lang.as_deref())
 }
 
 pub(super) fn local_stamp() -> String {
@@ -1745,5 +1804,78 @@ mod persistence_api_tests {
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
         assert!(!config.holds_unsaved_change());
         assert_eq!(store.get("TEST/entry").as_deref(), Some("value"));
+    }
+
+    #[test]
+    fn infer_linux_ui_language_follows_lc_messages_then_lang_and_falls_back_to_en() {
+        // LC_MESSAGES takes precedence over LANG.
+        assert_eq!(infer_linux_ui_language(Some("ja_JP.UTF-8"), Some("en_US.UTF-8")), "ja");
+        assert_eq!(infer_linux_ui_language(Some("en_US.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        // Empty or whitespace-only LC_MESSAGES falls back to LANG.
+        assert_eq!(infer_linux_ui_language(Some(""), Some("ja_JP.UTF-8")), "ja");
+        assert_eq!(infer_linux_ui_language(Some("   "), Some("ja-JP")), "ja");
+        assert_eq!(infer_linux_ui_language(None, Some("JA_jp.eucJP@euro")), "ja");
+        assert_eq!(infer_linux_ui_language(None, Some("ja")), "ja");
+        // Explicit C/POSIX or unsupported LC_MESSAGES stays English instead of leaking LANG.
+        assert_eq!(infer_linux_ui_language(Some("C"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("POSIX"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("C.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("fr_FR.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        // Unsupported or unset values fall back to English.
+        assert_eq!(infer_linux_ui_language(None, Some("zh_CN.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(None, Some("ko_KR.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(None, Some("")), "en");
+        assert_eq!(infer_linux_ui_language(None, None), "en");
+    }
+
+    #[test]
+    fn linux_first_run_infers_ui_language_without_overwriting_existing_profiles() {
+        // Fresh Linux profile infers Japanese from LANG.
+        let fresh = tempfile::tempdir().unwrap();
+        let mut env = test_env(fresh.path());
+        env.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env.clone(), MemoryStore::new(), None, Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("ja"));
+        config.close();
+
+        // Reopening the same profile with an English locale keeps the saved Japanese language.
+        let reopened = Config::open_with_linux_locale(env.clone(), MemoryStore::new(), Some("en_US.UTF-8"), Some("en_US.UTF-8"));
+        assert_eq!(reopened.get("UI_LANGUAGE"), json!("ja"));
+        reopened.close();
+
+        // Existing profile with explicit English stays English even under Japanese locale.
+        let existing_en = tempfile::tempdir().unwrap();
+        fs::write(existing_en.path().join("config.json"), r#"{"UI_LANGUAGE":"en"}"#).unwrap();
+        let mut env_en = test_env(existing_en.path());
+        env_en.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_en, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // Existing profile that omitted UI_LANGUAGE keeps the default English rather than changing it.
+        let existing_other = tempfile::tempdir().unwrap();
+        fs::write(existing_other.path().join("config.json"), r#"{"CHECK_SOFTWARE_UPDATES":false}"#).unwrap();
+        let mut env_other = test_env(existing_other.path());
+        env_other.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_other, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // Windows fresh profile does not use Linux locale inference.
+        let win = tempfile::tempdir().unwrap();
+        let mut env_win = test_env(win.path());
+        env_win.platform = Platform::Windows;
+        let config = Config::open_with_linux_locale(env_win, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // An explicit installer_language.txt marker takes precedence over OS locale inference.
+        let marker_dir = tempfile::tempdir().unwrap();
+        fs::write(marker_dir.path().join("installer_language.txt"), "en\n").unwrap();
+        let mut env_marker = test_env(marker_dir.path());
+        env_marker.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_marker, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
     }
 }

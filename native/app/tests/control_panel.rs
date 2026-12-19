@@ -1080,3 +1080,550 @@ fn held_input_waits_for_the_send_reply_so_a_failed_message_can_be_restored() {
         assert!(link.shutdown(TIMEOUT));
     }
 }
+
+// CT-13 (docs/spec/contracts.md): a saved phrase hotkey never silently sends stale text while an
+// edit is saving, unsaved, or failed, and sends the new text once saving succeeds.
+#[test]
+fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed() {
+    use std::sync::Condvar;
+    use astarot_ui::settings_frame::PageId;
+    use cpui::Key;
+    use cpui::accesskit::Role;
+
+    #[derive(Default)]
+    struct Gate {
+        held: Mutex<Option<&'static str>>,
+        released: Condvar,
+    }
+    impl Gate {
+        fn hold(&self, endpoint: &'static str) {
+            *self.held.lock().unwrap() = Some(endpoint);
+        }
+        fn release(&self) {
+            *self.held.lock().unwrap() = None;
+            self.released.notify_all();
+        }
+        fn pass(&self, endpoint: &str) {
+            let held = self.held.lock().unwrap();
+            let _ = self.released.wait_timeout_while(held, TIMEOUT, |h| *h == Some(endpoint)).unwrap();
+        }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = json!({
+        "OSC_QUERY": false,
+        "SELECTED_TRANSCRIPTION_ENGINE": null,
+        "CHECK_SOFTWARE_UPDATES": false,
+        "SEND_MESSAGE_TO_VRC": false,
+        "EXPERIMENTAL_FEATURES": { "saved_phrases": true },
+        "SAVED_PHRASES": {
+            "saved_phrase_1": { "text": "Old phrase" },
+            "saved_phrase_2": { "text": "Other phrase" },
+        },
+        "HOTKEYS": {
+            "saved_phrase_1": ["Ctrl", "1"],
+            "saved_phrase_2": ["Ctrl", "2"],
+        },
+    });
+    std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+    let mut options = Options::new(Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    });
+    options.watchdog = None;
+    options.services = services();
+
+    let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let kept_messages = Arc::clone(&sent_messages);
+    let gate = Arc::new(Gate::default());
+    let passed = Arc::clone(&gate);
+    let hooks = Hooks {
+        line: Some(Arc::new(move |raw: &str| {
+            let line: Value = serde_json::from_str(raw).expect("every line is JSON");
+            let ep = line["endpoint"].as_str().unwrap_or_default().to_owned();
+            if ep == "/run/send_message_box"
+                && let Some(msg) = line["result"]["original"]["message"].as_str()
+            {
+                kept_messages.lock().unwrap().push(msg.to_owned());
+            }
+            passed.pass(&ep);
+        })),
+        exit: None,
+    };
+    let link = CoreLink::start(options, hooks);
+    assert!(link.backend().wait_ready(Duration::from_secs(60)));
+    eventually("link ready", || link.is_ready());
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+
+    let tray = Arc::new(RecordingTray::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray;
+    let mut app = SettingsApp::new(Arc::clone(link.backend().core().config()), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_core_link(Arc::clone(&link));
+    app.settings_frame_mut().open_page(PageId::SavedPhrases);
+
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(900.0, 700.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut frames = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, count: u32| {
+        for _ in 0..count {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let says = |ctx: &cpui::Context, needle: &str| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.label().is_some_and(|s| s.contains(needle))
+                || n.value().is_some_and(|s| s.contains(needle))
+        })
+    };
+    let click_input = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, frames: &mut dyn FnMut(&mut cpui::Context, &mut cpui::Offscreen, &mut SettingsApp, u32), label: &str| {
+        let (_, node) = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::TextInput && n.label() == Some(label)).unwrap_or_else(|| panic!("no TextInput named {label}"));
+        let b = node.bounds().expect("bounds");
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        frames(ctx, target, app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(ctx, target, app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(ctx, target, app, 1);
+        ctx.input.pointer = None;
+        frames(ctx, target, app, 3);
+    };
+    let hotkey = |action: &str| AppCommand::Hotkey(HotkeyId(action.into()));
+    let messages = || sent_messages.lock().unwrap().clone();
+
+    frames(&mut ctx, &mut target, &mut app, 4);
+
+    // 1. Edit slot 1 without pressing Enter, then unfocus while /set/data/saved_phrases is held pending.
+    click_input(&mut ctx, &mut target, &mut app, &mut frames, "Saved phrase 1");
+    ctx.input.keys.push(Key::SelectAll);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.text.push_str("New phrase");
+    frames(&mut ctx, &mut target, &mut app, 2);
+
+    // Before unfocusing, pressing the hotkey (if injected) must not send the stale text either.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(messages().is_empty(), "unsaved edit must not send stale text: {:?}", messages());
+    assert!(says(&ctx, "Saved phrase 1 has unsaved changes."));
+
+    // Hold the save reply so the edit stays pending after focus leaves the window.
+    gate.hold("/set/data/saved_phrases");
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(app.saved_phrases_page_mut().waits(&link), "save is in flight while held");
+
+    // Pressing slot 1's hotkey while pending must not send the old text and must show a notice.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(messages().is_empty(), "pending save must not send: {:?}", messages());
+    assert!(says(&ctx, "Saved phrase 1 is still saving."));
+
+    // Unedited slot 2 is not blocked while slot 1 is saving: pressing it now queues its send
+    // while slot 1 stays blocked; releasing the line gate lets both the save reply and slot 2's
+    // send reply arrive immediately without blocking on Hooks::line.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_2")), CommandEffect::None);
+    gate.release();
+    eventually("slot 1 save finishes", || !app.saved_phrases_page_mut().waits(&link));
+    eventually("unedited slot 2 sent while slot 1 was saving", || messages() == vec!["Other phrase"]);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(messages(), vec!["Other phrase"], "slot 1 pressed while pending never sent");
+
+    // 2. Once saving succeeds, pressing slot 1's hotkey sends the new text.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    eventually("slot 1 sends new phrase after save completes", || messages() == vec!["Other phrase", "New phrase"]);
+
+    // 3. Local validation failure (>500 chars) on focus loss must not silently send the previous saved text.
+    ctx.set_window_focused(true);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    click_input(&mut ctx, &mut target, &mut app, &mut frames, "Saved phrase 1");
+    ctx.input.keys.push(Key::SelectAll);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.text.push_str(&"x".repeat(501));
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(messages(), vec!["Other phrase", "New phrase"], "local validation failure must not send stale text");
+    assert!(says(&ctx, "Saved phrase 1 was not sent because the change could not be saved."));
+
+    // 4. Core refusal on slot 1 must also hold back sending and show the refusal reason.
+    ctx.set_window_focused(true);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    click_input(&mut ctx, &mut target, &mut app, &mut frames, "Saved phrase 1");
+    ctx.input.keys.push(Key::Escape);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    app.saved_phrases_page_mut().refuse_write_for_test("saved_phrase_1", "Core refused write.");
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(messages(), vec!["Other phrase", "New phrase"], "core refusal must not send stale text");
+    assert!(says(&ctx, "Core refused write."));
+
+    // 5. Fixing and saving slot 1 restores sending with the recovered text.
+    ctx.set_window_focused(true);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    click_input(&mut ctx, &mut target, &mut app, &mut frames, "Saved phrase 1");
+    ctx.input.keys.push(Key::SelectAll);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.text.push_str("Recovered phrase");
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    eventually("recovered phrase saved", || !app.saved_phrases_page_mut().waits(&link));
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    eventually("recovered phrase is sent", || messages() == vec!["Other phrase", "New phrase", "Recovered phrase"]);
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// CT-13 (docs/spec/contracts.md): a saved phrase whose audio change was refused is held back with
+// a notice instead of sending its previous audio, while other slots keep sending.
+#[test]
+fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
+    use astarot_platform::QueuedDialogs;
+    use astarot_ui::settings_frame::PageId;
+    use cpui::accesskit::Role;
+
+    fn silent_wav(path: &std::path::Path, ms: u32) {
+        let samples = 16 * ms;
+        let data = samples * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(bytes.len() + data as usize, 0);
+        std::fs::write(path, bytes).expect("write wav");
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let old_wav = dir.path().join("old.wav");
+    let bad_wav = dir.path().join("bad.wav");
+    let new_wav = dir.path().join("new.wav");
+    silent_wav(&old_wav, 300);
+    std::fs::write(&bad_wav, b"not a wav file").expect("write invalid wav");
+    silent_wav(&new_wav, 400);
+
+    let settings = json!({
+        "OSC_QUERY": false,
+        "SELECTED_TRANSCRIPTION_ENGINE": null,
+        "CHECK_SOFTWARE_UPDATES": false,
+        "SEND_MESSAGE_TO_VRC": false,
+        "EXPERIMENTAL_FEATURES": { "saved_phrases": true },
+        "SAVED_PHRASES": {
+            "saved_phrase_1": { "text": "Slot 1" },
+            "saved_phrase_2": { "text": "Other phrase" },
+        },
+        "HOTKEYS": {
+            "saved_phrase_1": ["Ctrl", "1"],
+            "saved_phrase_2": ["Ctrl", "2"],
+        },
+    });
+    std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+    let mut options = Options::new(Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    });
+    options.watchdog = None;
+    options.services = services();
+
+    let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let kept_messages = Arc::clone(&sent_messages);
+    let hooks = Hooks {
+        line: Some(Arc::new(move |raw: &str| {
+            let line: Value = serde_json::from_str(raw).expect("every line is JSON");
+            if line["endpoint"].as_str() == Some("/run/send_message_box")
+                && let Some(msg) = line["result"]["original"]["message"].as_str()
+            {
+                kept_messages.lock().unwrap().push(msg.to_owned());
+            }
+        })),
+        exit: None,
+    };
+    let link = CoreLink::start(options, hooks);
+    assert!(link.backend().wait_ready(Duration::from_secs(60)));
+    eventually("link ready", || link.is_ready());
+
+    // Give slot 1 an existing saved WAV file before triggering a failed replacement.
+    let import_id = link.request(
+        &endpoint::run("import_saved_phrases_audio"),
+        Some(&json!({ "slot": "saved_phrase_1", "path": old_wav.to_string_lossy() })),
+    );
+    eventually("old wav imported", || link.take_reply(import_id).is_some_and(|r| r.outcome.is_ok()));
+
+    let dialogs = Arc::new(QueuedDialogs::new());
+    let tray = Arc::new(RecordingTray::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray;
+    platform.dialogs = dialogs;
+    let mut app = SettingsApp::new(Arc::clone(link.backend().core().config()), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_core_link(Arc::clone(&link));
+    app.settings_frame_mut().open_page(PageId::SavedPhrases);
+
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(900.0, 700.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let opened_dialog = std::cell::Cell::new(None);
+    let mut frames = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, count: u32| {
+        for _ in 0..count {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let output = ctx.frame(target, app);
+            if let Some((id, _)) = output.file_dialog {
+                opened_dialog.set(Some(id));
+            }
+        }
+    };
+    let says = |ctx: &cpui::Context, needle: &str| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.label().is_some_and(|s| s.contains(needle))
+                || n.value().is_some_and(|s| s.contains(needle))
+        })
+    };
+    let click_button = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, frames: &mut dyn FnMut(&mut cpui::Context, &mut cpui::Offscreen, &mut SettingsApp, u32), label: &str| {
+        let (_, node) = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(label)).unwrap_or_else(|| panic!("no Button named {label}"));
+        let b = node.bounds().expect("bounds");
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        frames(ctx, target, app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(ctx, target, app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(ctx, target, app, 1);
+        ctx.input.pointer = None;
+        frames(ctx, target, app, 2);
+    };
+    let hotkey = |action: &str| AppCommand::Hotkey(HotkeyId(action.into()));
+    let messages = || sent_messages.lock().unwrap().clone();
+
+    frames(&mut ctx, &mut target, &mut app, 4);
+
+    // 1. Choose an unreadable WAV file for slot 1; the real core refuses it and sets audio_problem.
+    click_button(&mut ctx, &mut target, &mut app, &mut frames, "Audio for saved phrase 1: Choose file");
+    let dialog_id = opened_dialog.take().expect("file picker opened for bad wav");
+    ctx.input.file_dialog = Some((dialog_id, vec![bad_wav.clone()]));
+    let deadline = Instant::now() + TIMEOUT;
+    while !says(&ctx, "could not be read as a WAV file") {
+        assert!(Instant::now() < deadline, "audio refusal did not appear");
+        frames(&mut ctx, &mut target, &mut app, 1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // 2. Unfocus and trigger slot 1: must hold back sending the old audio and show the refusal notice.
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(messages().is_empty(), "refused audio change must not silently send old slot 1: {:?}", messages());
+    assert!(says(&ctx, "Saved phrase 1 was not sent because the change could not be saved."));
+
+    // 3. Other slots are unaffected and keep sending immediately.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_2")), CommandEffect::None);
+    eventually("slot 2 sends while slot 1 audio is refused", || messages() == vec!["Other phrase"]);
+
+    // 4. Choosing a valid WAV file clears audio_problem and restores sending slot 1.
+    ctx.set_window_focused(true);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    click_button(&mut ctx, &mut target, &mut app, &mut frames, "Audio for saved phrase 1: Choose file");
+    let dialog_id = opened_dialog.take().expect("file picker opened for new wav");
+    ctx.input.file_dialog = Some((dialog_id, vec![new_wav.clone()]));
+    let config = link.backend().core().config();
+    let deadline = Instant::now() + TIMEOUT;
+    while config.read_json(astarot_core::config::keys::SAVED_PHRASES)["saved_phrase_1"]["audio"]["name"] != "new.wav" {
+        assert!(Instant::now() < deadline, "new.wav was not saved");
+        frames(&mut ctx, &mut target, &mut app, 1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    eventually("slot 1 sends after valid audio import", || messages() == vec!["Other phrase", "Slot 1"]);
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// CT-13 (docs/spec/contracts.md): losing focus cancels a recording queued behind a phrase save
+// before `poll` runs on the unfocused frame.
+#[test]
+fn losing_focus_before_poll_cancels_record_after_save() {
+    use std::sync::Condvar;
+    use astarot_ui::settings_frame::PageId;
+    use cpui::Key;
+    use cpui::accesskit::Role;
+
+    #[derive(Default)]
+    struct Gate {
+        held: Mutex<Option<&'static str>>,
+        released: Condvar,
+    }
+    impl Gate {
+        fn hold(&self, endpoint: &'static str) {
+            *self.held.lock().unwrap() = Some(endpoint);
+        }
+        fn release(&self) {
+            *self.held.lock().unwrap() = None;
+            self.released.notify_all();
+        }
+        fn pass(&self, endpoint: &str) {
+            let held = self.held.lock().unwrap();
+            let _ = self.released.wait_timeout_while(held, TIMEOUT, |h| *h == Some(endpoint)).unwrap();
+        }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = json!({
+        "OSC_QUERY": false,
+        "SELECTED_TRANSCRIPTION_ENGINE": null,
+        "CHECK_SOFTWARE_UPDATES": false,
+        "SEND_MESSAGE_TO_VRC": false,
+        "EXPERIMENTAL_FEATURES": { "saved_phrases": true },
+        "SAVED_PHRASES": {
+            "saved_phrase_2": { "text": "Old words" },
+        },
+    });
+    std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+    let mut options = Options::new(Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    });
+    options.watchdog = None;
+    options.services = services();
+
+    let record_requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let kept_records = Arc::clone(&record_requests);
+    let gate = Arc::new(Gate::default());
+    let passed = Arc::clone(&gate);
+    let hooks = Hooks {
+        line: Some(Arc::new(move |raw: &str| {
+            let line: Value = serde_json::from_str(raw).expect("every line is JSON");
+            let ep = line["endpoint"].as_str().unwrap_or_default().to_owned();
+            if ep == "/run/record_saved_phrases_audio" {
+                kept_records.lock().unwrap().push(line);
+            }
+            passed.pass(&ep);
+        })),
+        exit: None,
+    };
+    let link = CoreLink::start(options, hooks);
+    assert!(link.backend().wait_ready(Duration::from_secs(60)));
+    eventually("link ready", || link.is_ready());
+
+    let tray = Arc::new(RecordingTray::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray;
+    let mut app = SettingsApp::new(Arc::clone(link.backend().core().config()), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_core_link(Arc::clone(&link));
+    app.settings_frame_mut().open_page(PageId::SavedPhrases);
+
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(900.0, 700.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut frames = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, count: u32| {
+        for _ in 0..count {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let click = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, frames: &mut dyn FnMut(&mut cpui::Context, &mut cpui::Offscreen, &mut SettingsApp, u32), role: Role, label: &str| {
+        let (_, node) = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).unwrap_or_else(|| panic!("no {role:?} named {label}"));
+        let b = node.bounds().expect("bounds");
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        frames(ctx, target, app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(ctx, target, app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(ctx, target, app, 1);
+        ctx.input.pointer = None;
+        frames(ctx, target, app, 2);
+    };
+
+    frames(&mut ctx, &mut target, &mut app, 4);
+
+    // Edit slot 2 and press Record while holding /set/data/saved_phrases so record_after_save arms.
+    click(&mut ctx, &mut target, &mut app, &mut frames, Role::TextInput, "Saved phrase 2");
+    ctx.input.keys.push(Key::SelectAll);
+    frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.text.push_str("New words");
+    frames(&mut ctx, &mut target, &mut app, 2);
+
+    gate.hold("/set/data/saved_phrases");
+    let (_, rec_btn) = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Record the voice of saved phrase 2")).expect("record button");
+    let b = rec_btn.bounds().expect("bounds");
+    ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    frames(&mut ctx, &mut target, &mut app, 1);
+    (ctx.input.pressed, ctx.input.released, ctx.input.down) = (true, true, false);
+    frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.pointer = None;
+    assert!(app.saved_phrases_page_mut().waits(&link), "phrase save is pending while held");
+
+    // Release the save reply and wait for the core to finish writing it, then draw ONE focused
+    // frame: `poll` takes the save reply while `texts.is_changed` is still true (so recording does
+    // not start yet), and `show` absorbs the saved text so `texts.is_changed` becomes false.
+    gate.release();
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    frames(&mut ctx, &mut target, &mut app, 1);
+    assert!(record_requests.lock().unwrap().is_empty(), "recording has not started yet on the save-absorption frame");
+
+    // Lose focus before the next frame: `left` must cancel `record_after_save` before `poll` runs.
+    ctx.set_window_focused(false);
+    frames(&mut ctx, &mut target, &mut app, 5);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(record_requests.lock().unwrap().is_empty(), "focus loss must cancel queued recording before poll: {:?}", record_requests.lock().unwrap());
+    let rec = app.saved_phrases_page_mut().recording();
+    assert_eq!((rec.slot, rec.failed.clone()), (None, None));
+
+    // Refocusing afterwards must not start the cancelled recording either.
+    ctx.set_window_focused(true);
+    frames(&mut ctx, &mut target, &mut app, 5);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(record_requests.lock().unwrap().is_empty(), "cancelled recording must stay cancelled after refocus");
+    assert!(link.shutdown(TIMEOUT));
+}

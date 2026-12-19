@@ -954,6 +954,9 @@ mod tests {
     #[test]
     fn a_block_is_said_in_the_shipping_words_and_text_to_speech_names_all_it_misses() {
         let _language = astarot_i18n::testing::use_language("en");
+        let engine = Block::parse(&json!({ "ready": false, "reason": "asr_engine", "action": "transcription" })).unwrap();
+        assert_eq!(engine.words(), main_page::switch_blocked::ASR_ENGINE.to_string());
+        assert_eq!(engine.page(Feature::MicInput), PageId::Transcription);
         let one = Block::parse(&json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" })).unwrap();
         assert_eq!(one.words(), main_page::switch_blocked::ASR_MODELS.to_string());
         assert_eq!(one.page(Feature::MicInput), PageId::Transcription);

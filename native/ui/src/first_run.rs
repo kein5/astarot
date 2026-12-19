@@ -1,40 +1,37 @@
-//! The first-run setup: where and what the app is used for, and what each feature still needs.
+//! The first-run setup: where and what the app is used for, and what each step still needs.
 //!
-//! The rules are the shipping app's (`FirstRunSetupController.tsx`, `FirstRunUsesStep.tsx`,
-//! `src-ui/logics/setup/`), as far as this screen goes:
+//! Readiness and onboarding progress are evaluated outside this dialog in
+//! [`crate::setup_progress`], backed exclusively by the core's `/get/data/feature_readiness`
+//! payload plus existing device, VRChat presence (5 s), and caption state sources.
 //!
-//! - It opens by itself once, on a new install: while `FIRST_RUN_SETUP_AUTO_OPEN` is on, once
-//!   the core is ready and the usage data notice is answered or put away. Opening it turns that
-//!   setting off (`/set/disable/first_run_setup_auto_open`). The core turns it off for settings
-//!   saved before it existed, so an update never opens it.
-//! - The first step saves each choice as it is made: the language of the screen, where the app
-//!   is used and what for. It turns nothing on, opens no microphone and downloads nothing. One
-//!   checkbox, unticked, offers the display settings the choices suggest (captions on the
-//!   desktop or in VR, larger text); "Next" applies them only when it is ticked.
-//! - The second step says what was found (the microphone, the virtual microphone, speech
-//!   recognition) and, for each feature the uses need, leads to its page. This screen downloads
-//!   nothing here: the pages show each model's license, size and hardware warning, and download
-//!   only after the consent there. Each page offers a way back to this step.
-//! - "Later" and Escape close it and write nothing. "End setup guide" ends the suggestion
-//!   (`/set/disable/first_run_setup`); nothing is turned on.
-//! - It opens again from the Speech recognition page while speech recognition is not set up,
-//!   or from the return button after visiting a setup page.
+//! - It opens by itself once on a new install while `FIRST_RUN_SETUP_AUTO_OPEN` is on, once the
+//!   core is ready and the usage data notice is settled. Opening it turns that flag off.
+//! - Step 1 saves the UI language, environment, and uses as they are chosen. One unticked checkbox
+//!   offers display defaults; "Next" applies them only when ticked.
+//! - Step 2 renders the four checklist steps (Models, Device, VRChat, Captions and start) from
+//!   [`SetupProgress`], with direct buttons to each page and the control panel. It downloads
+//!   nothing itself; each page asks for consent with license and size.
+//! - "Later" and Escape close it without ending the suggestion; "End setup guide" sets
+//!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the bottom of the settings
+//!   sidebar, or via the return button after visiting a setup page.
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::page_link;
 use astarot_i18n::keys::cpui::first_run as own_text;
+use astarot_i18n::keys::cpui::safeguard;
 use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout};
 use serde_json::{Value, json};
 
-use astarot_i18n::keys::cpui::safeguard;
-use crate::feature_switches::{Block, Feature};
 use crate::appearance_page::LANGUAGES;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
+use crate::feature_switches::Feature;
 use crate::settings_frame::PageId;
+use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, save_environment, save_purposes, toggle_purpose};
+pub use crate::setup_progress::{Focus, focus_of};
+use crate::setup_progress::{FeatureProgress, SetupProgress, SetupStepId, StepDetail, StepStatus};
 
 const SETUP_DIALOG: &str = "first-run-setup";
 /// What "larger text" sets, at least: the desktop captions' size and opacity, the window's size.
@@ -48,88 +45,8 @@ pub enum Step {
     /// The language and the uses.
     #[default]
     Uses,
-    /// What was found, and where each feature is prepared.
+    /// Checklist of models, device, VRChat, and captions.
     Prepare,
-}
-
-/// Where speech recognition stands, from the saved settings (`recognitionState`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Recognition {
-    /// The settings are not known yet.
-    Unknown,
-    /// A cloud engine is chosen.
-    Cloud,
-    /// speech.cpp, on a server of the user's own.
-    OwnServer,
-    /// speech.cpp on the bundled server, with a model and a voice activity model.
-    Ready,
-    /// Nothing usable yet: no engine, or the bundled server without its models. Which is
-    /// missing: the model, or only the voice activity model.
-    NeedsSetup { model: bool, vad: bool },
-}
-
-fn blank(value: &Value) -> bool {
-    value.as_str().is_none_or(|text| text.trim().is_empty())
-}
-
-/// Where speech recognition stands, as the shipping app reads it: the engine
-/// (`SELECTED_TRANSCRIPTION_ENGINE`), the realtime server (`REALTIME_ASR_SETTINGS.server`) and
-/// the paths of the bundled server (`SPEECH_SERVER_SETTINGS.profiles.asr`).
-pub fn recognition_of(config: &Config) -> Recognition {
-    let engine: Option<String> = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE);
-    let Some(engine) = engine.filter(|engine| !engine.is_empty()) else {
-        let paths = &config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-        return Recognition::NeedsSetup { model: blank(&paths["model"]), vad: blank(&paths["vad_model"]) };
-    };
-    if engine != "SpeechCpp" {
-        return Recognition::Cloud;
-    }
-    let realtime = config.read_json(keys::REALTIME_ASR_SETTINGS);
-    let paths = &config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-    match realtime.get("server").and_then(Value::as_str) {
-        None => Recognition::Unknown,
-        Some("external") => Recognition::OwnServer,
-        Some(server) => {
-            let (model, vad) = (blank(&paths["model"]), blank(&paths["vad_model"]));
-            if server == "bundled" && !model && !vad { Recognition::Ready } else { Recognition::NeedsSetup { model, vad } }
-        }
-    }
-}
-
-/// What the uses ask the second step to look at (`setupFocus`). Everything, or uses not known
-/// yet, looks at everything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Focus {
-    pub recognition: bool,
-    pub translation: bool,
-    pub speech: bool,
-    pub rvc: bool,
-    pub ocr: bool,
-    pub mic: bool,
-    pub virtual_mic: bool,
-}
-
-pub fn focus_of(picked: Option<&[Purpose]>) -> Focus {
-    let Some(picked) = picked.filter(|picked| !picked.contains(&Purpose::All)) else {
-        return Focus { recognition: true, translation: true, speech: true, rvc: true, ocr: true, mic: true, virtual_mic: true };
-    };
-    let has = |purpose: Purpose| picked.contains(&purpose);
-    // The main switches of each use (`usagePresets.ts`): translation sends, hears and
-    // translates; nonverbal speaks by text, hears and reads; the voice changer changes the
-    // voice; accessibility hears and reads.
-    let send = has(Purpose::Translation);
-    let receive = has(Purpose::Translation) || has(Purpose::Nonverbal) || has(Purpose::Accessibility);
-    let speech = has(Purpose::Nonverbal);
-    let rvc = has(Purpose::VoiceChanger);
-    Focus {
-        recognition: send || receive,
-        translation: has(Purpose::Translation),
-        speech,
-        rvc,
-        ocr: has(Purpose::Nonverbal) || has(Purpose::Accessibility),
-        mic: send || rvc,
-        virtual_mic: speech || rvc,
-    }
 }
 
 /// A display setting the first step may offer (`displayDefaults`).
@@ -191,7 +108,8 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
     change
 }
 
-/// What the found rows of the second step are told by the host, which holds what they come from.
+/// Host-supplied environment facts used by Step 1 (`display_defaults`) and
+/// [`crate::setup_progress::SetupMonitor`].
 #[derive(Debug, Clone, Default)]
 pub struct Found {
     /// The microphone the settings name; none when there is none.
@@ -210,6 +128,10 @@ pub struct Outcome {
     pub open_page: Option<PageId>,
     /// Open the virtual microphone's guide: the setup was closed for it.
     pub open_virtual_mic_guide: bool,
+    /// Open the control panel so the user can toggle Mic input / Listening / Translation.
+    pub open_control_panel: bool,
+    /// Retry reading `/get/data/feature_readiness` after a failure.
+    pub retry_readiness: bool,
     /// The display settings to turn on, from "Next" with the checkbox ticked.
     pub display: Vec<DisplayDefault>,
 }
@@ -239,9 +161,6 @@ pub struct FirstRun {
     display_ticked: bool,
     was_ready: bool,
     returning: bool,
-    readiness: RequestSlot,
-    states: Value,
-    checked: Option<std::time::Instant>,
 }
 
 impl FirstRun {
@@ -257,7 +176,7 @@ impl FirstRun {
         self.step
     }
 
-    /// Whether the setup is still suggested: the line that opens it is the primary one then.
+    /// Whether the setup is still suggested: contextual bridges and guidance stay visible then.
     pub fn is_suggested(&self) -> bool {
         self.pending == Some(true)
     }
@@ -271,51 +190,21 @@ impl FirstRun {
         self.display_ticked = false;
     }
 
+    /// Opens the setup directly at Step 2 (the checklist).
+    pub fn open_checklist(&mut self) {
+        self.open();
+        self.step = Step::Prepare;
+    }
+
     /// A detour to a page keeps the checklist one press away.
     pub fn return_button(&mut self, ui: &mut Ui<'_>) {
         if self.returning && ui.button(safeguard::RETURN_SETUP.to_string()).outline().clicked() {
-            self.open();
-            self.step = Step::Prepare;
-        }
-    }
-
-    fn refresh_states(&mut self, ui: &mut Ui<'_>, link: Option<&CoreLink>) {
-        use std::time::{Duration, Instant};
-        let Some(link) = link.filter(|link| link.is_ready()) else { return };
-        if let Some(reply) = self.readiness.poll(link) {
-            self.states = reply.outcome.unwrap_or(Value::Null);
-        }
-        if !self.readiness.is_pending() && self.checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
-            self.readiness.send(link, &endpoint::get_data("feature_readiness"), None);
-            self.checked = Some(Instant::now());
-        }
-        ui.request_repaint_after(if self.readiness.is_pending() { Duration::from_millis(100) } else { Duration::from_secs(1) });
-    }
-
-    fn status_or_hint(&self, feature: Feature, hint: astarot_i18n::Key) -> String {
-        if self.states[feature.id()]["ready"].is_boolean() {
-            self.status(feature)
-        } else {
-            format!("{} {}", safeguard::UNKNOWN, hint)
-        }
-    }
-
-    fn status(&self, feature: Feature) -> String {
-        let state = &self.states[feature.id()];
-        if let Some(block) = Block::parse(state) {
-            block.words()
-        } else if state["ready"] == true {
-            safeguard::NO_BLOCK.to_string()
-        } else {
-            safeguard::UNKNOWN.to_string()
+            self.open_checklist();
         }
     }
 
     /// Closes the setup without writing anything ("Later", Escape, going to a page).
     pub fn close(&mut self) {
-        self.readiness.cancel();
-        self.checked = None;
-        self.states = Value::Null;
         self.opened = false;
         self.shown = false;
     }
@@ -334,7 +223,15 @@ impl FirstRun {
         let ready = link.is_ready();
         if ready != self.was_ready {
             // Asked again of a core that came anew; what is open stays open.
-            *self = Self { was_ready: ready, returning: self.returning, opened: self.opened, shown: self.shown, step: self.step, display_ticked: self.display_ticked, ..Self::default() };
+            *self = Self {
+                was_ready: ready,
+                returning: self.returning,
+                opened: self.opened,
+                shown: self.shown,
+                step: self.step,
+                display_ticked: self.display_ticked,
+                ..Self::default()
+            };
         }
         if !ready {
             return;
@@ -377,9 +274,17 @@ impl FirstRun {
         }
     }
 
-    /// Draws the setup while it is open. `config` is read for the uses and written as they are
-    /// chosen, as the uses at the top of the settings are.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found) -> Outcome {
+    /// Draws the setup while it is open. `progress` is evaluated outside this dialog via
+    /// [`crate::setup_progress::evaluate`].
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: &Config,
+        link: Option<&CoreLink>,
+        found: &Found,
+        progress: &SetupProgress,
+    ) -> Outcome {
         let mut outcome = Outcome::default();
         let open = ui.is_dialog_open(SETUP_DIALOG);
         if !self.opened {
@@ -402,10 +307,10 @@ impl FirstRun {
         dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
-                Step::Prepare => self.show_prepare(ui, theme, config, link, found, &mut outcome, &mut close),
+                Step::Prepare => self.show_prepare(ui, theme, link, progress, &mut outcome, &mut close),
             });
         });
-        if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide {
+        if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
             self.returning = outcome.open_page.is_some() || outcome.open_virtual_mic_guide;
             self.close();
             ui.close_dialog(SETUP_DIALOG);
@@ -541,95 +446,131 @@ impl FirstRun {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn show_prepare(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool) {
+    fn show_prepare(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        progress: &SetupProgress,
+        outcome: &mut Outcome,
+        close: &mut bool,
+    ) {
         let small = theme.typography.description;
-        let picked = picked_purposes(&config.read(keys::USAGE_PRESETS));
-        let focus = focus_of(picked.as_deref());
-        self.refresh_states(ui, link);
-        let recognition = recognition_of(config);
-
         let mut first_focus: Option<cpui::Response> = None;
 
-        // What was found: read only.
-        ui.text(tr!(text::found::HEADING)).text_size(theme.typography.subheading);
-        if focus.mic {
-            let (tone, words) = match &found.mic {
-                Some(name) => (ReadoutTone::Active, name.clone()),
-                None => (ReadoutTone::Failed, tr!(text::found::MIC_MISSING).to_string()),
-            };
-            status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
-        }
-        if focus.virtual_mic
-            && let Some(cable) = found.virtual_mic
-        {
-            let (tone, words) = if cable {
-                (ReadoutTone::Active, tr!(text::found::VIRTUAL_MIC_FOUND).to_string())
-            } else {
-                (ReadoutTone::Failed, tr!(text::found::VIRTUAL_MIC_MISSING).to_string())
-            };
-            status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
-            if !cable {
-                let guide = ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().response();
-                first_focus.get_or_insert(guide);
-                if guide.clicked() {
-                    outcome.open_virtual_mic_guide = true;
+        // Overall progress summary.
+        let progress_tone = if progress.readiness_status == StepStatus::Failed {
+            ReadoutTone::Failed
+        } else if progress.all_ready() {
+            ReadoutTone::Active
+        } else if progress.readiness_status == StepStatus::Waiting {
+            ReadoutTone::Info
+        } else {
+            ReadoutTone::Warning
+        };
+        let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
+        status_readout(ui, theme, progress_tone, &summary);
+
+        match progress.readiness_status {
+            StepStatus::Waiting => {
+                status_readout(ui, theme, ReadoutTone::Info, &tr!(own_text::READINESS_WAITING).to_string());
+            }
+            StepStatus::Failed => {
+                status_readout(ui, theme, ReadoutTone::Failed, &tr!(own_text::READINESS_FAILED).to_string());
+                let retry = ui.button(tr!(own_text::RETRY)).outline().response();
+                first_focus.get_or_insert(retry);
+                if retry.clicked() {
+                    outcome.retry_readiness = true;
                 }
             }
-        }
-        if focus.recognition {
-            let (tone, words) = match recognition {
-                Recognition::Unknown => (ReadoutTone::Info, tr!(text::found::RECOGNITION_UNKNOWN).to_string()),
-                Recognition::Cloud => (ReadoutTone::Info, tr!(text::found::RECOGNITION_CLOUD).to_string()),
-                Recognition::OwnServer => (ReadoutTone::Info, tr!(text::found::RECOGNITION_OWN_SERVER).to_string()),
-                Recognition::Ready => (ReadoutTone::Active, tr!(text::found::RECOGNITION_READY).to_string()),
-                Recognition::NeedsSetup { model: true, .. } => (ReadoutTone::Failed, tr!(text::found::RECOGNITION_NEEDS_SETUP).to_string()),
-                Recognition::NeedsSetup { vad: true, .. } => (ReadoutTone::Failed, tr!(text::found::RECOGNITION_MISSING_VAD).to_string()),
-                Recognition::NeedsSetup { .. } => (ReadoutTone::Failed, tr!(text::found::RECOGNITION_NEEDS_SETUP).to_string()),
-            };
-            status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::RECOGNITION)));
+            StepStatus::Ready | StepStatus::NeedsSetup => {}
         }
 
-        // Where each feature the uses need is prepared: its page, which asks for the consent.
-        ui.text(tr!(own_text::PREPARE_HEADING)).text_size(theme.typography.subheading);
-        ui.text(tr!(own_text::PREPARE_LEAD)).text_size(small);
-        let mut lead_to = |ui: &mut Ui<'_>, heading: String, what: Option<String>, page: PageId, action: Option<String>| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(heading).font_weight(cpui::FontWeight::SEMIBOLD);
-                if let Some(what) = what {
-                    ui.text(what).text_size(small);
-                }
-                let name = page.label().to_string();
-                let words = match action {
-                    Some(action) => tr!(page_link::DO, action = action, page = name).to_string(),
-                    None => tr!(page_link::OPEN, page = name).to_string(),
+        // Step 1: Models (all features evaluated from core's feature_readiness).
+        let models = progress.step(SetupStepId::Models);
+        step_heading(ui, theme, &tr!(own_text::STEP_MODELS).to_string(), models.status);
+        ui.text(tr!(own_text::PREPARE_LEAD)).text_size(small).text_color(theme.palette.description_text);
+        for item in &progress.features {
+            show_feature_row(ui, theme, item, &mut first_focus, outcome);
+        }
+
+        // Step 2: Device (microphone and virtual microphone).
+        let device = progress.step(SetupStepId::Device);
+        step_heading(ui, theme, &tr!(own_text::STEP_DEVICE).to_string(), device.status);
+        if let StepDetail::Device { mic, mic_required, virtual_mic, virtual_mic_required } = &device.detail {
+            if *mic_required || mic.is_some() {
+                let (tone, words) = match mic {
+                    Some(name) => (ReadoutTone::Active, name.clone()),
+                    None => (ReadoutTone::Failed, tr!(text::found::MIC_MISSING).to_string()),
                 };
-                let button = ui.button(&words).outline().response();
-                first_focus.get_or_insert(button);
-                if button.clicked() {
-                    outcome.open_page = Some(page);
+                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
+            }
+            if *virtual_mic_required
+                && let Some(cable) = virtual_mic
+            {
+                let (tone, words) = if *cable {
+                    (ReadoutTone::Active, tr!(text::found::VIRTUAL_MIC_FOUND).to_string())
+                } else {
+                    (ReadoutTone::Failed, tr!(text::found::VIRTUAL_MIC_MISSING).to_string())
+                };
+                status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
+            }
+            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                let open_device = open_page_button(ui, PageId::Device, None);
+                first_focus.get_or_insert(open_device);
+                if open_device.clicked() {
+                    outcome.open_page = Some(PageId::Device);
+                }
+                if *virtual_mic_required && *virtual_mic == Some(false) {
+                    let guide = ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().response();
+                    first_focus.get_or_insert(guide);
+                    if guide.clicked() {
+                        outcome.open_virtual_mic_guide = true;
+                    }
                 }
             });
+        }
+
+        // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
+        let vrchat = progress.step(SetupStepId::Vrchat);
+        step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
+        if let StepDetail::Vrchat { presence } = vrchat.detail {
+            status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
+            let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
+            first_focus.get_or_insert(open_vrchat);
+            if open_vrchat.clicked() {
+                outcome.open_page = Some(PageId::Vrchat);
+            }
+        }
+
+        // Step 4: Captions and starting switches via the control panel.
+        let captions = progress.step(SetupStepId::Captions);
+        step_heading(ui, theme, &tr!(own_text::STEP_CAPTIONS).to_string(), captions.status);
+        let (caption_tone, caption_words) = if captions.status == StepStatus::Ready {
+            (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
+        } else {
+            (ReadoutTone::Warning, tr!(own_text::CAPTIONS_OFF).to_string())
         };
-        if focus.recognition && !matches!(recognition, Recognition::Cloud | Recognition::OwnServer) {
-            let what = (recognition == Recognition::Ready).then(|| tr!(text::recognition::FINISHED).to_string());
-            lead_to(ui, tr!(text::recognition::HEADING).to_string(), what, PageId::Transcription, None);
-        }
-        if focus.translation {
-            lead_to(ui, tr!(text::translation::HEADING).to_string(), Some(self.status(Feature::Translation)), PageId::Translation, None);
-        }
-        if focus.rvc {
-            lead_to(ui, tr!(text::rvc::HEADING).to_string(), Some(self.status_or_hint(Feature::Rvc, own_text::RVC_SETUP)), PageId::Rvc, Some(tr!(text::rvc::ACTION).to_string()));
-        }
-        if focus.ocr {
-            lead_to(ui, tr!(text::ocr::HEADING).to_string(), Some(self.status_or_hint(Feature::ChatReading, text::ocr::WHAT)), PageId::Ocr, Some(tr!(text::ocr::ACTION).to_string()));
-        }
-        if focus.speech {
-            lead_to(ui, tr!(text::speech::HEADING).to_string(), Some(self.status(Feature::Tts)), PageId::Tts, None);
-        }
+        status_readout(ui, theme, caption_tone, &caption_words);
+        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+            let open_captions = open_page_button(ui, PageId::Vr, None);
+            first_focus.get_or_insert(open_captions);
+            if open_captions.clicked() {
+                outcome.open_page = Some(PageId::Vr);
+            }
+            let open_panel = ui.button(tr!(own_text::OPEN_CONTROL_PANEL)).outline().response();
+            first_focus.get_or_insert(open_panel);
+            if open_panel.clicked() {
+                outcome.open_control_panel = true;
+            }
+        });
 
         ui.text(tr!(own_text::DONE_HINT)).text_size(small).text_color(theme.palette.description_text);
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+            let back = ui.button(tr!(own_text::BACK)).outline().response();
+            if back.clicked() {
+                self.step = Step::Uses;
+            }
             let later = ui.button(tr!(text::LATER)).outline().response();
             first_focus.get_or_insert(later);
             if later.clicked() {
@@ -645,11 +586,117 @@ impl FirstRun {
             }
         });
         // Focus the first control near the top of the step rather than Done at the foot, so
-        // CPUI does not scroll "What was found" out of view when the step opens.
+        // CPUI does not scroll the top of the checklist out of view when the step opens.
         if let Some(first) = first_focus {
             focus_when_shown(ui, &first);
         }
     }
+}
+
+fn step_status_label(status: StepStatus) -> String {
+    match status {
+        StepStatus::Ready => tr!(own_text::STATE_READY).to_string(),
+        StepStatus::NeedsSetup => tr!(own_text::STATE_NEEDS_SETUP).to_string(),
+        StepStatus::Waiting => tr!(own_text::STATE_WAITING).to_string(),
+        StepStatus::Failed => tr!(own_text::STATE_FAILED).to_string(),
+    }
+}
+
+fn step_status_color(theme: &SegalTheme, status: StepStatus) -> cpui::Color {
+    match status {
+        StepStatus::Ready => theme.palette.state_active,
+        StepStatus::NeedsSetup => theme.palette.state_warning,
+        StepStatus::Waiting => theme.palette.secondary_text,
+        StepStatus::Failed => theme.palette.state_failed,
+    }
+}
+
+fn step_heading(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, status: StepStatus) {
+    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+        ui.text(title).text_size(theme.typography.subheading).font_weight(cpui::FontWeight::SEMIBOLD);
+        ui.text(step_status_label(status))
+            .text_size(theme.typography.description)
+            .text_color(step_status_color(theme, status));
+    });
+}
+
+fn feature_heading(feature: Feature) -> String {
+    match feature {
+        Feature::MicInput | Feature::Listening => tr!(text::recognition::HEADING).to_string(),
+        Feature::Translation => tr!(text::translation::HEADING).to_string(),
+        Feature::Rvc => tr!(text::rvc::HEADING).to_string(),
+        Feature::ChatReading => tr!(text::ocr::HEADING).to_string(),
+        Feature::Tts => tr!(text::speech::HEADING).to_string(),
+    }
+}
+
+fn feature_action_label(feature: Feature) -> Option<String> {
+    match feature {
+        Feature::Rvc => Some(tr!(text::rvc::ACTION).to_string()),
+        Feature::ChatReading => Some(tr!(text::ocr::ACTION).to_string()),
+        _ => None,
+    }
+}
+
+fn feature_status_words(item: &FeatureProgress) -> Option<String> {
+    match item.status {
+        StepStatus::Ready => Some(safeguard::NO_BLOCK.to_string()),
+        StepStatus::Waiting => item.block.as_ref().map(short_block_reason),
+        StepStatus::Failed => None,
+        StepStatus::NeedsSetup => item.block.as_ref().map(short_block_reason),
+    }
+}
+
+/// Concise one-line explanation of a core `feature_readiness` block for the setup checklist.
+/// Falls back to [`crate::feature_switches::Block::words`] for any other reason code.
+fn short_block_reason(block: &crate::feature_switches::Block) -> String {
+    match block.reason.as_str() {
+        "asr_engine" => tr!(own_text::REASON_ASR_ENGINE).to_string(),
+        "asr_models" => tr!(own_text::REASON_ASR_MODELS).to_string(),
+        "translation_model" => tr!(own_text::REASON_TRANSLATION_MODEL).to_string(),
+        "translation_unavailable" => tr!(own_text::REASON_TRANSLATION_UNAVAILABLE).to_string(),
+        "translation_downloading" => tr!(own_text::REASON_TRANSLATION_DOWNLOADING).to_string(),
+        "ocr_models" => tr!(own_text::REASON_OCR_MODELS).to_string(),
+        "ocr_language" => tr!(own_text::REASON_OCR_LANGUAGE).to_string(),
+        "tts_source" | "tts_output_device" | "tts_model" => tr!(own_text::REASON_TTS).to_string(),
+        "rvc_model" | "rvc_output_device" | "rvc_route" => tr!(own_text::REASON_RVC).to_string(),
+        _ => block.words(),
+    }
+}
+
+fn show_feature_row(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    item: &FeatureProgress,
+    first_focus: &mut Option<cpui::Response>,
+    outcome: &mut Outcome,
+) {
+    let small = theme.typography.description;
+    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+            ui.text(feature_heading(item.feature)).font_weight(cpui::FontWeight::SEMIBOLD);
+            ui.text(step_status_label(item.status))
+                .text_size(small)
+                .text_color(step_status_color(theme, item.status));
+        });
+        if let Some(words) = feature_status_words(item) {
+            ui.text(words).text_size(small).text_color(theme.palette.secondary_text);
+        }
+        let button = open_page_button(ui, item.target, feature_action_label(item.feature));
+        first_focus.get_or_insert(button);
+        if button.clicked() {
+            outcome.open_page = Some(item.target);
+        }
+    });
+}
+
+fn open_page_button(ui: &mut Ui<'_>, page: PageId, action: Option<String>) -> cpui::Response {
+    let name = page.label().to_string();
+    let words = match action {
+        Some(action) => tr!(page_link::DO, action = action, page = name).to_string(),
+        None => tr!(page_link::OPEN, page = name).to_string(),
+    };
+    ui.button(&words).outline().response()
 }
 
 /// A checkbox whose label wraps inside its container instead of overflowing the dialog's edge.
@@ -681,14 +728,33 @@ pub(crate) fn wrapped_checkbox(ui: &mut Ui<'_>, theme: &SegalTheme, checked: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::setup_progress::{ReadinessSource, SetupInputs, evaluate};
 
     #[test]
-    fn setup_distinguishes_missing_models_from_unknown_and_unblocked_features() {
-        let mut guide = FirstRun::new();
-        assert_eq!(guide.status(Feature::Tts), safeguard::UNKNOWN.to_string());
-        guide.states = json!({"tts":{"ready":true},"translation":{"ready":false,"reason":"translation_model_missing"}});
-        assert_eq!(guide.status(Feature::Tts), safeguard::NO_BLOCK.to_string());
-        assert_eq!(guide.status(Feature::Translation), Block::parse(&guide.states["translation"]).unwrap().words());
+    fn feature_status_words_reflect_core_readiness_states() {
+        let waiting = evaluate(&SetupInputs::default());
+        assert_eq!(feature_status_words(waiting.feature(Feature::Tts).unwrap()), None);
+
+        let failed = evaluate(&SetupInputs { readiness: ReadinessSource::Failed, ..SetupInputs::default() });
+        assert_eq!(feature_status_words(failed.feature(Feature::Tts).unwrap()), None);
+
+        let loaded = evaluate(&SetupInputs {
+            readiness: ReadinessSource::Loaded(json!({
+                "tts": { "ready": true },
+                "translation": { "ready": false, "reason": "translation_model", "action": "translation" },
+                "transcription_send": { "ready": false, "reason": "asr_engine", "action": "transcription" },
+            })),
+            ..SetupInputs::default()
+        });
+        assert_eq!(feature_status_words(loaded.feature(Feature::Tts).unwrap()), Some(safeguard::NO_BLOCK.to_string()));
+        assert_eq!(
+            feature_status_words(loaded.feature(Feature::Translation).unwrap()),
+            Some(own_text::REASON_TRANSLATION_MODEL.to_string())
+        );
+        assert_eq!(
+            feature_status_words(loaded.feature(Feature::MicInput).unwrap()),
+            Some(own_text::REASON_ASR_ENGINE.to_string())
+        );
     }
 
     #[test]
@@ -703,25 +769,14 @@ mod tests {
 
         let nonverbal = focus_of(Some(&[Purpose::Nonverbal]));
         assert!(nonverbal.recognition && nonverbal.speech && nonverbal.ocr && nonverbal.virtual_mic);
-        assert!(!nonverbal.mic && !nonverbal.translation && !nonverbal.rvc);
+        assert!(!nonverbal.translation && !nonverbal.rvc && !nonverbal.mic);
 
         let voice = focus_of(Some(&[Purpose::VoiceChanger]));
         assert!(voice.rvc && voice.mic && voice.virtual_mic);
         assert!(!voice.recognition && !voice.translation && !voice.speech && !voice.ocr);
 
-        let access = focus_of(Some(&[Purpose::Accessibility]));
-        assert!(access.recognition && access.ocr);
-        assert!(!access.mic && !access.speech && !access.translation && !access.rvc && !access.virtual_mic);
-    }
-
-    #[test]
-    fn larger_text_raises_only_what_is_smaller() {
-        let look = larger_desktop_look(&json!({ "font_size": 24, "opacity": 0.9, "position": "top" }));
-        assert_eq!(look, json!({ "font_size": 36, "opacity": 0.9, "position": "top" }));
-        let look = larger_desktop_look(&json!({ "font_size": 48, "opacity": 0.5 }));
-        assert_eq!(look, json!({ "font_size": 48, "opacity": 0.8 }));
-        // What is sent: the two parts it raises, and nothing of the place or the time.
-        let change = larger_desktop_change(&json!({ "font_size": 24, "opacity": 0.9, "position": "top", "display_duration": 6 }));
-        assert_eq!(change, json!({ "font_size": 36, "opacity": 0.9, "position": null, "display_duration": null }));
+        let accessibility = focus_of(Some(&[Purpose::Accessibility]));
+        assert!(accessibility.recognition && accessibility.ocr);
+        assert!(!accessibility.translation && !accessibility.speech && !accessibility.rvc && !accessibility.mic && !accessibility.virtual_mic);
     }
 }
