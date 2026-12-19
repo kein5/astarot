@@ -214,7 +214,7 @@ impl Graph {
             files: [0; 4],
             graph: super::super::free_graph::FreeGraph::default(),
             unresolved: vec![],
-            config_summary: super::super::free_graph::NodeConfigSummary::default(),
+            config_summary: Box::default(),
         };
         for (i, id) in ROUTE_IDS.iter().enumerate() {
             let route = project.routes.get_mut(id).unwrap();

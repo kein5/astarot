@@ -186,8 +186,40 @@ pub struct GraphLayoutMetrics {
 }
 
 /// Stateful graph-first workspace.
+///
+/// Heap-boxed so embedding `NodeGraphView` inside [`crate::SettingsApp`] adds only one pointer
+/// to stack frames (preventing debug-build stack overflows on Windows' 1 MiB thread stack).
+#[derive(Debug, Default)]
+pub struct NodeGraphView(Box<NodeGraphViewState>);
+
+impl std::ops::Deref for NodeGraphView {
+    type Target = NodeGraphViewState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for NodeGraphView {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl NodeGraphView {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Renders the complete Stage 2 node graph workspace and returns host actions.
+    pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
+        self.0.show(ui, cx)
+    }
+}
+
+/// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
-pub struct NodeGraphView {
+pub struct NodeGraphViewState {
     /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
     current_plan_id: u64,
     /// Next synthetic ID to assign to a newly created unsaved duplicate (decrements from `u64::MAX`).
@@ -236,7 +268,7 @@ pub struct NodeGraphView {
     safe_mode_hold_on_restore: BTreeSet<String>,
 }
 
-impl Default for NodeGraphView {
+impl Default for NodeGraphViewState {
     fn default() -> Self {
         Self {
             current_plan_id: 0,
@@ -270,10 +302,7 @@ impl Default for NodeGraphView {
     }
 }
 
-impl NodeGraphView {
-    pub fn new() -> Self {
-        Self::default()
-    }
+impl NodeGraphViewState {
 
     /// Loads persisted revisit state (`lastPlanId`, zoom, pan, wheel mode) once on entry.
     pub fn restore_view_state(&mut self, state: GraphViewState, projects: &Projects) {

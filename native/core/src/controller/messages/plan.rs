@@ -103,7 +103,7 @@ pub struct Project {
     pub graph: free_graph::FreeGraph,
     pub unresolved: Vec<String>,
     /// Live runtime snapshot of ASTAROT config values for card status summaries (never serialized).
-    pub config_summary: free_graph::NodeConfigSummary,
+    pub config_summary: Box<free_graph::NodeConfigSummary>,
 }
 
 impl PartialEq for Project {
@@ -126,7 +126,7 @@ impl Project {
     pub fn from_config(config: &crate::config::Config) -> Project {
         let (routes, tab, own, targets, engines) = config.delivery_settings();
         let graph = free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
-        let config_summary = free_graph::NodeConfigSummary::from_config(config);
+        let config_summary = Box::new(free_graph::NodeConfigSummary::from_config(config));
         Project {
             id: 0,
             revision: 0,
@@ -289,7 +289,7 @@ impl Project {
             own: Default::default(),
             targets: Default::default(),
             engines: Default::default(),
-            config_summary: free_graph::NodeConfigSummary::default(),
+            config_summary: Box::default(),
         })
     }
 
@@ -330,7 +330,7 @@ impl Project {
                 files,
                 graph,
                 unresolved: Vec::new(),
-                config_summary: free_graph::NodeConfigSummary::default(),
+                config_summary: Box::default(),
             };
             if !project.valid_files()
                 || !TABS.contains(&project.tab.as_str())
@@ -442,7 +442,7 @@ impl Project {
                 files,
                 graph: project_graph,
                 unresolved: Vec::new(),
-                config_summary: free_graph::NodeConfigSummary::default(),
+                config_summary: Box::default(),
             };
             // Reject extra top-level fields, unrepresentable graph edits that `sync_graph()` or
             // legacy reconciliation cannot preserve losslessly, or invalid core fields; allow
