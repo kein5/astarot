@@ -835,7 +835,8 @@ mod tests {
         assert!(config.write(keys::OCR_POLL_INTERVAL_MS, 50).is_err());
         assert_eq!(config.read(keys::OCR_POLL_INTERVAL_MS), 500);
         assert_eq!(config.read(keys::SELECTED_TRANSCRIPTION_ENGINE), None);
-        assert_eq!(config.read(keys::UI_LANGUAGE), "en");
+        let expected_lang = if cfg!(target_os = "linux") { crate::config::linux_ui_language_from_env() } else { "en" };
+        assert_eq!(config.read(keys::UI_LANGUAGE), expected_lang);
         // A number as the UI sent it stays whole.
         assert_eq!(config.write_json(keys::MESSAGE_BOX_RATIO, json!(12)), Ok(json!(12)));
         assert_eq!(config.read(keys::MESSAGE_BOX_RATIO), 12.0);
