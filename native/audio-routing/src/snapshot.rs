@@ -153,10 +153,12 @@ fn identify_one(device: &Device, host: &str, source: &str, counts: &HashMap<(&st
         native = Some(mapped[0].clone());
         device.endpoint_id = native.clone();
     }
-    let identity = if let Some(native) = native {
-        format!("{source}:{host}:{native}")
-    } else if let Some(node) = device.node_name.as_ref().filter(|node| !node.is_empty()) {
+    let identity = if let Some(node) = device.node_name.as_ref().filter(|node| !node.is_empty()) {
+        // Persistent selection layer on PipeWire: stable node.name, while endpoint_id/object_serial
+        // keep the ephemeral (cookie, serial, name) for strict pinning at capture start and during capture.
         format!("pipewire:{node}")
+    } else if let Some(native) = native {
+        format!("{source}:{host}:{native}")
     } else {
         // Slot-only rows: never persistently equate a reused slot with an old endpoint.
         format!("pa:{}:{}:{source}:{host}:{}", context.namespace, context.generation, device.index)
@@ -252,11 +254,52 @@ mod tests {
     #[test]
     fn pipewire_rows_are_identified_by_node_name() {
         let endpoints = HashMap::new();
-        let row = Device { name: "Headset".into(), node_name: Some("alsa_input.usb".into()), object_serial: Some(77), ..Device::default() };
-        let snapshot = identify(lists(vec![row.clone()], row), &context(&endpoints));
-        let listed = &snapshot.mics("WASAPI").unwrap()[0];
-        assert_eq!(listed.id.as_deref(), Some("pipewire:alsa_input.usb"));
-        assert_eq!(listed.incarnation, Some((0, Some(77))));
+        let mic_70 = Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some("alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo".into()),
+            object_serial: Some(70),
+            endpoint_id: Some("3648287801:70:alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo".into()),
+            ..Device::default()
+        };
+        let mic_478 = Device {
+            object_serial: Some(478),
+            endpoint_id: Some("3648287801:478:alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo".into()),
+            ..mic_70.clone()
+        };
+        let speaker_447 = Device {
+            name: "HUAWEI FreeBuds Neo".into(),
+            host_api: Some("PipeWire".into()),
+            node_name: Some("bluez_output.E4_DC_43_13_CA_B0.1".into()),
+            object_serial: Some(447),
+            endpoint_id: Some("3648287801:447:bluez_output.E4_DC_43_13_CA_B0.1".into()),
+            is_loopback: Some(true),
+            ..Device::default()
+        };
+        let speaker_512 = Device {
+            object_serial: Some(512),
+            endpoint_id: Some("999999999:512:bluez_output.E4_DC_43_13_CA_B0.1".into()),
+            ..speaker_447.clone()
+        };
+        let raw = |mic: Device, speaker: Device| RawLists {
+            mic_devices: vec![("PipeWire".into(), vec![mic.clone()])],
+            default_mic_device: DefaultMic { host: Host { index: 0, name: "PipeWire".into() }, device: mic },
+            speaker_devices: vec![speaker.clone()],
+            default_speaker_device: speaker,
+        };
+        let first = identify(raw(mic_70, speaker_447), &context(&endpoints));
+        let second = identify(raw(mic_478, speaker_512), &context(&endpoints));
+        let first_mic = &first.mics("PipeWire").unwrap()[0];
+        let second_mic = &second.mics("PipeWire").unwrap()[0];
+        assert_eq!(first_mic.id.as_deref(), Some("pipewire:alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo"));
+        assert_eq!(first_mic.id, second_mic.id, "persistent ID survives serial change");
+        assert_ne!(first_mic.endpoint_id, second_mic.endpoint_id, "ephemeral pinning layer tracks serial");
+        assert_ne!(crate::identity::capture_key(Some(first_mic)), crate::identity::capture_key(Some(second_mic)));
+        let first_spk = &first.speaker_devices[0];
+        let second_spk = &second.speaker_devices[0];
+        assert_eq!(first_spk.id.as_deref(), Some("pipewire:bluez_output.E4_DC_43_13_CA_B0.1"));
+        assert_eq!(first_spk.id, second_spk.id, "persistent speaker ID survives cookie/serial change");
+        assert_ne!(first_spk.endpoint_id, second_spk.endpoint_id);
+        assert_ne!(crate::identity::capture_key(Some(first_spk)), crate::identity::capture_key(Some(second_spk)));
     }
 
     #[test]

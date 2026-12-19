@@ -3162,3 +3162,42 @@ fn the_voice_changer_does_not_prefer_a_substitute_for_a_missing_manual_mic() {
     assert!(sources["preferred"].is_null());
     run.ui.stop();
 }
+
+#[test]
+fn the_voice_changer_binds_pipewire_manual_mic_to_live_serial_and_refuses_missing() {
+    use astarot_audio_routing::{graph::{Source as DirectSource, SourceId}, identity::Device, snapshot::RawLists};
+
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let voice = FakeVoice::new();
+    voice.set_pipewire_sources(vec![DirectSource {
+        id: SourceId {
+            cookie: "3648287801".into(),
+            serial: "478".into(),
+            name: solocast.into(),
+            media_class: "Audio/Source".into(),
+        },
+        label: "HyperX SoloCast Analog Stereo".into(),
+    }]);
+    let mut lists = RawLists::none();
+    lists.mic_devices.push((
+        "PipeWire".into(),
+        vec![Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some(solocast.into()),
+            object_serial: Some(70),
+            endpoint_id: Some(format!("3648287801:70:{solocast}")),
+            ..Device::default()
+        }],
+    ));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{solocast}"),
+    });
+    let run = start_with(saved, Platform::Linux, voice, FakeAudio::with(lists), false);
+    let sources = run.ui.ok("/get/data/direct_voice_sources", None);
+    assert_eq!(sources["preferred"]["name"], solocast, "live PipeWire source bound even when snapshot serial differs from live graph");
+    assert_eq!(sources["preferred"]["serial"], "478");
+    run.ui.stop();
+}

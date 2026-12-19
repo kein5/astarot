@@ -299,11 +299,13 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
 /// without native identities use a unique label (#1510).
 pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
+        let mut matches = listed.iter().filter(|(endpoint, _)| endpoint.name == node);
+        let (found, None) = (matches.next()?, matches.next()) else { return None };
         if device.is_loopback == Some(true) || device.endpoint_id.is_some() {
             let wanted = astarot_audio_routing::graph::node_endpoint(device)?;
-            return listed.iter().any(|(endpoint, _)| *endpoint == wanted).then_some(wanted);
+            return (found.0 == wanted).then_some(wanted);
         }
-        return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+        return Some(found.0.clone());
     }
     if device.is_loopback == Some(false) && let Some(id) = &device.endpoint_id {
         let exact = astarot_audio_routing::naming::microphone_identity(id, &device.name);
@@ -1216,6 +1218,9 @@ impl Core {
         let devices = self.audio_devices();
         let endpoint = loop {
             let choice = selected_input.follow_devices.then(|| devices.saved(source));
+            if choice.as_ref().is_some_and(|saved| !saved.auto) {
+                devices.refresh();
+            }
             let found = self.capture_endpoint_for(selected_input, source, platform.as_ref(), choice.as_ref());
             if !self.realtime_start_current(source, expected) {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
@@ -1427,14 +1432,40 @@ impl Core {
             return;
         }
         let platform = (self.services().transcription.capture)(self.config().environment());
-        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| {
-            wanted == recorded
-        }) {
+        let wanted = self.capture_endpoint(&settings, source, platform.as_ref());
+        if wanted.as_ref().is_ok_and(|wanted| *wanted == recorded) {
             return;
         }
         // Talk AI holds the microphone: the session it left running stays as it is.
         let Ok(microphone) = self.microphone.recognition(source) else { return };
+        // Keep the pinned (cookie, serial, name) endpoint while capture runs: if another
+        // incarnation appeared under the same node.name, stop instead of migrating onto it.
+        if wanted.as_ref().is_ok_and(|wanted| wanted.name == recorded.name) {
+            self.stop_realtime_for_endpoint_loss(source, UiErrorCode::RealtimeDeviceMissing.as_str());
+            return;
+        }
         self.restart_realtime(source, &microphone);
+    }
+
+    fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, code: &str) {
+        let i = index(source);
+        let stopped = {
+            let mut state = self.realtime().state();
+            if state.closed || !Self::realtime_active(&state, source) {
+                false
+            } else {
+                self.invalidate_locked(&mut state, source);
+                state.errors[i] = Some(code.to_owned());
+                true
+            }
+        };
+        if stopped {
+            let toggles = self.realtime_toggles();
+            let mut toggle = self.realtime().toggle();
+            self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code.to_owned()));
+            drop(toggle);
+            self.release_asr_server();
+        }
     }
 
     /// Stops a running session and starts it again, as its switch or its page started it, keeping
@@ -2488,6 +2519,9 @@ mod tests {
         assert!(endpoint_of_device(&listed(7, 11, "usb"), &device).is_some());
         assert_eq!(endpoint_of_device(&listed(7, 12, "usb"), &device), None);
         assert_eq!(endpoint_of_device(&listed(8, 11, "usb"), &device), None);
+        // Duplicate node.name entries are ambiguous and must not bind.
+        let dup = [listed(7, 11, "usb")[0].clone(), listed(7, 12, "usb")[0].clone()];
+        assert_eq!(endpoint_of_device(&dup, &device), None);
         device.node_name = None;
         device.is_loopback = Some(false);
         device.endpoint_id = Some("{a}".into());

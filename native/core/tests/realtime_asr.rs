@@ -2096,23 +2096,27 @@ fn caption_child_stop_interrupts_handshake_and_a_manual_start_gets_a_new_worker(
 
 #[test]
 fn pipewire_listening_and_volume_check_keep_the_selected_monitor_or_stop() {
-    use astarot_audio_routing::{identity::Device, manager::Topology, snapshot::RawLists};
-    let lists = |serial: u64| {
+    use astarot_audio_routing::{graph::Endpoint, identity::Device, manager::Topology, snapshot::RawLists};
+    let lists = |usb_serial: Option<u64>| {
         let row = |name: &str, serial: u64| Device {
             name: name.into(), node_name: Some(name.into()), host_api: Some("PipeWire".into()),
             endpoint_id: Some(format!("7:{serial}:{name}")), object_serial: Some(serial), is_loopback: Some(true),
             ..Device::default()
         };
         let default = row("alsa.out", 101);
-        RawLists { speaker_devices: vec![default.clone(), row("alsa.usb", serial)], default_speaker_device: default, ..RawLists::none() }
+        let mut speakers = vec![default.clone()];
+        if let Some(serial) = usb_serial {
+            speakers.push(row("alsa.usb", serial));
+        }
+        RawLists { speaker_devices: speakers, default_speaker_device: default, ..RawLists::none() }
     };
-    let fake = FakeAudio::with(lists(102));
+    let fake = FakeAudio::with(lists(Some(102)));
     let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
     let usb = run.capture.add_endpoint(Source::Speaker, "alsa.usb", "Headphones");
     assert_eq!(usb.serial, 102);
-    let selected = "speaker:PipeWire:7:102:alsa.usb";
+    let selected = "pipewire:alsa.usb";
     let get = "/get/data/selected_speaker_device_id";
-    assert_eq!(run.ui.ok(get, None), "speaker:PipeWire:7:101:alsa.out");
+    assert_eq!(run.ui.ok(get, None), "pipewire:alsa.out");
     run.ui.ok("/set/disable/auto_speaker_select", None);
     assert_eq!(run.ui.request("/set/data/selected_speaker_device", Some(json!("alsa.usb")))["status"], 400);
     assert_eq!(run.ui.ok("/set/data/selected_speaker_device_id", Some(json!(selected))), selected);
@@ -2125,23 +2129,63 @@ fn pipewire_listening_and_volume_check_keep_the_selected_monitor_or_stop() {
     run.ui.ok("/set/disable/check_speaker_threshold", None);
     assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
     eventually("listening opened the non-default sink", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.usb".into())));
-    fake.set(lists(103));
+    assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 102);
+
+    // While listening runs, a replacement node under the same node.name (serial 103) must stop
+    // capture rather than migrating onto serial 103.
+    run.capture.replace_endpoint(
+        Source::Speaker,
+        Endpoint { cookie: 7, serial: 103, name: "alsa.usb".into(), media_class: "Audio/Sink".into() },
+        "Headphones",
+    );
+    fake.set(lists(Some(103)));
     fake.event(Topology::DeviceChanged);
     eventually("the old monitor stopped", || run.capture.running(Source::Speaker) == 0);
+    fake.settle();
+    assert_eq!(run.ui.ok(get, None), selected);
+    assert_eq!(run.capture.opened().len(), 2, "running capture must not migrate onto serial 103");
+
+    // When the monitor truly disappears, it stays disconnected and never falls back to alsa.out.
+    run.capture.clear_endpoints(Source::Speaker);
+    fake.set(lists(None));
+    fake.event(Topology::DeviceChanged);
+    fake.settle();
     assert_eq!(run.ui.ok(get, None), selected);
     assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
     let answer = run.ui.request("/set/enable/transcription_receive", None);
     assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing", "{answer}");
-    assert_eq!(run.capture.opened().len(), 2, "neither the default nor the replacement was opened");
+    assert_eq!(run.capture.opened().len(), 2, "never falls back to the default sink");
+
+    // When the real sink is back with a new serial, an explicit new start pins serial 103.
+    run.capture.replace_endpoint(
+        Source::Speaker,
+        Endpoint { cookie: 7, serial: 103, name: "alsa.usb".into(), media_class: "Audio/Sink".into() },
+        "Headphones",
+    );
+    fake.set(lists(Some(103)));
+    fake.event(Topology::DeviceChanged);
+    fake.settle();
+    assert_eq!(run.capture.running(Source::Speaker), 0, "returning must not auto-start capture");
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("explicit start binds the new serial", || run.capture.running(Source::Speaker) == 1);
+    assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 103);
+    run.ui.ok("/set/disable/transcription_receive", None);
+    eventually("listening stopped", || run.capture.running(Source::Speaker) == 0);
+
     run.ui.ok("/set/enable/auto_speaker_select", None);
+    run.capture.replace_endpoint(
+        Source::Speaker,
+        Endpoint { cookie: 7, serial: 101, name: "alsa.out".into(), media_class: "Audio/Sink".into() },
+        "Speakers",
+    );
     assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
     eventually("Auto restores the default", || run.capture.opened().last() == Some(&(Source::Speaker, "alsa.out".into())));
     run.ui.stop();
 }
 
 #[test]
-fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() {
-    use astarot_audio_routing::{graph, manager::Topology, snapshot::RawLists};
+fn bluetooth_reconnection_stops_running_capture_and_rebinds_only_on_explicit_start() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, manager::Topology, snapshot::RawLists};
     let lists = |serial: u64| {
         let data = [
             json!({"type":graph::CORE,"info":{"cookie":7}}),
@@ -2162,7 +2206,7 @@ fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() 
     let run = start_changed(Platform::Linux, json!({}), true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
     let headset = run.capture.add_endpoint(Source::Speaker, "bluez_output.test.1", "Bluetooth Headset");
     assert_eq!(headset.serial, 102);
-    let selected = "speaker:PipeWire:7:102:bluez_output.test.1";
+    let selected = "pipewire:bluez_output.test.1";
     let set = "/set/data/selected_speaker_device_id";
     let get = "/get/data/selected_speaker_device_id";
     run.ui.ok("/set/disable/auto_speaker_select", None);
@@ -2175,21 +2219,21 @@ fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() 
     eventually("headset stopped", || run.capture.running(Source::Speaker) == 0);
     assert_eq!(run.ui.ok(get, None), selected);
     assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
-    let returned = run.capture.add_endpoint(Source::Speaker, "bluez_output.test.1", "Bluetooth Headset");
-    assert_eq!(returned.serial, 103);
-    fake.set(lists(returned.serial));
+
+    // Reconnection with a new serial must NOT auto-restart capture.
+    run.capture.replace_endpoint(
+        Source::Speaker,
+        Endpoint { cookie: 7, serial: 103, name: "bluez_output.test.1".into(), media_class: "Audio/Sink".into() },
+        "Bluetooth Headset",
+    );
+    fake.set(lists(103));
     fake.event(Topology::DeviceChanged);
     fake.settle();
     assert_eq!(run.capture.running(Source::Speaker), 0);
     assert_eq!(run.capture.opened().len(), 1, "reconnection must not restart capture");
     assert_eq!(run.ui.ok(get, None), selected);
-    assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), false);
-    let answer = run.ui.request("/set/enable/transcription_receive", None);
-    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing", "{answer}");
-    assert_eq!(run.capture.opened(), [(Source::Speaker, "bluez_output.test.1".into())]);
-    let replacement = "speaker:PipeWire:7:103:bluez_output.test.1";
-    assert_eq!(run.ui.ok(set, Some(json!(replacement))), replacement);
-    assert_eq!(run.capture.opened().len(), 1, "selection alone must not open the meter");
+
+    // An explicit new start resolves the stable node.name and pins serial 103.
     let mark = run.ui.lines().len();
     run.capture.hear(Source::Speaker, &[speech(300)]);
     assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), true);
@@ -2198,6 +2242,105 @@ fn bluetooth_reconnection_requires_a_new_selection_even_with_the_same_address() 
     assert_eq!(run.capture.opened().len(), 2);
     run.ui.ok("/set/disable/check_speaker_threshold", None);
     eventually("meter stopped", || run.capture.running(Source::Speaker) == 0);
+    run.ui.stop();
+}
+
+#[test]
+fn pipewire_mic_two_layer_pins_during_capture_and_rebinds_after_serial_or_cookie_change() {
+    use astarot_audio_routing::{graph::{self, Endpoint}, manager::Topology, snapshot::{DefaultMic, Host, RawLists}};
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let other = "alsa_input.pci-0000_00_1f.3.analog-stereo";
+    let lists_from_graph = |cookie: u32, solocast_nodes: &[(u64, u64, bool)]| {
+        let mut data = vec![
+            json!({"type": graph::CORE, "info": {"cookie": cookie}}),
+            json!({"id": 10, "type": graph::NODE, "info": {"props": {
+                "node.name": other, "node.description": "Built-in Mic", "media.class": "Audio/Source", "object.serial": 10
+            }}}),
+        ];
+        for &(id, serial, is_virtual) in solocast_nodes {
+            let mut props = json!({
+                "node.name": solocast,
+                "node.description": "HyperX SoloCast Analog Stereo",
+                "media.class": "Audio/Source",
+                "object.serial": serial,
+                "device.api": "alsa",
+                "factory.name": "api.alsa.pcm.source",
+            });
+            if is_virtual {
+                props["node.virtual"] = json!(true);
+            }
+            data.push(json!({"id": id, "type": graph::NODE, "info": {"props": props}}));
+        }
+        let (mics, default) = graph::microphone_devices(&data);
+        RawLists {
+            mic_devices: vec![("PipeWire".into(), mics)],
+            default_mic_device: DefaultMic {
+                host: Host { index: 0, name: "PipeWire".into() },
+                device: default.unwrap_or_else(astarot_audio_routing::identity::Device::no_device),
+            },
+            ..RawLists::none()
+        }
+    };
+
+    // Start with existing 0.9.x config format `pipewire:<node.name>` (real SoloCast ID) and serial=70.
+    let fake = FakeAudio::with(lists_from_graph(3648287801, &[(96, 70, false)]));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{solocast}"),
+    });
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.replace_endpoint(
+        Source::Mic,
+        Endpoint { cookie: 3648287801, serial: 70, name: solocast.into(), media_class: "Audio/Source".into() },
+        "HyperX SoloCast Analog Stereo",
+    );
+    run.capture.set_default(Source::Mic, Some(other));
+
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("mic capture started on serial 70", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.capture.opened_endpoints().last().unwrap().1.serial, 70);
+
+    // While recording, serial changes 70 -> 478: capture MUST stop and MUST NOT migrate onto 478.
+    run.capture.replace_endpoint(
+        Source::Mic,
+        Endpoint { cookie: 3648287801, serial: 478, name: solocast.into(), media_class: "Audio/Source".into() },
+        "HyperX SoloCast Analog Stereo",
+    );
+    fake.set(lists_from_graph(3648287801, &[(96, 478, false)]));
+    fake.event(Topology::DeviceChanged);
+    eventually("running mic capture stopped instead of migrating", || run.capture.running(Source::Mic) == 0);
+    fake.settle();
+    assert_eq!(run.capture.opened_endpoints().len(), 1, "must not jump to serial 478 during capture");
+
+    // On an explicit new start after PipeWire restart (new cookie + serial=478), Layer 2 rebinds cleanly.
+    run.capture.replace_endpoint(
+        Source::Mic,
+        Endpoint { cookie: 999999999, serial: 478, name: solocast.into(), media_class: "Audio/Source".into() },
+        "HyperX SoloCast Analog Stereo",
+    );
+    fake.set(lists_from_graph(999999999, &[(96, 478, false)]));
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("explicit restart pinned new cookie and serial", || run.capture.running(Source::Mic) == 1);
+    let opened = run.capture.opened_endpoints();
+    let last = &opened.last().unwrap().1;
+    assert_eq!((last.cookie, last.serial, last.name.as_str()), (999999999, 478, solocast));
+    run.ui.ok("/set/disable/transcription_send", None);
+    eventually("stopped", || run.capture.running(Source::Mic) == 0);
+
+    // Virtual node or duplicate same-name nodes must be refused without falling back to default.
+    for (case, nodes) in [
+        ("virtual only", &[(96, 500, true)][..]),
+        ("duplicate node.name", &[(96, 501, false), (97, 502, false)][..]),
+        ("truly missing", &[][..]),
+    ] {
+        fake.set(lists_from_graph(999999999, nodes));
+        let mark = run.ui.send("/set/enable/transcription_send", None);
+        assert_eq!(switch_failure(&run, mark), "realtime_device_missing", "{case}");
+        assert_eq!(run.capture.opened_endpoints().len(), 2, "{case}: never substitutes default mic");
+        assert_eq!(run.ui.ok("/get/data/selected_mic_device_id", None), format!("pipewire:{solocast}"), "{case}: saved ID preserved");
+    }
     run.ui.stop();
 }
 

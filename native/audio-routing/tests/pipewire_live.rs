@@ -162,7 +162,7 @@ fn device_manager_lists_the_same_inputs_as_the_graph() {
     for device in listed {
         let endpoint = graph::node_endpoint(device).unwrap();
         assert_eq!(endpoint, graph::select_source(&data, &endpoint.name).unwrap());
-        assert_eq!(device.id.as_deref(), Some(format!("mic:PipeWire:{}:{}:{}", endpoint.cookie, endpoint.serial, endpoint.name).as_str()));
+        assert_eq!(device.id.as_deref(), Some(format!("pipewire:{}", endpoint.name).as_str()));
     }
     assert_eq!(snapshot.default_mic_device.device.node_name, default.unwrap().node_name);
 }
