@@ -1181,8 +1181,7 @@ impl NodeGraphViewState {
                 if stop_all.clicked() && can_stop_all {
                     // Repeat clicks still send StopAll, but idle frames cannot replace
                     // a live snapshot while its acknowledgement is in flight.
-                    let preserve_existing = self.stop_pending
-                        || (self.emergency_stopped && self.pre_stop_snapshot.is_some());
+                    let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
                     if cx.audience.any_live() || !preserve_existing {
                         let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
                         self.pending_stop_snapshot =
@@ -2607,44 +2606,40 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 
     const TTS_KINDS: &[&str] = &["core.tts", "core.tts.voicevox", "core.tts.irodori"];
     if audience.virtual_mic_live {
-        if audience.tts_live || !audience.rvc_live {
+        if audience.tts_live {
             live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.output"], true));
         }
-        if audience.rvc_live || !audience.tts_live {
+        if audience.rvc_live {
             live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.output"], true));
         }
     }
     if audience.local_speaker_live {
-        if audience.tts_live || !audience.rvc_live {
+        // The canonical workflow has no dedicated local output card.
+        for (id, running) in [("tts.self", audience.tts_live), ("rvc.self", audience.rvc_live)] {
+            if running && project.graph.node_is_enabled_in_graph(id) {
+                live.insert(id.to_owned());
+            }
+        }
+        if audience.tts_live {
             live.extend(project.graph.nodes_between_kinds(TTS_KINDS, &["core.speaker_output"], true));
         }
-        if audience.rvc_live || !audience.tts_live {
+        if audience.rvc_live {
             live.extend(project.graph.nodes_between_kinds(&["core.rvc"], &["core.speaker_output"], true));
         }
     }
 
     if audience.recording_files.is_some() {
-        const FORMATS: [(&str, u8); 4] = [
-            ("core.file.txt", astarot_core::controller::messages::plan::files::TXT),
-            ("core.file.srt", astarot_core::controller::messages::plan::files::SRT),
-            ("core.file.translated_srt", astarot_core::controller::messages::plan::files::TRANSLATED),
-            ("core.file.wav", astarot_core::controller::messages::plan::files::WAV),
-        ];
-        for (src_idx, bits) in project.files.iter().enumerate() {
-            if *bits == 0 {
-                continue;
-            }
-            let Some(src_kind) = astarot_core::controller::messages::plan::free_graph::source_kind_for_index(src_idx) else {
-                continue;
-            };
-            for (file_kind, bit) in FORMATS {
-                if bits & bit != 0 {
-                    live.extend(project.graph.nodes_between_kinds(&[src_kind], &[file_kind], true));
-                }
-            }
-        }
+        live.extend(project.graph.recording_nodes(&project.files));
     }
 
+    // A path can pass through an idle processor, e.g. TTS through bypassed RVC.
+    for node in &project.graph.nodes {
+        if (node.kind == "core.rvc" && !audience.rvc_live)
+            || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
+        {
+            live.remove(&node.id);
+        }
+    }
     live
 }
 
@@ -3316,6 +3311,43 @@ mod tests {
     }
 
     #[test]
+    fn tts_does_not_mark_stopped_rvc_live() {
+        let project = sample_projects().default;
+        let audience = LiveAudienceSummary { tts_live: true, virtual_mic_live: true, ..Default::default() };
+        let ids = compute_live_node_ids(&project, &audience);
+        assert!(ids.contains("tts.self") && ids.contains("out.audio"));
+        assert!(!ids.contains("rvc.self"));
+    }
+
+    #[test]
+    fn local_tts_does_not_need_a_virtual_microphone() {
+        let project = sample_projects().default;
+        let audience = LiveAudienceSummary { tts_live: true, local_speaker_live: true, ..Default::default() };
+        let ids = compute_live_node_ids(&project, &audience);
+        assert!(ids.contains("tts.self"));
+        assert!(!ids.contains("out.audio") && !ids.contains("rvc.self"));
+    }
+
+    #[test]
+    fn live_recording_uses_file_paths_even_without_chatbox_or_input_edges() {
+        use astarot_core::controller::messages::plan::files;
+        let mut project = sample_projects().default;
+        project.routes.get_mut("mic_chatbox").unwrap().on = false;
+        project.files[0] = files::SRT;
+        project.sync_graph();
+        let audience = LiveAudienceSummary { recording_files: Some(1), ..Default::default() };
+        let ids = compute_live_node_ids(&project, &audience);
+        for id in ["in.mic", "asr.mic", "tx.mic", "out.file.mic.srt"] {
+            assert!(ids.contains(id), "{id}: {ids:?}");
+        }
+        assert!(!ids.contains("out.chatbox"));
+        project.graph = WorkflowTemplate::Empty.build_graph("1");
+        project.sync_graph();
+        let snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&project, &audience);
+        assert_eq!(snap.active_node_ids, ["out.file.mic.srt"]);
+    }
+
+    #[test]
     fn inspector_chatbox_route_requires_consent_before_enabling_its_edges() {
         let mut projects = sample_projects();
         projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
@@ -3578,5 +3610,17 @@ mod tests {
         let ids = &host.view.pre_stop_snapshot().unwrap().active_node_ids;
         assert!(ids.iter().any(|id| id == "in.ocr"), "{ids:?}");
         assert!(!ids.iter().any(|id| id == "in.speaker"));
+
+        // Resume, stop normally, then press Stop All again while already idle.
+        host.audience.listening_live = true;
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(!host.view.is_emergency_stopped());
+        host.audience = LiveAudienceSummary::default();
+        host.last_actions.clear();
+        click_stop(&mut ctx, &mut target, &mut host);
+        assert!(host.last_actions.contains(&NodeGraphAction::StopAll));
+        host.projects.last_stop = Some((4, true));
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.view.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.ocr"));
     }
 }
