@@ -19,7 +19,7 @@ path = "src/main.rs"
 pipewire = ["astarot-core/pipewire"]
 
 [dependencies]
-bevy = { version = "=0.20.0", default-features = false, features = [
+bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "reflect_auto_register", "debug", "multi_threaded", "png", "jpeg",
     "bevy_render", "bevy_core_pipeline", "bevy_window", "bevy_image",
     "bevy_light", "bevy_camera", "bevy_asset", "bevy_color",
