@@ -2041,6 +2041,35 @@ impl NodeGraphViewState {
         }
     }
 
+    fn commit_candidate_edit(
+        &mut self,
+        mut candidate: Project,
+        turned_off_routes: Vec<&'static str>,
+        turned_off_files: Vec<(usize, u8)>,
+        restore_auto_disabled: bool,
+        projects: &Projects,
+    ) {
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            for r in turned_off_routes {
+                draft.auto_disabled_routes.insert(r);
+            }
+            for (si, bit) in turned_off_files {
+                draft.auto_disabled_files[si] |= bit;
+            }
+            if restore_auto_disabled {
+                candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
+                candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
+            }
+            candidate.id = draft.project.id;
+            candidate.revision = draft.project.revision;
+            candidate.name = draft.project.name.clone();
+            draft.project = candidate;
+            draft.push_undo(prev);
+        }
+    }
+
     fn place_and_connect_link_release(
         &mut self,
         kind: &str,
@@ -2080,29 +2109,13 @@ impl NodeGraphViewState {
         };
         match connect_res {
             Ok(outcome) => {
-                let mut turned_off_routes = Vec::new();
-                let mut turned_off_files = Vec::new();
-                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                    turned_off_routes = candidate.sync_routes_from_graph();
-                    turned_off_files = candidate.sync_files_from_graph();
-                }
-                self.ensure_editable_draft(projects);
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                    let prev = draft.project.clone();
-                    for r in turned_off_routes {
-                        draft.auto_disabled_routes.insert(r);
-                    }
-                    for (si, bit) in turned_off_files {
-                        draft.auto_disabled_files[si] |= bit;
-                    }
-                    candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
-                    candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
-                    candidate.id = draft.project.id;
-                    candidate.revision = draft.project.revision;
-                    candidate.name = draft.project.name.clone();
-                    draft.project = candidate;
-                    draft.push_undo(prev);
-                }
+                let (turned_off_routes, turned_off_files) =
+                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                        (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, true, projects);
                 self.selected_node = Some(new_id.clone());
                 self.drawer = DetailDrawer::Node(new_id.clone());
                 self.canvas.roving_focus_id = Some(new_id);
@@ -2155,37 +2168,24 @@ impl NodeGraphViewState {
         let mut candidate = snap;
         match candidate.graph.set_node_enabled(node_id, target_on) {
             Ok(true) => {
-                let mut turned_off_routes = Vec::new();
-                let mut turned_off_files = Vec::new();
-                if !target_on {
-                    turned_off_routes = candidate.sync_routes_from_graph();
-                    turned_off_files = candidate.sync_files_from_graph();
-                }
-                self.ensure_editable_draft(projects);
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                    let prev = draft.project.clone();
-                    for r in turned_off_routes {
-                        draft.auto_disabled_routes.insert(r);
-                    }
-                    for (si, bit) in turned_off_files {
-                        draft.auto_disabled_files[si] |= bit;
-                    }
-                    if target_on {
-                        candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
-                        candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
-                    }
-                    candidate.id = draft.project.id;
-                    candidate.revision = draft.project.revision;
-                    candidate.name = draft.project.name.clone();
-                    draft.project = candidate;
-                    draft.push_undo(prev);
-                    // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
-                    // must NOT discard `pre_stop_snapshot`.
-                    if target_on
-                        && let Some(es) = self.pre_stop_snapshot.as_mut()
-                    {
-                        es.manual_overrides.insert(node_id.to_owned());
-                    }
+                let (turned_off_routes, turned_off_files) = if !target_on {
+                    (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                self.commit_candidate_edit(
+                    candidate,
+                    turned_off_routes,
+                    turned_off_files,
+                    target_on,
+                    projects,
+                );
+                // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
+                // must NOT discard `pre_stop_snapshot`.
+                if target_on
+                    && let Some(es) = self.pre_stop_snapshot.as_mut()
+                {
+                    es.manual_overrides.insert(node_id.to_owned());
                 }
             }
             Ok(false) => {}
@@ -2204,29 +2204,13 @@ impl NodeGraphViewState {
         let mut candidate = self.current_project(projects);
         match candidate.graph.connect_ports(from_node, from_port, to_node, to_port) {
             Ok(outcome) => {
-                let mut turned_off_routes = Vec::new();
-                let mut turned_off_files = Vec::new();
-                if matches!(outcome, ConnectOutcome::Replaced { .. }) {
-                    turned_off_routes = candidate.sync_routes_from_graph();
-                    turned_off_files = candidate.sync_files_from_graph();
-                }
-                self.ensure_editable_draft(projects);
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                    let prev = draft.project.clone();
-                    for r in turned_off_routes {
-                        draft.auto_disabled_routes.insert(r);
-                    }
-                    for (si, bit) in turned_off_files {
-                        draft.auto_disabled_files[si] |= bit;
-                    }
-                    candidate.restore_auto_disabled_routes(&mut draft.auto_disabled_routes);
-                    candidate.restore_auto_disabled_files(&mut draft.auto_disabled_files);
-                    candidate.id = draft.project.id;
-                    candidate.revision = draft.project.revision;
-                    candidate.name = draft.project.name.clone();
-                    draft.project = candidate;
-                    draft.push_undo(prev);
-                }
+                let (turned_off_routes, turned_off_files) =
+                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                        (candidate.sync_routes_from_graph(), candidate.sync_files_from_graph())
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, true, projects);
                 if matches!(outcome, ConnectOutcome::Replaced { .. }) {
                     self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_REPLACED_INPUT.to_string());
                 }
@@ -2244,21 +2228,7 @@ impl NodeGraphViewState {
         {
             let turned_off_routes = candidate.sync_routes_from_graph();
             let turned_off_files = candidate.sync_files_from_graph();
-            self.ensure_editable_draft(projects);
-            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                let prev = draft.project.clone();
-                for r in turned_off_routes {
-                    draft.auto_disabled_routes.insert(r);
-                }
-                for (si, bit) in turned_off_files {
-                    draft.auto_disabled_files[si] |= bit;
-                }
-                candidate.id = draft.project.id;
-                candidate.revision = draft.project.revision;
-                candidate.name = draft.project.name.clone();
-                draft.project = candidate;
-                draft.push_undo(prev);
-            }
+            self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
             self.set_undo_toast(ReadoutTone::Info, ng::stage2::TOAST_EDGE_DELETED.to_string());
         }
     }
@@ -2270,21 +2240,7 @@ impl NodeGraphViewState {
                 candidate.clear_canonical_file_bit(id);
                 let turned_off_routes = candidate.sync_routes_from_graph();
                 let turned_off_files = candidate.sync_files_from_graph();
-                self.ensure_editable_draft(projects);
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                    let prev = draft.project.clone();
-                    for r in turned_off_routes {
-                        draft.auto_disabled_routes.insert(r);
-                    }
-                    for (si, bit) in turned_off_files {
-                        draft.auto_disabled_files[si] |= bit;
-                    }
-                    candidate.id = draft.project.id;
-                    candidate.revision = draft.project.revision;
-                    candidate.name = draft.project.name.clone();
-                    draft.project = candidate;
-                    draft.push_undo(prev);
-                }
+                self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
                 if self.selected_node_id() == Some(id) {
                     self.selected_node = None;
                     self.drawer = DetailDrawer::Closed;
@@ -2391,21 +2347,7 @@ impl NodeGraphViewState {
         if removed_count > 0 {
             let turned_off_routes = candidate.sync_routes_from_graph();
             let turned_off_files = candidate.sync_files_from_graph();
-            self.ensure_editable_draft(projects);
-            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                let prev = draft.project.clone();
-                for r in turned_off_routes {
-                    draft.auto_disabled_routes.insert(r);
-                }
-                for (si, bit) in turned_off_files {
-                    draft.auto_disabled_files[si] |= bit;
-                }
-                candidate.id = draft.project.id;
-                candidate.revision = draft.project.revision;
-                candidate.name = draft.project.name.clone();
-                draft.project = candidate;
-                draft.push_undo(prev);
-            }
+            self.commit_candidate_edit(candidate, turned_off_routes, turned_off_files, false, projects);
             if close_drawer {
                 self.selected_node = None;
                 self.drawer = DetailDrawer::Closed;

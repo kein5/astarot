@@ -298,41 +298,42 @@ impl Project {
         }
     }
 
+    const FILE_FORMAT_BITS: [(&'static str, u8, bool); 4] = [
+        ("txt", files::TXT, false),
+        ("srt", files::SRT, false),
+        ("translated_srt", files::TRANSLATED, false),
+        ("wav", files::WAV, true),
+    ];
+
+    fn canonical_file_node_is_active(&self, src_idx: usize, source: &str, fmt: &str, is_audio: bool) -> bool {
+        let node_id = format!("out.file.{source}.{fmt}");
+        let upstream_id = if is_audio {
+            "tts.self"
+        } else {
+            match src_idx {
+                0 => "tx.mic",
+                1 => "tx.chat",
+                2 => "tx.speaker",
+                _ => "tx.ocr",
+            }
+        };
+        let node_on = self.graph.node_is_enabled(&node_id, &self.routes);
+        let has_enabled_in = self.graph.edges.iter().any(|e| e.to[0] == node_id && e.is_enabled());
+        let path_ok = !self.graph.nodes.iter().any(|n| n.id == upstream_id)
+            || self.graph.has_enabled_path(upstream_id, &node_id, &self.routes);
+        node_on && has_enabled_in && path_ok
+    }
+
     /// Clears `Project.files` bits for any canonical `out.file.<source>.<fmt>` node that was
     /// deleted, disabled, or disconnected from its recording source so `start_files_at` matches
     /// the canvas. Returns `(source_idx, bit)` pairs turned off.
     pub fn sync_files_from_graph(&mut self) -> Vec<(usize, u8)> {
-        const FORMAT_BITS: [(&str, u8, bool); 4] = [
-            ("txt", files::TXT, false),
-            ("srt", files::SRT, false),
-            ("translated_srt", files::TRANSLATED, false),
-            ("wav", files::WAV, true),
-        ];
         let mut turned_off = Vec::new();
         for (src_idx, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, bit, is_audio) in FORMAT_BITS {
-                if self.files[src_idx] & bit == 0 {
-                    continue;
-                }
-                let node_id = format!("out.file.{source}.{fmt}");
-                let upstream_id = if is_audio {
-                    "tts.self"
-                } else {
-                    match src_idx {
-                        0 => "tx.mic",
-                        1 => "tx.chat",
-                        2 => "tx.speaker",
-                        _ => "tx.ocr",
-                    }
-                };
-                let node_on = self.graph.node_is_enabled(&node_id, &self.routes);
-                let has_enabled_in = self.graph.edges.iter().any(|e| e.to[0] == node_id && e.is_enabled());
-                let path_ok = if self.graph.nodes.iter().any(|n| n.id == upstream_id) {
-                    self.graph.has_enabled_path(upstream_id, &node_id, &self.routes)
-                } else {
-                    true
-                };
-                if !node_on || !has_enabled_in || !path_ok {
+            for (fmt, bit, is_audio) in Self::FILE_FORMAT_BITS {
+                if self.files[src_idx] & bit != 0
+                    && !self.canonical_file_node_is_active(src_idx, source, fmt, is_audio)
+                {
                     self.files[src_idx] &= !bit;
                     turned_off.push((src_idx, bit));
                 }
@@ -344,36 +345,11 @@ impl Project {
     /// Re-enables any previously auto-disabled canonical file bit once its file node is enabled
     /// and connected to its recording source again.
     pub fn restore_auto_disabled_files(&mut self, auto_disabled: &mut [u8; 4]) {
-        const FORMAT_BITS: [(&str, u8, bool); 4] = [
-            ("txt", files::TXT, false),
-            ("srt", files::SRT, false),
-            ("translated_srt", files::TRANSLATED, false),
-            ("wav", files::WAV, true),
-        ];
         for (src_idx, source) in files::SOURCES.iter().enumerate() {
-            for (fmt, bit, is_audio) in FORMAT_BITS {
-                if auto_disabled[src_idx] & bit == 0 {
-                    continue;
-                }
-                let node_id = format!("out.file.{source}.{fmt}");
-                let upstream_id = if is_audio {
-                    "tts.self"
-                } else {
-                    match src_idx {
-                        0 => "tx.mic",
-                        1 => "tx.chat",
-                        2 => "tx.speaker",
-                        _ => "tx.ocr",
-                    }
-                };
-                let node_on = self.graph.node_is_enabled(&node_id, &self.routes);
-                let has_enabled_in = self.graph.edges.iter().any(|e| e.to[0] == node_id && e.is_enabled());
-                let path_ok = if self.graph.nodes.iter().any(|n| n.id == upstream_id) {
-                    self.graph.has_enabled_path(upstream_id, &node_id, &self.routes)
-                } else {
-                    true
-                };
-                if node_on && has_enabled_in && path_ok {
+            for (fmt, bit, is_audio) in Self::FILE_FORMAT_BITS {
+                if auto_disabled[src_idx] & bit != 0
+                    && self.canonical_file_node_is_active(src_idx, source, fmt, is_audio)
+                {
                     self.files[src_idx] |= bit;
                     auto_disabled[src_idx] &= !bit;
                 }
