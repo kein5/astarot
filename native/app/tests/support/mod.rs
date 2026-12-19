@@ -136,7 +136,7 @@ impl AudioPlatform for TestAudio {
     }
 }
 
-fn services() -> Services {
+pub fn services() -> Services {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(NoAudio),
