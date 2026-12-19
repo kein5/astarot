@@ -20,7 +20,7 @@ use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
-use cpui::{FontWeight, Key, Ui};
+use cpui::{FontWeight, Key, Place, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, idle_danger_theme, status_readout};
 use serde_json::json;
 
@@ -37,8 +37,21 @@ use self::catalog::{
 use self::inspector::{InspectorAction, show_inspector};
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
-/// Breakpoint (logical px at 100% UI scale) switching the detail drawer from bottom to right (Report C §2).
+/// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
 pub const RIGHT_DRAWER_BREAKPOINT: f32 = 960.0;
+/// App-width breakpoint (logical px) entering compact mode (< 680) while keeping Emergency Stop,
+/// live audience status, and Search & List permanently visible.
+pub const COMPACT_BREAKPOINT: f32 = 680.0;
+/// Approved mock overlay panel width (logical px) at >= 960px app width.
+pub const OVERLAY_RIGHT_WIDTH: f32 = 398.0;
+/// Approved mock inset (logical px) for the right overlay panel (right/top/bottom = 14px).
+pub const OVERLAY_RIGHT_MARGIN: f32 = 14.0;
+/// Approved mock inset (logical px) for the bottom overlay panel (left/right/bottom = 12px).
+pub const OVERLAY_BOTTOM_MARGIN: f32 = 12.0;
+/// Approved mock maximum height ratio of graph viewport for the bottom overlay panel (52%).
+pub const OVERLAY_BOTTOM_HEIGHT_RATIO: f32 = 0.52;
+/// Approved mock maximum height (logical px) for the bottom overlay panel (460px).
+pub const OVERLAY_BOTTOM_MAX_HEIGHT: f32 = 460.0;
 
 /// Maximum undo entries kept per open plan draft.
 const MAX_UNDO: usize = 64;
@@ -143,12 +156,14 @@ impl PlanDraft {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GraphLayoutMetrics {
     pub vertical_mode: bool,
+    pub compact: bool,
     pub right_drawer: bool,
     pub drawer_open: bool,
     pub canvas_w: f32,
     pub canvas_h: f32,
     pub drawer_w: f32,
     pub drawer_h: f32,
+    pub panel_rect: Option<Rect>,
 }
 
 /// Stateful graph-first workspace.
@@ -164,10 +179,15 @@ pub struct NodeGraphView {
     needs_initial_fit: bool,
     view_state_dirty: bool,
     pub canvas: GraphCanvas,
+    /// Currently selected node ID (independent of whether the detail drawer is open, so × / Esc
+    /// close the panel while keeping selection, whereas empty-space click clears selection).
+    pub selected_node: Option<String>,
     pub drawer: DetailDrawer,
     previous_drawer: Option<DetailDrawer>,
     search: SearchPanel,
     focus_inspector_next: bool,
+    /// True after Emergency Stop (`StopAll`) is triggered until restored or any route becomes active again.
+    pub emergency_stopped: bool,
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
     pub add_dialog: AddNodeDialog,
@@ -177,8 +197,7 @@ pub struct NodeGraphView {
     pub pending_consent: Option<PendingConsent>,
     /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal, safe mode restore).
     pub toast: Option<GraphToast>,
-    /// Emergency stop state & preserved pre-stop snapshot (Fix 1 & Fix 2).
-    emergency_stopped: bool,
+    /// Preserved pre-stop snapshot for Emergency Stop recovery (Fix 1 & Fix 2).
     pre_stop_snapshot: Option<EmergencyStopSnapshot>,
     /// Node IDs currently held back by Safe Mode (rendered with amber "安全モードで停止中" status).
     safe_mode_blocked_nodes: BTreeSet<String>,
@@ -202,16 +221,17 @@ impl NodeGraphView {
             needs_initial_fit: true,
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
+            selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
             search: SearchPanel::default(),
             focus_inspector_next: false,
+            emergency_stopped: false,
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
             pending_consent: None,
             toast: None,
-            emergency_stopped: false,
             pre_stop_snapshot: None,
             safe_mode_blocked_nodes: BTreeSet::new(),
             safe_mode_hold_on_restore: BTreeSet::new(),
@@ -258,12 +278,9 @@ impl NodeGraphView {
         self.current_plan_id
     }
 
-    /// Currently selected node ID, if the node inspector is open.
+    /// Currently selected node ID (persists when closing the panel via × or Esc).
     pub fn selected_node_id(&self) -> Option<&str> {
-        match &self.drawer {
-            DetailDrawer::Node(id) => Some(id.as_str()),
-            _ => None,
-        }
+        self.selected_node.as_deref()
     }
 
     /// Whether the workspace is currently in Emergency Stop mode.
@@ -412,6 +429,7 @@ impl NodeGraphView {
             return;
         }
         self.current_plan_id = plan_id;
+        self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.previous_drawer = None;
         self.search.clear();
@@ -477,10 +495,14 @@ impl NodeGraphView {
         let mut actions = Vec::new();
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
+        if !cx.audience.active_routes.is_empty() || cx.audience.recording_files.is_some() {
+            self.emergency_stopped = false;
+        }
 
-        let scale = theme.ui_scaling_percent as f32 / 100.0;
-        let vertical_mode = cx.width <= VERTICAL_BREAKPOINT * scale;
-        let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT * scale;
+        // Switching widths follow app width directly (< 960 narrow, < 680 compact).
+        let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
+        let compact = cx.width < COMPACT_BREAKPOINT;
+        let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
@@ -538,46 +560,48 @@ impl NodeGraphView {
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    // 1. Top bar (Route preset selector | Emergency badge | Common settings, Mute, Stop speech, Stop all).
-                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
+                    // 1. Top bar (Workflow selector, + New, Duplicate | Emergency badge | Common settings, Mute, Stop speech, Stop all).
+                    self.render_top_bar(ui, cx, compact, unlocked, &project_snapshot, &mut actions);
 
-                    // 2. Always-visible live status & audience strip OR Emergency Stop recovery box.
-                    self.render_live_audience_strip(ui, cx, &project_snapshot, config_summary.safe_mode, &mut actions);
+                    // 2. Always-visible live status & audience strip OR Emergency Stop recovery box (never hidden below 680px).
+                    self.render_live_audience_strip(
+                        ui,
+                        cx,
+                        compact,
+                        &project_snapshot,
+                        config_summary.safe_mode,
+                        &mut actions,
+                    );
 
                     // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
-                    self.render_canvas_toolbar(ui, theme, &project_snapshot, &catalog, unlocked, &mut actions);
+                    self.render_canvas_toolbar(
+                        ui,
+                        theme,
+                        compact,
+                        &project_snapshot,
+                        &catalog,
+                        unlocked,
+                        &mut actions,
+                    );
 
                     // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
                     self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
 
-                    // 4. Central area: canvas + responsive right (>= 960px) or bottom (< 960px) drawer.
-                    let body_h = (cx.height - 170.0).max(200.0);
-                    let drawer_w = if right_drawer && drawer_open {
-                        (cx.width * 0.30).clamp(320.0 * scale, 400.0 * scale)
-                    } else {
-                        0.0
-                    };
-                    let drawer_h = if !right_drawer && drawer_open {
-                        let target = (body_h * 0.44).clamp(145.0 * scale, 320.0 * scale);
-                        target.min(body_h * 0.50)
-                    } else {
-                        0.0
-                    };
-                    self.metrics = GraphLayoutMetrics {
-                        vertical_mode,
-                        right_drawer,
-                        drawer_open,
-                        canvas_w: if right_drawer { (cx.width - drawer_w).max(0.0) } else { cx.width },
-                        canvas_h: if !right_drawer { (body_h - drawer_h).max(0.0) } else { body_h },
-                        drawer_w,
-                        drawer_h,
-                    };
-
+                    // 4. Central area: canvas always gets 100% of the workspace width/height.
+                    // Detail and Search panels float as overlays and never push the graph by even 1px.
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
                     let mut canvas_events = Vec::new();
                     let mut inspector_action = None;
                     let mut search_action = None;
                     let mut return_to_default = false;
+
+                    // Compute overlay rect from last-frame canvas viewport (updated after layout).
+                    let panel_rect = if drawer_open && project_snapshot.unresolved.is_empty() {
+                        self.compute_overlay_rect(right_drawer)
+                    } else {
+                        None
+                    };
+                    self.canvas.overlay_rect = panel_rect;
 
                     if !project_snapshot.unresolved.is_empty() {
                         let kinds = project_snapshot.unresolved.join(", ");
@@ -608,115 +632,107 @@ impl NodeGraphView {
                                 }
                             });
                     } else {
-                        let render_drawer = |ui: &mut Ui<'_>,
-                                             drawer: &DetailDrawer,
-                                             search_panel: &mut SearchPanel,
-                                             focus_inspector: &mut bool,
-                                             insp_out: &mut Option<InspectorAction>,
-                                             search_out: &mut Option<SearchAction>| {
-                            match drawer {
-                                DetailDrawer::Closed => {}
-                                DetailDrawer::Node(node_id) => {
-                                    if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
-                                        *insp_out = show_inspector(
+                        ui.column().fill().children(|ui| {
+                            canvas_events = self.canvas.show(
+                                ui,
+                                theme,
+                                &project_snapshot,
+                                &catalog,
+                                selected_id_owned.as_deref(),
+                                self.view_state.wheel_zoom,
+                                can_edit_graph,
+                                vertical_mode,
+                                self.emergency_stopped,
+                            );
+                        });
+
+                        // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
+                        let active_overlay = if drawer_open {
+                            self.compute_overlay_rect(right_drawer)
+                        } else {
+                            None
+                        };
+                        self.canvas.overlay_rect = active_overlay;
+
+                        if let Some(rect) = active_overlay {
+                            ui.overlay(Place::At(rect.x, rect.y))
+                                .w(rect.w)
+                                .h(rect.h)
+                                .rounded(theme.radii.control)
+                                .border(1.0, theme.palette.border)
+                                .overflow_hidden()
+                                .children(|ui| match &self.drawer {
+                                    DetailDrawer::Closed => {}
+                                    DetailDrawer::Node(node_id) => {
+                                        if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
+                                            inspector_action = show_inspector(
+                                                ui,
+                                                theme,
+                                                &project_snapshot,
+                                                meta,
+                                                is_editable_copy,
+                                                unlocked,
+                                                compact,
+                                                self.emergency_stopped,
+                                                &mut self.focus_inspector_next,
+                                            );
+                                        }
+                                    }
+                                    DetailDrawer::Search => {
+                                        search_action = self.search.show(
                                             ui,
                                             theme,
-                                            &project_snapshot,
-                                            meta,
-                                            is_editable_copy,
-                                            unlocked,
-                                            focus_inspector,
+                                            &catalog,
+                                            selected_id_owned.as_deref(),
                                         );
                                     }
-                                }
-                                DetailDrawer::Search => {
-                                    *search_out = search_panel.show(
-                                        ui,
-                                        theme,
-                                        &catalog,
-                                        selected_id_owned.as_deref(),
-                                    );
-                                }
-                            }
-                        };
-
-                        if right_drawer {
-                            ui.row().fill().gap(theme.spacing.small).children(|ui| {
-                                ui.column().fill().children(|ui| {
-                                    canvas_events = self.canvas.show(
-                                        ui,
-                                        theme,
-                                        &project_snapshot,
-                                        &catalog,
-                                        selected_id_owned.as_deref(),
-                                        self.view_state.wheel_zoom,
-                                        can_edit_graph,
-                                        vertical_mode,
-                                        self.emergency_stopped,
-                                    );
                                 });
-                                if drawer_open {
-                                    ui.column()
-                                        .w(drawer_w)
-                                        .h_fill()
-                                        .rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border)
-                                        .children(|ui| {
-                                            render_drawer(
-                                                ui,
-                                                &self.drawer,
-                                                &mut self.search,
-                                                &mut self.focus_inspector_next,
-                                                &mut inspector_action,
-                                                &mut search_action,
-                                            );
-                                        });
-                                }
-                            });
-                        } else {
-                            ui.column().fill().gap(theme.spacing.small).children(|ui| {
-                                ui.column().fill().children(|ui| {
-                                    canvas_events = self.canvas.show(
-                                        ui,
-                                        theme,
-                                        &project_snapshot,
-                                        &catalog,
-                                        selected_id_owned.as_deref(),
-                                        self.view_state.wheel_zoom,
-                                        can_edit_graph,
-                                        vertical_mode,
-                                        self.emergency_stopped,
-                                    );
-                                });
-                                if drawer_open {
-                                    ui.column()
-                                        .w_fill()
-                                        .h(drawer_h)
-                                        .rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border)
-                                        .children(|ui| {
-                                            render_drawer(
-                                                ui,
-                                                &self.drawer,
-                                                &mut self.search,
-                                                &mut self.focus_inspector_next,
-                                                &mut inspector_action,
-                                                &mut search_action,
-                                            );
-                                        });
-                                }
-                            });
                         }
                     }
+
+                    let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
+                        self.compute_overlay_rect(right_drawer)
+                    } else {
+                        None
+                    };
+                    self.metrics = GraphLayoutMetrics {
+                        vertical_mode,
+                        compact,
+                        right_drawer,
+                        drawer_open,
+                        canvas_w: self.canvas.viewport.w,
+                        canvas_h: self.canvas.viewport.h,
+                        drawer_w: final_overlay.map_or(0.0, |r| r.w),
+                        drawer_h: final_overlay.map_or(0.0, |r| r.h),
+                        panel_rect: final_overlay,
+                    };
 
                     if return_to_default {
                         self.switch_plan(0, cx.projects);
                     }
 
+                    // Global Escape closes Search or Node panel while keeping selection (per screen rules),
+                    // only when no higher-priority modal / placement / inline-rename / keyboard-wire is active.
+                    let canvas_submode = self.canvas.placing_kind.is_some()
+                        || self.canvas.inline_rename.is_some()
+                        || self.canvas.keyboard_wire.is_some();
+                    if ui.input().preedit.is_empty()
+                        && !modal_open
+                        && !canvas_submode
+                        && drawer_open
+                        && ui.take_key(Key::Escape)
+                    {
+                        match &self.drawer {
+                            DetailDrawer::Search => self.close_search(),
+                            DetailDrawer::Node(_) => self.close_inspector_keeping_selection(),
+                            DetailDrawer::Closed => {}
+                        }
+                    }
+
                     // Apply canvas, search, and inspector events.
-                    self.apply_canvas_events(canvas_events, &project_snapshot, cx.projects);
+                    self.apply_canvas_events(canvas_events, &project_snapshot, cx.projects, right_drawer);
                     if let Some(sa) = search_action {
-                        self.apply_search_action(sa, &project_snapshot);
+                        self.apply_search_action(sa, &project_snapshot, right_drawer);
                     }
                     if let Some(ia) = inspector_action {
                         self.apply_inspector_action(ia, cx.projects, &mut actions);
@@ -758,6 +774,7 @@ impl NodeGraphView {
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        compact: bool,
         unlocked: bool,
         project: &Project,
         actions: &mut Vec<NodeGraphAction>,
@@ -791,14 +808,17 @@ impl NodeGraphView {
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                ui.text(tr!(ng::stage2::WORKFLOW_SELECTOR))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
+                // Left: Workflow selector + New from template + Duplicate button.
+                if !compact {
+                    ui.text(tr!(ng::ROUTE_PRESET))
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                }
                 let _sel = ui
                     .select(&mut chosen_key, &options)
-                    .w(200.0)
+                    .w(if compact { 148.0 } else { 200.0 })
                     .disabled(!unlocked)
-                    .aria_label(tr!(ng::stage2::WORKFLOW_SELECTOR))
+                    .aria_label(tr!(ng::ROUTE_PRESET))
                     .response();
                 if chosen_key != self.current_plan_id.to_string()
                     && let Ok(parsed_id) = chosen_key.parse::<u64>()
@@ -834,7 +854,7 @@ impl NodeGraphView {
                         .px(theme.spacing.small)
                         .py(3.0)
                         .children(|ui| {
-                            ui.text(tr!(ng::stage2::EMERGENCY_BADGE))
+                            ui.text(tr!(ng::EMERGENCY_STOPPED_BADGE))
                                 .text_size(theme.typography.description)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.palette.state_failed);
@@ -899,10 +919,12 @@ impl NodeGraphView {
     }
 
     /// Always-pinned live status strip, or the red-bordered Emergency Stop recovery box when stopped.
+    /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
     fn render_live_audience_strip(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        _compact: bool,
         project: &Project,
         safe_mode_enabled: bool,
         actions: &mut Vec<NodeGraphAction>,
@@ -918,25 +940,23 @@ impl NodeGraphView {
                 .gap(theme.spacing.xsmall)
                 .children(|ui| {
                     ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                        ui.text(tr!(ng::stage2::EMERGENCY_TITLE))
-                            .text_size(theme.typography.body)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.palette.state_failed);
-                        ui.text(tr!(ng::stage2::EMERGENCY_BODY))
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.text)
-                            .w_fill()
-                            .truncate();
+                        ui.column().w_fill().children(|ui| {
+                            status_readout(
+                                ui,
+                                theme,
+                                ReadoutTone::Failed,
+                                &ng::EMERGENCY_STOPPED_BANNER.to_string(),
+                            );
+                        });
+                        let restore = ui
+                            .button(tr!(ng::stage2::EMERGENCY_RESTORE))
+                            .small()
+                            .primary()
+                            .response();
+                        if restore.clicked() {
+                            self.restore_from_emergency_stop(project, safe_mode_enabled);
+                        }
                     });
-                    let restore = ui
-                        .button(tr!(ng::stage2::EMERGENCY_RESTORE))
-                        .small()
-                        .primary()
-                        .w_fill()
-                        .response();
-                    if restore.clicked() {
-                        self.restore_from_emergency_stop(project, safe_mode_enabled);
-                    }
                 });
             return;
         }
@@ -978,6 +998,7 @@ impl NodeGraphView {
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        compact: bool,
         project: &Project,
         catalog: &[NodeMeta],
         unlocked: bool,
@@ -1079,15 +1100,17 @@ impl NodeGraphView {
                     self.redo_current();
                 }
 
-                let wheel_label = if self.view_state.wheel_zoom {
-                    ng::WHEEL_ZOOM.to_string()
-                } else {
-                    ng::WHEEL_PAN.to_string()
-                };
-                let wheel_btn = ui.button(&wheel_label).small().outline().response();
-                if wheel_btn.clicked() {
-                    self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
-                    self.record_viewport_dirty();
+                if !compact {
+                    let wheel_label = if self.view_state.wheel_zoom {
+                        ng::WHEEL_ZOOM.to_string()
+                    } else {
+                        ng::WHEEL_PAN.to_string()
+                    };
+                    let wheel_btn = ui.button(&wheel_label).small().outline().response();
+                    if wheel_btn.clicked() {
+                        self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                        self.record_viewport_dirty();
+                    }
                 }
 
                 let zoom_out = ui.button("−").small().outline().aria_label(tr!(ng::ZOOM_OUT)).response();
@@ -1362,40 +1385,136 @@ impl NodeGraphView {
         });
     }
 
-    fn apply_canvas_events(&mut self, events: Vec<CanvasEvent>, project: &Project, projects: &Projects) {
+    /// Computes the approved overlay rectangle anchored inside `self.canvas.viewport`.
+    /// >= 960px: right 14, top 14, bottom 14, width = min(398, vp.w - 28).
+    /// < 960px: left 12, right 12, bottom 12, height = min(vp.h * 0.52, 460).
+    fn compute_overlay_rect(&self, right_drawer: bool) -> Option<Rect> {
+        let vp = self.canvas.viewport;
+        if vp.w <= 1.0 || vp.h <= 1.0 {
+            return None;
+        }
+        if right_drawer {
+            let max_w = (vp.w - OVERLAY_RIGHT_MARGIN * 2.0).max(0.0);
+            let w = OVERLAY_RIGHT_WIDTH.min(max_w);
+            let h = (vp.h - OVERLAY_RIGHT_MARGIN * 2.0).max(0.0);
+            if w <= 1.0 || h <= 1.0 {
+                return None;
+            }
+            Some(Rect::new(
+                vp.x + vp.w - OVERLAY_RIGHT_MARGIN - w,
+                vp.y + OVERLAY_RIGHT_MARGIN,
+                w,
+                h,
+            ))
+        } else {
+            let w = (vp.w - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
+            let max_h = (vp.h - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
+            let h = (vp.h * OVERLAY_BOTTOM_HEIGHT_RATIO)
+                .min(OVERLAY_BOTTOM_MAX_HEIGHT)
+                .min(max_h);
+            if w <= 1.0 || h <= 1.0 {
+                return None;
+            }
+            Some(Rect::new(
+                vp.x + OVERLAY_BOTTOM_MARGIN,
+                vp.y + vp.h - OVERLAY_BOTTOM_MARGIN - h,
+                w,
+                h,
+            ))
+        }
+    }
+
+    /// Returns the viewport-local unobstructed region when the detail panel is open.
+    fn unobstructed_local_rect(&self, right_drawer: bool) -> Rect {
+        let vp = self.canvas.viewport;
+        let Some(overlay) = self.compute_overlay_rect(right_drawer) else {
+            return Rect::new(0.0, 0.0, vp.w, vp.h);
+        };
+        if right_drawer {
+            let free_w = (overlay.x - vp.x).max(0.0);
+            Rect::new(0.0, 0.0, free_w, vp.h)
+        } else {
+            let free_h = (overlay.y - vp.y).max(0.0);
+            Rect::new(0.0, 0.0, vp.w, free_h)
+        }
+    }
+
+    /// Minimal pan so `node_id` is not covered by the overlaid panel. Does not move the camera
+    /// if the node is already completely visible in the unobstructed region.
+    fn reveal_node_avoiding_panel(&mut self, node_id: &str, project: &Project, right_drawer: bool) {
+        let Some(node) = project.graph.nodes.iter().find(|n| n.id == node_id) else {
+            return;
+        };
+        let free = self.unobstructed_local_rect(right_drawer);
+        if self.canvas.camera.reveal_node_in_bounds(node, free) {
+            self.record_viewport_dirty();
+        }
+    }
+
+    fn close_inspector_keeping_selection(&mut self) {
+        if let Some(sel) = self.selected_node.clone() {
+            self.canvas.request_focus_node(sel);
+        }
+        self.drawer = DetailDrawer::Closed;
+    }
+
+    fn apply_canvas_events(
+        &mut self,
+        events: Vec<CanvasEvent>,
+        project: &Project,
+        projects: &Projects,
+        right_drawer: bool,
+    ) {
         for event in events {
             match event {
                 CanvasEvent::SelectNode { id, focus_inspector } => {
+                    self.selected_node = Some(id.clone());
                     self.drawer = DetailDrawer::Node(id.clone());
                     self.focus_inspector_next = focus_inspector;
-                    if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                        self.canvas
-                            .camera
-                            .center_on(node, self.canvas.viewport.w, self.canvas.viewport.h, true);
-                        self.record_viewport_dirty();
-                    }
+                    // Minimal pan ONLY when the selected node is outside or hidden under the overlay panel.
+                    self.reveal_node_avoiding_panel(&id, project, right_drawer);
                 }
                 CanvasEvent::ClearSelection => {
-                    if let DetailDrawer::Node(prev_id) = &self.drawer {
-                        self.canvas.request_focus_node(prev_id.clone());
-                    }
+                    // Empty-space click closes panel AND clears selection (per screen rules).
+                    self.selected_node = None;
                     self.drawer = DetailDrawer::Closed;
+                }
+                CanvasEvent::CloseDrawer => {
+                    // Escape closes Search or Node panel while keeping selection (per screen rules).
+                    match &self.drawer {
+                        DetailDrawer::Search => self.close_search(),
+                        DetailDrawer::Node(_) => self.close_inspector_keeping_selection(),
+                        DetailDrawer::Closed => {}
+                    }
                 }
                 CanvasEvent::FocusNode(id) => {
                     if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                        self.canvas
-                            .camera
-                            .reveal_node(node, self.canvas.viewport.w, self.canvas.viewport.h);
-                        self.record_viewport_dirty();
+                        let bounds = if matches!(self.drawer, DetailDrawer::Closed) {
+                            Rect::new(0.0, 0.0, self.canvas.viewport.w, self.canvas.viewport.h)
+                        } else {
+                            self.unobstructed_local_rect(right_drawer)
+                        };
+                        if self.canvas.camera.reveal_node_in_bounds(node, bounds) {
+                            self.record_viewport_dirty();
+                        }
                     }
                 }
                 CanvasEvent::MoveNodePreview { id, xy } => {
+                    // Dragging selects the node without opening a closed panel; if already open, switches content.
+                    self.selected_node = Some(id.clone());
+                    if matches!(self.drawer, DetailDrawer::Node(_)) {
+                        self.drawer = DetailDrawer::Node(id.clone());
+                    }
                     self.ensure_editable_draft(projects);
                     if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                         draft.project.set_node_xy(&id, xy);
                     }
                 }
                 CanvasEvent::CommitNodeMove { id, from_xy, to_xy } => {
+                    self.selected_node = Some(id.clone());
+                    if matches!(self.drawer, DetailDrawer::Node(_)) {
+                        self.drawer = DetailDrawer::Node(id.clone());
+                    }
                     if from_xy == to_xy {
                         continue;
                     }
@@ -1516,6 +1635,7 @@ impl NodeGraphView {
         copy.graph = template.build_graph(&copy.tab);
         self.drafts.insert(u64::MAX, PlanDraft::new(copy));
         self.current_plan_id = u64::MAX;
+        self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.canvas.selected_edge = None;
         self.canvas.multi_selected.clear();
@@ -1555,6 +1675,7 @@ impl NodeGraphView {
             match draft.project.graph.add_node(kind, xy) {
                 Ok(new_id) => {
                     draft.push_undo(prev);
+                    self.selected_node = Some(new_id.clone());
                     self.drawer = DetailDrawer::Node(new_id.clone());
                     self.canvas.roving_focus_id = Some(new_id);
                     self.canvas.selected_edge = None;
@@ -1606,6 +1727,7 @@ impl NodeGraphView {
             match connect_res {
                 Ok(outcome) => {
                     draft.push_undo(prev);
+                    self.selected_node = Some(new_id.clone());
                     self.drawer = DetailDrawer::Node(new_id.clone());
                     self.canvas.roving_focus_id = Some(new_id);
                     if matches!(outcome, ConnectOutcome::Replaced { .. }) {
@@ -1737,6 +1859,7 @@ impl NodeGraphView {
                 Ok(removed) => {
                     draft.push_undo(prev);
                     if self.selected_node_id() == Some(id) {
+                        self.selected_node = None;
                         self.drawer = DetailDrawer::Closed;
                     }
                     self.canvas.multi_selected.remove(id);
@@ -1836,6 +1959,7 @@ impl NodeGraphView {
             }
         }
         if close_drawer {
+            self.selected_node = None;
             self.drawer = DetailDrawer::Closed;
         }
         if removed_count > 0 {
@@ -1877,17 +2001,17 @@ impl NodeGraphView {
         self.toast = Some(GraphToast { tone, message, can_undo: false });
     }
 
-    fn apply_search_action(&mut self, action: SearchAction, project: &Project) {
+    fn apply_search_action(&mut self, action: SearchAction, project: &Project, right_drawer: bool) {
         match action {
             SearchAction::JumpToNode(id) => {
                 self.previous_drawer = None;
+                self.selected_node = Some(id.clone());
                 self.drawer = DetailDrawer::Node(id.clone());
                 self.canvas.roving_focus_id = Some(id.clone());
                 self.focus_inspector_next = true;
                 if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                    self.canvas
-                        .camera
-                        .center_on(node, self.canvas.viewport.w, self.canvas.viewport.h, true);
+                    let free = self.unobstructed_local_rect(right_drawer);
+                    self.canvas.camera.center_on(node, free.w.max(200.0), free.h.max(160.0), true);
                     self.record_viewport_dirty();
                 }
             }
@@ -1903,10 +2027,8 @@ impl NodeGraphView {
     ) {
         match action {
             InspectorAction::Close => {
-                if let DetailDrawer::Node(prev_id) = &self.drawer {
-                    self.canvas.request_focus_node(prev_id.clone());
-                }
-                self.drawer = DetailDrawer::Closed;
+                // Closing via × keeps selection and restores focus to the selected node.
+                self.close_inspector_keeping_selection();
             }
             InspectorAction::DuplicateToEdit => {
                 self.promote_default_to_draft(projects);
@@ -1921,6 +2043,7 @@ impl NodeGraphView {
                     match draft.project.graph.duplicate_node(&id, [36, 36]) {
                         Ok(new_id) => {
                             draft.push_undo(prev);
+                            self.selected_node = Some(new_id.clone());
                             self.drawer = DetailDrawer::Node(new_id.clone());
                             self.canvas.roving_focus_id = Some(new_id);
                         }

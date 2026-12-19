@@ -197,24 +197,44 @@ impl Camera {
 
     /// Pans minimally only if `node` lies outside the padded viewport (keyboard navigation).
     pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
-        if viewport_w <= 1.0 || viewport_h <= 1.0 {
-            return;
+        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
+    }
+
+    /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
+    /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
+    pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
+        if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
+            return false;
         }
         let (nw, nh) = node_card_size(&node.kind);
         let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
         let x1 = x0 + nw * self.zoom;
         let y1 = y0 + nh * self.zoom;
-        let pad = 28.0;
-        if x0 < pad {
-            self.pan_x += pad - x0;
-        } else if x1 > viewport_w - pad {
-            self.pan_x -= x1 - (viewport_w - pad);
+        let pad_x = 24.0_f32.min((visible_local.w - (x1 - x0)).max(0.0) * 0.5);
+        let pad_y = 24.0_f32.min((visible_local.h - (y1 - y0)).max(0.0) * 0.5);
+        let min_x = visible_local.x + pad_x;
+        let max_x = visible_local.x + visible_local.w - pad_x;
+        let min_y = visible_local.y + pad_y;
+        let max_y = visible_local.y + visible_local.h - pad_y;
+
+        let mut dx = 0.0_f32;
+        if x0 < min_x {
+            dx = min_x - x0;
+        } else if x1 > max_x {
+            dx = max_x - x1;
         }
-        if y0 < pad {
-            self.pan_y += pad - y0;
-        } else if y1 > viewport_h - pad {
-            self.pan_y -= y1 - (viewport_h - pad);
+        let mut dy = 0.0_f32;
+        if y0 < min_y {
+            dy = min_y - y0;
+        } else if y1 > max_y {
+            dy = max_y - y1;
         }
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+        self.pan_x = (self.pan_x + dx).clamp(-50_000.0, 50_000.0);
+        self.pan_y = (self.pan_y + dy).clamp(-50_000.0, 50_000.0);
+        true
     }
 }
 
@@ -276,6 +296,7 @@ enum DragGesture {
 pub enum CanvasEvent {
     SelectNode { id: String, focus_inspector: bool },
     ClearSelection,
+    CloseDrawer,
     FocusNode(String),
     MoveNodePreview { id: String, xy: [i32; 2] },
     CommitNodeMove { id: String, from_xy: [i32; 2], to_xy: [i32; 2] },
@@ -308,6 +329,9 @@ pub enum CanvasEvent {
 pub struct GraphCanvas {
     pub camera: Camera,
     pub viewport: Rect,
+    /// Window-space rectangle currently covered by an overlaid detail or search panel.
+    /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
+    pub overlay_rect: Option<Rect>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -529,6 +553,7 @@ impl GraphCanvas {
             Some((lx, ly, display_kind_name(kind), glyph, color, in_p.len(), out_p.len()))
         });
         let theme_copy = *theme;
+        let animate_edges = self.animate_active_edges;
 
         let (_, outer_resp) = ui
             .stack()
@@ -550,7 +575,7 @@ impl GraphCanvas {
                             paint_dot_grid(p, vw, vh, camera, palette.border.alpha(0.32));
                         }
                         for pe in &edges_snapshot {
-                            paint_edge(p, pe, camera, vw, vh, dash_phase, palette.state_failed);
+                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
                         }
                     });
 
@@ -819,7 +844,11 @@ impl GraphCanvas {
             self.viewport = viewport;
         }
         let pointer = ui.input().pointer;
-        let pointer_in_viewport = pointer.is_some_and(|(x, y)| viewport.contains(x, y));
+        let pointer_over_overlay = self
+            .overlay_rect
+            .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        let pointer_in_viewport =
+            !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
         // Cursor feedback for placement mode and active drag gestures.
         if pointer_in_viewport {
@@ -951,6 +980,7 @@ impl GraphCanvas {
 
         // 3.5. Empty-canvas double-click opens Add Node dialog for immediate placement.
         if can_edit_graph
+            && !pointer_over_overlay
             && self.drag.is_none()
             && self.inline_rename.is_none()
             && bg_resp.double_clicked()
@@ -985,6 +1015,7 @@ impl GraphCanvas {
 
         // Check selected edge midpoint red × button before node/background presses.
         if !handled_press
+            && !pointer_over_overlay
             && self.drag.is_none()
             && pointer_in_viewport
             && ui.input().pressed
@@ -1004,7 +1035,7 @@ impl GraphCanvas {
             }
         }
 
-        if !handled_press && self.drag.is_none() {
+        if !handled_press && self.drag.is_none() && !pointer_over_overlay {
             for (id, resp) in node_resps {
                 if resp.pressed()
                     && let Some(ptr) = pointer
@@ -1057,8 +1088,7 @@ impl GraphCanvas {
                 }
             }
         }
-
-        if !handled_press && self.drag.is_none() && bg_resp.pressed()
+        if !handled_press && self.drag.is_none() && !pointer_over_overlay && bg_resp.pressed()
             && let Some(ptr) = pointer
         {
             let lx = ptr.0 - viewport.x;
@@ -1265,7 +1295,7 @@ impl GraphCanvas {
         } else if pressed(ui, Key::Delete) || pressed(ui, Key::Backspace) {
             events.push(CanvasEvent::DeleteNode(current_id.to_owned()));
         } else if pressed(ui, Key::Escape) {
-            events.push(CanvasEvent::ClearSelection);
+            events.push(CanvasEvent::CloseDrawer);
         }
     }
 
@@ -1636,6 +1666,7 @@ fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, c
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_edge(
     p: &mut cpui::Painter<'_>,
     edge: &PaintedEdge,
@@ -1643,6 +1674,7 @@ fn paint_edge(
     vw: f32,
     vh: f32,
     dash_phase: f32,
+    animate_edges: bool,
     danger_color: Color,
 ) {
     let (x0, y0) = camera.graph_to_local(edge.from.0, edge.from.1);
@@ -1671,8 +1703,8 @@ fn paint_edge(
         (2.0 * camera.zoom).clamp(1.3, 3.0)
     };
 
-    if edge.flowing && !edge.selected && camera.zoom >= LOD_DETAIL_THRESHOLD {
-        // Single flowing dashed Bezier stroke (half the CPU rasterization cost of double-stroking).
+    if animate_edges && edge.flowing && !edge.selected && camera.zoom >= LOD_DETAIL_THRESHOLD {
+        // Single flowing dashed Bezier stroke (only when flowing animation is enabled).
         let scale = camera.zoom.clamp(0.5, 1.5);
         let dashes = [9.0 * scale, 5.0 * scale];
         p.stroke_path(

@@ -870,7 +870,7 @@ impl TemplateDialog {
                 ui.column()
                     .w_fill()
                     .max_w(560.0)
-                    .h(480.0)
+                    .h(540.0)
                     .bg(theme.palette.rail)
                     .rounded(theme.radii.control + 4.0)
                     .border(1.0, theme.palette.border)
@@ -929,19 +929,13 @@ impl TemplateDialog {
                                                 } else {
                                                     palette.border
                                                 };
-                                                let bg = if is_sel {
-                                                    palette.primary.alpha(0.14)
-                                                } else if hovered {
-                                                    palette.surface_elevated
-                                                } else {
-                                                    palette.surface
-                                                };
                                                 p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
-                                                p.rounded(
-                                                    cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)),
-                                                    (radius - 1.0).max(0.0),
-                                                    bg,
-                                                );
+                                                let inner = cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
+                                                let inner_r = (radius - 1.0).max(0.0);
+                                                p.rounded(inner, inner_r, if hovered { palette.surface_elevated } else { palette.surface });
+                                                if is_sel {
+                                                    p.rounded(inner, inner_r, palette.primary.alpha(0.18));
+                                                }
                                                 let tf = Font::ui(13.5).weight(FontWeight::SEMIBOLD);
                                                 let ff = Font::ui(11.5);
                                                 let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
