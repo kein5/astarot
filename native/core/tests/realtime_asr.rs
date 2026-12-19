@@ -911,9 +911,11 @@ fn the_realtime_requests_are_answered_and_saved_field_by_field() {
 
 #[test]
 fn a_saved_google_engine_leaves_realtime_recognition_as_it_was() {
-    // Linux with a config.json that chose the retired Google engine: the main switch still streams.
+    // Linux with a config.json that chose the retired Google engine alongside working external
+    // realtime ASR settings: the retired engine is dropped and Option A backfills SpeechCpp at
+    // load time so the main switch keeps streaming.
     let run = start(Platform::Linux, json!({ "SELECTED_TRANSCRIPTION_ENGINE": "Google", "LOCAL_ASR_MIGRATION": 2 }), true);
-    assert_eq!(run.ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    assert_eq!(run.ui.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"));
     let mark = run.ui.lines().len();
     assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
     eventually("the capture opened", || run.capture.opened() == vec![(Source::Mic, "alsa.mic".to_string())]);

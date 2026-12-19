@@ -335,11 +335,18 @@ fn external_server_without_model_blocks_before_start_even_when_bundled_models_ex
 #[test]
 fn recognition_and_tts_and_translation_readiness_match_runtime_preconditions() {
     use astarot_core::config::Platform;
-    // 1. Linux fresh install (engine null, bundled server, no models): blocked with asr_models.
+    // 1. Linux fresh install (engine null): blocked with asr_engine on both switches, and direct
+    //    enable requests on both switches are refused with TRANSCRIPTION_ENGINE_NOT_SELECTED.
     let linux = Ui::with(common::Setup { platform: Platform::Linux, ..common::Setup::default() });
     let r = linux.ready()[ENDPOINT].clone();
-    assert_eq!(r["transcription_send"], json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" }));
-    assert_eq!(r["transcription_receive"], json!({ "ready": false, "reason": "asr_models", "action": "recognition_setup" }));
+    assert_eq!(r["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    assert_eq!(r["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    for endpoint in ["/set/enable/transcription_send", "/set/enable/transcription_receive"] {
+        let refused = linux.request(endpoint, None);
+        assert_eq!(refused["status"], 400, "{endpoint}: {refused}");
+        assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{endpoint}: {refused}");
+        assert_eq!(refused["result"]["data"], json!(false), "{endpoint}: {refused}");
+    }
     linux.stop();
 
     // 2. Windows fresh install (engine null): blocked with asr_engine and runtime refuses with TRANSCRIPTION_ENGINE_NOT_SELECTED.
@@ -389,4 +396,374 @@ fn recognition_and_tts_and_translation_readiness_match_runtime_preconditions() {
     let r = tts_trans.ready()[ENDPOINT].clone();
     assert_eq!(r["tts"], json!({ "ready": false, "reason": "tts_translation", "action": "tts" }));
     tts_trans.stop();
+}
+
+/// Path 1 (decision 421-1, Option A): `/run/apply_user_model` does not write
+/// `SELECTED_TRANSCRIPTION_ENGINE` itself. On Linux, reloading a profile where both ASR and VAD
+/// user models were applied backfills `"SpeechCpp"` and unblocks both switches; reloading a
+/// profile with only one of the two leaves the engine unselected (`asr_engine`) and refuses direct
+/// start with `TRANSCRIPTION_ENGINE_NOT_SELECTED`.
+#[test]
+fn apply_user_model_backfills_on_reload_only_when_both_asr_and_vad_are_applied() {
+    use astarot_core::config::Platform;
+    // Complete case: both ASR and VAD applied via /run/apply_user_model.
+    let complete_dir = tempfile::tempdir().unwrap();
+    let asr_file = complete_dir.path().join("my-asr.gguf");
+    let vad_file = complete_dir.path().join("my-vad.gguf");
+    std::fs::write(&asr_file, b"GGUFtest").unwrap();
+    std::fs::write(&vad_file, b"GGUFtest").unwrap();
+    {
+        let ui = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(complete_dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        let reg_asr = ui.request(
+            "/run/register_user_model",
+            Some(json!({ "target": "asr", "name": "My ASR", "paths": { "model": asr_file.to_string_lossy() } })),
+        );
+        assert_eq!(reg_asr["status"], 200, "{reg_asr}");
+        let asr_id = reg_asr["result"]["models"][0]["id"].as_str().unwrap().to_string();
+        let reg_vad = ui.request(
+            "/run/register_user_model",
+            Some(json!({ "target": "vad", "name": "My VAD", "paths": { "model": vad_file.to_string_lossy() } })),
+        );
+        assert_eq!(reg_vad["status"], 200, "{reg_vad}");
+        let vad_id = reg_vad["result"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "My VAD")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(ui.request("/run/apply_user_model", Some(json!({ "id": asr_id, "expected": { "model": "" } })))["status"], 200);
+        assert_eq!(ui.request("/run/apply_user_model", Some(json!({ "id": vad_id, "expected": { "model": "" } })))["status"], 200);
+        // While running before reload, engine is still unselected, so readiness reports asr_engine
+        // and direct enable is refused even though both models are present.
+        assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
+        let readiness = ui.ok(ENDPOINT, None);
+        assert_eq!(readiness["transcription_send"]["reason"], "asr_engine");
+        assert_eq!(readiness["transcription_receive"]["reason"], "asr_engine");
+        let refused = ui.request("/set/enable/transcription_send", None);
+        assert_eq!(refused["status"], 400, "{refused}");
+        assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
+        ui.ok("/run/shutdown", None);
+        ui.stop();
+    }
+    // Reloading the saved profile backfills SpeechCpp and reports both switches ready.
+    {
+        let reloaded = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(complete_dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        let readiness = reloaded.ready()[ENDPOINT].clone();
+        assert_eq!(reloaded.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"));
+        assert_eq!(readiness["transcription_send"], json!({ "ready": true }));
+        assert_eq!(readiness["transcription_receive"], json!({ "ready": true }));
+        reloaded.stop();
+    }
+
+    // Incomplete case: only ASR applied via /run/apply_user_model (no VAD).
+    let partial_dir = tempfile::tempdir().unwrap();
+    let only_asr = partial_dir.path().join("only-asr.gguf");
+    std::fs::write(&only_asr, b"GGUFtest").unwrap();
+    {
+        let ui = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(partial_dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        let reg = ui.request(
+            "/run/register_user_model",
+            Some(json!({ "target": "asr", "name": "Only ASR", "paths": { "model": only_asr.to_string_lossy() } })),
+        );
+        assert_eq!(reg["status"], 200, "{reg}");
+        let id = reg["result"]["models"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(ui.request("/run/apply_user_model", Some(json!({ "id": id, "expected": { "model": "" } })))["status"], 200);
+        ui.ok("/run/shutdown", None);
+        ui.stop();
+    }
+    {
+        let reloaded = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(partial_dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        let readiness = reloaded.ready()[ENDPOINT].clone();
+        assert_eq!(reloaded.ok("/get/data/selected_transcription_engine", None), Value::Null);
+        assert_eq!(readiness["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+        assert_eq!(readiness["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+        let refused = reloaded.request("/set/enable/transcription_send", None);
+        assert_eq!(refused["status"], 400, "{refused}");
+        assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
+        reloaded.stop();
+    }
+}
+
+/// Path 2 (decision 421-1, Option A): manual external server or manual bundled model paths
+/// saved without selecting an engine backfill `"SpeechCpp"` on Linux reload only when complete;
+/// incomplete external settings (empty model or non-local URL, even with bundled models present)
+/// stay unselected (`asr_engine`) and refuse direct start.
+#[test]
+fn manual_external_server_and_model_paths_backfill_only_when_working_asr_is_configured() {
+    use astarot_core::config::Platform;
+    use astarot_transcription::capture::Source;
+    use common::fake_asr::FakeAsr;
+    use common::fake_capture::FakeCapture;
+
+    // Complete external server configured via /set/data/realtime_asr_settings -> reload -> runs.
+    let server = FakeAsr::start();
+    let ext_dir = tempfile::tempdir().unwrap();
+    {
+        let ui = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(ext_dir.path().to_path_buf()),
+            ..common::Setup::default()
+        });
+        ui.ready();
+        ui.ok(
+            "/set/data/realtime_asr_settings",
+            Some(json!({ "server": "external", "base_url": server.base(), "model": "haas-ja" })),
+        );
+        // Before reload, engine is still null -> blocked with asr_engine and refused on start.
+        assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
+        assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"]["reason"], "asr_engine");
+        let refused = ui.request("/set/enable/transcription_send", None);
+        assert_eq!(refused["status"], 400, "{refused}");
+        assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
+        ui.ok("/run/shutdown", None);
+        ui.stop();
+    }
+    {
+        let capture = FakeCapture::new();
+        capture.add_endpoint(Source::Mic, "alsa.mic", "Mic");
+        capture.set_default(Source::Mic, Some("alsa.mic"));
+        let services = common::Setup::default().services.with(|s| {
+            s.transcription.capture = capture.factory();
+        });
+        let reloaded = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            dir: Some(ext_dir.path().to_path_buf()),
+            services,
+            ..common::Setup::default()
+        });
+        let readiness = reloaded.ready()[ENDPOINT].clone();
+        assert_eq!(reloaded.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"));
+        assert_eq!(readiness["transcription_send"], json!({ "ready": true }));
+        assert_eq!(readiness["transcription_receive"], json!({ "ready": true }));
+        assert_eq!(reloaded.ok("/set/enable/transcription_send", None), true);
+        reloaded.ok("/set/disable/transcription_send", None);
+        reloaded.stop();
+    }
+
+    // External server missing model name stays unselected even when bundled models exist on disk.
+    let dir = tempfile::tempdir().unwrap();
+    let asr_file = dir.path().join("asr.gguf");
+    let vad_file = dir.path().join("vad.gguf");
+    std::fs::write(&asr_file, b"GGUFtest").unwrap();
+    std::fs::write(&vad_file, b"GGUFtest").unwrap();
+    let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": null,
+        "REALTIME_ASR_SETTINGS": { "server": "external", "base_url": server.base(), "model": "" },
+        "SPEECH_SERVER_SETTINGS": {
+            "version": 1,
+            "profiles": { "asr": { "model": asr_file.to_string_lossy(), "vad_model": vad_file.to_string_lossy() } }
+        }
+    });
+    let blocked = Ui::with(common::Setup {
+        platform: Platform::Linux,
+        saved: Some(saved),
+        dir: Some(dir.path().to_path_buf()),
+        ..common::Setup::default()
+    });
+    let readiness = blocked.ready()[ENDPOINT].clone();
+    assert_eq!(blocked.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    assert_eq!(readiness["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    assert_eq!(readiness["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    let refused = blocked.request("/set/enable/transcription_send", None);
+    assert_eq!(refused["status"], 400, "{refused}");
+    assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
+    blocked.stop();
+}
+
+/// Path 3 (decision 421-1, Option A): catalog apply that committed bundled paths while
+/// `SELECTED_TRANSCRIPTION_ENGINE` failed to save (null, empty, or whitespace) backfills
+/// `"SpeechCpp"` on reload when both ASR and VAD are committed, and stays unselected when partial.
+#[test]
+fn catalog_apply_with_failed_engine_selection_backfills_on_reload_only_when_complete() {
+    use astarot_core::config::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let asr_file = dir.path().join("downloaded_models/asr/rev/asr.gguf");
+    let vad_file = dir.path().join("downloaded_models/vad/rev/vad.gguf");
+    for path in [&asr_file, &vad_file] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"GGUFtest").unwrap();
+    }
+
+    for unset in [Value::Null, json!(""), json!("   ")] {
+        let saved = json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": unset,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": {
+                "version": 1,
+                "profiles": { "asr": { "model": asr_file.to_string_lossy(), "vad_model": vad_file.to_string_lossy() } }
+            }
+        });
+        let ui = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            saved: Some(saved),
+            ..common::Setup::default()
+        });
+        let readiness = ui.ready()[ENDPOINT].clone();
+        assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"));
+        assert_eq!(readiness["transcription_send"], json!({ "ready": true }));
+        assert_eq!(readiness["transcription_receive"], json!({ "ready": true }));
+        ui.stop();
+    }
+
+    // Only ASR committed (no VAD yet): stays unselected and refuses direct start.
+    let partial = Ui::with(common::Setup {
+        platform: Platform::Linux,
+        saved: Some(json!({
+            "SELECTED_TRANSCRIPTION_ENGINE": null,
+            "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+            "SPEECH_SERVER_SETTINGS": {
+                "version": 1,
+                "profiles": { "asr": { "model": asr_file.to_string_lossy(), "vad_model": "" } }
+            }
+        })),
+        ..common::Setup::default()
+    });
+    let readiness = partial.ready()[ENDPOINT].clone();
+    assert_eq!(partial.ok("/get/data/selected_transcription_engine", None), Value::Null);
+    assert_eq!(readiness["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    assert_eq!(readiness["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    let refused = partial.request("/set/enable/transcription_send", None);
+    assert_eq!(refused["status"], 400, "{refused}");
+    assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
+    partial.stop();
+}
+
+/// Path 4 (decision 421-1, Option A): retired `"Google"` and `"Whisper"` engines on Linux are
+/// backfilled to `"SpeechCpp"` ONLY when working ASR settings exist; retired-engine profiles
+/// without model/server settings must NOT be rescued and stay unselected (`asr_engine`).
+#[test]
+fn retired_google_and_whisper_engines_backfill_only_when_working_asr_settings_exist() {
+    use astarot_core::config::Platform;
+    use astarot_transcription::capture::Source;
+    use common::fake_asr::FakeAsr;
+    use common::fake_capture::FakeCapture;
+
+    let server = FakeAsr::start();
+    let dir = tempfile::tempdir().unwrap();
+    let asr_file = dir.path().join("asr.gguf");
+    let vad_file = dir.path().join("vad.gguf");
+    std::fs::write(&asr_file, b"GGUFtest").unwrap();
+    std::fs::write(&vad_file, b"GGUFtest").unwrap();
+
+    for retired in ["Google", "Whisper"] {
+        // Working bundled settings -> backfilled to SpeechCpp, ready.
+        let bundled = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            saved: Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": retired,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": asr_file.to_string_lossy(), "vad_model": vad_file.to_string_lossy() } }
+                }
+            })),
+            ..common::Setup::default()
+        });
+        let r = bundled.ready()[ENDPOINT].clone();
+        assert_eq!(bundled.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"), "{retired} bundled");
+        assert_eq!(r["transcription_send"], json!({ "ready": true }), "{retired} bundled");
+        assert_eq!(r["transcription_receive"], json!({ "ready": true }), "{retired} bundled");
+        bundled.stop();
+
+        // Working external settings -> backfilled to SpeechCpp and actually starts.
+        let capture = FakeCapture::new();
+        capture.add_endpoint(Source::Mic, "alsa.mic", "Mic");
+        capture.set_default(Source::Mic, Some("alsa.mic"));
+        let services = common::Setup::default().services.with(|s| {
+            s.transcription.capture = capture.factory();
+        });
+        let external = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            saved: Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": retired,
+                "REALTIME_ASR_SETTINGS": { "server": "external", "base_url": server.base(), "model": "haas-ja" }
+            })),
+            services,
+            ..common::Setup::default()
+        });
+        let r = external.ready()[ENDPOINT].clone();
+        assert_eq!(external.ok("/get/data/selected_transcription_engine", None), json!("SpeechCpp"), "{retired} external");
+        assert_eq!(r["transcription_send"], json!({ "ready": true }), "{retired} external");
+        assert_eq!(external.ok("/set/enable/transcription_send", None), true, "{retired} external start");
+        external.ok("/set/disable/transcription_send", None);
+        external.stop();
+
+        // Retired engine with NO working ASR settings -> must NOT be rescued!
+        let empty = Ui::with(common::Setup {
+            platform: Platform::Linux,
+            saved: Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": retired,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" }
+            })),
+            ..common::Setup::default()
+        });
+        let r = empty.ready()[ENDPOINT].clone();
+        assert_eq!(empty.ok("/get/data/selected_transcription_engine", None), Value::Null, "{retired} empty must stay null");
+        assert_eq!(r["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }), "{retired} empty");
+        assert_eq!(r["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }), "{retired} empty");
+        let refused = empty.request("/set/enable/transcription_send", None);
+        assert_eq!(refused["status"], 400, "{retired} empty: {refused}");
+        assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{retired} empty: {refused}");
+        empty.stop();
+    }
+}
+
+/// Verifies step-by-step progression from unselected engine to the next prerequisite and ensures
+/// runtime refusal order (stale/invalid generation, mute-sync resume decline) is preserved before
+/// `TRANSCRIPTION_ENGINE_NOT_SELECTED`.
+#[test]
+fn linux_unselected_engine_progresses_to_next_prerequisite_and_preserves_refusal_order() {
+    use astarot_core::config::Platform;
+    let ui = Ui::with(common::Setup {
+        platform: Platform::Linux,
+        saved: Some(json!({
+            "REALTIME_ASR_SETTINGS": {
+                "server": "bundled",
+                "mic": { "follow_devices": false, "follow_default": false, "endpoint": null }
+            }
+        })),
+        ..common::Setup::default()
+    });
+    let initial = ui.ready()[ENDPOINT].clone();
+    assert_eq!(initial["transcription_send"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+    assert_eq!(initial["transcription_receive"], json!({ "ready": false, "reason": "asr_engine", "action": "transcription" }));
+
+    // Direct start on both switches is refused with TRANSCRIPTION_ENGINE_NOT_SELECTED.
+    let refused_mic = ui.request("/set/enable/transcription_send", None);
+    assert_eq!(refused_mic["status"], 400, "{refused_mic}");
+    assert_eq!(refused_mic["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused_mic}");
+    let refused_spk = ui.request("/set/enable/transcription_receive", None);
+    assert_eq!(refused_spk["status"], 400, "{refused_spk}");
+    assert_eq!(refused_spk["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused_spk}");
+
+    // Selecting SpeechCpp advances Mic input to its next missing prerequisite (asr_endpoint) and
+    // Listening to its next missing prerequisite (asr_models).
+    let mark = ui.send("/set/data/selected_transcription_engine", Some(json!("SpeechCpp")));
+    let next = readiness_after(&ui, mark, "selecting engine reveals next missing prerequisites", |r| {
+        r["transcription_send"]["reason"] == "asr_endpoint" && r["transcription_receive"]["reason"] == "asr_models"
+    });
+    assert_eq!(next["transcription_send"]["action"], "transcription");
+    assert_eq!(next["transcription_receive"]["action"], "recognition_setup");
+    ui.stop();
 }

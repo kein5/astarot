@@ -1017,12 +1017,15 @@ impl Config {
             if key == "UI_LANGUAGE" && value.as_str().is_some_and(|v| RETIRED_UI_LANGUAGES.contains(&v)) {
                 continue;
             }
-            // The retired engines load as none: the user chooses again, as on a first start. Up
-            // to 0.5 a saved Whisper moved to speech.cpp instead (#288).
+            // The retired engines and empty/whitespace values load as none: the user chooses
+            // again, as on a first start. Up to 0.5 a saved Whisper moved to speech.cpp instead
+            // (#288); on Linux, `migrate_linux_transcription_engine` restores `"SpeechCpp"` only
+            // when working local realtime ASR settings are already configured.
             if key == "SELECTED_TRANSCRIPTION_ENGINE"
-                && [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
-                    .iter()
-                    .any(|retired| value.as_str() == Some(retired))
+                && (value.as_str().is_some_and(|v| v.trim().is_empty())
+                    || [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
+                        .iter()
+                        .any(|retired| value.as_str() == Some(retired)))
             {
                 continue;
             }
@@ -1068,6 +1071,7 @@ impl Config {
         self.migrate_first_run_setup_auto_open(&saved);
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
+        self.migrate_linux_transcription_engine(&saved);
         self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
@@ -1197,6 +1201,41 @@ impl Config {
         if !chose_bundled && realtime["server"] == "bundled" {
             realtime["server"] = json!("external");
             self.set_loading("REALTIME_ASR_SETTINGS", realtime);
+        }
+    }
+
+    /// On Linux, backfill `SELECTED_TRANSCRIPTION_ENGINE` to `"SpeechCpp"` when an existing
+    /// saved profile has no engine selected (null, empty, whitespace, or retired `Google`/`Whisper`)
+    /// yet already carries working realtime ASR settings (decision 421-1, Option A).
+    ///
+    /// Previously, Linux realtime toggles ignored `SELECTED_TRANSCRIPTION_ENGINE`, so working
+    /// profiles could stay unset after `/run/apply_user_model`, manual server/model setup, a
+    /// failed engine selection on catalog apply, or retired `Google`/`Whisper` upgrades. Narrowing
+    /// the backfill to active bundled `asr.{model, vad_model}` or active external local URL +
+    /// model keeps those profiles working while leaving empty/incomplete profiles unselected
+    /// (`asr_engine`). Windows profiles are never backfilled here.
+    fn migrate_linux_transcription_engine(&self, saved: &Map<String, Value>) {
+        if self.env.platform != super::Platform::Linux || saved.is_empty() {
+            return;
+        }
+        if self.state.lock().unwrap().file.newer.contains_key("SELECTED_TRANSCRIPTION_ENGINE") {
+            return;
+        }
+        let current = self.get("SELECTED_TRANSCRIPTION_ENGINE");
+        if current.as_str().is_some_and(|value| !value.trim().is_empty()) {
+            return;
+        }
+        let realtime = self.read(super::keys::REALTIME_ASR_SETTINGS);
+        let has_working_asr = if realtime.bundled() {
+            let servers = self.read(super::keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(astarot_speech_server::settings::Profile::Asr);
+            !asr.model.trim().is_empty() && !asr.vad_model.trim().is_empty()
+        } else {
+            astarot_transcription::speechcpp::local_url(&realtime.base_url).is_some()
+                && !realtime.model.trim().is_empty()
+        };
+        if has_working_asr {
+            self.set_loading("SELECTED_TRANSCRIPTION_ENGINE", json!(crate::languages::LOCAL_SPEECH_ENGINE));
         }
     }
 
@@ -1877,5 +1916,156 @@ mod persistence_api_tests {
         let config = Config::open_with_linux_locale(env_marker, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
         assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
         config.close();
+    }
+
+    #[test]
+    fn linux_transcription_engine_backfill_option_a_respects_all_boundaries() {
+        let open = |platform: Platform, saved: Option<Value>| {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(saved) = saved {
+                fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+            }
+            let mut env = test_env(dir.path());
+            env.platform = platform;
+            env.version = "0.10.0".into();
+            let config = Config::open_with(env, MemoryStore::new());
+            let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
+            config.close();
+            let persisted: Value = fs::read_to_string(dir.path().join("config.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            (engine, persisted)
+        };
+
+        // 1. Fresh Linux profile (no config.json): stays unselected.
+        let (engine, _) = open(Platform::Linux, None);
+        assert_eq!(engine, Value::Null);
+
+        // 2. Saved Linux profile with bundled server + both asr.{model, vad_model} set:
+        //    null, omitted, empty, whitespace, and retired Google/Whisper all backfill SpeechCpp.
+        for unset in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!("   ")),
+            Some(json!("Google")),
+            Some(json!("Whisper")),
+        ] {
+            let mut saved = json!({
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            if let Some(val) = unset.clone() {
+                saved["SELECTED_TRANSCRIPTION_ENGINE"] = val;
+            }
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "bundled working settings with {unset:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 3. Bundled server with only one of model / vad_model (or whitespace) stays unselected,
+        //    including for retired Google/Whisper.
+        for (engine_in, model, vad) in [
+            (Value::Null, "/models/asr.gguf", ""),
+            (Value::Null, "/models/asr.gguf", "   "),
+            (Value::Null, "", "/models/vad.gguf"),
+            (json!("Google"), "/models/asr.gguf", ""),
+            (json!("Whisper"), "", ""),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": model, "vad_model": vad } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "incomplete bundled ({engine_in:?}, {model:?}, {vad:?})");
+        }
+
+        // 4. External server with valid local URL + non-empty model backfills SpeechCpp (even for
+        //    retired Google/Whisper and empty/whitespace engine values).
+        for engine_in in [Value::Null, json!(""), json!("  "), json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            });
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "working external settings with {engine_in:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 5. External server with missing model OR non-local URL stays unselected, even when
+        //    bundled asr.{model, vad_model} paths happen to be filled.
+        for (url, model) in [
+            ("http://127.0.0.1:8080", ""),
+            ("http://127.0.0.1:8080", "   "),
+            ("https://example.invalid", "qwen3-asr"),
+            ("", "qwen3-asr"),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": null,
+                "REALTIME_ASR_SETTINGS": { "server": "external", "base_url": url, "model": model },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "invalid external ({url:?}, {model:?}) must not backfill");
+        }
+
+        // 6. Windows profiles are never backfilled, even with complete bundled or external ASR.
+        for engine_in in [Value::Null, json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Windows, Some(saved));
+            assert_eq!(engine, Value::Null, "Windows must never backfill for {engine_in:?}");
+        }
+
+        // 7. Existing valid engine choice (e.g. OpenAI_Whisper) is preserved untouched.
+        let (engine, _) = open(
+            Platform::Linux,
+            Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, json!("OpenAI_Whisper"));
+
+        // 8. An unknown engine written by a newer version is preserved in `newer`, not clobbered.
+        let (engine, persisted) = open(
+            Platform::Linux,
+            Some(json!({
+                NEWEST_SAVING_VERSION: "9.9.9",
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, Value::Null);
+        assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("FutureEngine"));
     }
 }

@@ -310,6 +310,44 @@ fn changes(saved:&Map<String, Value>, defaults: &Map<String, Value>) -> Map<Stri
     saved.iter().filter(|(k, v)| defaults.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// The ninth intended difference (decision 421-1, Option A): on Linux, an existing saved
+/// profile with no selected speech recognition engine (`null`, empty, or retired `Google`/
+/// `Whisper`) is backfilled to `"SpeechCpp"` at load time only when working realtime ASR
+/// settings are already configured (bundled `asr.{model, vad_model}` both filled, or
+/// `server == "external"` with a valid local `base_url` and non-empty `model`). Empty or
+/// incomplete profiles and Windows profiles stay unselected.
+fn with_linux_transcription_engine_backfill(want: &mut Value, platform: Platform, input: &Value, defaults: &Value) {
+    if platform != Platform::Linux {
+        return;
+    }
+    let new_install = input.is_null()
+        || input.as_object().is_some_and(|saved| saved.is_empty() || saved.contains_key("raw") || saved.contains_key("raw_bytes"));
+    if new_install {
+        return;
+    }
+    let Some(changed) = want["changed"].as_object_mut() else { return };
+    if changed.get("SELECTED_TRANSCRIPTION_ENGINE").and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    let realtime_value = changed.get("REALTIME_ASR_SETTINGS").or_else(|| defaults.get("REALTIME_ASR_SETTINGS"));
+    let Some(realtime) = realtime_value.and_then(Value::as_object) else { return };
+    let bundled = realtime.get("server").and_then(Value::as_str) == Some("bundled");
+    let has_working_asr = if bundled {
+        let servers = changed.get("SPEECH_SERVER_SETTINGS").or_else(|| defaults.get("SPEECH_SERVER_SETTINGS"));
+        let asr = servers.and_then(|s| s.get("profiles")).and_then(|p| p.get("asr"));
+        let model = asr.and_then(|a| a.get("model")).and_then(Value::as_str).unwrap_or("");
+        let vad = asr.and_then(|a| a.get("vad_model")).and_then(Value::as_str).unwrap_or("");
+        !model.trim().is_empty() && !vad.trim().is_empty()
+    } else {
+        let base_url = realtime.get("base_url").and_then(Value::as_str).unwrap_or("");
+        let model = realtime.get("model").and_then(Value::as_str).unwrap_or("");
+        astarot_transcription::speechcpp::local_url(base_url).is_some() && !model.trim().is_empty()
+    };
+    if has_working_asr {
+        changed.insert("SELECTED_TRANSCRIPTION_ENGINE".into(), Value::String("SpeechCpp".into()));
+    }
+}
+
 fn check_platform(name: &str, platform: Platform) {
     let reference = reference();
     let expected = &reference["platforms"][name];
@@ -347,6 +385,7 @@ fn check_platform(name: &str, platform: Platform) {
         without_local_asr_migration(&mut want, &reference["inputs"][case]);
         with_bundled_realtime_for_new_installs(&mut want, &reference["inputs"][case], &expected["defaults"]);
         without_start_server_change(&mut want, defaults);
+        with_linux_transcription_engine_backfill(&mut want, platform, &reference["inputs"][case], &expected["defaults"]);
         let wanted_keys = moved_keys(&mut want);
         moved += wanted_keys.len();
         let kept_keys: Vec<(String, String)> = store.snapshot().into_iter().collect();

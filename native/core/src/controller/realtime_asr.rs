@@ -1331,6 +1331,13 @@ impl Core {
         if declined {
             return ok(json!(self.publish_realtime_toggle_shown(source, None)));
         }
+        // Keep the same ordering as the non-realtime path: Talk AI conflict, stale generation,
+        // and mute-sync / manual-start resume decline come first; starting a new toggle without
+        // a selected engine is then refused before opening servers or capture.
+        if !active && self.transcription_engine_unselected() {
+            self.publish_realtime_toggle(source, None);
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
+        }
         // Only a start that turned Mic input on counts as its start (#1999). One that found a
         // session running may have come between a loss's count and the loss's stop of it.
         let turned_on = !active;
