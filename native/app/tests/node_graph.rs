@@ -528,16 +528,25 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     let proj_kb = app.node_graph().current_project(&base_projects);
     assert!(app.node_graph_mut().canvas.start_keyboard_wire(&glossary_id, &proj_kb));
     step_frames(&mut ctx, &mut target, &mut app, 2);
-    ctx.input.push_key(Key::Right);
-    step_frames(&mut ctx, &mut target, &mut app, 2);
+    let wire = app.node_graph().canvas.keyboard_wire.as_ref().unwrap();
+    let chatbox = wire.candidates.iter().position(|c| c.to_node == "out.chatbox").unwrap();
+    for _ in 0..chatbox {
+        ctx.input.push_key(Key::Right);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
     ctx.input.push_key(Key::Enter);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert!(app.node_graph().canvas.keyboard_wire.is_none());
     let after_kb = app.node_graph().current_project(&base_projects);
     assert!(
-        after_kb.graph.edges.iter().any(|e| e.from[0] == glossary_id),
-        "keyboard 2-step wiring must connect an outgoing edge from {glossary_id}"
+        after_kb.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"),
+        "keyboard wiring must connect the glossary to Chatbox"
     );
+    assert_eq!(app.node_graph().pending_consent.as_ref().unwrap().node_id, "out.chatbox");
+    assert!(!after_kb.routes.get("chat_chatbox").on);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::CONSENT_CANCEL.to_string());
+    assert!(app.node_graph().pending_consent.is_none());
+    assert!(!app.node_graph().current_project(&base_projects).routes.get("chat_chatbox").on);
 
     // 7. Consent-requiring kinds: add core.talk_ai and core.plugin -> both start OFF;
     //    toggling core.talk_ai opens 3-check consent dialog; core.plugin stays OFF honestly.
