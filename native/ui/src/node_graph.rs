@@ -743,14 +743,22 @@ impl NodeGraphView {
                 });
 
             // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
-            if self.add_dialog.is_open() {
-                add_dialog_action = self.add_dialog.show(ui, theme);
-            }
-            if self.template_dialog.open {
-                template_dialog_action = self.template_dialog.show(ui, theme);
-            }
-            if let Some(pending) = self.pending_consent.as_mut() {
-                consent_action = show_consent_dialog(ui, theme, pending);
+            // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
+            if modal_open {
+                ui.overlay(Place::At(0.0, 0.0))
+                    .w(cx.width)
+                    .h(cx.height)
+                    .children(|ui| {
+                        if self.add_dialog.is_open() {
+                            add_dialog_action = self.add_dialog.show(ui, theme);
+                        }
+                        if self.template_dialog.open {
+                            template_dialog_action = self.template_dialog.show(ui, theme);
+                        }
+                        if let Some(pending) = self.pending_consent.as_mut() {
+                            consent_action = show_consent_dialog(ui, theme, pending);
+                        }
+                    });
             }
         });
 
