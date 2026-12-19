@@ -108,7 +108,8 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
     change
 }
 
-/// Host-supplied environment facts used by Step 1 (`display_defaults`) and [`SetupMonitor`].
+/// Host-supplied environment facts used by Step 1 (`display_defaults`) and
+/// [`crate::setup_progress::SetupMonitor`].
 #[derive(Debug, Clone, Default)]
 pub struct Found {
     /// The microphone the settings name; none when there is none.
