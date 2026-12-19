@@ -5303,8 +5303,6 @@ node_graph:
         toast_private_to_public: "相手の音声やOCRの文章をVRChatの公開先へつなぐことはできません。"
         toast_guard_bypass: "送信前確認と語句フィルターの保護を迂回する操作はできません。"
         toast_plugin_unavailable: "プラグイン管理と同意ストアが未実装のためオフのまま保ちます。"
-        emergency_restore: "止める前に戻す"
-        emergency_safe_mode_notice: "復帰時に安全モードが {{nodes}} を停止のままにしました。"
         consent_title: "オンにする前の確認"
         consent_target_meta: "{{node}} ・ {{plan}}"
         consent_cancel: "やめておく"

@@ -395,18 +395,15 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         .to_owned();
     assert!(glossary_id.starts_with("node.glossary."));
 
-    // 2. Capture card closeup showing all 3 states side by side:
-    //    - Running (in.mic, green dot)
-    //    - Safe Mode stopped (asr.mic, amber "安全モードで停止中")
-    //    - Input Disconnected (glossary_id right below in.mic, amber "入力が未接続")
-    app.node_graph_mut().set_safe_mode_blocked_nodes(["asr.mic".to_owned()]);
+    // 2. Capture card closeup showing real states side by side (no fabricated Safe Mode state):
+    //    - Configured canonical nodes (in.mic, asr.mic) in their real stopped state
+    //    - Newly placed glossary node (glossary_id) in Input Disconnected state ("入力が未接続")
     app.node_graph_mut().drawer = DetailDrawer::Closed;
     app.node_graph_mut().canvas.camera.zoom = 1.15;
     app.node_graph_mut().canvas.camera.pan_x = 24.0;
     app.node_graph_mut().canvas.camera.pan_y = 20.0;
     step_frames(&mut ctx, &mut target, &mut app, 3);
     save_offscreen_png(&target, "02-card-closeup-states-1280x720.png");
-    app.node_graph_mut().set_safe_mode_blocked_nodes(Vec::<String>::new());
 
     // 3. Pointer wiring + magnetic snap: drag from tx.mic output to glossary input (slightly offset to prove snapping).
     let base_projects = Projects {
@@ -604,7 +601,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
 }
 
 #[test]
-fn emergency_stop_preserves_restore_after_manual_toggle_and_announces_safe_mode_holds() {
+fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mode_state() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut app = run.build_app();
@@ -617,15 +614,40 @@ fn emergency_stop_preserves_restore_after_manual_toggle_and_announces_safe_mode_
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
     assert!(app.node_graph().is_emergency_stopped());
     assert!(app.node_graph().has_pre_stop_snapshot());
+    let captured_ids = app
+        .node_graph()
+        .pre_stop_snapshot()
+        .expect("pre-stop snapshot recorded on StopAll")
+        .active_node_ids
+        .clone();
+    assert!(!captured_ids.is_empty());
 
+    // Decision set 422: unwired restore control and promise MUST NOT appear while stopped.
     let tree = ctx.accessibility();
-    assert!(tree.nodes.iter().any(|(_, n)| {
-        n.role() == Role::Button
-            && n.label().is_some_and(|l| l.contains(&ng::stage2::EMERGENCY_RESTORE.to_string()))
-    }));
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))),
+        "emergency stop banner must remain visible"
+    );
+    assert!(
+        !tree.nodes.iter().any(|(_, n)| {
+            n.label()
+                .is_some_and(|l| l.contains("止める前に戻す") || l.contains("Restore before stop"))
+        }),
+        "unwired restore button/promise must not be exposed in #2465"
+    );
+    assert!(
+        !tree.nodes.iter().any(|(_, n)| {
+            n.label()
+                .is_some_and(|l| l.contains(&ng::stage2::STATUS_PREFIX_SAFE_MODE.to_string()))
+        }),
+        "Safe Mode status must not be fabricated without real host readiness"
+    );
+    assert!(app.node_graph().toast_message().is_none());
     save_offscreen_png(&target, "07-emergency-stop-1280x720.png");
 
-    // Fix 1: Manually toggling a node ON during Emergency Stop must NOT discard "止める前に戻す"!
+    // Manually toggling a node ON during Emergency Stop must NOT discard `pre_stop_snapshot`!
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     let mic_switch = ctx
         .accessibility()
@@ -646,21 +668,38 @@ fn emergency_stop_preserves_restore_after_manual_toggle_and_announces_safe_mode_
     );
     assert!(
         app.node_graph().has_pre_stop_snapshot(),
-        "Fix 1: manual toggle during emergency stop must preserve restore snapshot"
+        "manual toggle during emergency stop must preserve pre_stop_snapshot for follow-up restore"
+    );
+    assert_eq!(
+        app.node_graph().pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
+        Some(captured_ids.as_slice()),
+        "manual toggle must not overwrite captured pre-stop active nodes"
+    );
+    assert!(
+        !ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.label()
+                .is_some_and(|l| l.contains("止める前に戻す") || l.contains("Restore before stop"))
+        }),
+        "restore button must stay hidden after manual toggle as well"
+    );
+    assert!(
+        app.node_graph().toast_message().is_none(),
+        "no fabricated Safe Mode notice may appear without host restore execution"
     );
 
-    // Fix 2: Restoring from Emergency Stop when Safe Mode holds back a node MUST visibly notify!
-    app.node_graph_mut()
-        .set_safe_mode_hold_on_restore(["asr.speaker".to_owned()]);
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::EMERGENCY_RESTORE.to_string());
-    assert!(!app.node_graph().is_emergency_stopped());
-    let toast = app
-        .node_graph()
-        .toast_message()
-        .expect("Fix 2: restore must announce nodes held back by safe mode");
-    assert!(toast.contains("安全モード"), "unexpected safe mode restore toast: {toast}");
-
     run.shutdown();
+}
+
+/// Follow-up specification (decision set 422, deferred to post-merge `settings.rs` / `panel.rs` wiring PR):
+/// Once host-wired Emergency Stop restore is implemented, this test verifies all 3 required cases:
+/// 1. Only non-consent routes that were active before Stop All are restarted through existing readiness checks.
+/// 2. Consent-gated routes (such as Talk AI) stay stopped and display a clear reason on card + notice.
+/// 3. Routes held back by real Safe Mode or failing to restart announce the real host result and retain
+///    `pre_stop_snapshot` so the user can retry.
+#[test]
+#[ignore = "deferred to follow-up PR (decision set 422): host-wired restore in settings.rs with real Safe Mode and consent-gated route holds"]
+fn emergency_stop_restore_follow_up_spec_restarts_non_consent_routes_and_keeps_snapshot_on_failure() {
+    unimplemented!("Implement in the post-merge integration follow-up PR alongside settings.rs host restore wiring");
 }
 
 #[test]

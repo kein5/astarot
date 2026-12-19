@@ -5318,8 +5318,6 @@ node_graph:
         toast_private_to_public: "Blocked: incoming audio or OCR text cannot route directly to public VRChat outputs."
         toast_guard_bypass: "Blocked: send confirmation and word filter guards cannot be bypassed."
         toast_plugin_unavailable: "Plugin execution requires the plugin registry and consent store, so this node stays off."
-        emergency_restore: "Restore before stop"
-        emergency_safe_mode_notice: "Safe mode kept {{nodes}} stopped when restoring."
         consent_title: "Confirm before enabling"
         consent_target_meta: "{{node}} · {{plan}}"
         consent_cancel: "Keep off"

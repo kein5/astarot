@@ -1,6 +1,6 @@
 //! Graph-first settings workspace (Stage 2: variable-height 3-tier cards, per-port wiring,
 //! Add Node & Link Release dialogs, keyboard 2-step wiring, safety boundary enforcement,
-//! marquee multi-selection, and Emergency Stop recovery).
+//! marquee multi-selection, and Emergency Stop state + snapshot preservation).
 
 pub mod canvas;
 pub mod card_frame;
@@ -117,7 +117,9 @@ pub struct GraphToast {
     pub undo_target: Option<(u64, u64)>,
 }
 
-/// Pre-emergency-stop active state preserved so "止める前に戻す" survives manual toggles (Fix 1).
+/// Pre-emergency-stop active state preserved across manual toggles and stop-display exit
+/// so host-wired restore in the follow-up PR can restart only previously active non-consent
+/// routes and retain the snapshot for retry on failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmergencyStopSnapshot {
     pub active_node_ids: Vec<String>,
@@ -264,16 +266,12 @@ pub struct NodeGraphViewState {
     pub template_dialog: TemplateDialog,
     /// First-time confirmation modal for consent-requiring nodes (`core.talk_ai`, `core.chatbox`, `core.plugin`).
     pub pending_consent: Option<PendingConsent>,
-    /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal, safe mode restore).
+    /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal).
     pub toast: Option<GraphToast>,
     /// Snapshot captured when Stop All is clicked, promoted to `pre_stop_snapshot` once core confirms stop.
     pending_stop_snapshot: Option<EmergencyStopSnapshot>,
-    /// Preserved pre-stop snapshot for Emergency Stop recovery (Fix 1 & Fix 2).
+    /// Preserved pre-stop snapshot kept intact for host-wired Emergency Stop restore in follow-up work.
     pre_stop_snapshot: Option<EmergencyStopSnapshot>,
-    /// Node IDs currently held back by Safe Mode (rendered with amber "安全モードで停止中" status).
-    safe_mode_blocked_nodes: BTreeSet<String>,
-    /// Optional simulated Safe Mode restore hold IDs (for deterministic Safe Mode recovery testing).
-    safe_mode_hold_on_restore: BTreeSet<String>,
 }
 
 impl Default for NodeGraphViewState {
@@ -304,8 +302,6 @@ impl Default for NodeGraphViewState {
             toast: None,
             pending_stop_snapshot: None,
             pre_stop_snapshot: None,
-            safe_mode_blocked_nodes: BTreeSet::new(),
-            safe_mode_hold_on_restore: BTreeSet::new(),
         }
     }
 }
@@ -391,24 +387,19 @@ impl NodeGraphViewState {
         self.emergency_stopped
     }
 
-    /// Whether a pre-emergency-stop restore snapshot is preserved ("止める前に戻す").
+    /// Whether a pre-emergency-stop snapshot is preserved for follow-up host-wired restore.
     pub fn has_pre_stop_snapshot(&self) -> bool {
         self.pre_stop_snapshot.is_some()
+    }
+
+    /// Read-only view of the preserved pre-emergency-stop snapshot, if any.
+    pub fn pre_stop_snapshot(&self) -> Option<&EmergencyStopSnapshot> {
+        self.pre_stop_snapshot.as_ref()
     }
 
     /// Current toast message, if any.
     pub fn toast_message(&self) -> Option<&str> {
         self.toast.as_ref().map(|t| t.message.as_str())
-    }
-
-    /// Marks specific node IDs as currently stopped by Safe Mode (for status rendering & restore tests).
-    pub fn set_safe_mode_blocked_nodes(&mut self, ids: impl IntoIterator<Item = String>) {
-        self.safe_mode_blocked_nodes = ids.into_iter().collect();
-    }
-
-    /// Configures node IDs that Safe Mode will hold back when restoring from Emergency Stop.
-    pub fn set_safe_mode_hold_on_restore(&mut self, ids: impl IntoIterator<Item = String>) {
-        self.safe_mode_hold_on_restore = ids.into_iter().collect();
     }
 
     fn capture_stop_snapshot(project: &Project) -> EmergencyStopSnapshot {
@@ -431,48 +422,6 @@ impl NodeGraphViewState {
         self.pending_stop_snapshot = None;
         self.pre_stop_snapshot = Some(Self::capture_stop_snapshot(project));
         self.emergency_stopped = true;
-    }
-
-    /// Restores pre-emergency-stop workflows/nodes and explicitly announces any node held back by Safe Mode (Fix 2).
-    pub fn restore_from_emergency_stop(&mut self, project: &Project, safe_mode_enabled: bool) -> Vec<String> {
-        let Some(snapshot) = self.pre_stop_snapshot.take() else {
-            self.emergency_stopped = false;
-            return Vec::new();
-        };
-        self.emergency_stopped = false;
-        let mut held_names = Vec::new();
-        self.safe_mode_blocked_nodes.clear();
-
-        if safe_mode_enabled {
-            for nid in &snapshot.active_node_ids {
-                if self.safe_mode_hold_on_restore.contains(nid) {
-                    self.safe_mode_blocked_nodes.insert(nid.clone());
-                    let display = project
-                        .graph
-                        .nodes
-                        .iter()
-                        .find(|n| &n.id == nid)
-                        .map(|n| {
-                            n.custom_name()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| display_kind_name(&n.kind))
-                        })
-                        .unwrap_or_else(|| nid.clone());
-                    held_names.push(display);
-                }
-            }
-        }
-
-        if !held_names.is_empty() {
-            let joined = held_names.join(&flow_text::LIST_SEPARATOR.to_string());
-            self.toast = Some(GraphToast {
-                tone: ReadoutTone::Warning,
-                message: tr!(ng::stage2::EMERGENCY_SAFE_MODE_NOTICE, nodes = joined).to_string(),
-                can_undo: false,
-                undo_target: None,
-            });
-        }
-        held_names
     }
 
     /// Returns the live edited project snapshot for testing/inspection.
@@ -731,11 +680,14 @@ impl NodeGraphViewState {
             && !self.emergency_stopped
             && !self.stop_pending
             && !cx.projects.stopping;
+        // Real Safe Mode hold state from core readiness is wired in the follow-up PR;
+        // never fabricate Safe Mode card states or notices from test-only ID sets.
+        let no_safe_mode_holds = BTreeSet::new();
         let catalog = build_node_catalog_with_state(
             &project_snapshot,
             config_summary,
             self.emergency_stopped,
-            &self.safe_mode_blocked_nodes,
+            &no_safe_mode_holds,
             workflow_running,
         );
         let unlocked = !cx.projects.busy;
@@ -764,15 +716,8 @@ impl NodeGraphViewState {
                     // 1. Top bar (Workflow selector, + New, Duplicate | Emergency badge | Common settings, Mute, Stop speech, Stop all).
                     self.render_top_bar(ui, cx, compact, unlocked, &project_snapshot, &mut actions);
 
-                    // 2. Always-visible live status & audience strip OR Emergency Stop recovery box (never hidden below 680px).
-                    self.render_live_audience_strip(
-                        ui,
-                        cx,
-                        compact,
-                        &project_snapshot,
-                        config_summary.safe_mode,
-                        &mut actions,
-                    );
+                    // 2. Always-visible live status & audience strip OR Emergency Stop banner (never hidden below 680px).
+                    self.render_live_audience_strip(ui, cx, compact, &mut actions);
 
                     // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
                     self.render_canvas_toolbar(
@@ -1170,15 +1115,15 @@ impl NodeGraphViewState {
             });
     }
 
-    /// Always-pinned live status strip, or the red-bordered Emergency Stop recovery box when stopped.
+    /// Always-pinned live status strip, or the red-bordered Emergency Stop banner when stopped.
     /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
+    /// Note: one-click restore UI stays hidden until host-wired restart + consent handling lands
+    /// in the follow-up PR (decision set 422); `pre_stop_snapshot` is still preserved in state.
     fn render_live_audience_strip(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
         _compact: bool,
-        project: &Project,
-        safe_mode_enabled: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
@@ -1191,26 +1136,12 @@ impl NodeGraphViewState {
                 .p(theme.spacing.small)
                 .gap(theme.spacing.xsmall)
                 .children(|ui| {
-                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                        ui.column().w_fill().children(|ui| {
-                            status_readout(
-                                ui,
-                                theme,
-                                ReadoutTone::Failed,
-                                &ng::EMERGENCY_STOPPED_BANNER.to_string(),
-                            );
-                        });
-                        if self.pre_stop_snapshot.is_some() {
-                            let restore = ui
-                                .button(tr!(ng::stage2::EMERGENCY_RESTORE))
-                                .small()
-                                .primary()
-                                .response();
-                            if restore.clicked() {
-                                self.restore_from_emergency_stop(project, safe_mode_enabled);
-                            }
-                        }
-                    });
+                    status_readout(
+                        ui,
+                        theme,
+                        ReadoutTone::Failed,
+                        &ng::EMERGENCY_STOPPED_BANNER.to_string(),
+                    );
                 });
             return;
         }
@@ -1237,16 +1168,6 @@ impl NodeGraphViewState {
             ui.column().w_fill().children(|ui| {
                 status_readout(ui, theme, tone, &message);
             });
-            if !(self.stop_pending || cx.projects.stopping) && self.pre_stop_snapshot.is_some() {
-                let restore = ui
-                    .button(tr!(ng::stage2::EMERGENCY_RESTORE))
-                    .small()
-                    .primary()
-                    .response();
-                if restore.clicked() {
-                    self.restore_from_emergency_stop(project, safe_mode_enabled);
-                }
-            }
             if let Some(run_id) = cx.audience.recording_files {
                 let stop_files = ui
                     .button(tr!(flow_text::FILE_STOP))
@@ -3009,5 +2930,97 @@ mod tests {
             tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string(),
             "translate off must preserve localized TRANSLATE_OFF"
         );
+    }
+
+    #[test]
+    fn emergency_stop_hides_restore_control_and_preserves_snapshot_across_live_resume() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.trigger_emergency_stop(&projects.default);
+        assert!(view.is_emergency_stopped());
+        let captured = view
+            .pre_stop_snapshot()
+            .expect("emergency stop must capture pre-stop snapshot")
+            .active_node_ids
+            .clone();
+        assert!(!captured.is_empty());
+
+        struct Host {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            voice: VoiceState,
+            audience: LiveAudienceSummary,
+        }
+        impl cpui::App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &self.voice,
+                    voice_ready: true,
+                    audience: &self.audience,
+                    width: 1200.0,
+                    height: 700.0,
+                };
+                let _ = self.view.show(ui, &cx);
+            }
+        }
+        let mut host = Host {
+            view,
+            projects,
+            theme: SegalTheme::dark_studio().with_reduced_motion(true),
+            voice: VoiceState::default(),
+            audience: LiveAudienceSummary::default(),
+        };
+        let mut ctx = cpui::Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+
+        // 1. While emergency-stopped: banner is visible, NO restore button/promise, NO fabricated safe mode status.
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let stopped_labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(stopped_labels.iter().any(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string())));
+        assert!(
+            !stopped_labels.iter().any(|l| l.contains("止める前に戻す") || l.contains("Restore before stop")),
+            "stopped UI must not expose unwired restore control or promise"
+        );
+        assert!(
+            !stopped_labels.iter().any(|l| l.contains(&ng::stage2::STATUS_PREFIX_SAFE_MODE.to_string())),
+            "UI must not fabricate Safe Mode status"
+        );
+        assert!(host.view.toast_message().is_none());
+
+        // 2. When a live route resumes externally: emergency_stopped clears, live audience shows,
+        //    NO restore button appears, and pre_stop_snapshot STILL remains preserved!
+        host.audience.active_routes = vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()];
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert!(!host.view.is_emergency_stopped());
+        assert_eq!(
+            host.view.pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
+            Some(captured.as_slice()),
+            "clearing emergency_stopped on live resume must NOT discard pre_stop_snapshot"
+        );
+        let resumed_labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(
+            !resumed_labels.iter().any(|l| l.contains("止める前に戻す") || l.contains("Restore before stop")),
+            "resumed UI must not expose unwired restore control"
+        );
+        assert!(resumed_labels.iter().any(|l| l.contains(&ng::LIVE_AUDIENCE_CAPTIONS.to_string())));
     }
 }
