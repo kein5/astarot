@@ -1,23 +1,20 @@
-//! Graph-first settings workspace (Report C: "graph-first" design).
-//!
-//! Layout structure:
-//! - Top bar: Route preset selector, Duplicate, Common settings, Mute, Stop speech, Stop all.
-//! - Live status strip (pinned outside zoom/drawer): active routes & who can hear/see them.
-//! - Canvas toolbar: Search & List (`/`), To selection, Undo/Redo, wheel mode, zoom controls, Fit view (`0`).
-//! - Central workspace: full canvas when unselected; right pane (30%, 320–400px) at >= 960px or
-//!   bottom pane (44%, 145–320px) below 960px when a node or Search & List is open; vertical flow
-//!   below 620px without altering saved `[x, y]` coordinates.
-//! - Bottom bar: active plan name, draft/unapplied/stopped status, plan name input, Discard, Save,
-//!   and Stop all & Apply.
+//! Graph-first settings workspace (Stage 2: variable-height 3-tier cards, per-port wiring,
+//! Add Node & Link Release dialogs, keyboard 2-step wiring, safety boundary enforcement,
+//! marquee multi-selection, and Emergency Stop recovery).
 
 pub mod canvas;
+pub mod card_frame;
+pub mod catalog;
 pub mod inspector;
 pub mod search;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use astarot_core::controller::messages::plan::Project;
-use astarot_core::controller::messages::plan::free_graph::default_xy;
+use astarot_core::controller::messages::plan::free_graph::{
+    ConnectOutcome, GraphEditError, WorkflowTemplate, default_xy, ports_for_kind,
+    requires_consent_kind,
+};
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
@@ -25,14 +22,20 @@ use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, idle_danger_theme, status_readout};
+use serde_json::json;
 
 use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
 use crate::voice_controls::VoiceState;
 
-use self::canvas::{CanvasEvent, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
+use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
+use self::card_frame::PortDirection;
+use self::catalog::{
+    AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, TemplateDialog,
+    TemplateDialogAction, display_kind_name, show_consent_dialog,
+};
 use self::inspector::{InspectorAction, show_inspector};
-use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog};
+use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// Breakpoint (logical px at 100% UI scale) switching the detail drawer from bottom to right (Report C §2).
 pub const RIGHT_DRAWER_BREAKPOINT: f32 = 960.0;
@@ -79,6 +82,21 @@ pub enum NodeGraphAction {
     ToggleMute,
     StopFiles(u64),
     PersistViewState(Box<GraphViewState>),
+}
+
+/// Dismissible workspace toast with an optional Undo action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphToast {
+    pub tone: ReadoutTone,
+    pub message: String,
+    pub can_undo: bool,
+}
+
+/// Pre-emergency-stop active state preserved so "止める前に戻す" survives manual toggles (Fix 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmergencyStopSnapshot {
+    pub active_node_ids: Vec<String>,
+    pub manual_overrides: BTreeSet<String>,
 }
 
 /// Per-plan draft and undo/redo history so switching plans preserves unsaved drafts (Report C §3).
@@ -134,7 +152,7 @@ pub struct GraphLayoutMetrics {
 }
 
 /// Stateful graph-first workspace.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NodeGraphView {
     /// Currently displayed plan ID (`0` = default, or saved plan ID, or `u64::MAX` for an unsaved new copy).
     current_plan_id: u64,
@@ -151,13 +169,52 @@ pub struct NodeGraphView {
     search: SearchPanel,
     focus_inspector_next: bool,
     pub metrics: GraphLayoutMetrics,
+    /// Add Node / Link Release modal dialog.
+    pub add_dialog: AddNodeDialog,
+    /// New Workflow from Template modal dialog (5 bundled templates + Empty workflow).
+    pub template_dialog: TemplateDialog,
+    /// First-time confirmation modal for consent-requiring nodes (`core.talk_ai`, `core.chatbox`, `core.plugin`).
+    pub pending_consent: Option<PendingConsent>,
+    /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal, safe mode restore).
+    pub toast: Option<GraphToast>,
+    /// Emergency stop state & preserved pre-stop snapshot (Fix 1 & Fix 2).
+    emergency_stopped: bool,
+    pre_stop_snapshot: Option<EmergencyStopSnapshot>,
+    /// Node IDs currently held back by Safe Mode (rendered with amber "安全モードで停止中" status).
+    safe_mode_blocked_nodes: BTreeSet<String>,
+    /// Optional simulated Safe Mode restore hold IDs (for deterministic Safe Mode recovery testing).
+    safe_mode_hold_on_restore: BTreeSet<String>,
+}
+
+impl Default for NodeGraphView {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl NodeGraphView {
     pub fn new() -> Self {
         Self {
+            current_plan_id: 0,
+            drafts: HashMap::new(),
+            view_state: GraphViewState::default(),
+            view_state_loaded: false,
             needs_initial_fit: true,
-            ..Self::default()
+            view_state_dirty: false,
+            canvas: GraphCanvas::new(),
+            drawer: DetailDrawer::Closed,
+            previous_drawer: None,
+            search: SearchPanel::default(),
+            focus_inspector_next: false,
+            metrics: GraphLayoutMetrics::default(),
+            add_dialog: AddNodeDialog::default(),
+            template_dialog: TemplateDialog::default(),
+            pending_consent: None,
+            toast: None,
+            emergency_stopped: false,
+            pre_stop_snapshot: None,
+            safe_mode_blocked_nodes: BTreeSet::new(),
+            safe_mode_hold_on_restore: BTreeSet::new(),
         }
     }
 
@@ -168,7 +225,6 @@ impl NodeGraphView {
         }
         self.view_state_loaded = true;
         self.view_state = state;
-        // Reopen last edited plan if it still exists; otherwise fall back to default (0).
         let target_id = if self.view_state.last_plan_id == 0
             || projects.saved.iter().any(|p| p.id == self.view_state.last_plan_id)
         {
@@ -210,6 +266,88 @@ impl NodeGraphView {
         }
     }
 
+    /// Whether the workspace is currently in Emergency Stop mode.
+    pub fn is_emergency_stopped(&self) -> bool {
+        self.emergency_stopped
+    }
+
+    /// Whether a pre-emergency-stop restore snapshot is preserved ("止める前に戻す").
+    pub fn has_pre_stop_snapshot(&self) -> bool {
+        self.pre_stop_snapshot.is_some()
+    }
+
+    /// Current toast message, if any.
+    pub fn toast_message(&self) -> Option<&str> {
+        self.toast.as_ref().map(|t| t.message.as_str())
+    }
+
+    /// Marks specific node IDs as currently stopped by Safe Mode (for status rendering & restore tests).
+    pub fn set_safe_mode_blocked_nodes(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.safe_mode_blocked_nodes = ids.into_iter().collect();
+    }
+
+    /// Configures node IDs that Safe Mode will hold back when restoring from Emergency Stop.
+    pub fn set_safe_mode_hold_on_restore(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.safe_mode_hold_on_restore = ids.into_iter().collect();
+    }
+
+    /// Enters Emergency Stop immediately without altering individual node on/off settings.
+    pub fn trigger_emergency_stop(&mut self, project: &Project) {
+        let active_node_ids: Vec<String> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| project.graph.node_is_enabled(&n.id, &project.routes))
+            .map(|n| n.id.clone())
+            .collect();
+        self.pre_stop_snapshot = Some(EmergencyStopSnapshot {
+            active_node_ids,
+            manual_overrides: BTreeSet::new(),
+        });
+        self.emergency_stopped = true;
+    }
+
+    /// Restores pre-emergency-stop workflows/nodes and explicitly announces any node held back by Safe Mode (Fix 2).
+    pub fn restore_from_emergency_stop(&mut self, project: &Project, safe_mode_enabled: bool) -> Vec<String> {
+        let Some(snapshot) = self.pre_stop_snapshot.take() else {
+            self.emergency_stopped = false;
+            return Vec::new();
+        };
+        self.emergency_stopped = false;
+        let mut held_names = Vec::new();
+        self.safe_mode_blocked_nodes.clear();
+
+        if safe_mode_enabled {
+            for nid in &snapshot.active_node_ids {
+                if self.safe_mode_hold_on_restore.contains(nid) {
+                    self.safe_mode_blocked_nodes.insert(nid.clone());
+                    let display = project
+                        .graph
+                        .nodes
+                        .iter()
+                        .find(|n| &n.id == nid)
+                        .map(|n| {
+                            n.custom_name()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| display_kind_name(&n.kind))
+                        })
+                        .unwrap_or_else(|| nid.clone());
+                    held_names.push(display);
+                }
+            }
+        }
+
+        if !held_names.is_empty() {
+            let joined = held_names.join(&flow_text::LIST_SEPARATOR.to_string());
+            self.toast = Some(GraphToast {
+                tone: ReadoutTone::Warning,
+                message: tr!(ng::stage2::EMERGENCY_SAFE_MODE_NOTICE, nodes = joined).to_string(),
+                can_undo: false,
+            });
+        }
+        held_names
+    }
+
     /// Returns the live edited project snapshot for testing/inspection.
     pub fn current_project(&self, projects: &Projects) -> Project {
         if let Some(draft) = self.drafts.get(&self.current_plan_id) {
@@ -233,7 +371,6 @@ impl NodeGraphView {
 
     fn ensure_draft(&mut self, projects: &Projects) {
         if self.current_plan_id == 0 {
-            // Default plan tracks live config unless duplicated.
             let fresh = projects.default.clone();
             self.drafts.insert(0, PlanDraft::new(fresh));
             return;
@@ -279,6 +416,14 @@ impl NodeGraphView {
         self.previous_drawer = None;
         self.search.clear();
         self.canvas.cancel_drag();
+        self.canvas.selected_edge = None;
+        self.canvas.placing_kind = None;
+        self.canvas.keyboard_wire = None;
+        self.canvas.inline_rename = None;
+        self.canvas.multi_selected.clear();
+        self.add_dialog.close();
+        self.template_dialog.close();
+        self.pending_consent = None;
         self.ensure_draft(projects);
         if let Some(vp) = self.view_state.viewport_for(plan_id) {
             self.canvas.camera.zoom = vp.zoom;
@@ -303,7 +448,31 @@ impl NodeGraphView {
         self.current_plan_id = u64::MAX;
     }
 
-    /// Renders the complete C-plan node graph workspace and returns host actions.
+    fn ensure_editable_draft(&mut self, projects: &Projects) {
+        if self.current_plan_id == 0 {
+            self.promote_default_to_draft(projects);
+        }
+    }
+
+    fn undo_current(&mut self) -> bool {
+        if self.current_plan_id == 0 {
+            return false;
+        }
+        self.drafts
+            .get_mut(&self.current_plan_id)
+            .is_some_and(PlanDraft::undo)
+    }
+
+    fn redo_current(&mut self) -> bool {
+        if self.current_plan_id == 0 {
+            return false;
+        }
+        self.drafts
+            .get_mut(&self.current_plan_id)
+            .is_some_and(PlanDraft::redo)
+    }
+
+    /// Renders the complete Stage 2 node graph workspace and returns host actions.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
         let theme = cx.theme;
@@ -314,24 +483,42 @@ impl NodeGraphView {
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT * scale;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
-        // Keyboard Undo / Redo (when not typing inside a text input).
-        if ui.input().preedit.is_empty() && self.current_plan_id != 0 {
-            if ui.take_key(Key::Undo)
-                && let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-            {
-                draft.undo();
-            } else if ui.take_key(Key::Redo)
-                && let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-            {
-                draft.redo();
+        // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
+        // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
+        let modal_open =
+            self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
+        if ui.input().preedit.is_empty() {
+            if modal_open && ui.take_key(Key::Escape) {
+                if self.pending_consent.is_some() {
+                    self.pending_consent = None;
+                } else if self.template_dialog.open {
+                    self.template_dialog.close();
+                } else if self.add_dialog.is_open() {
+                    self.add_dialog.close();
+                }
+            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0 {
+                if ui.take_key(Key::Undo) {
+                    self.undo_current();
+                } else if ui.take_key(Key::Redo) {
+                    self.redo_current();
+                }
             }
         }
 
         let project_snapshot = self.current_project(cx.projects);
-        let catalog = build_node_catalog(&project_snapshot);
+        let config_summary = &cx.projects.default.config_summary;
+        let workflow_running = !self.emergency_stopped;
+        let catalog = build_node_catalog_with_state(
+            &project_snapshot,
+            config_summary,
+            self.emergency_stopped,
+            &self.safe_mode_blocked_nodes,
+            workflow_running,
+        );
         let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
         let dirty = self.is_dirty(cx.projects);
         let unlocked = !cx.projects.busy;
+        let can_edit_graph = project_snapshot.unresolved.is_empty() && unlocked && !modal_open;
 
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
@@ -341,193 +528,225 @@ impl NodeGraphView {
             self.needs_initial_fit = false;
         }
 
-        ui.column()
-            .fill()
-            .gap(theme.spacing.xsmall)
-            .bg(theme.palette.canvas)
-            .children(|ui| {
-                // 1. Top bar (Route preset selector | Common settings, Mute, Stop speech, Stop all).
-                self.render_top_bar(ui, cx, unlocked, &mut actions);
+        let mut add_dialog_action = None;
+        let mut template_dialog_action = None;
+        let mut consent_action = None;
 
-                // 2. Always-visible live status & audience strip (never hidden by zoom or panels).
-                self.render_live_audience_strip(ui, cx, &mut actions);
+        ui.stack().fill().children(|ui| {
+            ui.column()
+                .fill()
+                .gap(theme.spacing.xsmall)
+                .bg(theme.palette.canvas)
+                .children(|ui| {
+                    // 1. Top bar (Route preset selector | Emergency badge | Common settings, Mute, Stop speech, Stop all).
+                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
 
-                // 3. Canvas toolbar (Search & list, To selection, Undo/Redo | Wheel mode, Zoom, Fit).
-                self.render_canvas_toolbar(ui, theme, &project_snapshot, &catalog, &mut actions);
+                    // 2. Always-visible live status & audience strip OR Emergency Stop recovery box.
+                    self.render_live_audience_strip(ui, cx, &project_snapshot, config_summary.safe_mode, &mut actions);
 
-                // 4. Central area: canvas + responsive right (>= 960px) or bottom (< 960px) drawer.
-                let body_h = (cx.height - 170.0).max(200.0);
-                let drawer_w = if right_drawer && drawer_open {
-                    (cx.width * 0.30).clamp(320.0 * scale, 400.0 * scale)
-                } else {
-                    0.0
-                };
-                let drawer_h = if !right_drawer && drawer_open {
-                    let target = (body_h * 0.44).clamp(145.0 * scale, 320.0 * scale);
-                    target.min(body_h * 0.50)
-                } else {
-                    0.0
-                };
-                self.metrics = GraphLayoutMetrics {
-                    vertical_mode,
-                    right_drawer,
-                    drawer_open,
-                    canvas_w: if right_drawer { (cx.width - drawer_w).max(0.0) } else { cx.width },
-                    canvas_h: if !right_drawer { (body_h - drawer_h).max(0.0) } else { body_h },
-                    drawer_w,
-                    drawer_h,
-                };
+                    // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
+                    self.render_canvas_toolbar(ui, theme, &project_snapshot, &catalog, unlocked, &mut actions);
 
-                let selected_id_owned = self.selected_node_id().map(str::to_owned);
-                let mut canvas_events = Vec::new();
-                let mut inspector_action = None;
-                let mut search_action = None;
-                let mut return_to_default = false;
+                    // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
+                    self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
 
-                if !project_snapshot.unresolved.is_empty() {
-                    let kinds = project_snapshot.unresolved.join(", ");
-                    ui.column()
-                        .fill()
-                        .p(theme.spacing.large)
-                        .gap(theme.spacing.medium)
-                        .bg(theme.palette.rail)
-                        .rounded(theme.radii.control)
-                        .border(1.0, theme.palette.border)
-                        .children(|ui| {
-                            ui.heading(tr!(ng::STATE_READ_ONLY))
-                                .text_size(theme.typography.subheading)
-                                .font_weight(FontWeight::SEMIBOLD);
-                            status_readout(
-                                ui,
-                                theme,
-                                ReadoutTone::Warning,
-                                &tr!(ng::UNRESOLVED_NOTICE, kinds = kinds).to_string(),
-                            );
-                            let back_btn = ui
-                                .button(tr!(ng::PRESET_DEFAULT))
-                                .small()
-                                .primary()
-                                .response();
-                            if back_btn.clicked() {
-                                return_to_default = true;
-                            }
-                        });
-                } else {
-                let render_drawer = |ui: &mut Ui<'_>,
-                                     drawer: &DetailDrawer,
-                                     search_panel: &mut SearchPanel,
-                                     focus_inspector: &mut bool,
-                                     insp_out: &mut Option<InspectorAction>,
-                                     search_out: &mut Option<SearchAction>| {
-                    match drawer {
-                        DetailDrawer::Closed => {}
-                        DetailDrawer::Node(node_id) => {
-                            if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
-                                *insp_out = show_inspector(
+                    // 4. Central area: canvas + responsive right (>= 960px) or bottom (< 960px) drawer.
+                    let body_h = (cx.height - 170.0).max(200.0);
+                    let drawer_w = if right_drawer && drawer_open {
+                        (cx.width * 0.30).clamp(320.0 * scale, 400.0 * scale)
+                    } else {
+                        0.0
+                    };
+                    let drawer_h = if !right_drawer && drawer_open {
+                        let target = (body_h * 0.44).clamp(145.0 * scale, 320.0 * scale);
+                        target.min(body_h * 0.50)
+                    } else {
+                        0.0
+                    };
+                    self.metrics = GraphLayoutMetrics {
+                        vertical_mode,
+                        right_drawer,
+                        drawer_open,
+                        canvas_w: if right_drawer { (cx.width - drawer_w).max(0.0) } else { cx.width },
+                        canvas_h: if !right_drawer { (body_h - drawer_h).max(0.0) } else { body_h },
+                        drawer_w,
+                        drawer_h,
+                    };
+
+                    let selected_id_owned = self.selected_node_id().map(str::to_owned);
+                    let mut canvas_events = Vec::new();
+                    let mut inspector_action = None;
+                    let mut search_action = None;
+                    let mut return_to_default = false;
+
+                    if !project_snapshot.unresolved.is_empty() {
+                        let kinds = project_snapshot.unresolved.join(", ");
+                        ui.column()
+                            .fill()
+                            .p(theme.spacing.large)
+                            .gap(theme.spacing.medium)
+                            .bg(theme.palette.rail)
+                            .rounded(theme.radii.control)
+                            .border(1.0, theme.palette.border)
+                            .children(|ui| {
+                                ui.heading(tr!(ng::STATE_READ_ONLY))
+                                    .text_size(theme.typography.subheading)
+                                    .font_weight(FontWeight::SEMIBOLD);
+                                status_readout(
                                     ui,
                                     theme,
-                                    &project_snapshot,
-                                    meta,
-                                    is_editable_copy,
-                                    unlocked,
-                                    focus_inspector,
+                                    ReadoutTone::Warning,
+                                    &tr!(ng::UNRESOLVED_NOTICE, kinds = kinds).to_string(),
                                 );
+                                let back_btn = ui
+                                    .button(tr!(ng::PRESET_DEFAULT))
+                                    .small()
+                                    .primary()
+                                    .response();
+                                if back_btn.clicked() {
+                                    return_to_default = true;
+                                }
+                            });
+                    } else {
+                        let render_drawer = |ui: &mut Ui<'_>,
+                                             drawer: &DetailDrawer,
+                                             search_panel: &mut SearchPanel,
+                                             focus_inspector: &mut bool,
+                                             insp_out: &mut Option<InspectorAction>,
+                                             search_out: &mut Option<SearchAction>| {
+                            match drawer {
+                                DetailDrawer::Closed => {}
+                                DetailDrawer::Node(node_id) => {
+                                    if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
+                                        *insp_out = show_inspector(
+                                            ui,
+                                            theme,
+                                            &project_snapshot,
+                                            meta,
+                                            is_editable_copy,
+                                            unlocked,
+                                            focus_inspector,
+                                        );
+                                    }
+                                }
+                                DetailDrawer::Search => {
+                                    *search_out = search_panel.show(
+                                        ui,
+                                        theme,
+                                        &catalog,
+                                        selected_id_owned.as_deref(),
+                                    );
+                                }
                             }
-                        }
-                        DetailDrawer::Search => {
-                            *search_out = search_panel.show(
-                                ui,
-                                theme,
-                                &catalog,
-                                selected_id_owned.as_deref(),
-                            );
+                        };
+
+                        if right_drawer {
+                            ui.row().fill().gap(theme.spacing.small).children(|ui| {
+                                ui.column().fill().children(|ui| {
+                                    canvas_events = self.canvas.show(
+                                        ui,
+                                        theme,
+                                        &project_snapshot,
+                                        &catalog,
+                                        selected_id_owned.as_deref(),
+                                        self.view_state.wheel_zoom,
+                                        can_edit_graph,
+                                        vertical_mode,
+                                        self.emergency_stopped,
+                                    );
+                                });
+                                if drawer_open {
+                                    ui.column()
+                                        .w(drawer_w)
+                                        .h_fill()
+                                        .rounded(theme.radii.control)
+                                        .border(1.0, theme.palette.border)
+                                        .children(|ui| {
+                                            render_drawer(
+                                                ui,
+                                                &self.drawer,
+                                                &mut self.search,
+                                                &mut self.focus_inspector_next,
+                                                &mut inspector_action,
+                                                &mut search_action,
+                                            );
+                                        });
+                                }
+                            });
+                        } else {
+                            ui.column().fill().gap(theme.spacing.small).children(|ui| {
+                                ui.column().fill().children(|ui| {
+                                    canvas_events = self.canvas.show(
+                                        ui,
+                                        theme,
+                                        &project_snapshot,
+                                        &catalog,
+                                        selected_id_owned.as_deref(),
+                                        self.view_state.wheel_zoom,
+                                        can_edit_graph,
+                                        vertical_mode,
+                                        self.emergency_stopped,
+                                    );
+                                });
+                                if drawer_open {
+                                    ui.column()
+                                        .w_fill()
+                                        .h(drawer_h)
+                                        .rounded(theme.radii.control)
+                                        .border(1.0, theme.palette.border)
+                                        .children(|ui| {
+                                            render_drawer(
+                                                ui,
+                                                &self.drawer,
+                                                &mut self.search,
+                                                &mut self.focus_inspector_next,
+                                                &mut inspector_action,
+                                                &mut search_action,
+                                            );
+                                        });
+                                }
+                            });
                         }
                     }
-                };
 
-                if right_drawer {
-                    ui.row().fill().gap(theme.spacing.small).children(|ui| {
-                        ui.column().fill().children(|ui| {
-                            canvas_events = self.canvas.show(
-                                ui,
-                                theme,
-                                &project_snapshot,
-                                &catalog,
-                                selected_id_owned.as_deref(),
-                                self.view_state.wheel_zoom,
-                                project_snapshot.unresolved.is_empty(),
-                                vertical_mode,
-                            );
-                        });
-                        if drawer_open {
-                            ui.column()
-                                .w(drawer_w)
-                                .h_fill()
-                                .rounded(theme.radii.control)
-                                .border(1.0, theme.palette.border)
-                                .children(|ui| {
-                                    render_drawer(
-                                        ui,
-                                        &self.drawer,
-                                        &mut self.search,
-                                        &mut self.focus_inspector_next,
-                                        &mut inspector_action,
-                                        &mut search_action,
-                                    );
-                                });
-                        }
-                    });
-                } else {
-                    ui.column().fill().gap(theme.spacing.small).children(|ui| {
-                        ui.column().fill().children(|ui| {
-                            canvas_events = self.canvas.show(
-                                ui,
-                                theme,
-                                &project_snapshot,
-                                &catalog,
-                                selected_id_owned.as_deref(),
-                                self.view_state.wheel_zoom,
-                                project_snapshot.unresolved.is_empty(),
-                                vertical_mode,
-                            );
-                        });
-                        if drawer_open {
-                            ui.column()
-                                .w_fill()
-                                .h(drawer_h)
-                                .rounded(theme.radii.control)
-                                .border(1.0, theme.palette.border)
-                                .children(|ui| {
-                                    render_drawer(
-                                        ui,
-                                        &self.drawer,
-                                        &mut self.search,
-                                        &mut self.focus_inspector_next,
-                                        &mut inspector_action,
-                                        &mut search_action,
-                                    );
-                                });
-                        }
-                    });
-                }
-                }
+                    if return_to_default {
+                        self.switch_plan(0, cx.projects);
+                    }
 
-                if return_to_default {
-                    self.switch_plan(0, cx.projects);
-                }
+                    // Apply canvas, search, and inspector events.
+                    self.apply_canvas_events(canvas_events, &project_snapshot, cx.projects);
+                    if let Some(sa) = search_action {
+                        self.apply_search_action(sa, &project_snapshot);
+                    }
+                    if let Some(ia) = inspector_action {
+                        self.apply_inspector_action(ia, cx.projects, &mut actions);
+                    }
 
-                // Apply canvas, search, and inspector events.
-                self.apply_canvas_events(canvas_events, &project_snapshot, cx.projects);
-                if let Some(sa) = search_action {
-                    self.apply_search_action(sa, &project_snapshot);
-                }
-                if let Some(ia) = inspector_action {
-                    self.apply_inspector_action(ia, cx.projects, &mut actions);
-                }
+                    // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
+                    self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                });
 
-                // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
-                self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
-            });
+            // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
+            if self.add_dialog.is_open() {
+                add_dialog_action = self.add_dialog.show(ui, theme);
+            }
+            if self.template_dialog.open {
+                template_dialog_action = self.template_dialog.show(ui, theme);
+            }
+            if let Some(pending) = self.pending_consent.as_mut() {
+                consent_action = show_consent_dialog(ui, theme, pending);
+            }
+        });
+
+        if let Some(action) = add_dialog_action {
+            self.apply_add_dialog_action(action, cx.projects);
+        }
+        if let Some(action) = template_dialog_action {
+            self.apply_template_dialog_action(action, cx.projects);
+        }
+        if let Some(action) = consent_action {
+            self.apply_consent_action(action, cx.projects);
+        }
 
         if std::mem::take(&mut self.view_state_dirty) {
             actions.push(NodeGraphAction::PersistViewState(Box::new(self.view_state.clone())));
@@ -540,10 +759,10 @@ impl NodeGraphView {
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
         unlocked: bool,
+        project: &Project,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        // Build preset options: Default (0) + saved plans + unsaved copy if active.
         let mut options: Vec<(String, String)> = Vec::new();
         options.push(("0".to_owned(), ng::PRESET_DEFAULT.to_string()));
         for p in &cx.projects.saved {
@@ -572,15 +791,14 @@ impl NodeGraphView {
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                // Left: Route preset selector + Duplicate button.
-                ui.text(tr!(ng::ROUTE_PRESET))
+                ui.text(tr!(ng::stage2::WORKFLOW_SELECTOR))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.secondary_text);
                 let _sel = ui
                     .select(&mut chosen_key, &options)
                     .w(200.0)
                     .disabled(!unlocked)
-                    .aria_label(tr!(ng::ROUTE_PRESET))
+                    .aria_label(tr!(ng::stage2::WORKFLOW_SELECTOR))
                     .response();
                 if chosen_key != self.current_plan_id.to_string()
                     && let Ok(parsed_id) = chosen_key.parse::<u64>()
@@ -588,17 +806,41 @@ impl NodeGraphView {
                     self.switch_plan(parsed_id, cx.projects);
                 }
 
+                let new_from_tpl = ui
+                    .button(tr!(ng::stage2::NEW_WORKFLOW))
+                    .small()
+                    .outline()
+                    .disabled(!unlocked)
+                    .response();
+                if new_from_tpl.clicked() && unlocked {
+                    self.template_dialog.open_dialog();
+                }
+
                 let dup = ui
                     .button(tr!(ng::DUPLICATE_PLAN))
                     .small()
                     .outline()
-                    .disabled(!unlocked || !self.current_project(cx.projects).unresolved.is_empty())
+                    .disabled(!unlocked || !project.unresolved.is_empty())
                     .response();
                 if dup.clicked() {
                     self.promote_default_to_draft(cx.projects);
                 }
 
-                // Right: Common settings + Mute + Stop speech + Stop all (never hidden in a menu).
+                if self.emergency_stopped {
+                    ui.row()
+                        .bg(theme.palette.state_failed.alpha(0.18))
+                        .rounded(theme.radii.control)
+                        .border(1.0, theme.palette.state_failed)
+                        .px(theme.spacing.small)
+                        .py(3.0)
+                        .children(|ui| {
+                            ui.text(tr!(ng::stage2::EMERGENCY_BADGE))
+                                .text_size(theme.typography.description)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.palette.state_failed);
+                        });
+                }
+
                 let common = ui
                     .button(tr!(ng::COMMON_SETTINGS))
                     .small()
@@ -650,19 +892,55 @@ impl NodeGraphView {
                         .response()
                 });
                 if stop_all.clicked() && unlocked {
+                    self.trigger_emergency_stop(project);
                     actions.push(NodeGraphAction::StopAll);
                 }
             });
     }
 
-    /// Always-pinned one-line Winc-style status strip showing which routes are running and who can hear them.
+    /// Always-pinned live status strip, or the red-bordered Emergency Stop recovery box when stopped.
     fn render_live_audience_strip(
-        &self,
+        &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        project: &Project,
+        safe_mode_enabled: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
+        if self.emergency_stopped || self.pre_stop_snapshot.is_some() {
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.state_failed.alpha(0.12))
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.state_failed)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        ui.text(tr!(ng::stage2::EMERGENCY_TITLE))
+                            .text_size(theme.typography.body)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.palette.state_failed);
+                        ui.text(tr!(ng::stage2::EMERGENCY_BODY))
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.text)
+                            .w_fill()
+                            .truncate();
+                    });
+                    let restore = ui
+                        .button(tr!(ng::stage2::EMERGENCY_RESTORE))
+                        .small()
+                        .primary()
+                        .w_fill()
+                        .response();
+                    if restore.clicked() {
+                        self.restore_from_emergency_stop(project, safe_mode_enabled);
+                    }
+                });
+            return;
+        }
+
         let (tone, message) = if cx.audience.active_routes.is_empty() && cx.audience.recording_files.is_none() {
             (ReadoutTone::Info, ng::LIVE_STRIP_IDLE.to_string())
         } else {
@@ -702,6 +980,7 @@ impl NodeGraphView {
         theme: &SegalTheme,
         project: &Project,
         catalog: &[NodeMeta],
+        unlocked: bool,
         _actions: &mut Vec<NodeGraphAction>,
     ) {
         let can_undo = self
@@ -713,12 +992,24 @@ impl NodeGraphView {
             .get(&self.current_plan_id)
             .is_some_and(|d| !d.redo.is_empty());
         let has_selection = self.selected_node_id().is_some();
+        let can_add = unlocked && project.unresolved.is_empty();
 
         ui.flow()
             .w_fill()
             .gap(theme.spacing.xsmall)
             .items_center()
             .children(|ui| {
+                // Top-left "+ Add node" primary entry point per screen rules.
+                let add_btn = ui
+                    .button(tr!(ng::stage2::ADD_NODE))
+                    .small()
+                    .primary()
+                    .disabled(!can_add)
+                    .response();
+                if add_btn.clicked() && can_add {
+                    self.add_dialog.open(AddDialogMode::Palette);
+                }
+
                 let mut search_open = matches!(self.drawer, DetailDrawer::Search);
                 let search_btn = ui
                     .toggle(&mut search_open, tr!(ng::SEARCH_LIST))
@@ -730,6 +1021,30 @@ impl NodeGraphView {
                         self.open_search();
                     } else {
                         self.close_search();
+                    }
+                }
+
+                // Keyboard 2-step wiring entry button for the selected or focused node.
+                let wire_source = self
+                    .selected_node_id()
+                    .or(self.canvas.roving_focus_id.as_deref())
+                    .map(str::to_owned);
+                let kb_wire_btn = ui
+                    .button(tr!(ng::stage2::KEYBOARD_WIRE_BUTTON))
+                    .small()
+                    .outline()
+                    .disabled(!can_add || wire_source.is_none())
+                    .response();
+                if kb_wire_btn.clicked()
+                    && can_add
+                    && let Some(src_id) = wire_source
+                {
+                    if !self.canvas.start_keyboard_wire(&src_id, project) {
+                        self.toast = Some(GraphToast {
+                            tone: ReadoutTone::Info,
+                            message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
+                            can_undo: false,
+                        });
                     }
                 }
 
@@ -750,10 +1065,8 @@ impl NodeGraphView {
                     .outline()
                     .disabled(!can_undo)
                     .response();
-                if undo.clicked()
-                    && let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-                {
-                    draft.undo();
+                if undo.clicked() {
+                    self.undo_current();
                 }
 
                 let redo = ui
@@ -762,10 +1075,8 @@ impl NodeGraphView {
                     .outline()
                     .disabled(!can_redo)
                     .response();
-                if redo.clicked()
-                    && let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-                {
-                    draft.redo();
+                if redo.clicked() {
+                    self.redo_current();
                 }
 
                 let wheel_label = if self.view_state.wheel_zoom {
@@ -805,6 +1116,133 @@ impl NodeGraphView {
                     }
                 }
             });
+    }
+
+    fn render_active_banners(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        project: &Project,
+        catalog: &[NodeMeta],
+        projects: &Projects,
+    ) {
+        // 1. Placement Mode top banner.
+        if let Some(kind) = self.canvas.placing_kind.clone() {
+            let kind_name = display_kind_name(&kind);
+            let msg = tr!(ng::stage2::PLACEMENT_BANNER, kind = kind_name).to_string();
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    status_readout(ui, theme, ReadoutTone::Active, &msg);
+                });
+                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                if cancel.clicked() {
+                    self.canvas.placing_kind = None;
+                }
+            });
+        }
+
+        // 2. Keyboard 2-step wiring status banner.
+        if let Some(kw) = self.canvas.keyboard_wire.clone() {
+            let from_name = catalog
+                .iter()
+                .find(|m| m.id == kw.from_node)
+                .map(|m| m.title.clone())
+                .unwrap_or_else(|| kw.from_node.clone());
+            let msg = tr!(
+                ng::stage2::KEYBOARD_WIRE_BANNER,
+                from = from_name,
+                current = kw.candidate_index + 1,
+                total = kw.candidates.len()
+            )
+            .to_string();
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    status_readout(ui, theme, ReadoutTone::Active, &msg);
+                });
+                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                if cancel.clicked() {
+                    self.canvas.keyboard_wire = None;
+                }
+            });
+        }
+
+        // 3. Multi-selection Toolbox (Align left / Align top / Duplicate / Delete).
+        if self.canvas.multi_selected.len() >= 2 {
+            let count = self.canvas.multi_selected.len();
+            let mut align_left = false;
+            let mut align_top = false;
+            let mut dup_multi = false;
+            let mut del_multi = false;
+            ui.row()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .px(theme.spacing.small)
+                .py(4.0)
+                .gap(theme.spacing.small)
+                .items_center()
+                .children(|ui| {
+                    ui.text(tr!(ng::stage2::SELECTION_COUNT, count = count))
+                        .text_size(theme.typography.description)
+                        .font_weight(FontWeight::SEMIBOLD);
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_LEFT)).small().outline().clicked() {
+                        align_left = true;
+                    }
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_TOP)).small().outline().clicked() {
+                        align_top = true;
+                    }
+                    if ui.button(tr!(ng::stage2::SELECTION_DUPLICATE)).small().outline().clicked() {
+                        dup_multi = true;
+                    }
+                    if ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                        ui.button(tr!(ng::stage2::SELECTION_DELETE)).small().outline().clicked()
+                    }) {
+                        del_multi = true;
+                    }
+                });
+            if align_left {
+                self.align_multi_selected(true, projects);
+            } else if align_top {
+                self.align_multi_selected(false, projects);
+            } else if dup_multi {
+                self.duplicate_multi_selected(projects);
+            } else if del_multi {
+                self.delete_multi_selected(projects);
+            }
+        }
+
+        // 4. Dismissible toast with optional Undo button.
+        if let Some(toast) = self.toast.clone() {
+            let mut clicked_undo = false;
+            let mut clicked_close = false;
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    status_readout(ui, theme, toast.tone, &toast.message);
+                });
+                if toast.can_undo {
+                    let undo_btn = ui
+                        .button(tr!(ng::stage2::TOAST_UNDO_ACTION))
+                        .small()
+                        .primary()
+                        .response();
+                    if undo_btn.clicked() {
+                        clicked_undo = true;
+                    }
+                }
+                let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                if close.clicked() {
+                    clicked_close = true;
+                }
+            });
+            if clicked_undo {
+                self.undo_current();
+                self.toast = None;
+            } else if clicked_close {
+                self.toast = None;
+            }
+            let _ = project;
+        }
     }
 
     fn render_bottom_bar(
@@ -952,9 +1390,7 @@ impl NodeGraphView {
                     }
                 }
                 CanvasEvent::MoveNodePreview { id, xy } => {
-                    if self.current_plan_id == 0 {
-                        self.promote_default_to_draft(projects);
-                    }
+                    self.ensure_editable_draft(projects);
                     if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                         draft.project.set_node_xy(&id, xy);
                     }
@@ -963,14 +1399,62 @@ impl NodeGraphView {
                     if from_xy == to_xy {
                         continue;
                     }
-                    if self.current_plan_id == 0 {
-                        self.promote_default_to_draft(projects);
-                    }
+                    self.ensure_editable_draft(projects);
                     if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                         let mut before = draft.project.clone();
                         before.set_node_xy(&id, from_xy);
                         draft.push_undo(before);
                         draft.project.set_node_xy(&id, to_xy);
+                    }
+                }
+                CanvasEvent::ToggleNode { id } => {
+                    self.toggle_node_with_consent(&id, None, projects);
+                }
+                CanvasEvent::CommitInlineRename { id, new_name } => {
+                    self.ensure_editable_draft(projects);
+                    if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                        let prev = draft.project.clone();
+                        if matches!(draft.project.graph.rename_node(&id, &new_name), Ok(true)) {
+                            draft.push_undo(prev);
+                        }
+                    }
+                }
+                CanvasEvent::ConnectPorts {
+                    from_node,
+                    from_port,
+                    to_node,
+                    to_port,
+                } => {
+                    self.connect_ports_in_draft(&from_node, &from_port, &to_node, &to_port, projects);
+                }
+                CanvasEvent::LinkRelease(filter) => {
+                    self.add_dialog.open(AddDialogMode::LinkRelease(filter));
+                }
+                CanvasEvent::DeleteEdge(edge_key) => {
+                    self.delete_edge_in_draft(&edge_key, projects);
+                }
+                CanvasEvent::DeleteNode(id) => {
+                    self.delete_node_in_draft(&id, projects);
+                }
+                CanvasEvent::DeleteMultiSelected => {
+                    self.delete_multi_selected(projects);
+                }
+                CanvasEvent::PlaceNodeAt { kind, xy } => {
+                    self.place_new_node(&kind, xy, projects);
+                }
+                CanvasEvent::CancelPlacement => {
+                    self.canvas.placing_kind = None;
+                }
+                CanvasEvent::EmptyDoubleClick { xy } => {
+                    self.add_dialog.open(AddDialogMode::DirectPlace(xy));
+                }
+                CanvasEvent::StartKeyboardWire(id) => {
+                    if !self.canvas.start_keyboard_wire(&id, project) {
+                        self.toast = Some(GraphToast {
+                            tone: ReadoutTone::Info,
+                            message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
+                            can_undo: false,
+                        });
                     }
                 }
                 CanvasEvent::CameraChanged => {
@@ -983,6 +1467,414 @@ impl NodeGraphView {
                 CanvasEvent::CenterSelection => self.center_on_selected(project),
             }
         }
+    }
+
+    fn apply_add_dialog_action(&mut self, action: AddDialogAction, projects: &Projects) {
+        match action {
+            AddDialogAction::Close => {
+                self.add_dialog.close();
+            }
+            AddDialogAction::ChooseKind { kind, mode } => {
+                self.add_dialog.close();
+                match mode {
+                    AddDialogMode::Palette => {
+                        self.canvas.placing_kind = Some(kind);
+                    }
+                    AddDialogMode::DirectPlace(xy) => {
+                        self.place_new_node(&kind, xy, projects);
+                    }
+                    AddDialogMode::LinkRelease(filter) => {
+                        self.place_and_connect_link_release(&kind, &filter, projects);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_template_dialog_action(&mut self, action: TemplateDialogAction, projects: &Projects) {
+        self.template_dialog.close();
+        if let TemplateDialogAction::Create { name, template } = action {
+            self.create_workflow_from_template(name, template, projects);
+        }
+    }
+
+    /// Creates a new unsaved draft workflow from one of the 5 bundled templates (or empty canvas).
+    /// All routes and nodes start OFF; consent-requiring nodes keep consent unconfirmed.
+    pub fn create_workflow_from_template(
+        &mut self,
+        name: String,
+        template: WorkflowTemplate,
+        projects: &Projects,
+    ) {
+        let mut copy = projects.default.duplicate(name);
+        for route_id in ["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"] {
+            if let Some(r) = copy.routes.get_mut(route_id) {
+                r.on = false;
+            }
+        }
+        copy.files = [0; 4];
+        copy.graph = template.build_graph(&copy.tab);
+        self.drafts.insert(u64::MAX, PlanDraft::new(copy));
+        self.current_plan_id = u64::MAX;
+        self.drawer = DetailDrawer::Closed;
+        self.canvas.selected_edge = None;
+        self.canvas.multi_selected.clear();
+        self.needs_initial_fit = true;
+    }
+
+    fn apply_consent_action(&mut self, action: ConsentAction, projects: &Projects) {
+        self.pending_consent = None;
+        if let ConsentAction::Approved { node_id } = action {
+            self.ensure_editable_draft(projects);
+            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                let prev = draft.project.clone();
+                if let Some(node) = draft.project.graph.nodes.iter_mut().find(|n| n.id == node_id) {
+                    node.settings.insert("consentConfirmed".into(), json!(true));
+                }
+                match draft.project.graph.set_node_enabled(&node_id, true) {
+                    Ok(_) => {
+                        draft.push_undo(prev);
+                        // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
+                        if let Some(snap) = self.pre_stop_snapshot.as_mut() {
+                            snap.manual_overrides.insert(node_id);
+                        }
+                    }
+                    Err(err) => {
+                        draft.project = prev;
+                        self.show_edit_error(err);
+                    }
+                }
+            }
+        }
+    }
+
+    fn place_new_node(&mut self, kind: &str, xy: [i32; 2], projects: &Projects) {
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            match draft.project.graph.add_node(kind, xy) {
+                Ok(new_id) => {
+                    draft.push_undo(prev);
+                    self.drawer = DetailDrawer::Node(new_id.clone());
+                    self.canvas.roving_focus_id = Some(new_id);
+                    self.canvas.selected_edge = None;
+                }
+                Err(err) => self.show_edit_error(err),
+            }
+        }
+    }
+
+    fn place_and_connect_link_release(
+        &mut self,
+        kind: &str,
+        filter: &catalog::LinkReleaseFilter,
+        projects: &Projects,
+    ) {
+        self.ensure_editable_draft(projects);
+        let (in_ports, out_ports) = ports_for_kind(kind);
+        let target_port = match filter.dragged_from {
+            PortDirection::Out => in_ports.iter().find(|p| p.kind == filter.port_kind),
+            PortDirection::In => out_ports.iter().find(|p| p.kind == filter.port_kind),
+        };
+        let Some(target_port) = target_port else {
+            return;
+        };
+
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            let new_id = match draft.project.graph.add_node(kind, filter.drop_graph_xy) {
+                Ok(id) => id,
+                Err(err) => {
+                    self.show_edit_error(err);
+                    return;
+                }
+            };
+            let connect_res = match filter.dragged_from {
+                PortDirection::Out => draft.project.graph.connect_ports(
+                    &filter.from_node,
+                    &filter.from_port,
+                    &new_id,
+                    target_port.id,
+                ),
+                PortDirection::In => draft.project.graph.connect_ports(
+                    &new_id,
+                    target_port.id,
+                    &filter.from_node,
+                    &filter.from_port,
+                ),
+            };
+            match connect_res {
+                Ok(outcome) => {
+                    draft.push_undo(prev);
+                    self.drawer = DetailDrawer::Node(new_id.clone());
+                    self.canvas.roving_focus_id = Some(new_id);
+                    if matches!(outcome, ConnectOutcome::Replaced { .. }) {
+                        self.toast = Some(GraphToast {
+                            tone: ReadoutTone::Info,
+                            message: ng::stage2::TOAST_REPLACED_INPUT.to_string(),
+                            can_undo: true,
+                        });
+                    }
+                }
+                Err(err) => {
+                    // Roll back the added node if connecting violated safety boundaries.
+                    draft.project = prev;
+                    self.show_edit_error(err);
+                }
+            }
+        }
+    }
+
+    fn toggle_node_with_consent(&mut self, node_id: &str, explicit_target: Option<bool>, projects: &Projects) {
+        let snap = self.current_project(projects);
+        let Some(node) = snap.graph.nodes.iter().find(|n| n.id == node_id).cloned() else {
+            return;
+        };
+        let currently_on = snap.graph.node_is_enabled(node_id, &snap.routes);
+        let target_on = explicit_target.unwrap_or(!currently_on);
+
+        // First-time enabling of a consent-requiring kind opens the confirmation modal.
+        if target_on && requires_consent_kind(&node.kind) {
+            let already_confirmed = node
+                .settings
+                .get("consentConfirmed")
+                .and_then(|v| v.as_bool())
+                == Some(true);
+            if node.kind == "core.plugin" || !already_confirmed {
+                let node_name = node
+                    .custom_name()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| display_kind_name(&node.kind));
+                let plan_name = if snap.name.is_empty() {
+                    ng::PRESET_DEFAULT.to_string()
+                } else {
+                    snap.name.clone()
+                };
+                self.pending_consent = Some(PendingConsent {
+                    node_id: node.id,
+                    node_kind: node.kind,
+                    node_name,
+                    plan_name,
+                    checks: [false; 3],
+                });
+                return;
+            }
+        }
+
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            match draft.project.graph.set_node_enabled(node_id, target_on) {
+                Ok(true) => {
+                    draft.push_undo(prev);
+                    // Emergency stop Fix 1: manually toggling a node ON while emergency-stopped
+                    // must NOT discard `pre_stop_snapshot` ("止める前に戻す" stays available!).
+                    if target_on
+                        && let Some(es) = self.pre_stop_snapshot.as_mut()
+                    {
+                        es.manual_overrides.insert(node_id.to_owned());
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => self.show_edit_error(err),
+            }
+        }
+    }
+
+    fn connect_ports_in_draft(
+        &mut self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+        projects: &Projects,
+    ) {
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            match draft.project.graph.connect_ports(from_node, from_port, to_node, to_port) {
+                Ok(ConnectOutcome::Added) => {
+                    draft.push_undo(prev);
+                }
+                Ok(ConnectOutcome::Replaced { .. }) => {
+                    draft.push_undo(prev);
+                    self.toast = Some(GraphToast {
+                        tone: ReadoutTone::Info,
+                        message: ng::stage2::TOAST_REPLACED_INPUT.to_string(),
+                        can_undo: true,
+                    });
+                }
+                Err(err) => self.show_edit_error(err),
+            }
+        }
+    }
+
+    fn delete_edge_in_draft(&mut self, key: &EdgeKey, projects: &Projects) {
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            if draft
+                .project
+                .graph
+                .disconnect_edge(&key.from_node, &key.from_port, &key.to_node, &key.to_port)
+                .is_some()
+            {
+                draft.push_undo(prev);
+                self.toast = Some(GraphToast {
+                    tone: ReadoutTone::Info,
+                    message: ng::stage2::TOAST_EDGE_DELETED.to_string(),
+                    can_undo: true,
+                });
+            }
+        }
+    }
+
+    fn delete_node_in_draft(&mut self, id: &str, projects: &Projects) {
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            match draft.project.graph.remove_node(id) {
+                Ok(removed) => {
+                    draft.push_undo(prev);
+                    if self.selected_node_id() == Some(id) {
+                        self.drawer = DetailDrawer::Closed;
+                    }
+                    self.canvas.multi_selected.remove(id);
+                    let name = removed
+                        .node
+                        .custom_name()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| display_kind_name(&removed.node.kind));
+                    self.toast = Some(GraphToast {
+                        tone: ReadoutTone::Info,
+                        message: tr!(ng::stage2::TOAST_NODE_DELETED, name = name).to_string(),
+                        can_undo: true,
+                    });
+                }
+                Err(err) => self.show_edit_error(err),
+            }
+        }
+    }
+
+    fn align_multi_selected(&mut self, align_left: bool, projects: &Projects) {
+        let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
+        if ids.len() < 2 {
+            return;
+        }
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let target = ids
+                .iter()
+                .filter_map(|id| draft.project.graph.nodes.iter().find(|n| &n.id == id))
+                .map(|n| if align_left { n.xy[0] } else { n.xy[1] })
+                .min();
+            let Some(val) = target else {
+                return;
+            };
+            let prev = draft.project.clone();
+            let mut changed = false;
+            for id in &ids {
+                if let Some(n) = draft.project.graph.nodes.iter().find(|n| &n.id == id) {
+                    let next_xy = if align_left { [val, n.xy[1]] } else { [n.xy[0], val] };
+                    if draft.project.set_node_xy(id, next_xy) {
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                draft.push_undo(prev);
+            }
+        }
+    }
+
+    fn duplicate_multi_selected(&mut self, projects: &Projects) {
+        let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.ensure_editable_draft(projects);
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            let mut new_ids = BTreeSet::new();
+            for id in &ids {
+                if let Ok(nid) = draft.project.graph.duplicate_node(id, [36, 36]) {
+                    new_ids.insert(nid);
+                }
+            }
+            if !new_ids.is_empty() {
+                draft.push_undo(prev);
+                self.canvas.multi_selected = new_ids;
+            }
+        }
+    }
+
+    fn delete_multi_selected(&mut self, projects: &Projects) {
+        let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.ensure_editable_draft(projects);
+        let selected_now = self.selected_node_id().map(str::to_owned);
+        let mut close_drawer = false;
+        let mut removed_count = 0usize;
+        let mut last_err = None;
+        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+            let prev = draft.project.clone();
+            for id in &ids {
+                match draft.project.graph.remove_node(id) {
+                    Ok(_) => {
+                        removed_count += 1;
+                        if selected_now.as_deref() == Some(id.as_str()) {
+                            close_drawer = true;
+                        }
+                    }
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            if removed_count > 0 {
+                draft.push_undo(prev);
+            }
+        }
+        if close_drawer {
+            self.drawer = DetailDrawer::Closed;
+        }
+        if removed_count > 0 {
+            self.canvas.multi_selected.clear();
+            self.toast = Some(GraphToast {
+                tone: ReadoutTone::Info,
+                message: tr!(ng::stage2::TOAST_NODES_DELETED, count = removed_count).to_string(),
+                can_undo: true,
+            });
+        } else if let Some(err) = last_err {
+            self.show_edit_error(err);
+        }
+    }
+
+    fn show_edit_error(&mut self, err: GraphEditError) {
+        let (tone, message) = match err {
+            GraphEditError::SelfConnection => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_SELF_CONNECT.to_string())
+            }
+            GraphEditError::CycleDetected => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_CYCLE_REJECTED.to_string())
+            }
+            GraphEditError::PrivateSourceToPublicSink { .. } => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_PRIVATE_TO_PUBLIC.to_string())
+            }
+            GraphEditError::SafetyGuardBypass(ref code) if code == "plugin_consent_required" => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_PLUGIN_UNAVAILABLE.to_string())
+            }
+            GraphEditError::SafetyGuardBypass(_) | GraphEditError::AutoFallbackForbidden => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
+            }
+            GraphEditError::UnknownNodeKind(_)
+            | GraphEditError::MissingNode(_)
+            | GraphEditError::UnknownPort { .. }
+            | GraphEditError::IncompatiblePortTypes { .. } => {
+                (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
+            }
+        };
+        self.toast = Some(GraphToast { tone, message, can_undo: false });
     }
 
     fn apply_search_action(&mut self, action: SearchAction, project: &Project) {
@@ -1019,6 +1911,26 @@ impl NodeGraphView {
             InspectorAction::DuplicateToEdit => {
                 self.promote_default_to_draft(projects);
             }
+            InspectorAction::ToggleNodeEnabled { id, on } => {
+                self.toggle_node_with_consent(&id, Some(on), projects);
+            }
+            InspectorAction::DuplicateNode(id) => {
+                self.ensure_editable_draft(projects);
+                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    let prev = draft.project.clone();
+                    match draft.project.graph.duplicate_node(&id, [36, 36]) {
+                        Ok(new_id) => {
+                            draft.push_undo(prev);
+                            self.drawer = DetailDrawer::Node(new_id.clone());
+                            self.canvas.roving_focus_id = Some(new_id);
+                        }
+                        Err(err) => self.show_edit_error(err),
+                    }
+                }
+            }
+            InspectorAction::DeleteNode(id) => {
+                self.delete_node_in_draft(&id, projects);
+            }
             InspectorAction::SetRouteOn { route, on } => {
                 if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
                     let prev = draft.project.clone();
@@ -1026,6 +1938,11 @@ impl NodeGraphView {
                         r.on = on;
                         draft.project.sync_graph();
                         draft.push_undo(prev);
+                        if on
+                            && let Some(es) = self.pre_stop_snapshot.as_mut()
+                        {
+                            es.manual_overrides.insert(route.to_owned());
+                        }
                     }
                 }
             }

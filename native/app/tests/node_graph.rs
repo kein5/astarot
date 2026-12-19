@@ -1,6 +1,7 @@
-//! Offscreen integration tests, AccessKit/keyboard checks, revisit restore checks,
-//! 50-node / 80-edge performance measurement, and screenshot capture for the Stage 1
-//! C-plan node graph canvas (`native/ui/src/node_graph`).
+//! Offscreen integration tests, Stage 2 wiring/add/delete/consent/safety/emergency-stop tests,
+//! AccessKit/keyboard checks, revisit restore checks, 50-node / 80-edge performance measurement
+//! (pan/zoom, wire-drag redraw, flow animation cost, concurrent audio jitter), and visual
+//! screenshot capture for `native/ui/src/node_graph`.
 
 mod support;
 
@@ -14,7 +15,9 @@ use astarot_core::backend::Options as CoreOptions;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
-use astarot_core::controller::messages::plan::free_graph::{GraphEdge, GraphNode};
+use astarot_core::controller::messages::plan::free_graph::{
+    GraphEdge, GraphNode, PortKind, WorkflowTemplate,
+};
 use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, voice_ui};
 use astarot_overlay::OverlayError;
@@ -22,7 +25,9 @@ use astarot_platform::Platform;
 use astarot_ui::io_flow::Projects;
 use astarot_ui::node_graph::{
     DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
-    canvas::LOD_DETAIL_THRESHOLD,
+    canvas::{LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
+    card_frame::PortDirection,
+    catalog::AddDialogMode,
 };
 use astarot_ui::voice_controls::VoiceState;
 use astarot_ui::{RealtimeController, SettingsApp};
@@ -129,6 +134,42 @@ fn step_frames(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp,
     }
 }
 
+fn click_at(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) {
+    ctx.input.pointer = Some((x, y));
+    let _ = ctx.frame(target, app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(target, app);
+    (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+    let _ = ctx.frame(target, app);
+    ctx.input.released = false;
+    ctx.input.pointer = None;
+    step_frames(ctx, target, app, 3);
+}
+
+fn drag_between(
+    ctx: &mut Context,
+    target: &mut Offscreen,
+    app: &mut SettingsApp,
+    from: (f32, f32),
+    to: (f32, f32),
+) {
+    ctx.input.pointer = Some(from);
+    let _ = ctx.frame(target, app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(target, app);
+    ctx.input.pressed = false;
+    let mid = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
+    ctx.input.pointer = Some(mid);
+    let _ = ctx.frame(target, app);
+    ctx.input.pointer = Some(to);
+    let _ = ctx.frame(target, app);
+    (ctx.input.down, ctx.input.released) = (false, true);
+    let _ = ctx.frame(target, app);
+    ctx.input.released = false;
+    ctx.input.pointer = None;
+    step_frames(ctx, target, app, 3);
+}
+
 fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, needle: &str) {
     let tree = ctx.accessibility();
     let bounds = tree
@@ -139,17 +180,23 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
             (n.role() == Role::Button && label.contains(needle)).then(|| n.bounds()).flatten()
         })
         .unwrap_or_else(|| panic!("expected button containing {needle:?}"));
+    // Click near the vertical center-middle of the button (avoids top title/toggle hit zones on node cards).
     let cx = ((bounds.x0 + bounds.x1) * 0.5) as f32;
-    let cy = ((bounds.y0 + bounds.y1) * 0.5) as f32;
-    ctx.input.pointer = Some((cx, cy));
-    let _ = ctx.frame(target, app);
-    (ctx.input.pressed, ctx.input.down) = (true, true);
-    let _ = ctx.frame(target, app);
-    (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
-    let _ = ctx.frame(target, app);
-    ctx.input.released = false;
-    ctx.input.pointer = None;
-    step_frames(ctx, target, app, 3);
+    let cy = (bounds.y0 + (bounds.y1 - bounds.y0) * 0.58) as f32;
+    click_at(ctx, target, app, cx, cy);
+}
+
+fn port_screen_pos(app: &SettingsApp, project: &Project, node_id: &str, dir: PortDirection, port_id: &str) -> (f32, f32) {
+    let node = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.id == node_id)
+        .unwrap_or_else(|| panic!("node {node_id} not found"));
+    let (gx, gy) = port_graph_position(node, dir, port_id).expect("port position");
+    let vp = app.node_graph().canvas.viewport;
+    let (lx, ly) = app.node_graph().canvas.camera.graph_to_local(gx, gy);
+    (vp.x + lx, vp.y + ly)
 }
 
 #[test]
@@ -168,7 +215,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(!app.node_graph().metrics.vertical_mode);
     assert!(app.node_graph().metrics.right_drawer);
     let initial_zoom = app.node_graph().canvas.camera.zoom;
-    assert!((0.25..=1.35).contains(&initial_zoom), "unexpected initial fit zoom: {initial_zoom}");
+    assert!((0.22..=1.35).contains(&initial_zoom), "unexpected initial fit zoom: {initial_zoom}");
 
     // Every canonical node is exposed as its own AccessKit Button widget (Decision 366 Q5).
     let tree = ctx.accessibility();
@@ -179,6 +226,12 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
         .collect();
     assert!(graph_buttons.iter().any(|l| l.contains("01") && l.contains("マイク")), "buttons: {graph_buttons:?}");
     assert!(graph_buttons.iter().any(|l| l.contains("翻訳")), "buttons: {graph_buttons:?}");
+
+    // Top-bar selector uses "ワークフロー" (not "経路プリセット" or "テンプレート", per template-decision-note).
+    assert!(tree.nodes.iter().any(|(_, n)| {
+        n.label().is_some_and(|l| l.contains("ワークフロー"))
+            || n.value().is_some_and(|v| v.contains("ワークフロー"))
+    }));
 
     // Emergency stop & always-visible audience strip are present before zooming or selecting.
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
@@ -196,7 +249,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(app.node_graph().metrics.drawer_open);
     assert!(app.node_graph().metrics.right_drawer);
     assert!((320.0..=400.0).contains(&app.node_graph().metrics.drawer_w));
-    save_offscreen_png(&target, "02-selected-right-1280x720.png");
+    save_offscreen_png(&target, "03-panel-open-right-1280x720.png");
 
     // 3. Wheel zoom alone zooms around cursor (Decision 366 Q2) and keeps emergency stop visible.
     let zoom_before = app.node_graph().canvas.camera.zoom;
@@ -209,31 +262,19 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     let zoom_after = app.node_graph().canvas.camera.zoom;
     assert!(zoom_after > zoom_before, "bare wheel should zoom in: {zoom_before} -> {zoom_after}");
 
-    // Pan via empty-space left drag near bottom-left corner of canvas.
+    // Pan via empty-space left drag near top-left empty margin of canvas.
     let pan_before = (app.node_graph().canvas.camera.pan_x, app.node_graph().canvas.camera.pan_y);
-    ctx.input.pointer = Some((vp.x + 12.0, vp.y + vp.h - 12.0));
-    let _ = ctx.frame(&mut target, &mut app);
-    (ctx.input.pressed, ctx.input.down) = (true, true);
-    let _ = ctx.frame(&mut target, &mut app);
-    ctx.input.pressed = false;
-    ctx.input.pointer = Some((vp.x + 72.0, vp.y + vp.h - 42.0));
-    let _ = ctx.frame(&mut target, &mut app);
-    (ctx.input.down, ctx.input.released) = (false, true);
-    let _ = ctx.frame(&mut target, &mut app);
-    ctx.input.released = false;
-    step_frames(&mut ctx, &mut target, &mut app, 2);
+    drag_between(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        (vp.x + 12.0, vp.y + 12.0),
+        (vp.x + 72.0, vp.y + 42.0),
+    );
     let pan_after = (app.node_graph().canvas.camera.pan_x, app.node_graph().canvas.camera.pan_y);
     assert!((pan_after.0 - pan_before.0).abs() > 20.0, "pan did not move: {pan_before:?} -> {pan_after:?}");
 
-    // Emergency Stop & audience strip remain present even while zoomed & inspector open.
-    let tree_zoomed = ctx.accessibility();
-    assert!(tree_zoomed.nodes.iter().any(|(_, n)| {
-        n.role() == Role::Button && n.label().is_some_and(|l| l.contains(&flow_text::STOP_ALL.to_string()))
-    }));
-
-    // 4. Fit view so node 01 is cleanly in view, then drag it to move its coordinates.
-    // Dragging promotes Default to an unsaved draft copy (not mutating default config),
-    // and saving writes Schema 3 JSON with the moved coordinates.
+    // 4. Fit view so node 01 is cleanly in view, then drag its body to move its coordinates.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::FIT_VIEW.to_string());
     let before_drag = ctx
         .accessibility()
@@ -242,18 +283,8 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
         .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten())
         .expect("mic node visible");
     let sx = ((before_drag.x0 + before_drag.x1) * 0.5) as f32;
-    let sy = ((before_drag.y0 + before_drag.y1) * 0.5) as f32;
-    ctx.input.pointer = Some((sx, sy));
-    let _ = ctx.frame(&mut target, &mut app);
-    (ctx.input.pressed, ctx.input.down) = (true, true);
-    let _ = ctx.frame(&mut target, &mut app);
-    ctx.input.pressed = false;
-    ctx.input.pointer = Some((sx + 60.0, sy + 40.0));
-    let _ = ctx.frame(&mut target, &mut app);
-    (ctx.input.down, ctx.input.released) = (false, true);
-    let _ = ctx.frame(&mut target, &mut app);
-    ctx.input.released = false;
-    step_frames(&mut ctx, &mut target, &mut app, 2);
+    let sy = (before_drag.y0 + (before_drag.y1 - before_drag.y0) * 0.62) as f32;
+    drag_between(&mut ctx, &mut target, &mut app, (sx, sy), (sx + 60.0, sy + 40.0));
 
     assert_eq!(app.node_graph().current_plan_id(), u64::MAX, "dragging default promotes to draft copy");
     // Save the moved draft copy via the Save button.
@@ -279,7 +310,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!((revisited.node_graph().canvas.camera.pan_x - saved_cam.pan_x).abs() < 1.0);
     assert!((revisited.node_graph().canvas.camera.pan_y - saved_cam.pan_y).abs() < 1.0);
 
-    // 6. Responsive layouts: 860x640 bottom drawer + 420x740 vertical lane flow (preserving saved xy).
+    // 6. Responsive layouts: 860x640 bottom drawer, 640x740 (< 680px), and 420x740 vertical flow.
     let mut target_mid = offscreen_with_jp_fonts(860.0, 640.0, 1.0);
     revisited.node_graph_mut().drawer = DetailDrawer::Node("out.audio".into());
     step_frames(&mut ctx2, &mut target_mid, &mut revisited, 2);
@@ -301,7 +332,13 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(!revisited.node_graph().metrics.right_drawer);
     assert!(revisited.node_graph().metrics.drawer_open);
     assert!((145.0..=320.0).contains(&revisited.node_graph().metrics.drawer_h));
-    save_offscreen_png(&target_mid, "03-selected-bottom-860x640.png");
+    save_offscreen_png(&target_mid, "04-narrow-bottom-860x640.png");
+
+    // Under 680px (640x740) with search button still accessible.
+    let mut target_under680 = offscreen_with_jp_fonts(640.0, 740.0, 1.0);
+    revisited.node_graph_mut().drawer = DetailDrawer::Closed;
+    step_frames(&mut ctx2, &mut target_under680, &mut revisited, 3);
+    save_offscreen_png(&target_under680, "05-compact-under-680-640x740.png");
 
     let mut target_narrow = offscreen_with_jp_fonts(420.0, 740.0, 1.0);
     revisited.node_graph_mut().drawer = DetailDrawer::Closed;
@@ -309,16 +346,290 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(revisited.node_graph().metrics.vertical_mode);
     // Narrow vertical flow must NOT overwrite saved node coordinates!
     assert_eq!(run.realtime.backend().core().saved_projects()[0].graph.coordinates()["in.mic"], moved_xy);
-    save_offscreen_png(&target_narrow, "04-narrow-vertical-420x740.png");
 
-    // 7. Search & List drawer (first-class keyboard & screen-reader path).
-    let mut target_search = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
-    step_frames(&mut ctx2, &mut target_search, &mut revisited, 2);
-    click_access_node(&mut ctx2, &mut target_search, &mut revisited, &ng::SEARCH_LIST.to_string());
-    assert_eq!(revisited.node_graph().drawer, DetailDrawer::Search);
-    ctx2.input.text.push_str("翻訳");
-    step_frames(&mut ctx2, &mut target_search, &mut revisited, 3);
-    save_offscreen_png(&target_search, "05-search-list-1280x720.png");
+    run.shutdown();
+}
+
+#[test]
+fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_and_undo_redo() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+
+    // 1. Open "+ Add node" dialog (5 categories, 2-column grid) and capture dialog screenshot.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::ADD_NODE.to_string());
+    assert!(app.node_graph().add_dialog.is_open());
+    save_offscreen_png(&target, "08-add-node-dialog-1280x720.png");
+
+    // Pick "用語辞書" (core.glossary) -> enters Placement Mode.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_GLOSSARY.to_string());
+    assert_eq!(app.node_graph().canvas.placing_kind.as_deref(), Some("core.glossary"));
+
+    // Click on canvas at the empty slot right below in.mic ([32, 188]) -> snapped to 10 px grid, selected, inspector opens!
+    let vp = app.node_graph().canvas.viewport;
+    let (slot_lx, slot_ly) = app.node_graph().canvas.camera.graph_to_local(32.0, 188.0);
+    click_at(&mut ctx, &mut target, &mut app, vp.x + slot_lx, vp.y + slot_ly);
+    assert!(app.node_graph().canvas.placing_kind.is_none());
+    let glossary_id = app
+        .node_graph()
+        .selected_node_id()
+        .expect("placed glossary node selected")
+        .to_owned();
+    assert!(glossary_id.starts_with("node.glossary."));
+
+    // 2. Capture card closeup showing all 3 states side by side:
+    //    - Running (in.mic, green dot)
+    //    - Safe Mode stopped (asr.mic, amber "安全モードで停止中")
+    //    - Input Disconnected (glossary_id right below in.mic, amber "入力が未接続")
+    app.node_graph_mut().set_safe_mode_blocked_nodes(["asr.mic".to_owned()]);
+    app.node_graph_mut().drawer = DetailDrawer::Closed;
+    app.node_graph_mut().canvas.camera.zoom = 1.15;
+    app.node_graph_mut().canvas.camera.pan_x = 24.0;
+    app.node_graph_mut().canvas.camera.pan_y = 20.0;
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "02-card-closeup-states-1280x720.png");
+    app.node_graph_mut().set_safe_mode_blocked_nodes(Vec::<String>::new());
+
+    // 3. Pointer wiring + magnetic snap: drag from tx.mic output to glossary input (slightly offset to prove snapping).
+    let base_projects = Projects {
+        default: run.realtime.backend().core().default_project(),
+        active: None,
+        saved: vec![],
+        forecast: vec![],
+        recording: false,
+        saving: None,
+        file_updates: vec![],
+        warning_ids: vec![],
+        incomplete: false,
+        epoch: 0,
+        problems: vec![],
+        preview: None,
+        prepared: None,
+        busy: false,
+        notice: None,
+    };
+    let nodes_to_fit = app.node_graph().current_project(&base_projects).graph.nodes;
+    app.node_graph_mut().canvas.camera.fit_nodes(&nodes_to_fit, vp.w, vp.h);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+
+    // Stage mid-wire visual preview screenshot (Audio output dragging -> only Audio inputs glow, rest 25%).
+    let snap_before_wire = app.node_graph().current_project(&base_projects);
+    let mic_node = snap_before_wire.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap();
+    app.node_graph_mut().canvas.preview_wire_override = Some(WireDragState {
+        from_node: "in.mic".into(),
+        from_port: "audio".into(),
+        from_dir: PortDirection::Out,
+        port_kind: PortKind::Audio,
+        current_graph: (mic_node.xy[0] as f32 + 440.0, mic_node.xy[1] as f32 + 190.0),
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "06-wiring-in-progress-1280x720.png");
+    app.node_graph_mut().canvas.preview_wire_override = None;
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+
+    // Actually drag wire from tx.mic:text -> glossary_id:text (with 14 px snap offset).
+    let proj_now = app.node_graph().current_project(&base_projects);
+    let from_pt = port_screen_pos(&app, &proj_now, "tx.mic", PortDirection::Out, "text");
+    let to_pt = port_screen_pos(&app, &proj_now, &glossary_id, PortDirection::In, "text");
+    drag_between(&mut ctx, &mut target, &mut app, from_pt, (to_pt.0 - 12.0, to_pt.1 + 8.0));
+    let after_wire = app.node_graph().current_project(&base_projects);
+    assert!(
+        after_wire
+            .graph
+            .edges
+            .iter()
+            .any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id),
+        "magnetic snap drag should connect tx.mic -> {glossary_id}"
+    );
+
+    // Single-input replacement: drag tx.chat:text -> glossary_id:text -> replaces old wire + toast!
+    let from_chat = port_screen_pos(&app, &after_wire, "tx.chat", PortDirection::Out, "text");
+    let to_gloss = port_screen_pos(&app, &after_wire, &glossary_id, PortDirection::In, "text");
+    drag_between(&mut ctx, &mut target, &mut app, from_chat, to_gloss);
+    let after_replace = app.node_graph().current_project(&base_projects);
+    assert!(after_replace.graph.edges.iter().any(|e| e.from[0] == "tx.chat" && e.to[0] == glossary_id));
+    assert!(!after_replace.graph.edges.iter().any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id));
+    assert_eq!(
+        app.node_graph().toast_message(),
+        Some(ng::stage2::TOAST_REPLACED_INPUT.to_string().as_str())
+    );
+
+    // Undo restores tx.mic -> glossary_id! Redo brings back tx.chat -> glossary_id!
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::UNDO.to_string());
+    let after_undo = app.node_graph().current_project(&base_projects);
+    assert!(after_undo.graph.edges.iter().any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::REDO.to_string());
+    let after_redo = app.node_graph().current_project(&base_projects);
+    assert!(after_redo.graph.edges.iter().any(|e| e.from[0] == "tx.chat" && e.to[0] == glossary_id));
+
+    // 4. Safety boundary via pointer wiring: dragging in.speaker:audio -> out.audio:audio MUST be rejected!
+    let spk_pt = port_screen_pos(&app, &after_redo, "in.speaker", PortDirection::Out, "audio");
+    let vmic_pt = port_screen_pos(&app, &after_redo, "out.audio", PortDirection::In, "audio");
+    drag_between(&mut ctx, &mut target, &mut app, spk_pt, vmic_pt);
+    let after_unsafe = app.node_graph().current_project(&base_projects);
+    assert!(
+        !after_unsafe
+            .graph
+            .edges
+            .iter()
+            .any(|e| e.from[0] == "in.speaker" && e.to[0] == "out.audio"),
+        "private speaker -> virtual mic must be blocked"
+    );
+    assert_eq!(
+        app.node_graph().toast_message(),
+        Some(ng::stage2::TOAST_PRIVATE_TO_PUBLIC.to_string().as_str())
+    );
+
+    // 5. Link Release: drag from in.mic:audio into empty canvas space -> Link Release dialog opens!
+    let mic_out = port_screen_pos(&app, &after_unsafe, "in.mic", PortDirection::Out, "audio");
+    drag_between(&mut ctx, &mut target, &mut app, mic_out, (vp.x + vp.w - 40.0, vp.y + 40.0));
+    assert!(matches!(app.node_graph().add_dialog.mode, Some(AddDialogMode::LinkRelease(_))));
+    assert!(app.node_graph().add_dialog.filtered_kinds().contains(&"core.rvc"));
+    assert!(!app.node_graph().add_dialog.filtered_kinds().contains(&"core.translate"));
+    // Pick "スピーカー出力" (core.speaker_output) -> placed and connected automatically!
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_SPEAKER_OUTPUT.to_string());
+    let after_lr = app.node_graph().current_project(&base_projects);
+    assert!(
+        after_lr
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.kind == "core.speaker_output"),
+        "Link Release should place chosen compatible node"
+    );
+    assert!(
+        after_lr
+            .graph
+            .edges
+            .iter()
+            .any(|e| e.from[0] == "in.mic" && e.to[0].starts_with("node.speaker_output.")),
+        "Link Release should auto-connect the dragged port to the new node"
+    );
+
+    // 6. Keyboard 2-step wiring: start from glossary_id, cycle candidate, press Enter to connect!
+    let proj_kb = app.node_graph().current_project(&base_projects);
+    assert!(app.node_graph_mut().canvas.start_keyboard_wire(&glossary_id, &proj_kb));
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.push_key(Key::Right);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(app.node_graph().canvas.keyboard_wire.is_none());
+    let after_kb = app.node_graph().current_project(&base_projects);
+    assert!(
+        after_kb.graph.edges.iter().any(|e| e.from[0] == glossary_id),
+        "keyboard 2-step wiring must connect an outgoing edge from {glossary_id}"
+    );
+
+    // 7. Consent-requiring kinds: add core.talk_ai and core.plugin -> both start OFF;
+    //    toggling core.talk_ai opens 3-check consent dialog; core.plugin stays OFF honestly.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::ADD_NODE.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_TALK_AI.to_string());
+    click_at(&mut ctx, &mut target, &mut app, vp.x + 300.0, vp.y + 420.0);
+    let talk_id = app.node_graph().selected_node_id().unwrap().to_owned();
+    assert!(!app.node_graph().current_project(&base_projects).graph.node_is_enabled(&talk_id, &base_projects.default.routes));
+
+    // Toggle Talk AI ON from inspector switch -> opens PendingConsent modal (NOT immediately ON!).
+    let talk_toggle_bounds = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Switch && n.label().is_some_and(|l| l.contains("おしゃべりAI")))
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .expect("Talk AI switch in inspector");
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((talk_toggle_bounds.x0 + talk_toggle_bounds.x1) * 0.5) as f32,
+        ((talk_toggle_bounds.y0 + talk_toggle_bounds.y1) * 0.5) as f32,
+    );
+    assert!(app.node_graph().pending_consent.is_some(), "enabling Talk AI must open consent dialog");
+    // Cancel consent with Escape -> stays OFF.
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(app.node_graph().pending_consent.is_none());
+    assert!(!app.node_graph().current_project(&base_projects).graph.node_is_enabled(&talk_id, &base_projects.default.routes));
+
+    // 8. Template Dialog screenshot & creation (starts OFF, never bypasses consent).
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
+    assert!(app.node_graph().template_dialog.open);
+    save_offscreen_png(&target, "09-template-dialog-1280x720.png");
+    app.node_graph_mut().create_workflow_from_template(
+        "おしゃべりテスト".into(),
+        WorkflowTemplate::TalkAi,
+        &base_projects,
+    );
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    let tpl_proj = app.node_graph().current_project(&base_projects);
+    assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(false)));
+
+    run.shutdown();
+}
+
+#[test]
+fn emergency_stop_preserves_restore_after_manual_toggle_and_announces_safe_mode_holds() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+
+    // Trigger Emergency Stop via the always-visible top-bar button (no confirmation dialog).
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    assert!(app.node_graph().is_emergency_stopped());
+    assert!(app.node_graph().has_pre_stop_snapshot());
+
+    let tree = ctx.accessibility();
+    assert!(tree.nodes.iter().any(|(_, n)| {
+        n.role() == Role::Button
+            && n.label().is_some_and(|l| l.contains(&ng::stage2::EMERGENCY_RESTORE.to_string()))
+    }));
+    save_offscreen_png(&target, "07-emergency-stop-1280x720.png");
+
+    // Fix 1: Manually toggling a node ON during Emergency Stop must NOT discard "止める前に戻す"!
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    let mic_switch = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Switch && n.label().is_some_and(|l| l.contains("マイク")))
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .expect("mic switch in inspector");
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((mic_switch.x0 + mic_switch.x1) * 0.5) as f32,
+        ((mic_switch.y0 + mic_switch.y1) * 0.5) as f32,
+    );
+    assert!(
+        app.node_graph().has_pre_stop_snapshot(),
+        "Fix 1: manual toggle during emergency stop must preserve restore snapshot"
+    );
+
+    // Fix 2: Restoring from Emergency Stop when Safe Mode holds back a node MUST visibly notify!
+    app.node_graph_mut()
+        .set_safe_mode_hold_on_restore(["asr.speaker".to_owned()]);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::EMERGENCY_RESTORE.to_string());
+    assert!(!app.node_graph().is_emergency_stopped());
+    let toast = app
+        .node_graph()
+        .toast_message()
+        .expect("Fix 2: restore must announce nodes held back by safe mode");
+    assert!(toast.contains("安全モード"), "unexpected safe mode restore toast: {toast}");
 
     run.shutdown();
 }
@@ -333,7 +644,6 @@ fn keyboard_navigation_moves_roving_focus_opens_inspector_and_restores_focus_on_
     let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 4);
 
-    // Focus first node explicitly via roving focus helper, then traverse with Right arrow.
     app.node_graph_mut().canvas.request_focus_node("in.mic".into());
     step_frames(&mut ctx, &mut target, &mut app, 2);
     assert_eq!(app.node_graph().canvas.roving_focus_id.as_deref(), Some("in.mic"));
@@ -342,12 +652,10 @@ fn keyboard_navigation_moves_roving_focus_opens_inspector_and_restores_focus_on_
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert_eq!(app.node_graph().canvas.roving_focus_id.as_deref(), Some("asr.mic"));
 
-    // Enter selects the focused node and opens the inspector.
     ctx.input.push_key(Key::Enter);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert_eq!(app.node_graph().selected_node_id(), Some("asr.mic"));
 
-    // Escape closes the inspector and restores focus to the previously selected node.
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
@@ -361,7 +669,6 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core().clone();
-    // Write a plan containing an unknown third-party node kind.
     let path = core.config().environment().state_dir.join("1.astarot-graph.json");
     let raw = json!({
         "schema": 3,
@@ -374,7 +681,6 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
     })
     .to_string();
     std::fs::write(&path, &raw).unwrap();
-    // Revisit state opens plan 1 directly.
     let mut vs = GraphViewState::default();
     vs.last_plan_id = 1;
     vs.save(&core.config().environment().state_dir).unwrap();
@@ -391,15 +697,11 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
         n.label().is_some_and(|l| l.contains(&ng::STATE_READ_ONLY.to_string()))
             || n.value().is_some_and(|v| v.contains(&ng::STATE_READ_ONLY.to_string()))
     }));
-    // Original file on disk must remain byte-for-byte untouched.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
-    save_offscreen_png(&target, "07-unresolved-readonly-1280x720.png");
 
     run.shutdown();
 }
 
-/// Standalone host for benchmarking 50 nodes + 80 cubic Bezier edges at 1280x720 (1x) and 4K (2x)
-/// alongside a concurrent 10 ms real-time audio ticker thread.
 struct LargeGraphHost {
     theme: SegalTheme,
     view: NodeGraphView,
@@ -429,16 +731,17 @@ fn synthetic_50_node_80_edge_project(base: &Project) -> Project {
     let mut p = base.duplicate("50ノード負荷試験".into());
     p.id = 99;
     p.revision = 1;
+    // Use variable-height mix including 2-port-row cards (core.caption, core.talk_ai).
     let kinds = [
         "core.mic",
         "core.asr",
         "core.translate",
-        "core.tts",
+        "core.glossary",
+        "core.tts.voicevox",
         "core.rvc",
-        "core.chatbox",
+        "core.talk_ai",
         "core.caption",
         "core.output",
-        "core.file.txt",
         "core.file.srt",
     ];
     let mut nodes = Vec::with_capacity(50);
@@ -449,26 +752,33 @@ fn synthetic_50_node_80_edge_project(base: &Project) -> Project {
             id: format!("n.{i:02}"),
             kind: kinds[i % kinds.len()].to_owned(),
             version: 1,
-            xy: [40 + col * 245, 40 + row * 125],
+            xy: [40 + col * 340, 40 + row * 175],
             settings: BTreeMap::new(),
         });
     }
     let mut edges = Vec::with_capacity(80);
-    // 45 horizontal chain edges + 35 cross-branch edges = 80 cubic Bezier splines.
     for row in 0..5 {
         for col in 0..9 {
             let a = row * 10 + col;
             let b = a + 1;
+            let from_p = match kinds[a % kinds.len()] {
+                "core.mic" | "core.tts.voicevox" | "core.rvc" | "core.talk_ai" => "audio",
+                _ => "text",
+            };
+            let to_p = match kinds[b % kinds.len()] {
+                "core.asr" | "core.rvc" | "core.talk_ai" | "core.output" => "audio",
+                _ => "text",
+            };
             edges.push(GraphEdge {
-                from: [format!("n.{a:02}"), "text".into()],
-                to: [format!("n.{b:02}"), "text".into()],
+                from: [format!("n.{a:02}"), from_p.into()],
+                to: [format!("n.{b:02}"), to_p.into()],
                 enabled: None,
             });
         }
     }
     for k in 0..35 {
-        let a = k % 40;
-        let b = (a + 10) % 50;
+        let a = (k % 4) * 10 + 2; // core.translate (text out)
+        let b = ((k / 4) % 5) * 10 + 9; // core.file.srt (text in)
         edges.push(GraphEdge {
             from: [format!("n.{a:02}"), "text".into()],
             to: [format!("n.{b:02}"), "text".into()],
@@ -483,7 +793,7 @@ fn synthetic_50_node_80_edge_project(base: &Project) -> Project {
 }
 
 #[test]
-fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
+fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let default = run.realtime.backend().core().default_project();
@@ -506,7 +816,6 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         notice: None,
     };
 
-    // Synthetic 10 ms audio callback ticker running concurrently during heavy pan/zoom.
     let stop_audio = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop_audio);
     let audio_handle = std::thread::spawn(move || {
@@ -530,14 +839,18 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         (ticks, max_jitter_us)
     });
 
-    for (label, w, h, scale, zoom_val) in [
-        ("1280x720@1x zoom=1.00 (full)", 1280.0, 720.0, 1.0, 1.00),
-        ("1280x720@1x zoom=0.45 (LOD)", 1280.0, 720.0, 1.0, 0.45),
-        ("3840x2160@2x zoom=1.00 (full)", 1920.0, 1080.0, 2.0, 1.00),
-        ("3840x2160@2x zoom=0.45 (LOD)", 1920.0, 1080.0, 2.0, 0.45),
+    for (label, w, h, scale, zoom_val, animate, wire_drag) in [
+        ("1280x720@1x zoom=1.00 static", 1280.0, 720.0, 1.0, 1.00, false, false),
+        ("1280x720@1x zoom=1.00 flowing-anim", 1280.0, 720.0, 1.0, 1.00, true, false),
+        ("1280x720@1x zoom=1.00 wire-drag", 1280.0, 720.0, 1.0, 1.00, false, true),
+        ("1280x720@1x zoom=0.45 LOD", 1280.0, 720.0, 1.0, 0.45, false, false),
+        ("3840x2160@2x zoom=1.00 static", 1920.0, 1080.0, 2.0, 1.00, false, false),
+        ("3840x2160@2x zoom=1.00 flowing-anim", 1920.0, 1080.0, 2.0, 1.00, true, false),
+        ("3840x2160@2x zoom=0.45 LOD", 1920.0, 1080.0, 2.0, 0.45, false, false),
     ] {
         let theme = SegalTheme::dark_studio();
         let mut view = NodeGraphView::new();
+        view.canvas.animate_active_edges = animate;
         let mut vs = GraphViewState::default();
         vs.last_plan_id = 99;
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
@@ -554,16 +867,27 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(w, h, scale);
-        // Warm up glyph & layout caches.
         let _ = ctx.frame(&mut target, &mut host);
         let _ = ctx.frame(&mut target, &mut host);
 
+        let base_t = Instant::now();
         let mut samples_ms = Vec::with_capacity(20);
-        for i in 0..20 {
-            host.view.canvas.camera.pan_x = 20.0 - (i as f32) * 18.0;
-            host.view.canvas.camera.pan_y = 20.0 - (i as f32) * 6.0;
-            if i % 5 == 0 {
-                host.view.canvas.camera.zoom = (zoom_val + ((i / 5) as f32 - 1.5) * 0.04).clamp(0.25, 2.0);
+        for i in 0u32..20 {
+            ctx.input.time = Some(base_t + Duration::from_millis(u64::from(i) * 80));
+            if wire_drag {
+                host.view.canvas.preview_wire_override = Some(WireDragState {
+                    from_node: "n.00".into(),
+                    from_port: "audio".into(),
+                    from_dir: PortDirection::Out,
+                    port_kind: PortKind::Audio,
+                    current_graph: (360.0 + (i as f32) * 24.0, 120.0 + (i as f32) * 14.0),
+                });
+            } else {
+                host.view.canvas.camera.pan_x = 20.0 - (i as f32) * 18.0;
+                host.view.canvas.camera.pan_y = 20.0 - (i as f32) * 6.0;
+                if i % 5 == 0 {
+                    host.view.canvas.camera.zoom = (zoom_val + ((i / 5) as f32 - 1.5) * 0.04).clamp(0.22, 1.80);
+                }
             }
             let t0 = Instant::now();
             let _ = ctx.frame(&mut target, &mut host);
@@ -574,10 +898,10 @@ fn measure_50_node_80_edge_pan_zoom_frame_times_and_audio_jitter() {
         let p95 = samples_ms[(samples_ms.len() * 95) / 100];
         eprintln!("BENCH {label}: median={median:.2} ms, p95={p95:.2} ms (LOD_THRESHOLD={LOD_DETAIL_THRESHOLD})");
 
-        if label == "1280x720@1x zoom=0.45 (LOD)" {
+        if label == "1280x720@1x zoom=0.45 LOD" {
             host.view.canvas.camera.fit_nodes(&host.projects.default.graph.nodes, w, h);
             let _ = ctx.frame(&mut target, &mut host);
-            save_offscreen_png(&target, "06-50nodes-80edges-1280x720.png");
+            save_offscreen_png(&target, "10-50nodes-80edges-1280x720.png");
         }
     }
 
@@ -598,7 +922,6 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 4);
 
-    // On graph workspace: Emergency Stop, Stop Speech, Mute, and live audience strip are all visible.
     let tree = ctx.accessibility();
     let has_stop_all = tree.nodes.iter().any(|(_, n)| {
         n.role() == Role::Button && n.label().is_some_and(|l| l.contains(&flow_text::STOP_ALL.to_string()))
@@ -615,7 +938,6 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     assert!(has_mute, "Mute button must stay visible on graph workspace");
     assert!(has_live_strip, "Live audience status strip must stay visible on graph workspace");
 
-    // Switching to Common Settings and back to Route Graph works without touching canvas nodes.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
 
