@@ -18,22 +18,109 @@ use astarot_core::controller::messages::format_message;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::others::{self as text, message_format_common as format_text};
 use astarot_i18n::{Key, tr};
-use cpui::{FontWeight, Ui};
-use segal_cpui::{SegalTheme, fold, setting_row_with_focus};
+use cpui::{FontWeight, IconName, Rect, Sizing, Style, Ui};
+use segal_cpui::{SegalTheme, fold, group, separator};
 
 use crate::core_link::{CoreLink, endpoint};
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::PageUi;
 
 /// The words of the preview: the same in every language, as they stand for what is said.
-/// i18n-exempt-start: example words of the preview
+/// i18n-exempt-start: example words and line-break symbol of the preview
 const EXAMPLE_ENGLISH: &str = "Hello";
 const EXAMPLE_JAPANESE: &str = "こんにちは";
 const EXAMPLE_KOREAN: &str = "안녕하세요";
 const EXAMPLE_FRENCH: &str = "Bonjour";
+const LINE_BREAK_MARK: &str = "↵";
 /// i18n-exempt-end
 /// A line break as it is typed and shown.
 const BREAK_SHOWN: &str = "\\n";
+
+/// Role of one contiguous slice of a formatted preview message so the chatbox preview can style
+/// original text, translations, and user-configured affixes/separators distinctly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpanKind {
+    Original,
+    Translation,
+    Affix,
+}
+
+/// One typed piece of a formatted preview message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatSpan {
+    pub kind: SpanKind,
+    pub text: String,
+}
+
+/// Breaks a formatted message into typed spans matching [`format_message`] byte-for-byte.
+pub fn format_spans(parts: &MessageFormat, translations: &[String], message: &str) -> Vec<FormatSpan> {
+    let mut out = Vec::new();
+    let push = |out: &mut Vec<FormatSpan>, kind: SpanKind, text: &str| {
+        if !text.is_empty() {
+            out.push(FormatSpan { kind, text: text.to_owned() });
+        }
+    };
+    let push_original = |out: &mut Vec<FormatSpan>| {
+        push(out, SpanKind::Affix, &parts.message.prefix);
+        push(out, SpanKind::Original, message);
+        push(out, SpanKind::Affix, &parts.message.suffix);
+    };
+    let push_translations = |out: &mut Vec<FormatSpan>| {
+        push(out, SpanKind::Affix, &parts.translation.prefix);
+        for (i, translated) in translations.iter().enumerate() {
+            if i > 0 {
+                push(out, SpanKind::Affix, &parts.translation.separator);
+            }
+            push(out, SpanKind::Translation, translated);
+        }
+        push(out, SpanKind::Affix, &parts.translation.suffix);
+    };
+
+    if !translations.is_empty() && !message.is_empty() {
+        if parts.translation_first {
+            push_translations(&mut out);
+            push(&mut out, SpanKind::Affix, &parts.separator);
+            push_original(&mut out);
+        } else {
+            push_original(&mut out);
+            push(&mut out, SpanKind::Affix, &parts.separator);
+            push_translations(&mut out);
+        }
+    } else if !translations.is_empty() {
+        push_translations(&mut out);
+    } else {
+        push_original(&mut out);
+    }
+    out
+}
+
+/// Splits `spans` on `\n` into display lines. Each line records its typed segments and whether a
+/// configured affix/separator broke the line at the end so the preview can show a quiet `↵` mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreviewLine {
+    spans: Vec<FormatSpan>,
+    ended_by_break: bool,
+}
+
+fn preview_lines(spans: &[FormatSpan]) -> Vec<PreviewLine> {
+    let mut lines: Vec<PreviewLine> = vec![PreviewLine { spans: Vec::new(), ended_by_break: false }];
+    for span in spans {
+        let mut parts = span.text.split('\n').peekable();
+        while let Some(chunk) = parts.next() {
+            if !chunk.is_empty() {
+                let line = lines.last_mut().expect("at least one line");
+                line.spans.push(FormatSpan { kind: span.kind, text: chunk.to_owned() });
+            }
+            if parts.peek().is_some() {
+                if span.kind == SpanKind::Affix {
+                    lines.last_mut().expect("at least one line").ended_by_break = true;
+                }
+                lines.push(PreviewLine { spans: Vec::new(), ended_by_break: false });
+            }
+        }
+    }
+    lines
+}
 
 /// Which of the two formats an editor sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,11 +190,12 @@ pub fn typed(field: &str) -> String {
     field.replace(BREAK_SHOWN, "\n")
 }
 
-/// One example of the preview: its name, and the message as it would be sent.
+/// One example of the preview: its name, the message as it would be sent, and its typed spans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Example {
     pub name: Key,
     pub message: String,
+    pub spans: Vec<FormatSpan>,
     /// Whether it is one of the examples kept behind "More examples".
     pub more: bool,
 }
@@ -122,7 +210,12 @@ pub fn examples(kind: FormatKind, format: &MessageFormat, language: &str) -> Vec
     };
     let all: Vec<String> = others.iter().map(|word| (*word).to_owned()).collect();
     let one = &all[..1];
-    let example = |name: Key, translations: &[String], message: &str, more: bool| Example { name, message: format_message(format, translations, message), more };
+    let example = |name: Key, translations: &[String], message: &str, more: bool| Example {
+        name,
+        message: format_message(format, translations, message),
+        spans: format_spans(format, translations, message),
+        more,
+    };
     use format_text::example_view as names;
     match kind {
         FormatKind::Send => vec![
@@ -249,7 +342,8 @@ impl FormatEditor {
         }
     }
 
-    /// Draws the editor's row: the preview, the order, the texts and the reset.
+    /// Draws the editor block: header with order/reset actions, graphical VRChat chatbox preview,
+    /// and structured affix fields in the active assembly order.
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, writes: &mut Writes) {
         let saved = config.read(self.kind.setting());
         let pending = writes.is_pending(self.kind.id());
@@ -268,96 +362,219 @@ impl FormatEditor {
         let mut any_focused = false;
         let kind = self.kind;
         let id = kind.id();
-        let preview = examples(kind, &self.edited(&saved), &language);
+        let preview = examples(kind, &self.edited(&saved), language);
         let mut more_open = self.more_open;
         let fields = &mut self.fields;
-        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                // The preview, from the texts as they are typed.
-                ui.text(tr!(format_text::example_view::TITLE)).text_size(small).font_weight(FontWeight::SEMIBOLD);
-                let example = |ui: &mut Ui<'_>, example: &Example| {
-                    ui.column().w_fill().gap(2.0).children(|ui| {
-                        ui.text(example.name.to_string()).text_size(small).text_color(quiet);
-                        for line in example.message.split('\n') {
-                            ui.text(line).text_size(small);
+        let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let available = ui.available_width();
+        let two_col = available >= 520.0 * scale;
+
+        if kind == FormatKind::Received {
+            separator(ui, theme);
+        }
+
+        ui.column()
+            .w_fill()
+            .py(theme.spacing.small)
+            .gap(theme.spacing.medium)
+            .children(|ui| {
+                // Header row: format name + info tooltip on the left, order toggle & reset on the right.
+                ui.row()
+                    .w_fill()
+                    .flex_wrap()
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .justify_between()
+                    .children(|ui| {
+                        let icon_size = (theme.typography.description + 2.0).max(12.0);
+                        let (_, header_resp) = ui
+                            .row()
+                            .gap(theme.spacing.xsmall + 2.0)
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui.text(&label)
+                                    .text_size(theme.typography.body)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.palette.text);
+                                ui.canvas(icon_size, icon_size).paint(|p| {
+                                    p.icon(
+                                        IconName::Info,
+                                        Rect::new(0.0, 0.0, icon_size, icon_size),
+                                        theme.palette.description_text,
+                                    );
+                                });
+                            });
+                        ui.tooltip(&header_resp, &description);
+
+                        ui.row().gap(theme.spacing.small).items_center().children(|ui| {
+                            // The order, as two words in the order in use; a press exchanges them.
+                            let (original, translated) = (format_text::settings::ORIGINAL.to_string(), format_text::settings::TRANSLATED.to_string());
+                            let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
+                            let order = [first.as_str(), second.as_str()].join(" → ");
+                            let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
+                            let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                            land(ui, page, id, &button, disabled);
+                            swap = button.clicked();
+                            any_focused |= button.focused();
+                            let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
+                            let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                            if !disabled {
+                                page.tab_stop(&button);
+                            }
+                            reset = button.clicked();
+                            any_focused |= button.focused();
+                        });
+                    });
+
+                // Graphical VRChat chatbox preview stage: updates live as the fields are edited.
+                ui.column()
+                    .w_fill()
+                    .p(theme.spacing.medium)
+                    .gap(theme.spacing.small)
+                    .bg(theme.palette.rail)
+                    .border(1.0, theme.palette.border)
+                    .rounded(theme.radii.control)
+                    .children(|ui| {
+                        // Stage header: Preview title on the left, color+word legend on the right.
+                        ui.row()
+                            .w_fill()
+                            .flex_wrap()
+                            .gap(theme.spacing.small)
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(tr!(format_text::example_view::TITLE))
+                                    .text_size(small)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(quiet);
+                                preview_legend(ui, theme);
+                            });
+
+                        let primary: Vec<&Example> = preview.iter().filter(|example| !example.more).collect();
+                        if two_col && primary.len() > 1 {
+                            ui.row()
+                                .w_fill()
+                                .gap(theme.spacing.medium)
+                                .items_start()
+                                .children(|ui| {
+                                    for shown in &primary {
+                                        ui.column().w_fill().children(|ui| {
+                                            chatbox_preview(ui, theme, shown);
+                                        });
+                                    }
+                                });
+                        } else {
+                            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                                for shown in &primary {
+                                    chatbox_preview(ui, theme, shown);
+                                }
+                            });
                         }
                     });
-                };
-                for shown in preview.iter().filter(|example| !example.more) {
-                    example(ui, shown);
-                }
+
                 let more: Vec<&Example> = preview.iter().filter(|example| example.more).collect();
                 if !more.is_empty() {
                     let title = tr!(format_text::example_view::MORE, count = more.len()).to_string();
                     fold(ui, theme, &title, &mut more_open, |ui| {
-                        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                            for kept in &more {
-                                example(ui, kept);
+                        ui.column()
+                            .w_fill()
+                            .p(theme.spacing.small)
+                            .gap(theme.spacing.medium)
+                            .bg(theme.palette.rail)
+                            .rounded(theme.radii.control)
+                            .children(|ui| {
+                                if two_col {
+                                    ui.row()
+                                        .w_fill()
+                                        .gap(theme.spacing.medium)
+                                        .items_start()
+                                        .children(|ui| {
+                                            for kept in &more {
+                                                ui.column().w_fill().children(|ui| {
+                                                    chatbox_preview(ui, theme, kept);
+                                                });
+                                            }
+                                        });
+                                } else {
+                                    for kept in &more {
+                                        chatbox_preview(ui, theme, kept);
+                                    }
+                                }
+                            });
+                    });
+                }
+
+                // Structured affix inputs arranged in the active output order.
+                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                    ui.text(tr!(format_text::settings::TITLE))
+                        .text_size(small)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(quiet);
+
+                    let mut draw_field = |ui: &mut Ui<'_>, name: Key, value: &mut String| {
+                        let name = name.to_string();
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            ui.text(&name).text_size(small).text_color(quiet);
+                            let response = ui
+                                .text_input(value)
+                                .w_fill()
+                                .disabled(disabled)
+                                .aria_label(&name)
+                                .aria_description(&description)
+                                .response();
+                            if !disabled {
+                                page.tab_stop(&response);
+                            }
+                            any_focused |= response.focused();
+                            // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                            if (response.focused() || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
+                                revert = true;
+                            } else if response.submitted() {
+                                submit = true;
                             }
                         });
-                    });
-                }
+                    };
 
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    ui.text(tr!(format_text::settings::TITLE)).w_fill().text_size(small).font_weight(FontWeight::SEMIBOLD);
-                    // The order, as two words in the order in use; a press exchanges them.
-                    let (original, translated) = (format_text::settings::ORIGINAL.to_string(), format_text::settings::TRANSLATED.to_string());
-                    let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
-                    let order = [first.as_str(), second.as_str()].join(" → ");
-                    let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                    land(ui, page, id, &button, disabled);
-                    swap = button.clicked();
-                    any_focused |= button.focused();
-                    let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
-                    let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                    if !disabled {
-                        page.tab_stop(&button);
+                    let pair = |ui: &mut Ui<'_>,
+                                draw: &mut dyn FnMut(&mut Ui<'_>, Key, &mut String),
+                                left_key: Key,
+                                left_val: &mut String,
+                                right_key: Key,
+                                right_val: &mut String| {
+                        if two_col {
+                            ui.row().w_fill().gap(theme.spacing.medium).items_start().children(|ui| {
+                                draw(ui, left_key, left_val);
+                                draw(ui, right_key, right_val);
+                            });
+                        } else {
+                            draw(ui, left_key, left_val);
+                            draw(ui, right_key, right_val);
+                        }
+                    };
+
+                    if fields.translation_first {
+                        pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
+                        draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                        pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                    } else {
+                        pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                        draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                        pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
                     }
-                    reset = button.clicked();
-                    any_focused |= button.focused();
+
+                    if kind == FormatKind::Send {
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            ui.text(tr!(format_text::settings::FOR_MULTI_TRANSLATION))
+                                .text_size(small)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(quiet);
+                            draw_field(ui, format_text::settings::BETWEEN_TRANSLATIONS, &mut fields.between_translations);
+                        });
+                    }
                 });
 
-                let mut field = |ui: &mut Ui<'_>, name: Key, value: &mut String| {
-                    let name = name.to_string();
-                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        ui.text(&name).w_fill().text_size(small).text_color(quiet);
-                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).aria_description(&description).response();
-                        if !disabled {
-                            page.tab_stop(&response);
-                        }
-                        any_focused |= response.focused();
-                        // CPUI takes the keyboard out of the field on Escape, in the same frame.
-                        if (response.focused() || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
-                            revert = true;
-                        } else if response.submitted() {
-                            submit = true;
-                        }
-                    });
-                };
-                // The fields stand in the order the parts are sent in.
-                let translation_first = fields.translation_first;
-                if translation_first {
-                    field(ui, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation);
-                    field(ui, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
-                    field(ui, format_text::settings::BETWEEN, &mut fields.between);
-                    field(ui, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original);
-                    field(ui, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
-                } else {
-                    field(ui, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original);
-                    field(ui, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
-                    field(ui, format_text::settings::BETWEEN, &mut fields.between);
-                    field(ui, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation);
-                    field(ui, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
-                }
-                if kind == FormatKind::Send {
-                    ui.text(tr!(format_text::settings::FOR_MULTI_TRANSLATION)).text_size(small).font_weight(FontWeight::SEMIBOLD);
-                    field(ui, format_text::settings::BETWEEN_TRANSLATIONS, &mut fields.between_translations);
-                }
                 said_under(ui, theme, None, writes.refusal(id));
             });
-            any_focused
-        });
         self.more_open = more_open;
 
         if revert {
@@ -380,6 +597,102 @@ impl FormatEditor {
         }
         self.focused = any_focused;
     }
+}
+
+/// Color+label legend for the graphical VRChat chatbox preview so color never carries meaning alone.
+fn preview_legend(ui: &mut Ui<'_>, theme: &SegalTheme) {
+    let p = theme.palette;
+    let items = [
+        (p.text, format_text::settings::ORIGINAL),
+        (p.state_active, format_text::settings::TRANSLATED),
+        (p.state_warning, format_text::example_view::AFFIXES),
+    ];
+    ui.row().flex_wrap().gap(theme.spacing.small + 4.0).items_center().children(|ui| {
+        for (color, key) in items {
+            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                ui.canvas(8.0, 8.0).paint(|painter| {
+                    painter.rounded(Rect::new(0.0, 0.0, 8.0, 8.0), 4.0, color);
+                });
+                ui.text(key.to_string())
+                    .text_size(theme.typography.description)
+                    .text_color(p.secondary_text);
+            });
+        }
+    });
+}
+
+/// Draws one example inside a stylized VRChat chatbox bubble with a subtle pointer tail and avatar
+/// indicator underneath, highlighting original text, translation text, and affixes/separators.
+fn chatbox_preview(ui: &mut Ui<'_>, theme: &SegalTheme, example: &Example) {
+    let p = theme.palette;
+    let lines = preview_lines(&example.spans);
+    ui.column().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+        ui.text(example.name.to_string())
+            .text_size(theme.typography.description)
+            .text_color(p.description_text);
+
+        // VRChat chatbox bubble surface.
+        group(
+            ui,
+            Style::column()
+                .w_fill()
+                .px(theme.spacing.medium)
+                .py(theme.spacing.small + 2.0)
+                .gap(2.0)
+                .items_center()
+                .bg(p.canvas)
+                .border(1.0, p.border)
+                .rounded(theme.radii.dialog),
+            &example.message,
+            |ui| {
+                for line in &lines {
+                    ui.row().items_center().gap(0.0).children(|ui| {
+                        if line.spans.is_empty() && !line.ended_by_break {
+                            ui.text(" ").text_size(theme.typography.body).text_color(p.text);
+                        }
+                        for span in &line.spans {
+                            match span.kind {
+                                SpanKind::Original => {
+                                    ui.text(&span.text)
+                                        .text_size(theme.typography.body)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text);
+                                }
+                                SpanKind::Translation => {
+                                    ui.text(&span.text)
+                                        .text_size(theme.typography.body)
+                                        .text_color(p.state_active);
+                                }
+                                SpanKind::Affix => {
+                                    ui.text(&span.text)
+                                        .text_size(theme.typography.body)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.state_warning);
+                                }
+                            }
+                        }
+                        if line.ended_by_break {
+                            ui.row().pl(2.0).items_center().children(|ui| {
+                                ui.text(LINE_BREAK_MARK)
+                                    .text_size(theme.typography.description)
+                                    .text_color(p.state_warning.alpha(0.75));
+                            });
+                        }
+                    });
+                }
+            },
+        );
+
+        // Subtle VRChat bubble tail + quiet avatar head/shoulder marker below the chatbox.
+        ui.canvas(Sizing::Fixed(28.0), 18.0).paint(|painter| {
+            // Pointer notch connecting the bubble to the avatar marker.
+            painter.line((10.0, 0.0), (14.0, 5.0), 1.25, p.border);
+            painter.line((18.0, 0.0), (14.0, 5.0), 1.25, p.border);
+            // Quiet avatar silhouette (head + shoulders).
+            painter.rounded(Rect::new(11.0, 7.0, 6.0, 6.0), 3.0, p.border);
+            painter.rounded(Rect::new(7.0, 14.0, 14.0, 4.0), 2.0, p.border);
+        });
+    });
 }
 
 #[cfg(test)]
@@ -448,5 +761,10 @@ mod tests {
         let messages: Vec<&str> = received.iter().map(|example| example.message.as_str()).collect();
         assert_eq!(messages, ["(Hello)\n[こんにちは]", "[こんにちは]", "(Hello)"]);
         assert!(received.iter().all(|example| !example.more), "the three of a received message are all shown");
+        // Typed spans reassemble to the exact same message string as `format_message`.
+        for example in send.iter().chain(&received) {
+            let joined: String = example.spans.iter().map(|span| span.text.as_str()).collect();
+            assert_eq!(joined, example.message);
+        }
     }
 }

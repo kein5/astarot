@@ -1259,6 +1259,7 @@ config_page:
                 translated_only_multi: "翻訳のみ（多言語）"
                 translated_only: "翻訳のみ"
                 original_only: "原文のみ"
+                affixes: "区切り・前後"
             settings:
                 title: "設定"
                 original: "原文"
