@@ -5,8 +5,10 @@
 
 pub mod conversation;
 pub mod files;
+pub mod free_graph;
 pub mod graph;
 mod share;
+pub mod view_state;
 
 use super::{CHAT, MIC, OCR, REALTIME_MIC, REALTIME_SPEAKER, SPEAKER, Setting, Snapshot, Source, Spec};
 
@@ -97,13 +99,45 @@ pub struct Project {
     engines: TabEngines,
     /// Per source (mic, chat, speaker, OCR): original TXT, original SRT, synthesized WAV, translated SRT.
     pub files: [u8; 4],
+    /// Free-placement node graph (schema 3). Kept synchronized with the legacy route/file fields.
+    pub graph: free_graph::FreeGraph,
     pub unresolved: Vec<String>,
 }
 
 impl Project {
     pub fn from_config(config: &crate::config::Config) -> Project {
         let (routes, tab, own, targets, engines) = config.delivery_settings();
-        Project { id: 0, revision: 0, name: String::new(), routes, tab, own, targets, engines, files: [0; 4], unresolved: vec![] }
+        let graph = free_graph::FreeGraph::canonical(&routes, &tab, [0; 4], &std::collections::HashMap::new());
+        Project {
+            id: 0,
+            revision: 0,
+            name: String::new(),
+            routes,
+            tab,
+            own,
+            targets,
+            engines,
+            files: [0; 4],
+            graph,
+            unresolved: vec![],
+        }
+    }
+
+    /// Rebuilds the canonical graph nodes/edges from the current routes, tab, and file outputs
+    /// while preserving all existing `[x, y]` node coordinates.
+    pub fn sync_graph(&mut self) {
+        let coords = self.graph.coordinates();
+        self.graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &coords);
+    }
+
+    /// Updates a node's logical canvas coordinates on the draft graph.
+    pub fn set_node_xy(&mut self, id: &str, xy: [i32; 2]) -> bool {
+        self.graph.set_node_xy(id, xy)
+    }
+
+    /// Translation engine configured for the plan's selected language tab.
+    pub fn active_engine(&self) -> &str {
+        self.engines.engine(&self.tab)
     }
 
     pub fn duplicate(&self, name: String) -> Self {
@@ -143,7 +177,7 @@ impl Project {
         self.files.iter().zip([text | files::WAV, text | files::WAV, text, text]).all(|(bits, allowed)| bits & !allowed == 0)
     }
 
-    fn encode(&self) -> Value {
+    fn encode_legacy(&self) -> Value {
         let mut data = json!({"schema":1, "projectId":self.id, "revision":self.revision, "name":self.name,
             "tab":self.tab, "routes":self.routes.to_stored(), "own":self.own.to_stored(),
             "targets":self.targets.to_stored(), "engines":self.engines.to_stored()});
@@ -154,48 +188,182 @@ impl Project {
         data
     }
 
+    fn encode(&self) -> Value {
+        let graph = free_graph::FreeGraph::canonical(&self.routes, &self.tab, self.files, &self.graph.coordinates());
+        json!({
+            "schema": free_graph::FREE_GRAPH_SCHEMA,
+            "projectId": self.id,
+            "revision": self.revision,
+            "name": self.name,
+            "nodes": graph.nodes,
+            "edges": graph.edges,
+            "requires": graph.requires,
+            "tab": self.tab,
+            "routes": self.routes.to_stored(),
+            "own": self.own.to_stored(),
+            "targets": self.targets.to_stored(),
+            "engines": self.engines.to_stored(),
+            "files": self.files,
+        })
+    }
+
+    fn unresolved_stub(data: &Value, unresolved: Vec<String>) -> Option<Self> {
+        Some(Self {
+            id: data["projectId"].as_u64()?,
+            revision: data["revision"].as_u64()?,
+            name: data["name"].as_str()?.to_owned(),
+            files: [0; 4],
+            graph: free_graph::FreeGraph::default(),
+            unresolved,
+            routes: RouteSwitches::default(),
+            tab: String::new(),
+            own: Default::default(),
+            targets: Default::default(),
+            engines: Default::default(),
+        })
+    }
+
     fn decode(data: &Value) -> Option<Self> {
-        // A graph from another editor may have only nodes and edges. Keep the
-        // original file untouched, even when its schema is newer than ours.
-        if data.get("nodes").is_some() || !matches!(data["schema"].as_u64(), Some(1 | 2)) {
-            let mut unresolved = data["nodes"]
+        let schema = data["schema"].as_u64();
+        let collect_node_kinds = || {
+            let mut kinds = data["nodes"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(|node| node["kind"].as_str().map(str::to_owned))
                 .collect::<Vec<_>>();
-            if unresolved.is_empty() {
-                unresolved.push(data["schema"].to_string());
+            if kinds.is_empty() {
+                kinds.push(data["schema"].to_string());
             }
-            return Some(Self {
+            kinds
+        };
+
+        // Schema 1 / 2 legacy plans (no `nodes`): decode legacy fields and synthesize
+        // a canonical free-placement graph in memory without touching disk.
+        if matches!(schema, Some(1 | 2)) && data.get("nodes").is_none() {
+            let tab = data["tab"].as_str()?.to_owned();
+            let routes = RouteSwitches::from_stored(&data["routes"]);
+            let own = YourLanguages::from_stored(&data["own"]);
+            let targets = TargetLanguages::from_stored(&data["targets"]);
+            let engines = TabEngines::from_stored(&data["engines"]);
+            let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
+            let graph = free_graph::FreeGraph::canonical(&routes, &tab, files, &std::collections::HashMap::new());
+            let mut project = Self {
                 id: data["projectId"].as_u64()?,
                 revision: data["revision"].as_u64()?,
                 name: data["name"].as_str()?.to_owned(),
-                files: [0; 4],
-                unresolved,
-                routes: RouteSwitches::default(),
-                tab: String::new(),
-                own: Default::default(),
-                targets: Default::default(),
-                engines: Default::default(),
+                tab,
+                routes,
+                own,
+                targets,
+                engines,
+                files,
+                graph,
+                unresolved: Vec::new(),
+            };
+            if !project.valid_files()
+                || !TABS.contains(&project.tab.as_str())
+                || project.encode_legacy() != *data
+                || !project.valid_name()
+            {
+                project.unresolved.push(data["schema"].to_string());
+            }
+            return Some(project);
+        }
+
+        // Schema 3 free-placement plans with legacy co-writing (Decision 366 Q4 + Decision 362).
+        if schema == Some(free_graph::FREE_GRAPH_SCHEMA) {
+            const ALLOWED_KEYS: &[&str] = &[
+                "schema",
+                "projectId",
+                "revision",
+                "name",
+                "nodes",
+                "edges",
+                "requires",
+                "tab",
+                "routes",
+                "own",
+                "targets",
+                "engines",
+                "files",
+            ];
+            let obj = data.as_object()?;
+            let unknown_kinds: Vec<String> = data["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|node| node["kind"].as_str())
+                .filter(|kind| !free_graph::is_known_kind(kind))
+                .map(str::to_owned)
+                .collect();
+            if !unknown_kinds.is_empty() {
+                return Self::unresolved_stub(data, unknown_kinds);
+            }
+            let has_extra_keys = obj.keys().any(|k| !ALLOWED_KEYS.contains(&k.as_str()));
+            let raw_graph_val = json!({
+                "nodes": data.get("nodes").cloned().unwrap_or(Value::Null),
+                "edges": data.get("edges").cloned().unwrap_or(Value::Null),
+                "requires": data.get("requires").cloned().unwrap_or_else(|| json!({})),
             });
+            let parsed_graph: free_graph::FreeGraph = match serde_json::from_value(raw_graph_val) {
+                Ok(g) => g,
+                Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
+            };
+            match parsed_graph.validate() {
+                Ok(()) => {}
+                Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
+                    return Self::unresolved_stub(data, kinds);
+                }
+                Err(free_graph::GraphValidationError::Invalid(_)) => {
+                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                }
+            }
+            // Prefer legacy co-written fields if an older version modified them (Decision 362),
+            // while preserving saved `[x, y]` coordinates for matching node IDs.
+            let Some(tab) = data["tab"].as_str().map(str::to_owned) else {
+                return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+            };
+            let routes = RouteSwitches::from_stored(&data["routes"]);
+            let own = YourLanguages::from_stored(&data["own"]);
+            let targets = TargetLanguages::from_stored(&data["targets"]);
+            let engines = TabEngines::from_stored(&data["engines"]);
+            let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
+            let saved_xy = parsed_graph.coordinates();
+            let reconciled_graph = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
+            let mut project = Self {
+                id: data["projectId"].as_u64()?,
+                revision: data["revision"].as_u64()?,
+                name: data["name"].as_str()?.to_owned(),
+                tab,
+                routes,
+                own,
+                targets,
+                engines,
+                files,
+                graph: reconciled_graph,
+                unresolved: Vec::new(),
+            };
+            // Reject extra top-level fields or invalid core fields; allow legacy/graph divergence
+            // because Decision 362 reconciles legacy edits in favor of the legacy fields.
+            let legacy_matches = data["routes"] == project.routes.to_stored()
+                && data["own"] == project.own.to_stored()
+                && data["targets"] == project.targets.to_stored()
+                && data["engines"] == project.engines.to_stored()
+                && data["files"] == json!(project.files);
+            if has_extra_keys
+                || !legacy_matches
+                || !project.valid_files()
+                || !TABS.contains(&project.tab.as_str())
+                || !project.valid_name()
+            {
+                project.unresolved.push(free_graph::FREE_GRAPH_SCHEMA.to_string());
+            }
+            return Some(project);
         }
-        let mut project = Self {
-            id: data["projectId"].as_u64()?,
-            revision: data["revision"].as_u64()?,
-            name: data["name"].as_str()?.to_owned(),
-            tab: data["tab"].as_str()?.to_owned(),
-            routes: RouteSwitches::from_stored(&data["routes"]),
-            own: YourLanguages::from_stored(&data["own"]),
-            targets: TargetLanguages::from_stored(&data["targets"]),
-            engines: TabEngines::from_stored(&data["engines"]),
-            files: serde_json::from_value(data["files"].clone()).unwrap_or_default(),
-            unresolved: Vec::new(),
-        };
-        if !project.valid_files() || !TABS.contains(&project.tab.as_str()) || project.encode() != *data || !project.valid_name() {
-            project.unresolved.push(data["schema"].to_string());
-        }
-        Some(project)
+
+        // Future schema or schema 1/2 carrying unexpected `nodes`: keep original file read-only.
+        Self::unresolved_stub(data, collect_node_kinds())
     }
 }
 
@@ -275,9 +443,24 @@ impl Core {
         self.config().path().with_file_name(format!("{id}.astarot-graph.json"))
     }
 
-    fn read_project(&self, id: u64) -> Option<Project> {
+    fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
-        Project::decode(&data).filter(|item| item.id == id && id != 0 && item.revision > 0)
+        let item = Project::decode(&data).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
+        Some((item, data))
+    }
+
+    fn read_project(&self, id: u64) -> Option<Project> {
+        self.read_project_raw(id).map(|(item, _)| item)
+    }
+
+    /// Reads the local-only node graph revisit view state (`graph-view-state.json`).
+    pub fn graph_view_state(&self) -> view_state::GraphViewState {
+        view_state::GraphViewState::load(&self.config().environment().state_dir)
+    }
+
+    /// Persists the local-only node graph revisit view state (`graph-view-state.json`).
+    pub fn save_graph_view_state(&self, state: &view_state::GraphViewState) -> std::io::Result<()> {
+        state.save(&self.config().environment().state_dir)
     }
 
     pub fn broken_plans(&self) -> Vec<u64> {
@@ -321,12 +504,13 @@ impl Core {
             }
             None
         } else {
-            let saved = self.read_project(draft.id).ok_or(ErrorKind::InvalidData)?;
+            let (saved, saved_raw) = self.read_project_raw(draft.id).ok_or(ErrorKind::InvalidData)?;
             if saved.revision != draft.revision || !saved.unresolved.is_empty() {
                 return Err(ErrorKind::AlreadyExists.into());
             }
-            Some(saved.encode())
+            Some(saved_raw)
         };
+        draft.sync_graph();
         draft.revision = draft.revision.checked_add(1).ok_or(ErrorKind::InvalidData)?;
         let data = draft.encode();
         if crate::config::to_python_json(&data).len() as u64 > crate::config::project_file::LIMIT {
@@ -506,5 +690,98 @@ mod tests {
         assert!(!core.can_select_project(&copy));
         assert!(core.save_project(copy).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), document.to_string());
+    }
+
+    #[test]
+    fn schema3_preserves_moved_node_coordinates_and_cowrites_legacy_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut draft = core.default_project().duplicate("Moved".into());
+        assert!(draft.set_node_xy("tx.mic", [640, 120]));
+        assert!(draft.set_node_xy("out.caption", [920, 480]));
+        let saved = core.save_project(draft).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
+        assert_eq!(raw["schema"], free_graph::FREE_GRAPH_SCHEMA);
+        assert!(raw["nodes"].is_array() && raw["edges"].is_array() && raw["requires"].is_object());
+        assert!(raw["routes"].is_object() && raw["tab"].is_string() && raw["files"].is_array());
+        let reloaded = core.saved_projects().pop().unwrap();
+        assert_eq!(reloaded, saved);
+        assert_eq!(reloaded.graph.coordinates().get("tx.mic"), Some(&[640, 120]));
+        assert_eq!(reloaded.graph.coordinates().get("out.caption"), Some(&[920, 480]));
+    }
+
+    #[test]
+    fn legacy_schema1_and_2_load_without_rewriting_and_upgrade_on_explicit_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut legacy = core.default_project().duplicate("Legacy".into());
+        legacy.id = 1;
+        legacy.revision = 1;
+        legacy.routes.get_mut("chat_chatbox").unwrap().on = false;
+        let legacy_json = legacy.encode_legacy();
+        assert_eq!(legacy_json["schema"], 1);
+        let path = core.project_path(1);
+        let raw_before = legacy_json.to_string();
+        std::fs::write(&path, &raw_before).unwrap();
+
+        // Reading must not mutate the legacy file on disk.
+        let mut loaded = core.saved_projects().pop().unwrap();
+        assert!(loaded.unresolved.is_empty());
+        assert!(!loaded.routes.get("chat_chatbox").on);
+        assert!(!loaded.graph.nodes.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_before);
+
+        // Explicit save upgrades to schema 3 while keeping optimistic concurrency valid.
+        assert!(loaded.set_node_xy("in.mic", [100, 80]));
+        let upgraded = core.save_project(loaded).unwrap();
+        assert_eq!(upgraded.revision, 2);
+        let raw_after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw_after["schema"], free_graph::FREE_GRAPH_SCHEMA);
+        assert_eq!(core.saved_projects().pop().unwrap().graph.coordinates().get("in.mic"), Some(&[100, 80]));
+    }
+
+    #[test]
+    fn legacy_field_edits_win_on_reconciliation_while_preserving_node_coordinates() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut draft = core.default_project().duplicate("Compat".into());
+        assert!(draft.set_node_xy("tx.mic", [700, 90]));
+        let saved = core.save_project(draft).unwrap();
+        let path = core.project_path(saved.id);
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Simulate an older version editing the co-written legacy route/tab fields.
+        doc["routes"]["mic_chatbox"]["on"] = json!(false);
+        doc["routes"]["mic_chatbox"]["translate"] = json!(false);
+        doc["tab"] = json!("2");
+        std::fs::write(&path, doc.to_string()).unwrap();
+
+        let reconciled = core.saved_projects().pop().unwrap();
+        assert!(reconciled.unresolved.is_empty());
+        assert!(!reconciled.routes.get("mic_chatbox").on);
+        assert!(!reconciled.routes.get("mic_chatbox").translate);
+        assert_eq!(reconciled.tab, "2");
+        assert_eq!(reconciled.graph.coordinates().get("tx.mic"), Some(&[700, 90]));
+        // The reconciled graph edge reflects the legacy edit.
+        let mic_edge = reconciled
+            .graph
+            .edges
+            .iter()
+            .find(|e| e.from[0] == "tx.mic" && e.to[0] == "out.chatbox")
+            .unwrap();
+        assert!(!mic_edge.is_enabled());
+    }
+
+    #[test]
+    fn future_schema4_remains_read_only_unresolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let path = core.project_path(1);
+        let future = r#"{"schema":4,"projectId":1,"revision":1,"name":"Future","nodes":[{"kind":"core.mic"}]}"#;
+        std::fs::write(&path, future).unwrap();
+        let copy = core.saved_projects().pop().unwrap();
+        assert!(!copy.unresolved.is_empty());
+        assert!(!core.can_select_project(&copy));
+        assert!(core.save_project(copy).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
     }
 }
