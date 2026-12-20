@@ -5192,6 +5192,8 @@ node_graph:
     search_results_count: "{{count}} nodes"
     center_selection: "Center the selected node"
     zoom_in: "Zoom in"
+    resize_hint: "Drag the right edge or press Shift+Left or Shift+Right to resize. Shift+Down resets the width."
+    setup_short: "Setup"
     graph_zoom: "Graph zoom (%)"
     reset_zoom: "Reset zoom to 100%"
     notifications: "Notifications"

@@ -5177,6 +5177,8 @@ node_graph:
     search_results_count: "{{count}}件のノード"
     center_selection: "選択したノードを中央に表示"
     zoom_in: "拡大"
+    resize_hint: "右端のドラッグかShiftと左右の矢印で幅を変えます。Shiftと下矢印で元の幅に戻せます。"
+    setup_short: "準備"
     graph_zoom: "グラフの倍率（%）"
     reset_zoom: "倍率を100%に戻す"
     notifications: "通知"

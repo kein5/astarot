@@ -497,6 +497,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
 
     // Undo restores tx.mic -> glossary_id! Redo brings back tx.chat -> glossary_id!
     click_access_node(&mut ctx, &mut target, &mut app, &ng::UNDO.to_string());
+    assert!(app.node_graph().toast_message().is_none());
     let after_undo = app.node_graph().current_project(&base_projects);
     assert!(after_undo.graph.edges.iter().any(|e| e.from[0] == "tx.mic" && e.to[0] == glossary_id));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::REDO.to_string());
@@ -1834,6 +1835,17 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 assert!(bounds.y0 >= 0. && bounds.y1 <= resources.y0, "{id} {bounds:?}");
             }
             save_offscreen_png(&target, "last.png");
+            ctx.input.shift = true;
+            ctx.input.push_key(Key::F10);
+            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            ctx.input.shift = false;
+            let items: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_,n)| n.role() == Role::MenuItem).collect();
+            assert_eq!(items.len(),4);
+            assert!(items.iter().all(|(_,n)| n.bounds().is_some_and(|r|r.y0>=0. && r.y1<=h as f64 && r.x1<=w as f64)));
+            save_offscreen_png(&target,"menu-bottom100.png");
+            ctx.input.push_key(Key::Escape);
+            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            assert!(focused_label(&ctx).starts_with("101 / 101"));
         }
         if failed {
             assert!(
@@ -2301,6 +2313,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     app.node_graph_mut().canvas.request_focus_node(id.clone());
     step_frames(&mut ctx,&mut target,&mut app,3);
     assert!(focused_label(&ctx).contains(name));
+    ctx.input.pointer=Some((initial.x0 as f32+60.,initial.y0 as f32+30.));
     let mut now = ctx.input.time.unwrap_or_else(Instant::now);
     for _ in 0..10 {
         now += std::time::Duration::from_millis(60);
@@ -2308,7 +2321,7 @@ fn resize_keeps_both_ends_and_commits_once() {
         let _=ctx.frame(&mut target,&mut app);
     }
     save_offscreen_png(&target,"width-tooltip100.png");
-    assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name))));
+    assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;
     for (key,width) in [(Key::Right,256.),(Key::Left,236.),(Key::Down,300.)] {
         ctx.input.push_key(key);
@@ -2789,6 +2802,13 @@ fn stop_report_lists_all_five_results() {
     save_offscreen_png(&target,"unread100.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::UNREAD_NOTIFICATIONS.to_string());
     save_offscreen_png(&target,"stop-report.png");
+    let previous = app.node_graph().canvas.camera.zoom;
+    ctx.input.pointer = Some((920.,460.));
+    ctx.input.scroll = 30.;
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.scroll = 0.;
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    assert_eq!(app.node_graph().canvas.camera.zoom,previous);
     let tree=ctx.accessibility();
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
         assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
@@ -2846,5 +2866,51 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert_eq!(core.saved_projects(),[b,a]);
     assert_eq!(app.node_graph().current_plan_id(),0);
     assert!(core.running_workflow().is_none());
+    run.shutdown();
+}
+#[test]
+fn status_slider_tracks_keys_drag_and_wheel_without_moving_stop() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    let find = |ctx: &Context, name: String| ctx.accessibility().nodes.iter().find(|(_,n)| n.label()==Some(&name)).unwrap().1.clone();
+    let slider = |ctx: &Context| find(ctx,ng::GRAPH_ZOOM.to_string());
+    let stop = |ctx: &Context| find(ctx,flow_text::STOP_ALL.to_string()).bounds().unwrap();
+    let fixed = stop(&ctx);
+    let r = slider(&ctx).bounds().unwrap();
+    let cy = ((r.y0+r.y1)/2.) as f32;
+    assert_eq!(slider(&ctx).role(),Role::Slider);
+    for (dest,expected) in [(r.x1+20.,180),(r.x0-20.,22)] {
+        drag_between(&mut ctx,&mut target,&mut app,((r.x0+10.) as f32,cy),(dest as f32,cy));
+        assert_eq!(slider(&ctx).numeric_value(),Some(expected as f64));
+        assert_eq!(app.node_graph().canvas.camera.zoom_percent(),expected);
+        assert_eq!(stop(&ctx),fixed);
+        save_offscreen_png(&target,&format!("slider-{expected}.png"));
+    }
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::RESET_ZOOM.to_string());
+    assert_eq!(slider(&ctx).numeric_value(),Some(100.));
+    save_offscreen_png(&target,"slider-100.png");
+    ctx.input.shift=true;
+    ctx.input.push_key(Key::Tab);
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    ctx.input.shift=false;
+    assert_eq!(focused_label(&ctx),ng::GRAPH_ZOOM.to_string());
+    ctx.input.push_key(Key::Right);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    assert_eq!(app.node_graph().canvas.camera.zoom_percent(),101);
+    save_offscreen_png(&target,"slider-keyboard.png");
+    ctx.input.pointer=Some((620.,280.));
+    ctx.input.scroll=30.;
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.scroll=0.;
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    let value=app.node_graph().canvas.camera.zoom_percent();
+    assert_ne!(value,101);
+    assert_eq!(slider(&ctx).numeric_value(),Some(value as f64));
+    save_offscreen_png(&target,"slider-wheel.png");
     run.shutdown();
 }

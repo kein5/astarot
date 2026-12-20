@@ -65,9 +65,11 @@ pub(super) struct Sidebar {
     report: Option<StopReport>,
     notices: Vec<crate::notices::Notice>,
     unread: bool,
-    notifications_open: bool,
+    pub(super) notifications_open: bool,
+    pub(super) notice_rect: Option<Rect>,
     zoom_drag: bool,
-    focus_bell: bool,
+    zoom_open: bool,
+    pub(super) focus_bell: bool,
 }
 
 fn memory_label(memory: Option<(u64, Option<u64>)>, compact: bool) -> (String, bool) {
@@ -265,13 +267,14 @@ impl NodeGraphViewState {
         self.sidebar.unread = true;
     }
 
-    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
+    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, focus: bool) {
         use astarot_core::controller::messages::plan::view_state::{ZOOM_MIN, ZOOM_MAX};
         let mut value = self.canvas.camera.zoom_percent();
         let response = ui.row().w((cx.width * 0.18).clamp(142., 252.)).children(|ui| {
             segal_cpui::percent_slider(ui, cx.theme, &ng::GRAPH_ZOOM.to_string(), &mut value,
                 (ZOOM_MIN * 100.).round() as i32..=(ZOOM_MAX * 100.).round() as i32)
         });
+        if focus { ui.focus(&response); }
         if !blocked && response.changed() {
             let v = self.canvas.viewport;
             self.canvas.camera.zoom_at(v.w * 0.5, v.h * 0.5, value as f32 / 100.);
@@ -373,19 +376,46 @@ impl NodeGraphViewState {
                             self.route_icons(ui, cx);
                         }
                     });
-                    if graph && self.sidebar.page == Page::Graph && cx.width >= 600. && (!cx.audience.any_live() || cx.width >= 960.) {
-                        self.zoom_controls(ui, cx, blocked);
+                    self.sidebar.notice_rect = None;
+                    if graph && self.sidebar.page == Page::Graph && cx.width > super::canvas::VERTICAL_BREAKPOINT {
+                        if cx.audience.any_live() && cx.width < 960. {
+                            let label = format!("{}  {}%", ng::GRAPH_ZOOM, self.canvas.camera.zoom_percent());
+                            let zoom = ui.button("").small().icon(IconName::ZoomIn).icon_only().ghost().aria_label(&label).tooltip(&label).response();
+                            if !blocked && zoom.clicked() {
+                                self.sidebar.notifications_open = false;
+                                self.sidebar.zoom_open = !self.sidebar.zoom_open;
+                            }
+                            if self.sidebar.zoom_open && !blocked {
+                                if ui.take_key(Key::Escape) {
+                                    self.sidebar.zoom_open = false;
+                                    ui.focus(&zoom);
+                                } else {
+                                    let anchor = zoom.rect();
+                                    let rect = cpui::Rect::new((anchor.x - 280.).max(4.), (anchor.y - 62.).max(0.), 292., 56.);
+                                    self.sidebar.notice_rect = Some(rect);
+                                    ui.overlay(cpui::Place::At(rect.x,rect.y)).w(rect.w).h(rect.h).bg(t.palette.surface_elevated)
+                                        .rounded(t.radii.control).children(|ui| {
+                                            ui.row().fill().items_center().gap(6.).px(8.).children(|ui| self.zoom_controls(ui,cx,blocked,zoom.clicked()));
+                                        });
+                                }
+                            }
+                        } else {
+                            self.sidebar.zoom_open = false;
+                            self.zoom_controls(ui, cx, blocked, false);
+                        }
                     }
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
                     if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
-                    if bell.clicked() && !blocked { self.sidebar.notifications_open = !self.sidebar.notifications_open; }
+                    if bell.clicked() && !blocked { self.sidebar.zoom_open = false; self.sidebar.notifications_open = !self.sidebar.notifications_open; }
                     if self.sidebar.notifications_open && !blocked {
                         self.sidebar.unread = false;
                         let r = bell.rect();
                         let w = (cx.width - 32.).clamp(180., 380.);
                         let h = (r.y - 16.).clamp(72., 300.);
-                        ui.overlay(cpui::Place::At((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.)))
+                        let rect = cpui::Rect::new((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.), w, h);
+                        self.sidebar.notice_rect = Some(rect);
+                        ui.overlay(cpui::Place::At(rect.x, rect.y))
                             .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
                             ui.column().fill().p(10.).gap(6.).children(|ui| {
                                 ui.row().w_fill().items_center().children(|ui| {
@@ -402,14 +432,15 @@ impl NodeGraphViewState {
                                     ui.column().w_fill().gap(8.).children(|ui| {
                                         if report.is_none() && !failed && self.sidebar.notices.is_empty() { ui.text(tr!(ng::NO_NOTIFICATIONS)); }
                                         if report.is_some() || (failed && !pending) {
-                                            ui.text(tr!(words::REPORT));
+                                            ui.text(tr!(words::REPORT)).aria_description(report_caption(report).1);
                                             if let Some(result) = report {
                                                 for (key,state) in report_items(result) {
-                                                    let tone = if state == StopState::Stopped { ReadoutTone::Info } else { ReadoutTone::Warning };
-                                                    status_readout(ui,t,tone,&format!("{}　{}",key,state_label(state)));
+                                                    let color = if state == StopState::Stopped { t.palette.text } else { t.palette.state_warning };
+                                                    ui.text(format!("{}　{}",key,state_label(state))).w_fill().text_color(color);
                                                 }
+                                            } else {
+                                                ui.text(tr!(flow_text::STOP_FAILED)).w_fill().text_color(t.palette.state_warning);
                                             }
-                                            ui.text(report_caption(report).1).w_fill();
                                         }
                                         for notice in &self.sidebar.notices {
                                             let color = match notice.tone {
@@ -469,18 +500,14 @@ impl NodeGraphViewState {
             controls.control_height_sm = 32.;
             controls.font_size_sm = controls.font_size_sm.min(20.);
         }
-        let below = compact || theme.typography.description > 12.;
+        let below = !compact && theme.typography.description > 12.;
         let value = |ui: &mut Ui<'_>| {
             let color = if over {
                 theme.palette.state_warning
             } else {
                 theme.palette.secondary_text
             };
-            ui.text(if compact {
-                usage.trim_end_matches(" GiB")
-            } else {
-                &usage
-            })
+            ui.text(&usage)
             .mono()
             .w_fill()
             .text_size(theme.typography.description.max(12.))
@@ -508,7 +535,7 @@ impl NodeGraphViewState {
                 if resources.clicked() && !blocked {
                     self.sidebar.page = Page::Resources;
                 }
-                if !below {
+                if !below && !compact {
                     value(ui);
                 }
                 let settings = ui
@@ -741,7 +768,7 @@ impl NodeGraphViewState {
         };
         let show_text = cx.width > 960.
             && a.description().chars().count() as f32 * cx.theme.typography.description
-                < cx.width - 160.
+                < cx.width - 580.
             && a.active_routes.len() <= 2
             && !self.sidebar.unconfirmed
             && self.sidebar.report.is_none();
@@ -790,7 +817,7 @@ impl NodeGraphViewState {
             } else {
                 words::UNKNOWN_SHORT
             };
-            ui.text(label.to_string()).text_size(text_size).truncate();
+            ui.text(label.to_string()).aria_label(label.to_string()).tooltip(label.to_string()).text_size(text_size);
         }
     }
 
@@ -1378,7 +1405,7 @@ impl NodeGraphViewState {
                     SetupStepId::Captions => first::STEP_CAPTIONS,
                 };
                 format!(
-                    "{} · {}",
+                    "{}\n{}",
                     name,
                     crate::first_run::step_status_label(step.status)
                 )
@@ -1386,18 +1413,31 @@ impl NodeGraphViewState {
         );
         let hint = format!("{title}\n{detail}");
         let mut tools = segal_cpui::IconTools::default();
+        let mut style = ui.theme();
+        if compact {
+            style.control_height_sm = 32.;
+            style.font_size_sm = 16.;
+        }
+        ui.with_theme(style, |ui| {
+        if compact {
+            ui.row().w_fill().children(|ui| {
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total, segal_cpui::MeterStyle::Track);
+            });
+        }
         ui.row().w_fill().gap(4.).items_center().children(|ui| {
             let open = ui.button("").ghost().small().icon(if next.is_none() {IconName::Check} else {IconName::List})
                 .icon_only().aria_label(tr!(words::CHECKLIST)).aria_description(&hint).tooltip(&hint).response();
             if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
             if !compact {
-                segal_cpui::step_meter(ui, theme, &title, progress.completed as usize, progress.total as usize, segal_cpui::MeterStyle::Track);
+                ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total, segal_cpui::MeterStyle::Track);
             }
             if tools.command(ui, IconName::ChevronDown, &words::CLOSE_SETUP.to_string(), None).clicked() && !blocked {
                 actions.push(NodeGraphAction::SetupCard(true));
             }
         });
         tools.finish(ui);
+        });
         if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
             let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
             let label = item.feature.label().to_string();

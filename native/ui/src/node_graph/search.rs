@@ -440,7 +440,8 @@ impl SearchPanel {
                                     } else {
                                         ng::STATUS_OFF.to_string()
                                     };
-                                    let display_title = if meta.title.contains(&meta.destination) {
+                                    let separate = !meta.title.contains(&meta.destination);
+                                    let display_title = if !separate {
                                         meta.title.clone()
                                     } else {
                                         format!("{} → {}", meta.title, meta.destination)
@@ -506,7 +507,19 @@ impl SearchPanel {
 
                                                 let title_x = 18.0 + p.measure(num_font, &number_str).ceil();
                                                 let max_title_w = (pill_x - title_x - 8.0).max(24.0);
-                                                let fitted = fit_single_line(p, title_font, &display_title, max_title_w);
+                                                let fitted = if separate && p.measure(title_font,&display_title) > max_title_w {
+                                                    let divider = " → ";
+                                                    let space = max_title_w - p.measure(title_font,divider);
+                                                    let target = fit_single_line(p,title_font,&meta.destination,space * 0.36);
+                                                    let name = fit_single_line(p,title_font,&meta.title,space - p.measure(title_font,&target));
+                                                    if target.is_empty() || target == "…" || name == "…" || name.is_empty() {
+                                                        fit_single_line(p,title_font,&meta.title,max_title_w)
+                                                    } else {
+                                                        format!("{name}{divider}{target}")
+                                                    }
+                                                } else {
+                                                    fit_single_line(p, title_font, &display_title, max_title_w)
+                                                };
                                                 let title_y = (h - body_sz) * 0.5 - 1.0;
                                                 p.text(
                                                     title_font,

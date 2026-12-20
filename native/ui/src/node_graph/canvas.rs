@@ -355,6 +355,8 @@ pub struct GraphCanvas {
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
+    pub(super) notice_rect: Option<Rect>,
+    pub(super) input_blocked: bool,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -1033,8 +1035,12 @@ impl GraphCanvas {
         if viewport.w > 0.0 && viewport.h > 0.0 {
             self.viewport = viewport;
         }
+        if self.input_blocked {
+            self.drag = None;
+            return;
+        }
         let pointer = ui.input().pointer;
-        let pointer_over_overlay = self
+        let pointer_over_overlay = self.notice_rect.is_some_and(|r| pointer.is_some_and(|(x,y)| r.contains(x,y))) || self
             .overlay_rect
             .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
         let pointer_in_viewport =
@@ -1099,7 +1105,7 @@ impl GraphCanvas {
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
         // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
-        if let Some(pinch) = ui.pinch_on(bg_resp) {
+        if !pointer_over_overlay && let Some(pinch) = ui.pinch_on(bg_resp) {
             let next = self.camera.zoom * pinch.factor;
             self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
             events.push(CanvasEvent::CameraChanged);
@@ -1795,7 +1801,9 @@ fn render_node_widget(
                     p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
                 }
             });
-            if active_wire.is_none() && !resp.pressed() { ui.tooltip(&resp, &aria); }
+            if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
+                ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
+            }
             result = Some(resp);
         });
     result.expect("node widget rendered")
@@ -2080,7 +2088,7 @@ mod tests {
         };
         let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
         assert!(cam.reveal_node_in_bounds(&node, bounds));
-        let (nw, nh) = size_of_node(node);
+        let (nw, nh) = size_of_node(&node);
         let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
         assert!(x0 >= 0.0 && x0 + nw * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
         assert!(y0 >= 0.0 && y0 + nh * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");

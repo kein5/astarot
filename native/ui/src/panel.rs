@@ -1024,14 +1024,14 @@ impl ControlPanel {
         };
         ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
-                ui.text(&name).text_size(theme.typography.body);
+                ui.text(&name).w_fill().text_size(theme.typography.body);
                 if let Some(status) = &status {
-                    ui.text(status).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    ui.text(status).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+                if let Some(level) = switch.level {
+                    level_meter(ui, theme, level);
                 }
             });
-            if let Some(level) = switch.level {
-                level_meter(ui, theme, level);
-            }
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;

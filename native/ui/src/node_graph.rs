@@ -759,9 +759,11 @@ impl NodeGraphViewState {
         if self.current_plan_id == 0 {
             return false;
         }
-        self.drafts
-            .get_mut(&self.current_plan_id)
-            .is_some_and(PlanDraft::undo)
+        let undone = self.drafts.get_mut(&self.current_plan_id).is_some_and(PlanDraft::undo);
+        if undone && self.toast.as_ref().is_some_and(|toast| toast.can_undo) {
+            self.toast = None;
+        }
+        undone
     }
 
     fn redo_current(&mut self) -> bool {
@@ -792,6 +794,11 @@ impl NodeGraphViewState {
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open();
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
+        self.canvas.input_blocked = modal_open || discard_open;
+        if !self.canvas.input_blocked && self.sidebar.notifications_open && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+            self.sidebar.notifications_open = false;
+            self.sidebar.focus_bell = true;
+        }
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
@@ -926,6 +933,7 @@ impl NodeGraphViewState {
                         None
                     };
                     self.canvas.overlay_rect = panel_rect;
+                    self.canvas.notice_rect = self.sidebar.notice_rect;
 
                     if !project_snapshot.unresolved.is_empty() {
                         let kinds = project_snapshot.unresolved.join(", ");
@@ -1368,7 +1376,7 @@ impl NodeGraphViewState {
                 ui.column().w_fill().children(|ui| {
                     status_readout(ui, theme, ReadoutTone::Active, &msg);
                 });
-                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().ghost().response();
                 if cancel.clicked() {
                     self.canvas.placing_kind = None;
                 }
@@ -1603,7 +1611,7 @@ impl NodeGraphViewState {
                         let discard = ui
                             .button(tr!(flow_text::DISCARD))
                             .small()
-                            .outline()
+                            .ghost()
                             .disabled(!unlocked || !base_available)
                             .response();
                         if discard.clicked() && unlocked && base_available {

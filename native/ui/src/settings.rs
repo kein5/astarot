@@ -2701,6 +2701,11 @@ impl App for SettingsApp {
                 Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
                 None => {
                     for notice in self.notices.take() {
+                        if let Some(key) = &notice.replaces { ui.close_toast(key); }
+                        if notice.tone != NoticeTone::Success {
+                            let tone = if notice.tone == NoticeTone::Failed { ToastTone::Failed } else { ToastTone::Warning };
+                            toast(ui, tone, &notice.text).key(&notice.key).duration(NOTICE_STAYS);
+                        }
                         self.node_graph.notify(notice);
                         ui.request_repaint();
                     }
