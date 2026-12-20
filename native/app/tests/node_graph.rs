@@ -1705,13 +1705,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
                 })
                 .count();
-            assert_eq!(visible, 4, "{shot}");
+            assert_eq!(visible, 5, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
-            assert_eq!(second.y0 - first.y0, 104.);
+            assert_eq!(second.y0 - first.y0, 88.);
             let switch = tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() != Role::Button && n.label()?.ends_with("ワークフロー 1")).then(|| n.bounds()).flatten()
             }).expect("second workflow switch");
@@ -1722,16 +1722,16 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             struct TitleProbe(f32, String, String);
             impl App for TitleProbe {
                 fn ui(&mut self, ui: &mut Ui<'_>) {
-                    ui.canvas(self.0, 104.).paint(|p| {
-                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "02");
+                    ui.canvas(self.0, 88.).paint(|p| {
+                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "");
                     });
                 }
             }
             let mut probe = TitleProbe(second.width() as f32, host.projects.saved[0].name.clone(), String::new());
             let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
-            let mut surface = offscreen_with_jp_fonts(400., 104., 1.);
+            let mut surface = offscreen_with_jp_fonts(400., 88., 1.);
             for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
-            assert_eq!(probe.2.replace('…', "").chars().count(), 4, "{shot}: {:?} {second:?}", probe.2);
+            assert_eq!(probe.2.replace('…', "").chars().count(), 6, "{shot}: {:?} {second:?}", probe.2);
         }
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
