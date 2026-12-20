@@ -829,6 +829,7 @@ impl Session {
     fn connection(&self, options: &serde_json::Map<String, Value>, diarization: bool, boundary: u64) -> Result<(), Failure> {
         let namespace = namespace();
         let mut events = Events::new(self.inner.source.as_str(), namespace.clone());
+        events.connection_revision = boundary;
         let previous = {
             let mut status = self.status();
             status.boundary = boundary;
