@@ -629,6 +629,28 @@ fn wrap_caption_lines(
     max_width: f32,
     max_lines: usize,
 ) -> Vec<String> {
+    // Reserve the last line for an explicitly marked preview. A one-line
+    // surface keeps the ordinary caption. Neither row can change the other.
+    let wrap = |part: &str, count| wrap_text(font, coords, font_size, part, max_width, count);
+    if max_lines >= 2
+        && let Some((normal, preview)) = text.rsplit_once('\n')
+        && preview.starts_with("… ")
+    {
+        let mut lines = wrap(normal, max_lines - 1);
+        lines.extend(wrap(preview, max_lines - lines.len()));
+        return lines;
+    }
+    wrap(text, max_lines)
+}
+
+fn wrap_text(
+    font: FontRef<'_>,
+    coords: &[NormalizedCoord],
+    font_size: f32,
+    text: &str,
+    max_width: f32,
+    max_lines: usize,
+) -> Vec<String> {
     let limit = max_lines.max(1);
     let max_w = max_width.max(16.0);
     let mut lines: Vec<String> = Vec::new();
@@ -987,6 +1009,17 @@ mod tests {
         let mut renderer = CaptionRenderer::new();
         let surface = renderer.render_caption("   \n\t ", 320, 80, 1.0, true, None);
         assert_eq!(surface.non_transparent_pixel_count(), 0);
+    }
+
+    #[test]
+    fn long_final_leaves_room_for_the_independent_preview() {
+        let loaded = load_font_from_path(&repo_noto_sans_jp()).expect("load bundled font");
+        let coords = loaded.normalized_weight_coords(500.0);
+        let text = "駅の前で待っています。雨が降っているので屋根のある場所に移動します。\n… もうすぐ着きます";
+        let lines = wrap_caption_lines(loaded.as_ref(), &coords, 28.0, text, 440.0, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with('…'));
+        assert_eq!(lines[1], "… もうすぐ着きます");
     }
 
     #[test]
