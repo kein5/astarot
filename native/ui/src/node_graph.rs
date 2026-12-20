@@ -607,7 +607,7 @@ impl NodeGraphViewState {
             }
         }
         if reset {
-            self.reset_transient_workspace_state();
+            self.reset_graph_state();
         }
         if self.current_plan_id == 0 {
             let fresh = projects.default.clone();
@@ -665,6 +665,12 @@ impl NodeGraphViewState {
     }
 
     fn reset_transient_workspace_state(&mut self) {
+        self.reset_graph_state();
+        self.template_dialog.close();
+    }
+
+    // An external revision invalidates graph edits, not a separate template in progress.
+    fn reset_graph_state(&mut self) {
         self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.previous_drawer = None;
@@ -676,7 +682,6 @@ impl NodeGraphViewState {
         self.canvas.inline_rename = None;
         self.canvas.multi_selected.clear();
         self.add_dialog.close();
-        self.template_dialog.close();
         self.pending_consent = None;
         self.toast = None;
     }
@@ -1630,7 +1635,10 @@ impl NodeGraphViewState {
         };
 
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            if let Some(notice) = cx.projects.notice {
+            // A successful command alone does not confirm that every output stopped.
+            if let Some(notice) = cx.projects.notice
+                && (notice != flow_text::STOPPED || self.has_stop_receipt())
+            {
                 let tone = match notice {
                     flow_text::STOP_FAILED
                     | flow_text::SAVE_FAILED
@@ -2800,7 +2808,15 @@ pub(crate) mod tests {
         view.switch_plan(1, &projects);
         projects.saved[0].revision += 1;
         projects.saved[0].name = "External".into();
+        view.template_dialog.open_dialog();
+        view.template_dialog.name = "Keep my name".into();
+        view.template_dialog.selected = WorkflowTemplate::Listening;
+        view.selected_node = Some("in.mic".into());
         view.ensure_draft(&projects);
+        assert!(view.template_dialog.open);
+        assert_eq!(view.template_dialog.name, "Keep my name");
+        assert_eq!(view.template_dialog.selected, WorkflowTemplate::Listening);
+        assert!(view.selected_node.is_none());
         assert_eq!(view.current_project(&projects), projects.saved[0]);
         assert!(!view.is_dirty(&projects));
         view.switch_plan(2, &projects);
@@ -3047,6 +3063,21 @@ pub(crate) mod tests {
         assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
         assert!(host.view.has_stop_receipt());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+
+        host.audience.manual_chat_live = true;
+        host.view.begin_stop(&host.projects, &host.audience);
+        host.projects.last_stop = Some((2, true));
+        host.projects.notice = Some(flow_text::STOPPED);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            assert!(host.view.sidebar.unconfirmed);
+            assert!(tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|label|
+                label.contains(&ng::sidebar::UNCONFIRMED.to_string()) || label.contains(&ng::sidebar::STOP_UNCONFIRMED.to_string())
+            )));
+            assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOPPED.to_string())));
+            assert!(!host.view.has_stop_receipt());
+        }
     }
 
     #[test]
