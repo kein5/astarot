@@ -670,6 +670,7 @@ fn idle_emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_sa
 
     // Manually toggling a node ON during Emergency Stop must NOT discard `pre_stop_snapshot`!
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
     let mic_switch = ctx
         .accessibility()
         .nodes
@@ -727,10 +728,15 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     use astarot_core::config::keys;
     use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 
-    struct Translator(Arc<AtomicBool>);
+    struct Translator {
+        available: AtomicBool,
+        resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
     impl LocalTranslation for Translator {
         fn load(&self, _: &LocalSetup) -> Result<(), LocalError> {
-            if self.0.load(Ordering::SeqCst) { Ok(()) } else { Err(LocalError::Missing) }
+            if !self.available.load(Ordering::SeqCst) { return Err(LocalError::Missing); }
+            self.resume.lock().unwrap().recv_timeout(TIMEOUT).expect("release translation after minimizing");
+            Ok(())
         }
         fn loaded(&self) -> Option<LocalSetup> { None }
         fn translate(&self, _: &str, _: &str, _: &str) -> Result<String, LocalError> {
@@ -738,13 +744,17 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
         }
     }
     let _lang = astarot_i18n::testing::use_language("ja");
-    let available = Arc::new(AtomicBool::new(false));
+    let (release, wait) = std::sync::mpsc::channel();
+    let translator = Arc::new(Translator {
+        available: AtomicBool::new(false),
+        resume: std::sync::Mutex::new(wait),
+    });
     let run = TestRealtime::with_options(|options| {
         options.services.machine_memory = Arc::new(|| astarot_core::controller::resource_budget::Machine {
             gpu: None, ram: Some(256 * 1024 * 1024),
         });
-        let flag = available.clone();
-        options.services.translation.local = Arc::new(move |_| Arc::new(Translator(flag.clone())));
+        let local = translator.clone();
+        options.services.translation.local = Arc::new(move |_| local.clone());
         options.services.translation.weight_available = Arc::new(|_| true);
     });
     let config = run.realtime.config();
@@ -766,7 +776,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     if ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("OK")) {
         click_access_node(&mut ctx, &mut target, &mut app, "OK");
     }
-    available.store(true, Ordering::SeqCst);
+    translator.available.store(true, Ordering::SeqCst);
     config.write(keys::SAFE_MODE, true).unwrap();
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_BUDGET);
@@ -774,8 +784,24 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     assert!(app.node_graph().has_pre_stop_snapshot());
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::stage2::STATUS_PREFIX_SAFE_MODE.to_string()))));
     save_offscreen_png(&target, "budget.png");
+    app.node_graph_mut().drawer = DetailDrawer::Node("tx.chat".into());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::stage2::INSPECTOR_STATUS_SAFE_MODE);
+    save_offscreen_png(&target, "budget-inspector.png");
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
     config.write(keys::SAFE_MODE, false).unwrap();
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    let next = app.poll_project_switch();
+    release.send(()).unwrap();
+    assert!(next.is_some(), "a pending recovery must schedule a background wake");
+    // All windows minimized after release. Only the background timer can advance the queue.
+    let end = Instant::now() + TIMEOUT;
+    while let Some(wait) = app.poll_project_switch() {
+        assert!(Instant::now() < end, "background recovery stalled");
+        std::thread::sleep(wait);
+    }
+    assert!(config.read(keys::ENABLE_TRANSLATION), "translation must resume before another frame");
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_DONE);
     assert!(config.read(keys::ENABLE_TRANSLATION));
     assert!(!app.node_graph().is_emergency_stopped());
@@ -814,6 +840,7 @@ fn emergency_stop_restore_keeps_the_external_mic_route_off_and_explains_why() {
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_CONSENT);
+    assert!(ng::RESTORE_CONSENT.to_string().contains("同意待ちの経路"));
     assert!(!config.read(keys::ENABLE_TRANSCRIPTION_SEND));
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::RESTORE_CARD.to_string()))));
     step_frames(&mut ctx, &mut target, &mut app, 3);

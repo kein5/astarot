@@ -115,6 +115,24 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
+    fn capture(saved: &mut Option<Box<Self>>, projects: &Projects, config: &Config, audience: &LiveAudienceSummary) {
+        if audience.chat_only() && let Some(saved) = saved.as_mut() {
+            saved.chat = true;
+        } else if audience.any_live() {
+            *saved = Some(Box::new(Recovery {
+                routes: RouteState::current(projects, config),
+                active: audience.running_switches(),
+                talk: audience.talk_live,
+                files: projects.saving.is_some(),
+                chat: audience.manual_chat_live,
+                epoch: projects.epoch,
+                after: 0,
+                confirmed: false,
+                attempt: None,
+            }));
+        }
+    }
+
     fn result(&self, attempt: &Attempt, held: bool) -> String {
         let mut messages = Vec::new();
         if attempt.resumed && !attempt.failed {
@@ -152,21 +170,8 @@ impl SettingsApp {
         let projects = self.io_flow.projects(controller, false, false);
         let audience = self.build_live_audience(Some(&projects));
         let core = controller.backend().core();
-        let active = core.running_features();
         self.node_graph.begin_stop(&projects, &audience);
-        if active.contains(&true) || audience.any_live() {
-            self.recovery = Some(Box::new(Recovery {
-                routes: RouteState::current(&projects, &self.config),
-                active,
-                talk: audience.talk_live,
-                files: projects.saving.is_some(),
-                chat: audience.manual_chat_live,
-                epoch: projects.epoch,
-                after: 0,
-                confirmed: false,
-                attempt: None,
-            }));
-        }
+        Recovery::capture(&mut self.recovery, &projects, &self.config, &audience);
         self.io_flow.switch(controller, ProjectAction::StopAll);
         if let Some(saved) = &mut self.recovery {
             if saved.epoch == projects.epoch {
@@ -245,7 +250,7 @@ impl SettingsApp {
         self.recovery.as_mut().unwrap().attempt = Some(attempt);
     }
 
-    pub(super) fn poll_recovery(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn poll_recovery(&mut self) {
         let Some(controller) = &self.realtime else {
             return;
         };
@@ -257,16 +262,12 @@ impl SettingsApp {
         };
         if self.graph_workspace || self.node_graph.recovery.pending {
             self.switches.poll(controller.link(), now, &inputs);
-            ui.request_repaint_after(self.switches.next_poll(now).max(Duration::from_millis(16)));
         }
         if self.node_graph.stop_pending
             && let Some(result) = self.io_flow.last_stop()
         {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
             self.node_graph.observe_stop(false, Some(result), false);
-        }
-        if self.node_graph.stop_pending || self.node_graph.recovery.message.is_empty() {
-            ui.close_toast("graph_recovery");
         }
         let Some(saved) = &mut self.recovery else {
             return;
@@ -305,7 +306,6 @@ impl SettingsApp {
             self.recovery = None;
             return;
         }
-        ui.request_repaint_after(Duration::from_millis(40));
         let expired = attempt.deadline.is_none_or(|d| now >= d);
         if let Some(feature) = attempt.waiting {
             let view = self.switches.view(feature, &inputs, now);
@@ -383,6 +383,35 @@ impl SettingsApp {
                 replaces: None,
             });
         }
-        ui.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_chat_does_not_replace_switches_routes_or_epoch() {
+        let (_dir, app) = super::super::tests::settings_for_test();
+        let mut projects = crate::node_graph::tests::sample_projects();
+        let mut saved = None;
+        let mut audience = LiveAudienceSummary {
+            translation_live: true, manual_chat_live: true, ..Default::default()
+        };
+        Recovery::capture(&mut saved, &projects, &app.config, &audience);
+        audience.translation_live = false;
+        projects.epoch += 1;
+        projects.active = Some(projects.saved[0].clone());
+        Recovery::capture(&mut saved, &projects, &app.config, &audience);
+        let original = saved.as_ref().unwrap();
+        assert_eq!(original.active, [true, false, false, false, false, false]);
+        assert!(original.chat);
+        assert_ne!(original.epoch, projects.epoch);
+        assert!(!original.routes.matches(&RouteState::current(&projects, &app.config)));
+
+        // A genuinely new switch still replaces the old snapshot.
+        audience.tts_live = true;
+        Recovery::capture(&mut saved, &projects, &app.config, &audience);
+        assert_eq!(saved.unwrap().active, [false, false, false, false, true, false]);
     }
 }

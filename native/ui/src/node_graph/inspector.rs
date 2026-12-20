@@ -324,7 +324,9 @@ pub fn show_inspector(
                             .gap(theme.spacing.small)
                             .children(|ui| {
                                 // 2. Status band (Emergency stop / Safe mode / Disconnected / Active) + always-visible safety notices right at top.
-                                if emergency_stopped && meta.card_state != NodeCardState::ConsentRequired {
+                                if emergency_stopped && !matches!(meta.card_state,
+                                    NodeCardState::ConsentRequired | NodeCardState::StoppedBySafeMode
+                                ) {
                                     status_readout(
                                         ui,
                                         theme,

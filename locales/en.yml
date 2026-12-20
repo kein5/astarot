@@ -5155,7 +5155,7 @@ node_graph:
     restore_previous: "Restore before stop"
     restore_pending: "Waiting for startup confirmation…"
     restore_done: "Previously active switches restarted."
-    restore_consent: "External sharing is still off. Review consent before turning it on from the panel."
+    restore_consent: "Routes awaiting consent are still off. Review consent in the control panel before turning them on."
     restore_card: "Check consent on the panel"
     restore_changed: "Settings or routes changed. Start the switches you need from the panel."
     restore_failed: "Startup failed. Check the panel and try again."

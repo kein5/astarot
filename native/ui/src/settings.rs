@@ -1822,12 +1822,22 @@ impl App for SettingsApp {
             self.node_graph.on_external_project_saved(imported.clone());
             self.panel.saved_project(imported);
         }
-        if let Some(controller) = &self.realtime {
-            if self.io_flow.finish_switch(controller) || self.io_flow.files_pending() {
-                ui.request_repaint_after(Duration::from_millis(30));
-            }
+        let was_pending = self.node_graph.recovery.pending;
+        if let Some(wait) = self.poll_project_switch() {
+            ui.request_repaint_after(wait);
         }
-        self.poll_recovery(ui);
+        if self.io_flow.files_pending() {
+            ui.request_repaint_after(Duration::from_millis(30));
+        }
+        if self.realtime.is_some() && (self.graph_workspace || self.node_graph.recovery.pending) {
+            ui.request_repaint_after(self.switches.next_poll(Instant::now()).max(Duration::from_millis(16)));
+        }
+        if self.node_graph.stop_pending || self.node_graph.recovery.message.is_empty() {
+            ui.close_toast("graph_recovery");
+        }
+        if was_pending && !self.node_graph.recovery.pending {
+            ui.request_repaint();
+        }
         if ui.window() == talk_ai::window() {
             self.talk_frame(ui, true);
             return;
@@ -2352,6 +2362,7 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::RestorePrevious => {
                     self.restore_previous();
+                    ui.waker().wake();
                     ui.request_repaint();
                 }
                 NodeGraphAction::StopAll => {
@@ -2777,9 +2788,7 @@ impl App for SettingsApp {
             } else { None };
             let user_models = self.poll_background_user_models(&link, now);
             let talk = self.update_talk(app);
-            let switching = self.realtime.as_ref()
-                .is_some_and(|controller| self.io_flow.finish_switch(controller))
-                .then_some(Duration::from_millis(30));
+            let switching = self.poll_project_switch();
             if let Some(wait) = [recognition, speech, catalog, user_models, talk, switching].into_iter().flatten().min() {
                 if self.model_wake.is_none() {
                     self.model_wake = model_timer(app.waker());
@@ -3054,6 +3063,18 @@ impl SettingsApp {
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
     pub fn voice(&self) -> &VoiceControls {
         &self.voice
+    }
+
+    /// Advance a project change without drawing a window. Returns the next timer delay.
+    pub fn poll_project_switch(&mut self) -> Option<Duration> {
+        let controller = self.realtime.as_ref()?;
+        let switching = self.io_flow.finish_switch(controller);
+        self.poll_recovery();
+        if switching {
+            Some(Duration::from_millis(30))
+        } else {
+            self.node_graph.recovery.pending.then_some(Duration::from_millis(40))
+        }
     }
 
     fn check_project_stop(&mut self) {
@@ -3733,7 +3754,7 @@ impl SettingsApp {
             return summary;
         };
         let core = controller.backend().core();
-        // Active feature order from `Core::active_features`:
+        // Running feature order from `Core::running_features`:
         // [translation, mic_input, listening, chat_reading, tts, rvc]
         let active = core.running_features();
         let mic_on = active[1];
@@ -5494,7 +5515,7 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 
-    fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
+    pub(super) fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),

@@ -5140,7 +5140,7 @@ node_graph:
     restore_previous: "止める前に戻す"
     restore_pending: "起動を確認しています。"
     restore_done: "停止前に使っていた機能を再開しました。"
-    restore_consent: "外部への送信は停止中です。操作パネルで同意内容を確認してからオンにしてください。"
+    restore_consent: "同意待ちの経路は停止中です。操作パネルで同意内容を確認してからオンにしてください。"
     restore_card: "操作パネルで同意内容を確認"
     restore_changed: "設定や経路が変わりました。操作パネルで必要な機能をオンにしてください。"
     restore_failed: "再開できませんでした。操作パネルを確認してから、もう一度お試しください。"

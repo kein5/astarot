@@ -90,13 +90,13 @@ pub struct LiveAudienceSummary {
     pub mic_level: Option<f32>,
     pub speaker_level: Option<f32>,
     pub budget_holds: Vec<crate::feature_switches::Feature>,
-    /// Whether speaker listening (`core.active_features()[2]`) is actively feeding captions.
+    /// Whether speaker listening (`core.running_features()[2]`) is actively feeding captions.
     pub listening_live: bool,
-    /// Whether OCR chat reading (`core.active_features()[3]`) is actively feeding captions.
+    /// Whether OCR chat reading (`core.running_features()[3]`) is actively feeding captions.
     pub ocr_live: bool,
-    /// Whether TTS (`core.active_features()[4]`) is actively running on the host.
+    /// Whether TTS (`core.running_features()[4]`) is actively running on the host.
     pub tts_live: bool,
-    /// Whether RVC (`core.active_features()[5]`) is actively running on the host.
+    /// Whether RVC (`core.running_features()[5]`) is actively running on the host.
     pub rvc_live: bool,
     /// Whether voice output is actively routed to the virtual mic (`core.output`).
     pub virtual_mic_live: bool,
@@ -105,6 +105,17 @@ pub struct LiveAudienceSummary {
 }
 
 impl LiveAudienceSummary {
+    /// Same order as Core::running_features. Use the same sample for the graph and the host.
+    pub(crate) fn running_switches(&self) -> [bool; 6] {
+        [self.translation_live, self.mic_live, self.listening_live, self.ocr_live, self.tts_live, self.rvc_live]
+    }
+
+    /// Manual chat can still be translating after Stop All has confirmed every switch off.
+    pub(crate) fn chat_only(&self) -> bool {
+        self.manual_chat_live && !self.running_switches().contains(&true)
+            && !self.talk_live && self.recording_files.is_none()
+    }
+
     /// Whether any runtime route, caption source, voice stage, or file recording is currently live.
     pub fn any_live(&self) -> bool {
         !self.active_routes.is_empty()
@@ -516,7 +527,7 @@ impl NodeGraphViewState {
         // Repeat clicks still send StopAll, but idle frames cannot replace
         // a live snapshot while its acknowledgement is in flight.
         let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
-        if audience.any_live() || !preserve_existing {
+        if !preserve_existing || (audience.any_live() && !audience.chat_only()) {
             let live_project = projects.active.as_ref().unwrap_or(&projects.default);
             self.pending_stop_snapshot =
                 Some(Self::capture_stop_snapshot_for_audience(live_project, audience));
@@ -2678,7 +2689,8 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
     }
     for node in &project.graph.nodes {
         if ((audience.talk_live && node.kind == "core.talk_ai")
-            || (audience.mic_live && node.kind == "core.mic"))
+            || (audience.mic_live && node.kind == "core.mic")
+            || (audience.translation_live && node.kind == "core.translate"))
             && project.graph.node_is_enabled_in_graph(&node.id) {
             live.insert(node.id.clone());
         }
@@ -2723,7 +2735,8 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 
     // A path can pass through an idle processor, e.g. TTS through bypassed RVC.
     for node in &project.graph.nodes {
-        if (node.kind == "core.rvc" && !audience.rvc_live)
+        if (node.kind == "core.translate" && !catalog::translation_enabled(node, project))
+            || (node.kind == "core.rvc" && !audience.rvc_live)
             || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
         {
             live.remove(&node.id);
@@ -2733,14 +2746,14 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
     use cpui::{App, Context, Key, Offscreen};
     use cpui::accesskit::Role;
 
-    fn sample_projects() -> Projects {
+    pub(crate) fn sample_projects() -> Projects {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.10.0-test".into(),
@@ -3279,6 +3292,44 @@ mod tests {
             "resumed UI must not expose unwired restore control"
         );
         assert!(resumed_labels.iter().any(|l| l.contains(&ng::LIVE_AUDIENCE_CAPTIONS.to_string())));
+    }
+
+    #[test]
+    fn translation_alone_marks_only_enabled_translation_cards_live() {
+        let mut project = sample_projects().default;
+        project.routes.get_mut("speaker_caption").unwrap().translate = false;
+        project.sync_graph();
+        project.graph.set_node_enabled("tx.mic", false).unwrap();
+        project.graph.set_node_enabled("tx.chat", true).unwrap();
+        let audience = LiveAudienceSummary { translation_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        assert!(live.contains("tx.chat"));
+        assert!(!live.contains("tx.mic"));
+        assert!(!live.contains("tx.speaker"), "the route passes text through untranslated");
+        let listening = LiveAudienceSummary { listening_live: true, ..audience.clone() };
+        let path = compute_live_node_ids(&project, &listening);
+        assert!(path.contains("out.caption") && !path.contains("tx.speaker"));
+        let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        let state = |id: &str| cards.iter().find(|c| c.id == id).unwrap().card_state;
+        assert_eq!(state("tx.chat"), catalog::NodeCardState::Running);
+        assert_eq!(state("tx.mic"), catalog::NodeCardState::SelfOff);
+        assert!(project.graph.nodes.iter().filter(|n| live.contains(&n.id)).all(|n| n.kind == "core.translate"));
+    }
+
+    #[test]
+    fn a_second_stop_during_manual_chat_keeps_the_original_switches() {
+        let projects = sample_projects();
+        let mut graph = NodeGraphView::new();
+        let mut audience = LiveAudienceSummary {
+            manual_chat_live: true, listening_live: true, ..Default::default()
+        };
+        graph.begin_stop(&projects, &audience);
+        graph.observe_stop(false, Some((1, true)), true);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
+        audience.listening_live = false;
+        graph.begin_stop(&projects, &audience);
+        graph.observe_stop(false, Some((2, true)), false);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
     }
 
     #[test]
