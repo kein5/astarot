@@ -139,13 +139,28 @@ impl NodeGraphViewState {
             .px(if compact { 1. } else { 10. })
             .py(if short {
                 2.
-            } else if compact {
-                5.
             } else {
                 10.
             })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
+                // Both widths share a hit target. Keep it outside scrolling content.
+                if !short && cx.width >= COMPACT_BREAKPOINT {
+                    let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
+                    let mut controls = ui.theme();
+                    controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
+                    controls.font_size_sm = controls.font_size_sm.min(22.);
+                    ui.with_theme(controls, |ui| {
+                        ui.row().w_fill().px(if compact { 9. } else { 0. }).children(|ui| {
+                            let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
+                                .aria_label(&label).tooltip(&label).response();
+                            if fold.clicked() && !blocked {
+                                self.sidebar.refocus = compact;
+                                actions.push(NodeGraphAction::Collapse(!compact));
+                            }
+                        });
+                    });
+                }
                 let navigation = |ui: &mut Ui<'_>| {
                     if !short && !tight {
                         // i18n-exempt: ASTAROT brand and its initial on the compact rail.
@@ -157,22 +172,6 @@ impl NodeGraphViewState {
                     if compact {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
-                        }
-                        if !short
-                            && cx.width >= COMPACT_BREAKPOINT
-                            && ui
-                                .button("")
-                                .icon(IconName::ChevronsRight)
-                                .icon_only()
-                                .small()
-                                .w_fill()
-                                .aria_label(tr!(words::EXPAND))
-                                .tooltip(tr!(words::EXPAND))
-                                .clicked()
-                            && !blocked
-                        {
-                            self.sidebar.refocus = true;
-                            actions.push(NodeGraphAction::Collapse(false));
                         }
                         if !tight {
                             ui.column().h_fill().children(|_| {});
@@ -189,20 +188,9 @@ impl NodeGraphViewState {
                             })
                             .w_fill()
                             .font_weight(FontWeight::SEMIBOLD);
-                            let fold = ui
-                                .button("")
-                                .icon(IconName::ChevronsLeft)
-                                .icon_only()
-                                .small()
-                                .aria_label(tr!(words::COLLAPSE))
-                                .tooltip(tr!(words::COLLAPSE))
-                                .response();
                             if self.sidebar.refocus {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
-                            }
-                            if fold.clicked() && !blocked {
-                                actions.push(NodeGraphAction::Collapse(true));
                             }
                             self.plus(ui, cx, blocked);
                         });
