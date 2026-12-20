@@ -238,6 +238,9 @@ mod order;
 
 struct SharedState {
     caption_order: order::Order,
+    stream_order: order::Order,
+    stream_text: String,
+    normal_until: Option<Instant>,
     snapshot: RealtimeSnapshot,
     latest_caption_item_id: Option<String>,
     latest_caption_epoch: Option<u64>,
@@ -272,6 +275,45 @@ struct SharedState {
 }
 
 impl SharedState {
+    fn compose(&self, normal: String) -> String {
+        if self.stream_text.is_empty() {
+            normal
+        } else if normal.is_empty() || self.caption_order.preview()
+            || self.latest_caption_epoch != Some(self.session_epoch)
+            || self.normal_until.is_none_or(|end| end <= Instant::now())
+        {
+            format!("… {}", self.stream_text)
+        } else {
+            format!("{normal}\n… {}", self.stream_text)
+        }
+    }
+
+    fn panel_caption(&self) -> String {
+        self.compose(self.snapshot.latest_caption.clone())
+    }
+
+    fn desktop_caption(&self) -> String {
+        self.compose(overlay_caption(
+            &self.snapshot.latest_original,
+            &self.snapshot.latest_translation,
+            self.caption_translation_only,
+        ))
+    }
+
+    fn has_caption(&self) -> bool {
+        !self.stream_text.is_empty() || (self.latest_caption_epoch == Some(self.session_epoch)
+            && !self.snapshot.latest_caption.is_empty())
+    }
+
+    fn stop_stream(&mut self, overlay: &CaptionOverlayHandle) {
+        self.stream_order.retire();
+        if !self.stream_text.is_empty() {
+            self.stream_text.clear();
+            self.latest_caption_seq += 1;
+            overlay.queue_hide(Some(self.session_epoch), self.latest_caption_seq);
+        }
+    }
+
     fn clear_preview(&mut self, overlay: &CaptionOverlayHandle) {
         self.caption_order.retire();
         self.latest_caption_item_id = None;
@@ -937,6 +979,9 @@ impl RealtimeController {
         let state = Arc::new(Mutex::new(SharedState {
             snapshot: initial,
             caption_order: order::Order::default(),
+            stream_order: order::Order::default(),
+            stream_text: String::new(),
+            normal_until: None,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
@@ -991,6 +1036,7 @@ impl RealtimeController {
             exit: Some(Arc::new(move |code| {
                 let waker = {
                     let mut guard = exit_state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.stop_stream(&exit_overlay);
                     if guard.caption_order.preview() { guard.clear_preview(&exit_overlay); }
                     guard.retire_ended_backend(code, exit_shutting_down.load(Ordering::SeqCst));
                     guard.waker.clone()
@@ -1118,7 +1164,7 @@ impl RealtimeController {
     /// The VR page reads just the current caption, without cloning the device list.
     pub fn latest_caption(&self) -> String {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.snapshot.latest_caption.clone()
+        guard.panel_caption()
     }
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
@@ -1203,6 +1249,7 @@ impl RealtimeController {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.pending_start = false;
             guard.accepting_speech = false;
+            guard.stop_stream(&self.caption_overlay);
             if guard.caption_order.preview() { guard.clear_preview(&self.caption_overlay); }
             guard.session_epoch += 1;
             let stop_epoch = guard.session_epoch;
@@ -1421,11 +1468,10 @@ impl RealtimeController {
                     let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.snapshot.caption_overlay_enabled
                         && guard.accepting_speech
-                        && guard.latest_caption_epoch == Some(guard.session_epoch)
-                        && !guard.snapshot.latest_caption.is_empty()
+                        && guard.has_caption()
                     {
                         Some((
-                            overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, guard.caption_translation_only),
+                            guard.desktop_caption(),
                             guard.session_epoch,
                             guard.latest_caption_seq,
                         ))
@@ -1516,11 +1562,10 @@ impl RealtimeController {
             // Also while the caption is still being shown: the worker draws it again once it is
             // on screen, with the text the new look gives, and drops it when it is not.
             (guard.accepting_speech
-                && guard.latest_caption_epoch == Some(guard.session_epoch)
-                && !guard.snapshot.latest_caption.is_empty())
+                && guard.has_caption())
             .then(|| {
                 (
-                    overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, look.translation_only),
+                    guard.desktop_caption(),
                     guard.session_epoch,
                     guard.latest_caption_seq,
                 )
@@ -1544,6 +1589,7 @@ impl RealtimeController {
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.accepting_speech = false;
+            guard.stop_stream(&self.caption_overlay);
             if guard.caption_order.preview() { guard.clear_preview(&self.caption_overlay); }
             guard.snapshot.caption_overlay_open = false;
         }
@@ -1927,6 +1973,7 @@ fn handle_backend_line(
             None
         };
 
+    let mut stream_changed = false;
     let mut caption_to_push: Option<(String, u64, u64)> = None;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
@@ -2076,6 +2123,7 @@ fn handle_backend_line(
                 {
                     let preview = guard.caption_order.preview();
                     guard.caption_order.observe(core_gen, &result["mic"]);
+                    guard.stream_order.observe(core_gen, &result["mic"]);
                     if preview && !guard.caption_order.preview() {
                         guard.clear_preview(caption_overlay);
                     }
@@ -2226,9 +2274,33 @@ fn handle_backend_line(
                 };
                 let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
                 if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
+                    && result["streaming"] == true
+                {
+                    if matches!(caption_state, "partial" | "discarded")
+                        && let Some(generation) = event_core_gen
+                        && result["namespace"].is_string() && result["item_id"].is_string()
+                        && result["start_order"].is_u64() && result["revision"].is_u64()
+                        && guard.stream_order.accept(result, caption_state)
+                    {
+                        guard.core_mic_generation = Some(generation);
+                        let had_preview = guard.caption_order.preview();
+                        guard.caption_order.observe(generation, result);
+                        if caption_state == "partial" {
+                            // Hide an ordinary startup preview, keeping its final eligible.
+                            if had_preview {
+                                guard.snapshot.latest_original.clear();
+                                guard.snapshot.latest_caption.clear();
+                                guard.latest_caption_epoch = None;
+                            }
+                            guard.stream_text = result["text"].as_str().unwrap_or("").trim().to_owned();
+                        }
+                        stream_changed = true;
+                    }
+                } else if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
                     && guard.caption_order.accept(result, caption_state)
                 {
                     if let Some(incoming) = event_core_gen {
+                        guard.stream_order.observe(incoming, result);
                         guard.core_mic_generation = Some(
                             guard
                                 .core_mic_generation
@@ -2250,6 +2322,7 @@ fn handle_backend_line(
                     match caption_state {
                         "discarded" if guard.latest_caption_item_id == item_id => {
                             guard.clear_preview(caption_overlay);
+                            stream_changed = !guard.stream_text.is_empty();
                         }
                         "partial" | "final" => {
                             // Even an identical item ID can belong to a new connection.
@@ -2446,8 +2519,30 @@ fn handle_backend_line(
             _ => {}
         }
 
-        if !guard.accepting_speech && guard.caption_order.preview() {
-            guard.clear_preview(caption_overlay);
+        if !guard.accepting_speech {
+            guard.stop_stream(caption_overlay);
+            if guard.caption_order.preview() {
+                guard.clear_preview(caption_overlay);
+            }
+        } else {
+            if !guard.stream_order.preview() && !guard.stream_text.is_empty() {
+                guard.stream_text.clear();
+                stream_changed = true;
+            }
+            if let Some((text, _, _)) = &mut caption_to_push {
+                let duration = caption_overlay.gate.lock().unwrap_or_else(|e| e.into_inner()).look.display;
+                guard.normal_until = Some(Instant::now() + duration);
+                *text = guard.compose(std::mem::take(text));
+            } else if stream_changed {
+                guard.latest_caption_seq += 1;
+                if guard.stream_text.is_empty() && (guard.latest_caption_epoch != Some(guard.session_epoch)
+                    || guard.normal_until.is_none_or(|end| end <= Instant::now()))
+                {
+                    caption_overlay.queue_hide(Some(guard.session_epoch), guard.latest_caption_seq);
+                } else {
+                    caption_to_push = Some((guard.desktop_caption(), guard.session_epoch, guard.latest_caption_seq));
+                }
+            }
         }
         guard.waker.clone()
     };
@@ -2704,6 +2799,9 @@ mod tests {
         let state = Arc::new(Mutex::new(SharedState {
             snapshot,
             caption_order: order::Order::default(),
+            stream_order: order::Order::default(),
+            stream_text: String::new(),
+            normal_until: None,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
@@ -2736,6 +2834,64 @@ mod tests {
             OVERLAY_OP_TIMEOUT,
         ));
         (state, overlay, shutting_down)
+    }
+
+    #[test]
+    fn independent_preview_never_replaces_or_reorders_the_normal_caption() {
+        let (state, overlay, shutdown) = test_state(true, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        let send = |endpoint: &str, result: Value| {
+            handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                &state, &overlay, &shutdown, &dispatcher);
+            state.lock().unwrap().panel_caption()
+        };
+        let row = |streaming: bool, order: u64, revision: u64, kind: &str, text: &str| {
+            send("/run/realtime_caption", json!({
+                "source":"mic", "generation":1, "namespace":"one", "connection_revision":0,
+                "streaming":streaming, "start_order":order, "item_id":format!("item-{order}"),
+                "revision":revision, "state":kind, "text":text
+            }))
+        };
+        assert_eq!(row(false, 0, 1, "partial", "startup"), "startup");
+        assert_eq!(row(true, 1, 1, "partial", "early"), "… early");
+        assert_eq!(row(false, 0, 2, "discarded", ""), "… early");
+        assert_eq!(row(false, 1, 1, "final", "done"), "done\n… early");
+        assert_eq!(row(true, 1, 2, "final", "wrong"), "done\n… early");
+        assert_eq!(row(true, 2, 1, "partial", "new"), "done\n… new");
+        assert_eq!(row(true, 1, 3, "discarded", ""), "done\n… new");
+        assert_eq!(row(false, 3, 1, "final", "latest"), "latest\n… new");
+        assert_eq!(row(false, 2, 1, "final", "late"), "latest\n… new");
+        assert_eq!(row(true, 2, 2, "discarded", ""), "latest");
+        assert_eq!(row(true, 3, 1, "partial", "pending"), "latest\n… pending");
+        assert_eq!(send("/set/disable/transcription_send", json!(false)), "latest");
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.latest_original, "latest");
+        assert_eq!(guard.snapshot.utterance_count, 2);
+    }
+
+    #[test]
+    fn independent_row_is_fenced_on_reconnect_failure_and_workflow_stop() {
+        for end in [
+            json!({"generation":1,"connection_revision":2,"namespace":"new","state":"ready"}),
+            json!({"generation":1,"namespace":"one","state":"failed"}),
+            json!({"generation":1,"namespace":"one","captions_active":false}),
+            json!({"generation":2,"state":"idle"}),
+        ] {
+            let (state, overlay, shutdown) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+            let dispatcher = OnceLock::new();
+            let send = |endpoint: &str, result: Value| {
+                handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                    &state, &overlay, &shutdown, &dispatcher);
+                state.lock().unwrap().panel_caption()
+            };
+            let partial = |n| json!({
+                "source":"mic","generation":1,"namespace":"one","connection_revision":0,
+                "streaming":true,"start_order":n,"item_id":"a","revision":n,"state":"partial","text":"early"
+            });
+            assert_eq!(send("/run/realtime_caption", partial(1)), "… early");
+            assert_eq!(send("/get/data/realtime_asr_state", json!({"mic":end})), "");
+            assert_eq!(send("/run/realtime_caption", partial(2)), "");
+        }
     }
 
     #[test]
