@@ -264,6 +264,7 @@ impl Core {
             self.publish_realtime_toggle(Source::Mic, None);
             return true;
         }
+        owner.session.stop_preview();
         runtime.revoke(CaptionView, |resource| disconnect(&owner.delivery, resource));
         drop(runtime);
         let namespace = owner.session.namespace();

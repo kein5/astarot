@@ -1836,6 +1836,29 @@ impl Core {
         };
         let plan = (source == Source::Mic && self.services().transcription.caption_plan).then(caption_plan::Shared::default);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint, plan.clone());
+        let session = if let Some((_, Profile::Asr, run)) = state.server_runs[i]
+            && source == Source::Mic && !external && resume.as_ref().is_none_or(|r| r.captions)
+        {
+            let weak = Arc::downgrade(self);
+            session.with_preview(&delivery, move |live| {
+                let Some(core) = weak.upgrade() else { return Err("preview_owner_gone") };
+                let child = core.speech_servers().hub().start_preview(run).map_err(|code| code.as_str())?;
+                drop(core);
+                while live() {
+                    let health = child.health();
+                    if let Some(url) = health.base_url {
+                        return Ok((url, Box::new(child)));
+                    }
+                    if health.state != astarot_speech_server::State::Preparing {
+                        return Err(health.error_code.map_or("preview_not_ready", |code| code.as_str()));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err("preview_cancelled")
+            })
+        } else {
+            session
+        };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         state.awaiting[i] = None;
@@ -1906,14 +1929,19 @@ impl Core {
                 let view = CaptionView::capture(&core, source, language.clone());
                 let caption = plan.as_ref().map(|p| p.lock().unwrap_or_else(|e| e.into_inner()).ticket(caption_plan::Node::Captions));
                 // An explicit stop revokes the route. Drawing preferences do not.
-                if matches!(row, Display::Preview(_)) && source == Source::Mic && !session.uses_caption_child()
+                if !row.streaming() && matches!(row, Display::Preview(_)) && source == Source::Mic && !session.uses_caption_child()
                     && core.caption_current(&view, &caption, &current, &admitted)
                 {
                     core.proxy_user_spoke();
                 }
-                core.publish_caption(source, generation, row.payload(), current.clone(), admitted, &session, &view, caption);
+                let streaming = row.streaming();
+                if streaming || !session.preview_active() || matches!(row, Display::Discard(_)) {
+                    let mut payload = row.payload();
+                    if streaming { payload["streaming"] = json!(true); }
+                    core.publish_caption(source, generation, payload, current.clone(), admitted, &session, &view, caption);
+                }
                 #[cfg(test)]
-                core.received_by("display_done");
+                if !streaming { core.received_by("display_done"); }
             })
         };
         let admit = {
@@ -2115,7 +2143,8 @@ impl Core {
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
         if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
-            let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
+            let connection = payload["namespace"].as_str().unwrap_or("").to_string();
+            let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -2142,14 +2171,14 @@ impl Core {
                             && (state == "discarded" || (epoch == core.delivery_epoch()
                                 && (state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
                                 && core.output_route(route).on
-                                && current() && admitted() && session.is_current(&namespace)
+                                && current() && admitted() && session.is_current(&connection)
                                 && astarot_transcription::realtime::delivery::monotonic_ns(Instant::now()) < expires))
                     };
                     let message = caption_message(source, &payload, &snapshot, live.translate);
                     let shown = core.show_overlay_caption(source.as_str(), &namespace, &item, state, revision, &message, &still);
                     // A failed caption is told like a failed output of a message (`_runMessageSink`
                     // "overlay_large"); the caption still reaches the UI and the final goes on.
-                    if shown.is_err() {
+                    if shown.is_err() && payload["streaming"] != true {
                         let id = format!("{namespace}:{item}");
                         core.output_failed("overlay_large", spec(source), Some(&id), &still, &mut Vec::new());
                     }
@@ -2347,7 +2376,11 @@ fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, tran
         redraw_until,
         received: source == Source::Speaker,
         small_log: false,
-        message: original["message"].as_str().unwrap_or("").to_string(),
+        message: if payload["streaming"] == true && payload["state"] == "partial" {
+            format!("… {}", original["message"].as_str().unwrap_or(""))
+        } else {
+            original["message"].as_str().unwrap_or("").to_string()
+        },
         source_language: snapshot.source_language.clone(),
         translations: rows.iter().map(|row| row["message"].as_str().unwrap_or("").to_string()).collect(),
         target_languages: snapshot.target_languages.clone(),

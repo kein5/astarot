@@ -810,6 +810,9 @@ impl Core {
     /// (`clearRealtimeCaptionOverlay`).
     pub(crate) fn discard_overlay_captions(&self, source: &str, namespace: &str) {
         let Some(vr) = self.vr() else { return };
+        if source == "mic" {
+            vr.subtitles.discard_captions(source, &format!("preview-{namespace}"), &mut |picture| self.publish_large(vr, picture, &|| true));
+        }
         vr.subtitles.discard_captions(source, namespace, &mut |picture| self.publish_large(vr, picture, &|| true));
     }
 
