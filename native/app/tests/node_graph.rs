@@ -2223,6 +2223,43 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
 }
 
 #[test]
+fn enter_shows_the_full_custom_plugin_name_at_double_scale() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    core.config().set("UI_SCALING", json!(200)).unwrap();
+    let mut p = core.default_project().duplicate("字幕の見本".into());
+    p.graph = Default::default();
+    let id = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let name = "配信用の字幕を読みやすく整えるプラグイン（日本語と英語）";
+    p.graph.rename_node(&id, name).unwrap();
+    p.sync_runtime_from_graph();
+    let p = core.save_project(p).unwrap();
+    GraphViewState { last_plan_id: p.id, ..Default::default() }
+        .save(&core.config().environment().state_dir).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    app.node_graph_mut().canvas.request_focus_node(id.clone());
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(focused_label(&ctx).contains(name));
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    save_offscreen_png(&target, "plugin-full-200.png");
+    assert_eq!(app.node_graph().selected_node_id(), Some(id.as_str()));
+    assert!(ctx.accessibility().nodes.iter().any(|(_, node)| {
+        node.role() == Role::Label && (node.label() == Some(name) || node.value() == Some(name))
+            && node.bounds().is_some_and(|b| b.height() > 40. && b.x1 <= 1280.)
+    }));
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
+    run.shutdown();
+}
+
+#[test]
 fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destination() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();

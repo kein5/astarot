@@ -244,6 +244,7 @@ pub(super) fn show_inspector(
     theme: &SegalTheme,
     project: &Project,
     meta: &NodeMeta,
+    panel_width: f32,
     is_editable_copy: bool,
     unlocked: bool,
     compact: bool,
@@ -254,6 +255,17 @@ pub(super) fn show_inspector(
     let mut action = None;
     let rows = InspectorRowLayout::new(theme, compact);
     let node = project.graph.nodes.iter().find(|n| n.id == meta.id);
+    let custom = node.is_some_and(|n| n.custom_name().is_some());
+    // Reserve the switch and close button before placing a single-line heading.
+    // Use the scrollable body for arbitrary names and narrow panels.
+    let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+    let in_body = custom || (meta.title.chars().count() + 3) as f32 * theme.typography.subheading
+        + 146. * scale > panel_width;
+    let heading_name = if in_body {
+        super::catalog::short_card_name(&meta.kind).unwrap_or_else(|| meta.kind_name.clone())
+    } else {
+        meta.title.clone()
+    };
 
     ui.column()
         .fill()
@@ -268,13 +280,13 @@ pub(super) fn show_inspector(
                 .gap(theme.spacing.small)
                 .children(|ui| {
                     ui.column().w_fill().gap(2.0).children(|ui| {
-                        let heading = format!("{:02}  {}", meta.number, meta.title);
+                        let heading = format!("{:02}  {}", meta.number, heading_name);
                         ui.text(&heading)
                             .text_size(theme.typography.subheading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .w_fill()
                             .truncate();
-                        let sub = format!("{} ・ {}", meta.kind_name, kind_description(&meta.kind));
+                        let sub = kind_description(&meta.kind);
                         ui.text(&sub)
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.secondary_text)
@@ -325,6 +337,11 @@ pub(super) fn show_inspector(
                             .max_w(rows.max_width)
                             .gap(theme.spacing.small)
                             .children(|ui| {
+                                // Enter opens this panel. Keep the full name in the scrollable
+                                // body so a long plugin name cannot displace the close button.
+                                if in_body {
+                                    ui.text(&meta.title).w_fill().text_size(theme.typography.body);
+                                }
                                 // 2. Status band (Emergency stop / Safe mode / Disconnected / Active) + always-visible safety notices right at top.
                                 if emergency_stopped && !matches!(meta.card_state,
                                     NodeCardState::ConsentRequired | NodeCardState::StoppedBySafeMode

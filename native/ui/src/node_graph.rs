@@ -992,6 +992,7 @@ impl NodeGraphViewState {
                                                 theme,
                                                 &project_snapshot,
                                                 meta,
+                                                rect.w,
                                                 is_editable_copy,
                                                 unlocked,
                                                 compact,
