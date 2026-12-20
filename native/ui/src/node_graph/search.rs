@@ -299,6 +299,10 @@ pub struct SearchPanel {
 }
 
 impl SearchPanel {
+    pub(super) fn editing_query(&self) -> bool {
+        self.focus_input || self.input_focused
+    }
+
     pub fn request_focus(&mut self) {
         self.focus_input = true;
     }
@@ -369,7 +373,9 @@ impl SearchPanel {
                     let restore = self.close_focus.is_some_and(|old| old != button.id()) && !self.focus_input;
                     if restore { ui.focus(&button); }
                     self.close_focus = (restore || button.focused()).then_some(button.id());
-                    if button.clicked() {
+                    // The button was drawn before focus could move to its new parent.
+                    if button.clicked() || (restore && ui.input().preedit.is_empty()
+                        && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space))) {
                         *action = Some(SearchAction::Close);
                     }
                 };
@@ -455,6 +461,7 @@ impl SearchPanel {
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
+                    let mut focused_row = None;
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
@@ -558,6 +565,9 @@ impl SearchPanel {
                                         r
                                     });
                                     ui.tooltip(&resp, &aria);
+                                    if resp.focused() {
+                                        focused_row = Some(idx);
+                                    }
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
@@ -570,7 +580,8 @@ impl SearchPanel {
                     });
                     if resized || field.changed() || (field.focused() && self.highlight != previous) {
                         // Each result is followed by a one-pixel divider.
-                        ui.set_scroll_offset(&area, (row_height + 1.) * self.highlight as f32);
+                        let target = focused_row.unwrap_or(self.highlight);
+                        ui.set_scroll_offset(&area, (row_height + 1.) * target as f32);
                     }
                 }
             });
@@ -672,27 +683,60 @@ mod tests {
             "same-frame text+Enter must jump to the first filtered translation node, not in.mic"
         );
     }
+    struct ResizeHost {
+        panel: SearchPanel,
+        catalog: Vec<NodeMeta>,
+        height: f32,
+        action: Option<SearchAction>,
+    }
+    impl cpui::App for ResizeHost {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let rect = cpui::Rect::new(0., 0., 540., self.height);
+            ui.column().w(rect.w).h(rect.h).children(|ui| {
+                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
+                    self.action = Some(action);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn resizing_reveals_the_focused_result_after_tab() {
+        use cpui::{Context, Key, Offscreen, accesskit::Role};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = ResizeHost {
+            panel: SearchPanel::default(), catalog: build_node_catalog(&sample_project()),
+            height: 320., action: None,
+        };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540., 360., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        for _ in 0..8 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let focus = tree.focus;
+        let label = tree.nodes.iter().find(|(id, _)| *id == focus).unwrap().1.label().unwrap().to_owned();
+        assert!(label.starts_with("08 "), "{label}");
+        assert_eq!(host.panel.highlight, 0);
+        host.height = 128.;
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        let row = &tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap().1;
+        assert_eq!(row.role(), Role::Button);
+        assert_eq!(row.label(), Some(label.as_str()));
+        let bounds = row.bounds().unwrap();
+        assert!(bounds.y0 >= 26. && bounds.y1 <= 128., "{bounds:?}");
+    }
+
     #[test]
     fn resizing_reveals_the_highlight_without_moving_it_or_submitting_stale_bounds() {
-        use cpui::{App, Context, Key, Offscreen, accesskit::Role};
+        use cpui::{Context, Key, Offscreen, accesskit::Role};
         let _lang = astarot_i18n::testing::use_language("en");
-        struct Host {
-            panel: SearchPanel,
-            catalog: Vec<NodeMeta>,
-            height: f32,
-            action: Option<SearchAction>,
-        }
-        impl App for Host {
-            fn ui(&mut self, ui: &mut Ui<'_>) {
-                let rect = cpui::Rect::new(0., 0., 540., self.height);
-                ui.column().w(rect.w).h(rect.h).children(|ui| {
-                    if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
-                        self.action = Some(action);
-                    }
-                });
-            }
-        }
-        let mut host = Host {
+        let mut host = ResizeHost {
             panel: SearchPanel::default(), catalog: build_node_catalog(&sample_project()),
             height: 128., action: None,
         };
@@ -776,6 +820,13 @@ mod tests {
         ctx.input.push_key(Key::Enter);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.action, Some(SearchAction::Close));
+        for height in [128., 320.] {
+            host.height = height;
+            host.action = None;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, Some(SearchAction::Close), "Enter during resize to {height}");
+        }
     }
 
 }
