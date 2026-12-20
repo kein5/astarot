@@ -227,7 +227,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(graph_buttons.iter().any(|l| l.contains("01") && l.contains("マイク")), "buttons: {graph_buttons:?}");
     assert!(graph_buttons.iter().any(|l| l.contains("翻訳")), "buttons: {graph_buttons:?}");
 
-    // Top-bar selector uses "ワークフロー" (not "経路プリセット" or "テンプレート", per template-decision-note).
+    // The sidebar uses "ワークフロー" (not "経路プリセット" or "テンプレート", per template-decision-note).
     assert!(tree.nodes.iter().any(|(_, n)| {
         n.label().is_some_and(|l| l.contains("ワークフロー"))
             || n.value().is_some_and(|v| v.contains("ワークフロー"))
@@ -237,8 +237,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
     assert!(graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())));
     assert!(tree.nodes.iter().any(|(_, n)| {
-        n.label().is_some_and(|l| l.contains("すべて停止中"))
-            || n.value().is_some_and(|v| v.contains("すべて停止中"))
+        n.role() == Role::Status && n.label() == Some("何も流れていません")
     }));
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
@@ -786,6 +785,7 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
 }
 
 struct LargeGraphHost {
+    stops: usize,
     theme: SegalTheme,
     view: NodeGraphView,
     projects: Projects,
@@ -806,7 +806,7 @@ impl App for LargeGraphHost {
             width: self.width,
             height: self.height,
         };
-        let _actions: Vec<NodeGraphAction> = self.view.show(ui, &cx);
+        self.stops += self.view.show(ui, &cx).iter().filter(|action| **action == NodeGraphAction::StopAll).count();
     }
 }
 
@@ -976,6 +976,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
         view.restore_view_state(vs, &projects);
         let mut host = LargeGraphHost {
+            stops: 0,
             theme,
             view,
             projects: projects.clone(),
@@ -1060,6 +1061,9 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
+    for name in [voice_ui::MUTE_ROW.to_string(), VoiceState::default().stop_name()] {
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&name)), "{name}");
+    }
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
@@ -1323,9 +1327,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     let default = run.realtime.backend().core().default_project();
     let saved = (1..=100)
         .map(|id| {
-            let mut item = default.duplicate(format!(
-                "配信中の字幕を日本語と英語で表示するワークフロー {id}"
-            ));
+            let mut item = default.duplicate(format!("配信中の字幕を日本語と英語で表示するワークフロー {id}"));
             item.id = id;
             item
         })
@@ -1352,6 +1354,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     };
 
     let mut host = LargeGraphHost {
+        stops: 0,
         theme: SegalTheme::dark_studio(),
         view: NodeGraphView::new(),
         projects,
@@ -1359,10 +1362,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         width: 1280.,
         height: 720.,
         audience: LiveAudienceSummary {
-            active_routes: vec![
-                ng::sidebar::CHAT.to_string(),
-                ng::sidebar::VOICE.to_string(),
-            ],
+            active_routes: vec![ng::sidebar::CHAT.to_string(), ng::sidebar::VOICE.to_string()],
             mic_chatbox_live: true,
             virtual_mic_live: true,
             tts_live: true,
@@ -1375,7 +1375,25 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         (860., 640., 100, true, "sidebar-failed"),
         (640., 560., 100, false, "sidebar-rail"),
         (1280., 720., 200, false, "sidebar-scale200"),
+        (860., 320., 100, false, "low-panel"),
+        (640., 320., 100, false, "low-rail"),
+        (1280., 720., 200, false, "four-scale200"),
+        (860., 300., 200, true, "low-recording"),
     ] {
+        if h <= 320. || shot == "four-scale200" {
+            host.audience.active_routes = [
+                ng::sidebar::CHAT,
+                ng::sidebar::VOICE,
+                ng::sidebar::CAPTIONS,
+                ng::sidebar::SPEAKER,
+            ]
+            .map(|key| key.to_string())
+            .to_vec();
+            host.audience.recording_files = failed.then_some(7);
+            host.audience.local_speaker_live = true;
+            host.audience.listening_live = true;
+            host.view.drawer = DetailDrawer::Search;
+        }
         host.width = w;
         host.height = h;
         host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
@@ -1392,19 +1410,124 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let bounds = tree
                 .nodes
                 .iter()
+                .find_map(|(_, n)| (n.label()? == label.to_string()).then(|| n.bounds()).flatten())
+                .unwrap_or_else(|| panic!("{shot} missing {label}"));
+            assert!(
+                bounds.x0 >= 0. && bounds.x1 <= w as f64 && bounds.y0 >= 0. && bounds.y1 <= h as f64,
+                "{shot} {label} {bounds:?}"
+            );
+        }
+        let button = |name: &str| {
+            tree.nodes
+                .iter()
                 .find_map(|(_, n)| {
-                    (n.label()? == label.to_string())
+                    (n.role() == Role::Button && n.label()?.starts_with(name))
                         .then(|| n.bounds())
                         .flatten()
                 })
-                .unwrap_or_else(|| panic!("{shot} missing {label}"));
+                .unwrap()
+        };
+        if shot == "low-recording" {
+            let stop = button(&flow_text::STOP_ALL.to_string());
+            assert_eq!(stop.height(), 44.);
             assert!(
-                bounds.x0 >= 0.
-                    && bounds.x1 <= w as f64
-                    && bounds.y0 >= 0.
-                    && bounds.y1 <= h as f64,
-                "{shot} {label} {bounds:?}"
+                tree.nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()))
             );
+            ctx.input.pointer = Some((((stop.x0 + stop.x1) * 0.5) as f32, ((stop.y0 + stop.y1) * 0.5) as f32));
+            let _ = ctx.frame(&mut target, &mut host);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(&mut target, &mut host);
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.stops, 1);
+            ctx.input.released = false;
+            ctx.input.pointer = None;
+            host.projects.last_stop = Some((2, false));
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            if focused_label(&ctx) != flow_text::STOP_ALL.to_string() {
+                for _ in 0..120 {
+                    ctx.input.push_key(Key::Tab);
+                    let _ = ctx.frame(&mut target, &mut host);
+                    if focused_label(&ctx) == flow_text::STOP_ALL.to_string() {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(focused_label(&ctx), flow_text::STOP_ALL.to_string());
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.stops, 2);
+            continue;
+        }
+        let resources = button(&ng::sidebar::RESOURCES.to_string());
+        let settings = button(&ng::COMMON_SETTINGS.to_string());
+        assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1));
+        assert!(resources.width() >= 24. && resources.height() >= 24.);
+        if shot == "sidebar-scale200" {
+            let visible = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| {
+                    n.label()
+                        .is_some_and(|l| l.contains("ワークフロー") && l.contains(" · "))
+                        && n.bounds()
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() >= 104.)
+                })
+                .count();
+            assert_eq!(visible, 2);
+        }
+        if h <= 320. || shot == "four-scale200" {
+            assert!(host.view.metrics.drawer_open);
+            let panel = host.view.metrics.panel_rect.unwrap();
+            assert!(button(&flow_text::STOP_ALL.to_string()).x1 <= f64::from(panel.x));
+            for route in &host.audience.active_routes {
+                assert!(tree.nodes.iter().any(
+                    |(_, n)| n.label() == Some(route) && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= h as f64)
+                ));
+            }
+        }
+        if shot == "sidebar-live" {
+            for _ in 0..5 {
+                ctx.input.push_key(Key::Tab);
+                let _ = ctx.frame(&mut target, &mut host);
+                if focused_label(&ctx).contains(&ng::sidebar::DEFAULT_NAME.to_string()) {
+                    break;
+                }
+            }
+            for id in 1..=100 {
+                ctx.input.push_key(Key::Down);
+                for _ in 0..3 {
+                    let _ = ctx.frame(&mut target, &mut host);
+                }
+                assert_eq!(host.view.current_plan_id(), id - 1);
+                assert!(
+                    focused_label(&ctx).contains(&format!("ワークフロー {id} ·")),
+                    "{id} {}",
+                    focused_label(&ctx)
+                );
+                ctx.input.push_key(Key::Enter);
+                for _ in 0..2 {
+                    let _ = ctx.frame(&mut target, &mut host);
+                }
+                assert_eq!(host.view.current_plan_id(), id);
+                let tree = ctx.accessibility();
+                let selected = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| {
+                        n.label()
+                            .is_some_and(|l| l.ends_with(&ng::sidebar::SELECTED.to_string()))
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(selected.len(), 1);
+                let bounds = selected[0].1.bounds().unwrap();
+                assert!(bounds.y0 >= 0. && bounds.y1 <= resources.y0, "{id} {bounds:?}");
+            }
+            save_offscreen_png(&target, "last.png");
         }
         if failed {
             assert!(
@@ -1509,4 +1632,186 @@ fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
     assert_eq!(core.saved_projects().len(), 1);
     assert!(!core.active_features().contains(&true));
     run.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
+    use astarot_ui::io_flow::IoFlow;
+    use std::os::unix::fs::PermissionsExt;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let dir = run._dir.path();
+    let mode = |bits| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(bits)).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    let has = |ctx: &Context, label: &str| {
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().or(n.value()).is_some_and(|text| text.contains(label)))
+    };
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(has(&ctx, &ng::sidebar::EMPTY.to_string()));
+    save_offscreen_png(&target, "normal.png");
+    let saved = core
+        .save_project(core.default_project().duplicate("配信用".into()))
+        .unwrap();
+    let mut flow = IoFlow::new();
+    let mut app = run.build_app();
+    mode(0o100);
+    if std::fs::read_dir(dir).is_ok() {
+        mode(0o700);
+        eprintln!("permission checks require an unprivileged user");
+        run.shutdown();
+        return;
+    }
+    let inaccessible = flow.projects(&run.realtime, true, true);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    mode(0o700);
+    save_offscreen_png(&target, "unreadable.png");
+    assert!(inaccessible.saved.is_empty() && !inaccessible.problems.is_empty());
+    assert!(has(&ctx, &ng::sidebar::UNREADABLE.to_string()));
+    assert!(!has(&ctx, &ng::sidebar::EMPTY.to_string()));
+    let recovered = flow.projects(&run.realtime, true, true);
+    assert!(recovered.problems.is_empty());
+    assert_eq!(recovered.saved, [saved]);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RETRY.to_string());
+    assert!(has(&ctx, "配信用"));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
+    app.node_graph_mut().template_dialog.name = "保存前".into();
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
+    );
+    let draft = app.node_graph().current_plan_id();
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
+    mode(0o500);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
+    mode(0o700);
+    save_offscreen_png(&target, "save-failed.png");
+    assert_eq!(core.saved_projects().len(), 1);
+    assert_eq!(app.node_graph().current_plan_id(), draft);
+    assert!(has(&ctx, &format!("{} · 保存前", ng::STATE_DRAFT)));
+    assert!(has(&ctx, &ng::sidebar::SAVE_FAILED.to_string()));
+    run.shutdown();
+}
+
+fn focused_label(ctx: &Context) -> String {
+    let tree = ctx.accessibility();
+    tree.nodes
+        .iter()
+        .find_map(|(id, n)| (*id == tree.focus).then(|| n.label()).flatten())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn sidebar_tab_resize_dialog_and_composition_preserve_focus() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    core.save_project(core.default_project().duplicate("配信用".into()))
+        .unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut wide = offscreen_with_jp_fonts(1280., 720., 1.);
+    let mut rail = offscreen_with_jp_fonts(640., 560., 1.);
+    step_frames(&mut ctx, &mut wide, &mut app, 4);
+    let tab_to = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str| {
+        let mut path = Vec::new();
+        for _ in 0..40 {
+            ctx.input.push_key(Key::Tab);
+            step_frames(ctx, target, app, 2);
+            let label = focused_label(ctx);
+            if label.contains(name) {
+                return;
+            }
+            path.push(label);
+        }
+        panic!("missing {name}: {path:?}");
+    };
+    tab_to(&mut ctx, &mut wide, &mut app, "配信用");
+    step_frames(&mut ctx, &mut rail, &mut app, 4);
+    assert_eq!(focused_label(&ctx), ng::sidebar::WORKFLOWS.to_string());
+    step_frames(&mut ctx, &mut wide, &mut app, 4);
+    assert!(focused_label(&ctx).contains("配信用"), "{}", focused_label(&ctx));
+    for (compact, target) in [(false, &mut wide), (true, &mut rail)] {
+        step_frames(&mut ctx, target, &mut app, 4);
+        if compact {
+            tab_to(&mut ctx, target, &mut app, &ng::sidebar::WORKFLOWS.to_string());
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, target, &mut app, 4);
+            assert!(focused_label(&ctx).contains(&ng::sidebar::DEFAULT_NAME.to_string()));
+        }
+        for label in [
+            ng::stage2::NEW_WORKFLOW,
+            ng::sidebar::RESOURCES,
+            ng::COMMON_SETTINGS,
+            flow_text::STOP_ALL,
+        ] {
+            tab_to(&mut ctx, target, &mut app, &label.to_string());
+            if label == ng::stage2::NEW_WORKFLOW {
+                ctx.input.push_key(Key::Enter);
+                step_frames(&mut ctx, target, &mut app, 3);
+                assert!(app.node_graph().template_dialog.open);
+                ctx.input.push_key(Key::Escape);
+                step_frames(&mut ctx, target, &mut app, 4);
+                assert!(!app.node_graph().template_dialog.open);
+                assert_eq!(focused_label(&ctx), label.to_string());
+            }
+        }
+    }
+    step_frames(&mut ctx, &mut wide, &mut app, 4);
+    app.node_graph_mut().drawer = DetailDrawer::Node("in.mic".into());
+    app.node_graph_mut().canvas.placing_kind = Some("core.asr".into());
+    app.node_graph_mut().template_dialog.open_dialog();
+    step_frames(&mut ctx, &mut wide, &mut app, 3);
+    for key in [Key::Enter, Key::Escape] {
+        ctx.input.preedit = "変換中".into();
+        ctx.input.push_key(key);
+        step_frames(&mut ctx, &mut wide, &mut app, 1);
+        assert!(app.node_graph().template_dialog.open);
+    }
+    ctx.input.preedit.clear();
+    for i in 0..3 {
+        if i == 2 {
+            ctx.input.preedit = "変換中".into();
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut wide, &mut app, 1);
+            assert_ne!(app.node_graph().drawer, DetailDrawer::Closed);
+            ctx.input.preedit.clear();
+        }
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut wide, &mut app, 3);
+        assert!(!app.node_graph().template_dialog.open);
+        assert_eq!(app.node_graph().canvas.placing_kind.is_some(), i == 0);
+        assert_eq!(app.node_graph().drawer == DetailDrawer::Closed, i == 2);
+    }
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_does_not_claim_idle_after_backend_exit() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    run.realtime.shutdown();
+    assert!(run.realtime.snapshot().backend_exit_code.is_some());
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let tree = ctx.accessibility();
+    let named = |key: astarot_i18n::Key| tree.nodes.iter().find(|(_, n)| n.label() == Some(&key.to_string()));
+    assert!(named(ng::sidebar::UNKNOWN).is_some());
+    assert!(named(ng::LIVE_STRIP_IDLE).is_none());
+    assert!(named(flow_text::STOP_ALL).unwrap().1.is_disabled());
 }

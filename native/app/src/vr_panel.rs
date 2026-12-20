@@ -162,7 +162,9 @@ fn tick(
         host.app_mut().active_count = Some(switches + usize::from(core.talk_ai_active()));
         let project = core.active_project().unwrap_or_else(|| core.default_project());
         let summary = astarot_ui::node_graph::LiveAudienceSummary::read(controller, &project, files.active);
-        let audience = if stops.stop_notice().is_some() && !summary.any_live() {
+        let audience = if controller.snapshot().backend_exit_code.is_some() {
+            astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string()
+        } else if stops.stop_notice().is_some() && !summary.any_live() {
             String::new()
         } else {
             summary.description()

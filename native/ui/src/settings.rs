@@ -1933,7 +1933,8 @@ impl App for SettingsApp {
         let graph_workspace = self.graph_workspace;
         let graph_projects: Option<Projects> = if graph_workspace {
             let now = Instant::now();
-            let refresh = self.io_flow.refresh_due(now);
+            let refresh = self.io_flow.library_refresh_due(now);
+            ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
             if let Some(controller) = &self.realtime {
                 let p = self.io_flow.projects(controller, true, refresh);
                 let state = controller.backend().core().graph_view_state();
@@ -1970,7 +1971,8 @@ impl App for SettingsApp {
         } else {
             None
         };
-        let graph_audience = if graph_workspace {
+        let graph_online = realtime_snap.as_ref().is_some_and(|snap| snap.backend_exit_code.is_none());
+        let graph_audience = if graph_workspace && graph_online {
             match (&self.realtime, &graph_projects) {
                 (Some(controller), Some(p)) => LiveAudienceSummary::read(
                     controller, p.active.as_ref().unwrap_or(&p.default), p.saving,
@@ -2126,7 +2128,7 @@ impl App for SettingsApp {
                         width: win_w,
                         height: (win_h - 24.0).max(200.0),
                     };
-                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, self.realtime.is_some());
+                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else if use_unified_scroll {

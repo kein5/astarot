@@ -45,7 +45,7 @@ fn memory_label(memory: Option<(u64, Option<u64>)>, compact: bool) -> (String, b
 
 impl NodeGraphViewState {
     pub(crate) fn sidebar_memory(&mut self, memory: Option<(u64, Option<u64>)>, online: bool) {
-        self.sidebar.memory = memory;
+        self.sidebar.memory = if online { memory } else { None };
         self.sidebar.offline = !online;
     }
 
@@ -65,6 +65,25 @@ impl NodeGraphViewState {
         } else {
             270.
         };
+        let short = cx.height < 380.;
+        // With large type or several warnings even a zero-height list cannot make
+        // room for the stop controls. Scroll navigation and keep the exits pinned.
+        let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
+        let alert = self.sidebar.unconfirmed
+            || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
+            || self.sidebar.offline
+            || cx
+                .audience
+                .active_routes
+                .contains(&words::UNCERTAIN.to_string());
+        let reserved = 310.
+            + if alert { 80. } else { 0. }
+            + if cx.audience.recording_files.is_some() {
+                72.
+            } else {
+                0.
+            };
+        let tight = cx.height < reserved * scale;
         let changed = self.sidebar.compact != compact;
         self.sidebar.compact = compact;
         if changed && !compact && self.sidebar.page == Page::List {
@@ -72,97 +91,95 @@ impl NodeGraphViewState {
         }
         ui.column()
             .w(width)
-            .h_fill()
+            .h(cx.height)
             .bg(t.palette.rail)
-            .p(if compact { 5. } else { 10. })
-            .gap(4.)
+            .px(if compact { 5. } else { 10. })
+            .py(if short {
+                2.
+            } else if compact {
+                5.
+            } else {
+                10.
+            })
+            .gap(if short { 1. } else { 4. })
             .children(|ui| {
-                // i18n-exempt: ASTAROT brand and its initial on the compact rail.
-                ui.text(if compact { "A" } else { "ASTAROT" })
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(17.)
-                    .text_color(t.palette.primary);
-                if compact {
-                    let list = ui
-                        .button(tr!(words::LIST))
-                        .small()
-                        .outline()
-                        .w_fill()
-                        .aria_label(tr!(words::WORKFLOWS))
-                        .response();
-                    if changed && self.sidebar.row_focus.is_some() && !blocked {
-                        ui.focus(&list);
+                let navigation = |ui: &mut Ui<'_>| {
+                    if !short && !tight {
+                        // i18n-exempt: ASTAROT brand and its initial on the compact rail.
+                        ui.text(if compact { "A" } else { "ASTAROT" })
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(17.)
+                            .text_color(t.palette.primary);
                     }
-                    if list.clicked() && !blocked {
-                        self.sidebar.page = Page::List;
-                        self.sidebar.focus = Some(self.current_plan_id);
-                    }
-                    ui.column().h_fill().children(|_| {});
-                } else {
-                    if changed && !blocked {
-                        self.sidebar.focus = self.sidebar.row_focus.take();
-                    }
-                    ui.row().w_fill().items_center().children(|ui| {
-                        ui.text(tr!(words::WORKFLOWS))
+                    if compact {
+                        let list = ui
+                            .button(tr!(words::LIST))
+                            .small()
+                            .outline()
                             .w_fill()
-                            .font_weight(FontWeight::SEMIBOLD);
+                            .aria_label(tr!(words::WORKFLOWS))
+                            .response();
+                        if changed && self.sidebar.row_focus.is_some() && !blocked {
+                            ui.focus(&list);
+                        }
+                        if list.clicked() && !blocked {
+                            self.sidebar.page = Page::List;
+                            self.sidebar.focus = Some(self.current_plan_id);
+                        }
+                        if !tight {
+                            ui.column().h_fill().children(|_| {});
+                        }
+                    } else {
+                        if changed && !blocked {
+                            self.sidebar.focus = self.sidebar.row_focus.take();
+                        }
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(tr!(words::WORKFLOWS))
+                                .when(tight, |heading| {
+                                    heading.text_size(t.typography.description.max(12.))
+                                })
+                                .w_fill()
+                                .font_weight(FontWeight::SEMIBOLD);
+                            self.plus(ui, cx, blocked);
+                        });
+                        if tight {
+                            ui.column()
+                                .w_fill()
+                                .h(104. * scale)
+                                .children(|ui| self.workflow_list(ui, cx, blocked, actions));
+                        } else {
+                            self.workflow_list(ui, cx, blocked, actions);
+                        }
+                    }
+                    if compact {
                         self.plus(ui, cx, blocked);
-                    });
-                    self.workflow_list(ui, cx, blocked, actions);
-                }
-                if compact {
-                    self.plus(ui, cx, blocked);
-                }
-                let (usage, over) = memory_label(self.sidebar.memory, compact);
-                let label = if compact {
-                    words::GPU
-                } else {
-                    words::RESOURCES
-                };
-                ui.row().w_fill().gap(3.).items_center().children(|ui| {
-                    let resource = ui
-                        .button(label.to_string())
-                        .w_fill()
+                    }
+                    self.resources_button(ui, t, compact, blocked);
+                    if ui
+                        .button(tr!(words::SETTINGS))
                         .small()
                         .outline()
-                        .aria_label(tr!(words::RESOURCES))
-                        .response();
-                    if resource.clicked() && !blocked {
-                        self.sidebar.page = Page::Resources;
+                        .w_fill()
+                        .aria_label(tr!(ng::COMMON_SETTINGS))
+                        .response()
+                        .clicked()
+                        && !blocked
+                    {
+                        actions.push(NodeGraphAction::OpenCommonSettings(Some(
+                            PageId::Appearance,
+                        )));
                     }
-                    if !compact {
-                        ui.text(usage.clone())
-                            .mono()
-                            .text_size(12.)
-                            .text_color(if over {
-                                t.palette.state_warning
-                            } else {
-                                t.palette.secondary_text
-                            });
-                    }
-                });
-                if compact {
-                    ui.text(usage).mono().text_size(12.).text_color(if over {
-                        t.palette.state_warning
-                    } else {
-                        t.palette.secondary_text
+                };
+                if tight {
+                    ui.scroll().fill().children(|ui| {
+                        ui.column().w_fill().gap(4.).children(navigation);
                     });
+                    self.audience(ui, cx, true);
+                } else {
+                    let mut navigation = navigation;
+                    navigation(ui);
+                    self.audience(ui, cx, compact);
                 }
-                if ui
-                    .button(tr!(words::SETTINGS))
-                    .small()
-                    .outline()
-                    .w_fill()
-                    .aria_label(tr!(ng::COMMON_SETTINGS))
-                    .response()
-                    .clicked()
-                    && !blocked
-                {
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(
-                        PageId::Appearance,
-                    )));
-                }
-                self.audience(ui, cx, compact);
                 if let Some(id) = cx.audience.recording_files {
                     if ui
                         .button(tr!(flow_text::FILE_STOP))
@@ -198,6 +215,95 @@ impl NodeGraphViewState {
             });
     }
 
+    fn resources_button(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        compact: bool,
+        blocked: bool,
+    ) {
+        let (usage, over) = memory_label(self.sidebar.memory, compact);
+        let palette = theme.palette;
+        let size = theme.typography.description.max(12.);
+        let stacked = compact || size > 12.;
+        let height = if stacked { size * 2.5 + 10. } else { 32. };
+        let label = if compact {
+            words::GPU
+        } else {
+            words::RESOURCES
+        }
+        .to_string();
+        let hint = format!("{} {usage}", words::RESOURCES);
+        let button = ui
+            .canvas(Sizing::FILL, height)
+            .keys(&[Key::Enter, Key::Space])
+            .aria_role(Role::Button)
+            .aria_label(&hint)
+            .paint(move |p| {
+                let (w, h) = p.size();
+                let focused = p.response().focused();
+                let edge = if focused { 2. } else { 1. };
+                p.rounded(
+                    Rect::new(0., 0., w, h),
+                    6.,
+                    if focused {
+                        palette.focus
+                    } else {
+                        palette.field_border
+                    },
+                );
+                p.rounded(
+                    Rect::new(edge, edge, w - 2. * edge, h - 2. * edge),
+                    5.,
+                    if p.response().hovered() {
+                        palette.secondary_hover
+                    } else {
+                        palette.rail
+                    },
+                );
+                let pad = if compact { 3. } else { 9. };
+                let font = Font::mono(size);
+                let mut value = usage.as_str();
+                if compact && p.measure(font, value) > w - 2. * pad {
+                    value = value.trim_end_matches(" GiB");
+                }
+                let value = fit_text_width(p, font, value, w - 2. * pad);
+                let right = w - pad - p.measure(font, &value);
+                let y = (h - size * 1.4) / 2.;
+                let title = Font::ui(size);
+                let x = if compact {
+                    (w - p.measure(title, &label)) / 2.
+                } else {
+                    pad
+                };
+                p.text(
+                    title,
+                    (x, if stacked { 2. } else { y }),
+                    label,
+                    palette.text,
+                );
+                p.text(
+                    font,
+                    (right, if stacked { h - size * 1.4 - 2. } else { y }),
+                    value,
+                    if over {
+                        palette.state_warning
+                    } else {
+                        palette.secondary_text
+                    },
+                );
+            });
+        ui.tooltip(&button, &hint);
+        if !blocked
+            && (button.clicked()
+                || button.focused()
+                    && ui.input().preedit.is_empty()
+                    && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
+        {
+            self.sidebar.page = Page::Resources;
+        }
+    }
+
     pub(super) fn close_sidebar_page(&mut self) {
         self.sidebar.page = Page::Graph;
     }
@@ -229,6 +335,8 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let palette = t.palette;
+        let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
+        let row_height = 52. * scale;
         let projects = cx.projects;
         let active = projects.active.as_ref().unwrap_or(&projects.default);
         let live = compute_live_node_ids(active, cx.audience);
@@ -254,7 +362,7 @@ impl NodeGraphViewState {
                         item.name.clone()
                     };
                     let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-                    let running = applied && cx.audience.any_live();
+                    let running = !self.sidebar.offline && applied && cx.audience.any_live();
                     let count = item.graph.nodes.len();
                     let detail = if !item.unresolved.is_empty() {
                         ng::STATE_READ_ONLY.to_string()
@@ -290,7 +398,7 @@ impl NodeGraphViewState {
                         }
                     );
                     let resp = ui.key(("workflow", id), |ui| {
-                        ui.canvas(Sizing::FILL, 52.)
+                        ui.canvas(Sizing::FILL, row_height)
                             .keys(&[Key::Enter, Key::Space, Key::Up, Key::Down])
                             .aria_role(Role::Button)
                             .aria_label(&aria)
@@ -316,7 +424,11 @@ impl NodeGraphViewState {
                                     );
                                 }
                                 if selected {
-                                    p.rounded(Rect::new(1., 10., 3., 32.), 1.5, palette.primary);
+                                    p.rounded(
+                                        Rect::new(1., 10., 3., h - 20.),
+                                        1.5,
+                                        palette.primary,
+                                    );
                                 }
                                 let dot = if running {
                                     cpui::Color::hex(0x5fcf8c)
@@ -324,21 +436,22 @@ impl NodeGraphViewState {
                                     palette.field_border
                                 };
                                 if running {
-                                    p.rounded(Rect::new(8., 18., 16., 16.), 8., dot.alpha(0.2));
+                                    p.rounded(
+                                        Rect::new(8., h / 2. - 8., 16., 16.),
+                                        8.,
+                                        dot.alpha(0.2),
+                                    );
                                 }
-                                p.rounded(Rect::new(11.5, 21.5, 9., 9.), 4.5, dot);
-                                let font = Font::ui(14.).weight(FontWeight::SEMIBOLD);
-                                let text = fit_text_width(p, font, &title, w - 66.);
-                                p.text(font, (29., 6.), &text, palette.text);
-                                p.text(
-                                    Font::ui(12.),
-                                    (w - 33., 7.),
-                                    &format!("{:02}", i + 1),
-                                    palette.secondary_text,
-                                );
-                                let small = Font::ui(12.);
+                                p.rounded(Rect::new(11.5, h / 2. - 4.5, 9., 9.), 4.5, dot);
+                                let font = Font::ui(14. * scale).weight(FontWeight::SEMIBOLD);
+                                let small = Font::ui(12. * scale);
+                                let number = format!("{:02}", i + 1);
+                                let x = w - 6. - p.measure(small, &number);
+                                let text = fit_text_width(p, font, &title, x - 35.);
+                                p.text(font, (29., 6. * scale), &text, palette.text);
+                                p.text(small, (x, 7. * scale), number, palette.secondary_text);
                                 let detail = fit_text_width(p, small, &detail, w - 35.);
-                                p.text(small, (29., 28.), &detail, palette.secondary_text);
+                                p.text(small, (29., 28. * scale), &detail, palette.secondary_text);
                             })
                     });
                     ui.tooltip(&resp, &aria);
@@ -388,7 +501,7 @@ impl NodeGraphViewState {
         self.sidebar.row_focus = focused;
         self.sidebar.last_selected = Some(self.sidebar.open.unwrap_or(self.current_plan_id));
         if let Some(i) = reveal {
-            ui.set_scroll_offset(&area, 52. * i as f32);
+            ui.set_scroll_offset(&area, row_height * i as f32);
         }
         if next.is_some() {
             self.sidebar.focus = next;
@@ -398,6 +511,7 @@ impl NodeGraphViewState {
 
     fn audience(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, compact: bool) {
         let t = cx.theme;
+        let size = t.typography.description.max(12.);
         let a = cx.audience;
         let pending = self.stop_pending || cx.projects.stopping;
         let failed = self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok);
@@ -409,6 +523,8 @@ impl NodeGraphViewState {
             Some(words::UNCONFIRMED)
         } else if self.emergency_stopped {
             Some(ng::EMERGENCY_STOPPED_BANNER)
+        } else if a.recording_phrase {
+            Some(flow_text::RECORDING_NOW)
         } else if !a.any_live() {
             Some(ng::LIVE_STRIP_IDLE)
         } else if a.active_routes.is_empty() && a.recording_files.is_none() {
@@ -424,16 +540,22 @@ impl NodeGraphViewState {
         if !compact {
             ui.text(tr!(words::AUDIENCE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(13.);
+                .text_size(size * 13. / 12.);
         }
         if let Some(msg) = message {
             if compact {
-                let short = if failed || self.sidebar.offline {
-                    "!"
+                let short = if cx.width >= COMPACT_BREAKPOINT && msg == words::UNCONFIRMED {
+                    words::STOP_UNCONFIRMED.to_string()
+                } else if cx.width >= COMPACT_BREAKPOINT && msg == words::UNKNOWN {
+                    words::UNKNOWN_SHORT.to_string()
+                } else if msg == words::UNKNOWN || msg == words::UNCONFIRMED {
+                    "!".into()
                 } else if pending {
-                    "…"
+                    "…".into()
+                } else if a.recording_phrase {
+                    "●".into()
                 } else {
-                    "■"
+                    "■".into()
                 };
                 if ui
                     .button(short)
@@ -453,80 +575,102 @@ impl NodeGraphViewState {
                     .aria_label(msg.to_string())
                     .w_fill()
                     .text_color(tone)
-                    .text_size(12.);
+                    .text_size(size);
             }
         }
-        for route in &a.active_routes {
-            if *route == words::UNCERTAIN.to_string() {
-                if compact {
-                    if ui
-                        .button("!")
-                        .small()
-                        .outline()
-                        .w_fill()
-                        .aria_label(route)
-                        .tooltip(route)
-                        .response()
-                        .clicked()
-                    {
-                        self.sidebar.page = Page::Audience;
-                    }
-                } else {
-                    ui.text(route)
-                        .aria_role(Role::Status)
-                        .aria_label(route)
-                        .w_fill()
-                        .text_size(12.)
-                        .text_color(tone);
-                }
-                continue;
-            }
-            let glyph = if *route == words::CHAT.to_string()
-                || *route == ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()
-            {
-                CardIconGlyph::Chatbox
-            } else if *route == words::VOICE.to_string()
-                || *route == ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string()
-            {
-                CardIconGlyph::VirtualMic
-            } else if *route == words::CAPTIONS.to_string()
-                || *route == ng::LIVE_AUDIENCE_CAPTIONS.to_string()
-            {
-                CardIconGlyph::Caption
-            } else {
-                CardIconGlyph::SpeakerOut
-            };
-            ui.row().w_fill().gap(4.).items_center().children(|ui| {
-                let icon = ui
-                    .canvas(if compact { 56. } else { 24. }, 24.)
-                    .aria_label(route)
-                    .aria_role(if compact { Role::Button } else { Role::Status })
-                    .keys(if compact {
-                        &[Key::Enter, Key::Space]
+        if self.sidebar.offline {
+            return;
+        }
+        let routes = |ui: &mut Ui<'_>| {
+            for route in &a.active_routes {
+                if *route == words::UNCERTAIN.to_string() {
+                    if compact {
+                        if ui
+                            .button("!")
+                            .small()
+                            .outline()
+                            .w_fill()
+                            .aria_label(route)
+                            .tooltip(route)
+                            .response()
+                            .clicked()
+                        {
+                            self.sidebar.page = Page::Audience;
+                        }
                     } else {
-                        &[]
-                    })
-                    .paint(move |p| {
-                        draw_kind_icon(p, glyph, (if compact { 28. } else { 12. }, 12.), tone);
-                    });
-                if compact {
-                    ui.tooltip(&icon, route);
+                        ui.text(route)
+                            .aria_role(Role::Status)
+                            .aria_label(route)
+                            .w_fill()
+                            .text_size(size)
+                            .text_color(tone);
+                    }
+                    continue;
                 }
-                if compact
-                    && (icon.clicked()
-                        || icon.focused()
-                            && ui.input().preedit.is_empty()
-                            && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
+                let glyph = if *route == words::CHAT.to_string()
+                    || *route == ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()
                 {
-                    self.sidebar.page = Page::Audience;
-                }
-                if !compact {
-                    ui.text(route).w_fill().text_size(12.).text_color(tone);
-                }
-            });
+                    CardIconGlyph::Chatbox
+                } else if *route == words::VOICE.to_string()
+                    || *route == ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string()
+                {
+                    CardIconGlyph::VirtualMic
+                } else if *route == words::CAPTIONS.to_string()
+                    || *route == ng::LIVE_AUDIENCE_CAPTIONS.to_string()
+                {
+                    CardIconGlyph::Caption
+                } else {
+                    CardIconGlyph::SpeakerOut
+                };
+                ui.row()
+                    .when(!compact, |row| row.w_fill())
+                    .gap(4.)
+                    .items_center()
+                    .children(|ui| {
+                        let icon = ui
+                            .canvas(
+                                if compact && cx.width < COMPACT_BREAKPOINT {
+                                    56.
+                                } else {
+                                    24.
+                                },
+                                24.,
+                            )
+                            .aria_label(route)
+                            .aria_role(if compact { Role::Button } else { Role::Status })
+                            .keys(if compact {
+                                &[Key::Enter, Key::Space]
+                            } else {
+                                &[]
+                            })
+                            .paint(move |p| {
+                                draw_kind_icon(p, glyph, (p.size().0 / 2., 12.), tone);
+                            });
+                        if compact {
+                            ui.tooltip(&icon, route);
+                        }
+                        if compact
+                            && (icon.clicked()
+                                || icon.focused()
+                                    && ui.input().preedit.is_empty()
+                                    && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
+                        {
+                            self.sidebar.page = Page::Audience;
+                        }
+                        if !compact {
+                            ui.text(route).w_fill().text_size(size).text_color(tone);
+                        }
+                    });
+            }
+        };
+        if compact {
+            ui.flow().w_fill().gap(2.).children(routes);
+        } else {
+            let mut routes = routes;
+            routes(ui);
         }
         if a.recording_files.is_some() && !compact {
-            ui.text(tr!(ng::LIVE_AUDIENCE_RECORDING)).text_size(12.);
+            ui.text(tr!(ng::LIVE_AUDIENCE_RECORDING)).text_size(size);
         }
     }
 
@@ -543,10 +687,19 @@ impl NodeGraphViewState {
         }
         ui.column().fill().gap(8.).children(|ui| {
             let back = ui
-                .button(tr!(ng::BACK_TO_GRAPH))
-                .small()
-                .outline()
-                .response();
+                .flow()
+                .w_fill()
+                .gap(cx.theme.spacing.small)
+                .items_center()
+                .children(|ui| {
+                    let back = ui
+                        .button(tr!(ng::BACK_TO_GRAPH))
+                        .small()
+                        .outline()
+                        .response();
+                    Self::voice_actions(ui, cx, actions);
+                    back
+                });
             if !blocked
                 && (back.clicked() || ui.input().preedit.is_empty() && ui.take_key(Key::Escape))
             {
@@ -566,7 +719,14 @@ impl NodeGraphViewState {
                     });
                 }
                 Page::List if compact => self.workflow_list(ui, cx, blocked, actions),
-                Page::Audience => self.audience(ui, cx, false),
+                Page::Audience => {
+                    ui.scroll().fill().children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .gap(4.)
+                            .children(|ui| self.audience(ui, cx, false));
+                    });
+                }
                 _ => {}
             }
         });
@@ -587,6 +747,7 @@ impl LiveAudienceSummary {
             ..Self::default()
         };
         let core = controller.backend().core();
+        summary.recording_phrase = core.recording_phrase();
         // Active feature order from `Core::active_features`:
         // [translation, mic_input, listening, chat_reading, tts, rvc]
         let active = core.active_features();
@@ -637,6 +798,9 @@ impl LiveAudienceSummary {
 
     pub fn description(&self) -> String {
         let mut destinations = self.active_routes.clone();
+        if self.recording_phrase {
+            destinations.push(flow_text::RECORDING_NOW.to_string());
+        }
         if self.recording_files.is_some() {
             destinations.push(ng::LIVE_AUDIENCE_RECORDING.to_string());
         }
@@ -671,6 +835,16 @@ mod tests {
             ("2.0 GiB".into(), true)
         );
         assert!(!memory_label(Some((gib, Some(gib))), false).1);
+    }
+
+    #[test]
+    fn phrase_recording_never_reads_as_idle_in_the_vr_log() {
+        let summary = LiveAudienceSummary {
+            recording_phrase: true,
+            ..Default::default()
+        };
+        assert!(summary.any_live());
+        assert_eq!(summary.description(), flow_text::RECORDING_NOW.to_string());
     }
 
     #[test]

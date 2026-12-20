@@ -523,6 +523,7 @@ enum FileResult {
 #[derive(Default)]
 pub struct IoFlow {
     library: Option<Vec<Project>>,
+    library_read: Option<Instant>,
     preview: Option<(Project, String)>,
     problems: Vec<String>,
     setup: Vec<String>,
@@ -759,7 +760,8 @@ impl IoFlow {
             self.problems.clear();
             use astarot_i18n::keys::node_graph::sidebar;
             let (saved, broken, error) = core.workflow_library();
-            if self.library.is_none() { self.library = Some(saved); }
+            self.library = Some(saved);
+            self.library_read = Some(Instant::now());
             if error.is_some() {
                 self.problems.push(sidebar::UNREADABLE.to_string());
             }
@@ -818,6 +820,11 @@ impl IoFlow {
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
             setup: self.setup.clone(),
         }
+    }
+
+    // The graph can be open without the control panel polling the route map.
+    pub(crate) fn library_refresh_due(&self, now: Instant) -> bool {
+        self.library.is_none() || self.library_read.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY)
     }
 
     pub fn refresh_due(&self, now: Instant) -> bool {
@@ -999,6 +1006,47 @@ mod tests {
         flow.poll_files();
         assert!(flow.file_notice == Some(text::RECOVERY_FAILED));
         assert!(flow.recovery[0].contains("astarot-old.txt.part"));
+    }
+
+    #[test]
+    fn expired_project_stop_reports_failure_and_releases_the_pending_switch() {
+        use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"OSC_QUERY":false,"CHECK_SOFTWARE_UPDATES":false,"SEND_MESSAGE_TO_VRC":false}"#,
+        )
+        .unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "test".into(),
+            state_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            platform: Platform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        options.watchdog = None;
+        options.services.secret_store = std::sync::Arc::new(|_| MemoryStore::new());
+        options.services.ops.telemetry_forced_off = std::sync::Arc::new(|| true);
+        options.services.vr.runtime = std::sync::Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+        options.services.vr.steamvr_install = None;
+        let controller = RealtimeController::start(
+            options,
+            Err(astarot_overlay::OverlayError::Unsupported("headless test")),
+        );
+        assert!(controller.wait_ready(ProjectStop::TIMEOUT));
+        let mut flow = IoFlow::new();
+        flow.switch(&controller, ProjectAction::StopAll);
+        assert!(flow.stop_notice() == Some(text::STOPPING));
+        flow.switching.as_mut().unwrap().deadline = Instant::now();
+        assert!(!flow.finish_switch(&controller));
+        assert!(flow.stop_notice() == Some(text::STOP_FAILED));
+        assert_eq!(flow.last_stop, Some((1, false)));
+        assert!(flow.switching.is_none());
+        controller.shutdown();
     }
 
     #[test]

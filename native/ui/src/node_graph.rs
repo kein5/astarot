@@ -82,6 +82,7 @@ pub struct LiveAudienceSummary {
     pub active_routes: Vec<String>,
     pub has_external_audience: bool,
     pub recording_files: Option<u64>,
+    pub recording_phrase: bool,
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
     pub mic_chatbox_live: bool,
     /// Whether speaker listening (`core.active_features()[2]`) is actively feeding captions.
@@ -103,6 +104,7 @@ impl LiveAudienceSummary {
     pub fn any_live(&self) -> bool {
         !self.active_routes.is_empty()
             || self.recording_files.is_some()
+            || self.recording_phrase
             || self.mic_chatbox_live
             || self.listening_live
             || self.ocr_live
@@ -633,10 +635,16 @@ impl NodeGraphViewState {
             self.unsaved_order.retain(|&id| id != removed_id);
             self.unsaved_viewports.remove(&removed_id);
             self.switch_plan(0, projects);
-        } else if self.current_plan_id != 0 {
-            let base = Self::base_project(self.current_plan_id, projects);
-            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
+        } else if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
+            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base.clone()));
         }
+    }
+
+    // A retry can remove the selected file while the confirmation dialog is open.
+    fn has_base(&self, projects: &Projects) -> bool {
+        self.current_plan_id == 0
+            || is_unsaved_plan_id(self.current_plan_id)
+            || projects.saved.iter().any(|p| p.id == self.current_plan_id)
     }
 
     fn promote_default_to_draft(&mut self, projects: &Projects) {
@@ -786,7 +794,7 @@ impl NodeGraphViewState {
         let mut consent_action = None;
 
         ui.stack().fill().children(|ui| {
-            ui.row().fill().gap(theme.spacing.small).children(|ui| {
+            ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
                 self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
                 if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
                     return;
@@ -1019,7 +1027,7 @@ impl NodeGraphViewState {
 
         // Confirmation dialog before discarding unsaved edits (DESIGN.md: safe initial focus).
         if ui.is_dialog_open(DISCARD_DIALOG) {
-            if unlocked && dirty {
+            if unlocked && dirty && self.has_base(cx.projects) {
                 let name = self.current_project(cx.projects).name;
                 let detail = if name.trim().is_empty() {
                     ng::STATE_DRAFT.to_string()
@@ -1056,10 +1064,6 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
-        let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
-        let muted = cx.voice.muted();
-
         ui.flow()
             .w_fill()
             .gap(theme.spacing.small)
@@ -1090,40 +1094,49 @@ impl NodeGraphViewState {
                         });
                 }
 
-                let mut mute_on = muted;
-                let mute_label = if muted {
-                    voice_ui::TOPBAR_MUTED.to_string()
-                } else {
-                    voice_ui::MUTE_SHORT.to_string()
-                };
-                let mute_resp = ui
-                    .toggle(&mut mute_on, &mute_label)
-                    .small()
-                    .outline()
-                    .disabled(!can_mute)
-                    .aria_label(tr!(voice_ui::MUTE_ROW))
-                    .response();
-                if mute_resp.changed() && can_mute {
-                    actions.push(NodeGraphAction::ToggleMute);
-                }
-
-                let stop_theme = if can_stop_speech {
-                    danger_theme(&ui.theme(), theme)
-                } else {
-                    idle_danger_theme(&ui.theme(), theme)
-                };
-                let stop_speech = ui.with_theme(stop_theme, |ui| {
-                    ui.button(cx.voice.stop_words())
-                        .small()
-                        .outline()
-                        .aria_label(cx.voice.stop_name())
-                        .disabled(!can_stop_speech)
-                        .response()
-                });
-                if stop_speech.clicked() && can_stop_speech {
-                    actions.push(NodeGraphAction::StopSpeech);
-                }
+                Self::voice_actions(ui, cx, actions);
             });
+    }
+
+    fn voice_actions(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        let theme = cx.theme;
+        let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
+        let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
+        let muted = cx.voice.muted();
+
+        let mut mute_on = muted;
+        let mute_label = if muted {
+            voice_ui::TOPBAR_MUTED.to_string()
+        } else {
+            voice_ui::MUTE_SHORT.to_string()
+        };
+        let mute_resp = ui
+            .toggle(&mut mute_on, &mute_label)
+            .small()
+            .outline()
+            .disabled(!can_mute)
+            .aria_label(tr!(voice_ui::MUTE_ROW))
+            .response();
+        if mute_resp.changed() && can_mute {
+            actions.push(NodeGraphAction::ToggleMute);
+        }
+
+        let stop_theme = if can_stop_speech {
+            danger_theme(&ui.theme(), theme)
+        } else {
+            idle_danger_theme(&ui.theme(), theme)
+        };
+        let stop_speech = ui.with_theme(stop_theme, |ui| {
+            ui.button(cx.voice.stop_words())
+                .small()
+                .outline()
+                .aria_label(cx.voice.stop_name())
+                .disabled(!can_stop_speech)
+                .response()
+        });
+        if stop_speech.clicked() && can_stop_speech {
+            actions.push(NodeGraphAction::StopSpeech);
+        }
     }
 
     fn request_stop(&mut self, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
@@ -1538,7 +1551,9 @@ impl NodeGraphViewState {
                     }
 
                     let current = self.current_project(cx.projects);
+                    let base_available = self.has_base(cx.projects);
                     let can_save = unlocked
+                        && base_available
                         && dirty
                         && current.unresolved.is_empty()
                         && !current.name.trim().is_empty()
@@ -1548,9 +1563,9 @@ impl NodeGraphViewState {
                             .button(tr!(flow_text::DISCARD))
                             .small()
                             .outline()
-                            .disabled(!unlocked)
+                            .disabled(!unlocked || !base_available)
                             .response();
-                        if discard.clicked() && unlocked {
+                        if discard.clicked() && unlocked && base_available {
                             ui.open_dialog(DISCARD_DIALOG);
                         }
                     }
@@ -1571,6 +1586,8 @@ impl NodeGraphViewState {
                     }
 
                     let can_apply = unlocked
+                        && base_available
+                        && current.id == self.current_plan_id
                         && !dirty
                         && current.unresolved.is_empty()
                         && current.provider_matches(&cx.projects.default)
@@ -2797,6 +2814,22 @@ mod tests {
         assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
         assert!(host.view.emergency_stopped);
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+    }
+
+    #[test]
+    fn retry_without_the_selected_file_cannot_replace_its_draft_with_the_default() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Edited".into());
+        let saved = projects.saved.remove(0);
+        let edited = view.current_project(&projects);
+        view.discard_current_draft(&projects);
+        assert_eq!(view.current_project(&projects), edited);
+        assert!(view.is_dirty(&projects));
+        projects.saved.push(saved.clone());
+        view.discard_current_draft(&projects);
+        assert_eq!(view.current_project(&projects), saved);
     }
 
     #[test]
