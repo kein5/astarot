@@ -424,21 +424,11 @@ impl SearchPanel {
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
-                            .bg(theme.palette.surface)
-                            .rounded(theme.radii.control)
-                            .border(1.0, theme.palette.border)
                             .py(2.0)
-                            .gap(0.0)
+                            .gap(1.0)
                             .children(|ui| {
                                 const ROW_KEYS: [CpuiKey; 2] = [CpuiKey::Enter, CpuiKey::Space];
                                 for (idx, meta) in matches.iter().enumerate() {
-                                    if idx > 0 {
-                                        ui.row()
-                                            .w_fill()
-                                            .h(1.0)
-                                            .bg(theme.palette.border)
-                                            .children(|_| {});
-                                    }
                                     let is_highlighted = idx == self.highlight;
                                     let is_selected = selected_id == Some(meta.id.as_str());
                                     let state_word = if meta.enabled {
@@ -467,7 +457,14 @@ impl SearchPanel {
                                             .aria_label(&aria)
                                             .paint(move |p| {
                                                 let (w, h) = p.size();
-                                                if is_selected || is_highlighted {
+                                                if p.response().focused() {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), 5., palette.focus);
+                                                    p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), 4., palette.surface_elevated);
+                                                }
+                                                if p.response().pressed() || p.response().hovered() {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), 5.,
+                                                        if p.response().pressed() { palette.primary_active } else { palette.secondary_hover });
+                                                } else if is_selected || is_highlighted {
                                                     p.rect(
                                                         cpui::Rect::new(0.0, 0.0, w, h),
                                                         palette.primary.alpha(if is_selected { 0.24 } else { 0.14 }),
@@ -486,21 +483,11 @@ impl SearchPanel {
                                                 let pill_h = 20.0 * scale.max(1.);
                                                 let pill_x = (w - 10.0 - pill_w).max(80.0);
                                                 let pill_y = (h - pill_h) * 0.5;
-                                                let pill_bg = if enabled {
-                                                    palette.primary.alpha(0.18)
-                                                } else {
-                                                    palette.canvas
-                                                };
                                                 let pill_fg = if enabled {
                                                     palette.text
                                                 } else {
                                                     palette.secondary_text
                                                 };
-                                                p.rounded(
-                                                    cpui::Rect::new(pill_x, pill_y, pill_w, pill_h),
-                                                    4.0,
-                                                    pill_bg,
-                                                );
                                                 p.text(
                                                     state_font,
                                                     (pill_x + 7.0, pill_y + (pill_h - desc_sz) * 0.5 - 1.0),

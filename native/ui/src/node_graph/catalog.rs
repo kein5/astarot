@@ -662,19 +662,12 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 let (w, h) = p.size();
                 let hovered = p.response().hovered();
                 let focused = p.response().focused();
-                let border = if focused {
-                    palette.focus
-                } else if hovered {
-                    palette.primary
-                } else {
-                    palette.border
-                };
-                let bg = if hovered { palette.surface_elevated } else { palette.surface };
-                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
-                p.rounded(cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)), (radius - 1.0).max(0.0), bg);
-
-                // Icon tile (32×32).
-                p.rounded(cpui::Rect::new(10.0, 12.0, 32.0, 32.0), 9.0, icon_color.alpha(0.16));
+                if focused {
+                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
+                }
+                let bg = if p.response().pressed() { palette.primary_active }
+                    else if hovered { palette.secondary_hover } else { palette.surface_elevated };
+                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
                 draw_kind_icon(p, glyph, (26.0, 28.0), icon_color);
 
                 // Optional confirm pill at top-right.
@@ -932,6 +925,8 @@ impl TemplateDialog {
                         if close.clicked() {
                             action = Some(TemplateDialogAction::Close);
                         }
+                        ui.text(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
+                            .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                         let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
                             &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
                         if std::mem::take(&mut self.focus_name) {
@@ -965,22 +960,14 @@ impl TemplateDialog {
                                                 let (w, h) = p.size();
                                                 let hovered = p.response().hovered();
                                                 let focused = p.response().focused();
-                                                let border = if focused {
-                                                    palette.focus
-                                                } else if is_sel {
-                                                    palette.primary
-                                                } else if hovered {
-                                                    palette.field_border
-                                                } else {
-                                                    palette.border
-                                                };
-                                                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
-                                                let inner = cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
-                                                let inner_r = (radius - 1.0).max(0.0);
-                                                p.rounded(inner, inner_r, if hovered { palette.surface_elevated } else { palette.surface });
-                                                if is_sel {
-                                                    p.rounded(inner, inner_r, palette.primary.alpha(0.18));
+                                                if focused {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
                                                 }
+                                                let bg = if p.response().pressed() { palette.primary_active }
+                                                    else if hovered { palette.secondary_hover }
+                                                    else if is_sel { palette.selected } else { palette.surface_elevated };
+                                                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
+                                                if is_sel { p.rounded(cpui::Rect::new(4., 8., 3., h - 16.), 1.5, palette.primary); }
                                                 let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
                                                 let ff = Font::ui(flow_sz);
                                                 let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
@@ -1024,15 +1011,11 @@ impl TemplateDialog {
                             !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
                         // Keep a second press away from the setup and workflow switches underneath.
                         ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
-                            let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                            if cancel.clicked() {
-                                action = Some(TemplateDialogAction::Close);
-                            }
                             let create = ui
                                 .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
                                 .small()
                                 .when(can_create, |b| b.primary())
-                                .when(!can_create, |b| b.outline())
+                                .when(!can_create, |b| b.ghost())
                                 .disabled(!can_create)
                                 .response();
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {

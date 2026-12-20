@@ -1720,6 +1720,11 @@ fn render_node_widget(
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
     theme_copy.typography.description = size;
+    // The 54 px header has more room than the 24 px status line. Keep
+    // names legible at Fit without changing the card or its hit targets.
+    if !show_detail {
+        theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
+    }
 
     let mut result = None;
     ui.column()
@@ -1793,7 +1798,7 @@ fn render_node_widget(
                     let text = super::card_frame::fit_text_width(p, font, &status_line, width - 38.);
                     let color = match spec.status_tone {
                         super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
-                        _ => theme_copy.palette.text,
+                        _ => theme_copy.palette.secondary_text,
                     };
                     p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
                 }
