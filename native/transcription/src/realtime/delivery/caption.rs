@@ -5,6 +5,7 @@ use std::time::Instant;
 
 #[derive(Clone)]
 struct Row {
+    streaming: bool,
     source: &'static str,
     namespace: String,
     item_id: String,
@@ -15,6 +16,14 @@ struct Row {
 }
 
 impl Row {
+    fn new(raw: &Update, streaming: bool) -> Self {
+        Self {
+            streaming, source: raw.source, namespace: raw.namespace.clone(), item_id: raw.item_id.clone(),
+            connection_revision: raw.connection_revision, start_order: raw.start_order,
+            revision: raw.revision, received: raw.received.unwrap_or_else(Instant::now),
+        }
+    }
+
     fn payload(&self, state: &str, text: &str, speakers: &[String]) -> Value {
         json!({
             "source": self.source, "namespace": self.namespace, "item_id": self.item_id,
@@ -80,6 +89,23 @@ pub enum Display {
 }
 
 impl Display {
+    /// Even a successful completion from the second socket can only retire a preview.
+    pub(in crate::realtime) fn from_stream(raw: Update) -> Self {
+        let row = Row::new(&raw, true);
+        if raw.state == "partial" && !raw.is_final && !raw.text.trim().is_empty() {
+            Self::Preview(Preview { row, text: raw.text })
+        } else {
+            Self::Discard(Discard { row, reason: Reason::Incomplete })
+        }
+    }
+
+    pub fn streaming(&self) -> bool {
+        match self {
+            Self::Preview(p) => p.row.streaming,
+            Self::Discard(d) => d.row.streaming,
+        }
+    }
+
     pub fn namespace(&self) -> &str {
         match self {
             Self::Preview(p) => &p.row.namespace,
@@ -104,11 +130,7 @@ pub(super) enum Caption {
 }
 
 pub(super) fn classify(raw: Update) -> Caption {
-    let row = Row {
-        source: raw.source, namespace: raw.namespace, item_id: raw.item_id,
-        connection_revision: raw.connection_revision, start_order: raw.start_order,
-        revision: raw.revision, received: raw.received.unwrap_or_else(Instant::now),
-    };
+    let row = Row::new(&raw, false);
     let reason = if Instant::now() >= row.received + FINAL_WINDOW {
         Reason::Expired
     } else if raw.state == "final" && raw.is_final {
