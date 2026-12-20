@@ -3530,6 +3530,7 @@ io_flow:
     edge_off: "オフ"
     with_translation: "訳文も表示"
     running_plan: "{{name}}　{{count}}件が動作中"
+    processing_chat: "手入力のチャットを処理中"
     idle_plan: "{{name}}　停止中"
     file_options: "ファイルにも保存"
     file_mic: "マイク"
