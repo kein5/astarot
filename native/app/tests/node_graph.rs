@@ -2172,6 +2172,165 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
 }
 
 #[test]
+fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destination() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let mut p = core.default_project().duplicate("字幕の見本".into());
+    p.graph = Default::default();
+    let input = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let plugin = p.graph.add_node("core.plugin", [300, 0]).unwrap();
+    let sink = p.graph.add_node("core.file.srt", [600, 0]).unwrap();
+    p.graph
+        .connect_ports(&input, "text", &plugin, "text")
+        .unwrap();
+    p.graph
+        .connect_ports(&plugin, "text", &sink, "text")
+        .unwrap();
+    p.sync_runtime_from_graph();
+    let p = core.save_project(p).unwrap();
+    let mut vs = GraphViewState::default();
+    vs.last_plan_id = p.id;
+    vs.save(&core.config().environment().state_dir).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(app.node_graph().current_plan_id(), p.id);
+    save_offscreen_png(&target, "plugin-start.png");
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::KIND_PLUGIN.to_string(),
+    );
+    save_offscreen_png(&target, "plugin-panel.png");
+    let reg = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Button
+                && n.label() == Some(ng::stage2::PLUGIN_REGISTER.to_string().as_str()))
+            .then(|| n.bounds())
+            .flatten()
+        })
+        .unwrap();
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((reg.x0 + reg.x1) * 0.5) as f32,
+        ((reg.y0 + reg.y1) * 0.5) as f32,
+    );
+    assert_eq!(core.plugins().unwrap().len(), 1);
+    assert!(!run._dir.path().join("plugins/consent.json").exists());
+    save_offscreen_png(&target, "plugin-card.png");
+    let bounds = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Switch && n.label().is_some_and(|s| s.contains("プラグイン")))
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .unwrap();
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((bounds.x0 + bounds.x1) * 0.5) as f32,
+        ((bounds.y0 + bounds.y1) * 0.5) as f32,
+    );
+    let pending = app.node_graph().pending_consent.as_ref().unwrap();
+    assert_eq!(pending.plugin.as_ref().unwrap().destination(), sink);
+    assert_eq!(pending.checks, [false; 3]);
+    save_offscreen_png(&target, "plugin-consent.png");
+    let mut narrow = offscreen_with_jp_fonts(420.0, 740.0, 1.0);
+    step_frames(&mut ctx, &mut narrow, &mut app, 3);
+    save_offscreen_png(&narrow, "plugin-narrow.png");
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    for label in [
+        ng::stage2::PLUGIN_DATA,
+        ng::stage2::PLUGIN_RIGHTS,
+        ng::stage2::PLUGIN_RECHECK,
+    ] {
+        let bounds = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.label() == Some(label.to_string().as_str()))
+                    .then(|| n.bounds())
+                    .flatten()
+            })
+            .unwrap();
+        click_at(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            (bounds.x0 + 8.0) as f32,
+            ((bounds.y0 + bounds.y1) * 0.5) as f32,
+        );
+    }
+    assert_eq!(
+        app.node_graph().pending_consent.as_ref().unwrap().checks,
+        [true; 3]
+    );
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::CONSENT_CONFIRM.to_string(),
+    );
+    assert!(app.node_graph().pending_consent.is_none());
+    assert!(!run._dir.path().join("plugins/consent.json").exists());
+    let saved = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == Role::Button
+                && n.label() == Some(flow_text::SAVE_PLAN.to_string().as_str()))
+            .then(|| n.bounds())
+            .flatten()
+        })
+        .unwrap();
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((saved.x0 + saved.x1) * 0.5) as f32,
+        ((saved.y0 + saved.y1) * 0.5) as f32,
+    );
+    assert!(run._dir.path().join("plugins/consent.json").exists());
+    let p = core.saved_projects().remove(0);
+    assert!(p.graph.node_is_enabled_in_graph(&plugin));
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+    core.start_files(&p, run._dir.path(), core.delivery_epoch())
+        .unwrap();
+    std::fs::write(run._dir.path().join("plugins/consent.json"), "{").unwrap();
+    core.process_message(
+        &astarot_core::controller::messages::CHAT,
+        "synthetic",
+        None,
+        None,
+        None,
+        None,
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    while core.plugin_fault(p.id, &plugin).is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "plugin-fault.png");
+    core.revoke_delivery();
+}
+
+#[test]
 fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     use astarot_platform::{AppCommand, HotkeyId};
     let run = TestRealtime::start();

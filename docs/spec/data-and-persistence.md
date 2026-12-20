@@ -251,6 +251,8 @@ In the built-in plan, stopping microphone captions clears only that session's pa
 
 Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace` and `item_id`. `revision` is the update number of the same row.
 
+Within each connection, `start_order` counts utterances from 1 in the order the recognizer opens them. Once the latest microphone caption shows a newer utterance, an earlier final or translation cannot replace it. When `connection_revision` advances, the UI clears the previous connection's preview. When the workflow stops captions while the microphone stays on, the core sends `mic.captions_active: false` in the `/get/data/realtime_asr_state` notification to clear the preview.
+
 `partial` means recognition in progress and `final` means recognition finalized; neither means that delivery is complete. They carry the recognized text in `text` and an array of translations in `translations`. `translated` updates `original` (with the readings of the original text) and `translations`, but does not release the wait for delivery. `discarded` retires an empty final result, or a caption whose deadline passed before it was shown.
 
 `speakers` is an array of the labels of the people who spoke in that utterance (`["A"]`, `["A", "B"]`). Only speaker `final` and `translated` rows have values, and only when the server has a speaker diarization model. `partial` rows, microphone rows and the case without diarization have an empty array. Labels are 1 to 3 upper-case letters, at most 4 of them, in the order the voices started speaking. A voice that spoke for 0.4 seconds or more is counted; if no voice reaches that, the longest voice alone is included. A label is a symbol that tells voices apart within one session, not a person's name. Labels are assigned again when the session changes. Diarization estimates can be wrong. A row keeps them as `speakers`, and the log shows "Speaker A, B" next to the state display.
@@ -513,7 +515,7 @@ In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manua
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
 
-In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops permission. Plugin nodes cannot run. The graph schema is unchanged.
+In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops permission. Replacing a plugin records the verified new installation and the pending removal of the previous copy together in `plugins/registry.json`. If only cleanup fails, the editor warns the user and binds the new program to the selected node. The node stays off until the user approves the program again. If cleanup fails or the app exits, opening the list resumes cleanup. A pending removal never supplies an executable or a grant. Saving a workflow commits plugin approvals to the local `plugins/consent.json`. The plan contains no grant. A plugin can run only when the saved permission matches the workflow, node, input path, destination, installation, manifest and executable hash. The graph schema is unchanged. Versions without plugin support open a plan with an enabled plugin as unresolved and read-only. Turn off plugins and save before downgrading.
 
 ## Other files
 
@@ -873,6 +875,8 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 
 リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`item_id`の組で識別する。`revision`は同じ行の更新番号である。
 
+同じ接続の中で認識器が発話を開いた順に、`start_order`を1から振る。マイクの最新字幕に次の発話が見えていれば、前の発話の確定文や訳文が届いても表示を戻さない。`connection_revision`が進んだら古い接続の途中字幕を消す。マイクを使い続けたまま字幕を止めるときは、`/get/data/realtime_asr_state`の通知に`mic.captions_active: false`を付けて途中字幕を消す。
+
 `partial`は認識途中、`final`は認識の確定であり、どちらも配送完了ではない。`text`に認識文、`translations`に訳の配列を持つ。`translated`は原文の読みを含む`original`と`translations`を更新するが、配送の待機は解除しない。`discarded`は空の確定結果や、表示前に期限が切れた字幕を退役させる。
 
 `speakers`は、その発話で話した人のラベルの配列である（`["A"]`、`["A", "B"]`）。サーバーが話者分離モデルを持つときの、スピーカーの`final`と`translated`だけが値を持つ。`partial`とマイクの行、話者分離をしないときは空の配列である。ラベルは大文字1〜3字で最大4個、話しはじめた順に並ぶ。0.4秒以上話した声を数え、どの声もそれに満たなければ最も長い声を1つ入れる。ラベルは1つのセッションの中で声を区別する記号であり、人の名前ではない。セッションが変わると振り直される。話者分離の推定は誤ることがある。行は`speakers`として保持し、ログでは状態の表示の隣に「話者A・B」と出す。
@@ -1134,7 +1138,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 
 設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
 
-`<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みでは同意を引き継ぎません。プラグインは動かせません。グラフの形式の版は変わりません。
+`<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みでは同意を引き継ぎません。プラグインの更新時は、検証済みの新しい登録と旧コピーの削除予定を `plugins/registry.json` にまとめて記録します。旧コピーの削除だけに失敗した場合は、画面に警告を表示し、選択中のノードに新しいプログラムを設定します。もう一度許可するまでノードはオフのままです。削除に失敗した場合や途中で終了した場合は、登録一覧を開くと削除を再開します。削除予定のコピーは実行にも許可にも使いません。ワークフローを保存すると、端末の `plugins/consent.json` にプラグインの許可を記録します。計画には許可を含めません。計画、ノード、入力経路、出力先、登録番号、マニフェスト、実行ファイルのハッシュが許可の内容と一致したときだけ実行できます。グラフの形式の版は変わりません。プラグインに対応していない旧版では、オンのプラグインを含む計画全体が未解決となり、読み取り専用で開きます。旧版に戻す前にプラグインをオフにして保存してください。
 
 ## そのほかのファイル
 

@@ -663,6 +663,8 @@ Each Cohere model has five entries, one per type of speech.cpp's catalog, with t
 
 The decision on 2026-12-20 waived the 14-day wait for [speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0) alone (commit `f1e4765a8d2d4c73f5393df331561af8be32b3f4`). The SHA-256 hashes of all three ZIPs matched the release checksums. The MIT license, vendored libraries and GGML revision are unchanged from 0.19.0, but all twelve Windows GGML DLLs have new hashes. The app offers no new models.
 
+Third Intelligence released Haas-ja v1.5 under Apache-2.0. The [license review](../../licenses/speechcpp-models/NOTICE.md) covers all five GGUF files and records the unresolved training data terms for ReDimNet2-B6. Ordinary recognition does not use that network.
+
 ## speech.cpp 0.19.0 (2026-12-18)
 
 DeNA's Irodori-TTS v5 Small PDD4 and PDD2, their codec and both distilled decoders use MIT. The codec base uses Apache-2.0. Only Q8_0 of the [reviewed GGUF revisions](../../licenses/speechcpp-models/NOTICE.md) is offered, without login and by download only. The providers prohibit impersonation without permission and misleading synthetic speech.
@@ -1629,6 +1631,8 @@ Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き�
 ## speech.cpp 0.20.0（2026-12-20）
 
 2026-12-20の決定により、[speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0)（コミット`f1e4765a8d2d4c73f5393df331561af8be32b3f4`）に限り、公開から14日を待たずに採用した。3種類のZIPのSHA-256は公式のチェックサムと一致した。MITライセンス、ソースに含まれるライブラリ、GGMLのリビジョンは0.19.0と同じだが、Windows用のGGMLのDLLは12本ともハッシュが変わった。アプリで取得できるモデルに変更はない。
+
+Third IntelligenceはHaas-ja v1.5をApache-2.0で公開した。GGUF全5種類を[台帳](../../licenses/speechcpp-models/NOTICE.md)に載せた。通常の認識では話者網ReDimNet2-B6を使わない。学習データの条件は未確認と記録した。
 
 ## speech.cpp 0.19.0（2026-12-18）
 
