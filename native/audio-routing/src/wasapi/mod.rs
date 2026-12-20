@@ -113,7 +113,7 @@ fn property(device: &IMMDevice, key: &PROPERTYKEY) -> Result<String> {
     unsafe {
         let store = device.OpenPropertyStore(STGM_READ).map_err(failed)?;
         let mut value = store.GetValue(key).map_err(failed)?;
-        let text = PropVariantToBSTR(&value).map(|b| b.to_string()).map_err(failed);
+        let text = PropVariantToBSTR(&value).map(|b| b.display().to_string()).map_err(failed);
         let _ = PropVariantClear(&mut value);
         text
     }
