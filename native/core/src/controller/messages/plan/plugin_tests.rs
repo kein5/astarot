@@ -26,7 +26,7 @@ fn wired(core: &Core, entry: &Entry) -> (Project, String, String) {
     let p = core.save_project(p).unwrap();
     (p, id, out)
 }
-fn approved(core: &Core, entry: &Entry) -> (Project, String, String) {
+pub(super) fn approved(core: &Core, entry: &Entry) -> (Project, String, String) {
     let (mut p, id, out) = wired(core, entry);
     let grant = core.plugin_proposal(&p, &id).unwrap();
     core.approve_plugin(&mut p, &grant).unwrap();
@@ -329,6 +329,22 @@ fn plugin_saved_disconnect_revokes_even_if_the_old_document_is_restored() {
 
 #[test]
 fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop() {
+    check_native_child("group");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn plugin_linux_helper_stays_in_group_on_normal_exit() {
+    check_native_child("session-exit");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn plugin_linux_helper_stays_in_group_on_stop() {
+    check_native_child("session-stop");
+}
+
+fn check_native_child(mode: &str) {
     let dir = tempfile::Builder::new()
         .prefix("plugin 試験 ")
         .tempdir()
@@ -340,6 +356,17 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
         r#"
         fn main() {
             if std::env::args().nth(1).as_deref() == Some("nested") {
+                #[cfg(target_os = "linux")]
+                if std::env::args().nth(2).as_deref() == Some("session") {
+                    unsafe extern "C" {
+                        fn setsid() -> i32;
+                        fn setpgid(pid: i32, pgid: i32) -> i32;
+                    }
+                    // Record the result before signaling readiness to the parent.
+                    let session = unsafe { setsid() };
+                    let group = unsafe { setpgid(0, 0) };
+                    std::fs::write("session-result", format!("{session} {group}")).unwrap();
+                }
                 let lock = std::fs::File::create("nested-lock").unwrap();
                 lock.lock().unwrap();
                 std::fs::write("nested-ready", "").unwrap();
@@ -355,6 +382,7 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
                 use std::process::{Command, Stdio};
                 let child = Command::new(std::env::current_exe().unwrap())
                     .arg("nested")
+                    .arg(if input.contains("session") { "session" } else { "group" })
                     .stdin(Stdio::null())
                     .stdout(if input.contains("inherit") { Stdio::inherit() } else { Stdio::null() })
                     .stderr(Stdio::null())
@@ -403,7 +431,12 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
     let (mut p, id, _) = approved(&c, &entry);
     let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
     // A helper may keep the parent's output pipe open even after the parent exits.
-    for request in ["finish", "finish-inherit"] {
+    let requests: &[&str] = match mode {
+        "session-stop" => &[],
+        "session-exit" => &["finish-session"],
+        _ => &["finish", "finish-inherit"],
+    };
+    for &request in requests {
         assert_eq!(branch.run(request).unwrap(), "ok");
         let nested = fs::File::open(work.join("nested-lock")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -414,6 +447,13 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
                 "helper still holds the lock after parent exit"
             );
             std::thread::yield_now();
+        }
+        if mode == "session-exit" {
+            assert_eq!(
+                fs::read_to_string(work.join("session-result")).unwrap(),
+                "-1 -1"
+            );
+            return;
         }
         drop(nested);
         fs::remove_file(work.join("nested-ready")).unwrap();
@@ -434,7 +474,12 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
     fs::remove_file(work.join("started")).unwrap();
     assert!(c.select_project(p.clone(), c.delivery_epoch()));
     let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
-    let child = std::thread::spawn(move || branch.run("hold"));
+    let request = if mode == "session-stop" {
+        "hold-session"
+    } else {
+        "hold"
+    };
+    let child = std::thread::spawn(move || branch.run(request));
     let deadline = Instant::now() + Duration::from_secs(2);
     while !work.join("started").exists() {
         assert!(Instant::now() < deadline);
@@ -449,7 +494,6 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
         lock.try_lock(),
         Err(std::fs::TryLockError::WouldBlock)
     ));
-    #[cfg(windows)]
     let nested = {
         let file = fs::File::options()
             .read(true)
@@ -465,11 +509,16 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
     c.revoke_delivery();
     assert_eq!(child.join().unwrap(), Err(Fault::Stopped));
     lock.try_lock().unwrap();
-    #[cfg(windows)]
     while let Err(error) = nested.try_lock() {
         assert!(matches!(error, std::fs::TryLockError::WouldBlock));
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
+    }
+    if mode == "session-stop" {
+        assert_eq!(
+            fs::read_to_string(work.join("session-result")).unwrap(),
+            "-1 -1"
+        );
     }
     assert_eq!(
         c.plugin_branch(&p, "chat", "core.file.srt")

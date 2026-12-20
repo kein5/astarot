@@ -5,7 +5,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, RwLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -42,6 +42,63 @@ struct State {
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
 }
+// Keep the approved program and its helpers in the group owned by this
+// invocation. This is a lifetime rule for native helpers, not a sandbox.
+#[cfg(target_os = "linux")]
+fn keep_process_group() -> std::io::Result<()> {
+    use libc::{sock_filter, sock_fprog};
+    const fn instruction(code: u32, k: u32, jt: u8) -> sock_filter {
+        sock_filter {
+            code: code as u16,
+            jt,
+            jf: 0,
+            k,
+        }
+    }
+    let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+    let ret = libc::BPF_RET | libc::BPF_K;
+    // seccomp_data.nr is the first 32-bit word. Both comparisons jump to
+    // EPERM, leaving ordinary fork, exec and file/pipe operations unchanged.
+    let mut filter = [
+        // On the distributed Linux x64 build, accept only the native ABI.
+        // seccomp_data.arch follows nr. Reject other syscall tables before
+        // interpreting their numbers (AUDIT_ARCH_X86_64 and __X32_SYSCALL_BIT).
+        #[cfg(target_arch = "x86_64")]
+        instruction(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 4, 0),
+        #[cfg(target_arch = "x86_64")]
+        instruction(equal, 0xc000_003e, 1),
+        #[cfg(target_arch = "x86_64")]
+        instruction(ret, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32, 0),
+        instruction(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
+        #[cfg(target_arch = "x86_64")]
+        instruction(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, 0x4000_0000, 3),
+        instruction(equal, libc::SYS_setsid as u32, 2),
+        instruction(equal, libc::SYS_setpgid as u32, 1),
+        instruction(ret, libc::SECCOMP_RET_ALLOW, 0),
+        instruction(ret, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32, 0),
+    ];
+    let program = sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    // SAFETY: only the post-fork child is affected. The kernel copies the
+    // program synchronously while both stack allocations are live.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+            || libc::prctl(
+                libc::PR_SET_SECCOMP,
+                libc::SECCOMP_MODE_FILTER,
+                &program,
+                0,
+                0,
+            ) < 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn terminate(child: &mut Child) {
     // Removal drops OwnedChild, reaps the process and closes its kill-on-close job.
@@ -65,7 +122,12 @@ impl Drop for State {
     }
 }
 #[derive(Default, Clone)]
-pub(crate) struct Host(Arc<Mutex<State>>);
+pub(crate) struct Host {
+    state: Arc<Mutex<State>>,
+    // Serialize permission changes with individual cue writes. Stop must still
+    // be able to acquire state while the filesystem is blocked.
+    recording: Arc<RwLock<()>>,
+}
 impl Host {
     pub(crate) fn save_permissions(
         &self,
@@ -81,7 +143,8 @@ impl Host {
         if draft.graph.pending_plugins.is_empty() && !previous.graph.grants.values().any(removed) {
             return save();
         }
-        let mut state = self.0.lock().unwrap();
+        let _recording = self.recording.write().unwrap();
+        let mut state = self.state.lock().unwrap();
         let file = root.join("consent.json");
         let (old, before) = registry::load::<Vec<Grant>>(&file)?;
         let mut grants = before.clone();
@@ -121,7 +184,7 @@ impl Host {
     }
 
     pub(crate) fn begin_shutdown(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.closing = true;
         state.children.retain(|_, (grant, child)| {
             if grant.sink() != "core.chatbox" {
@@ -133,7 +196,7 @@ impl Host {
     }
 
     pub(crate) fn reset_if(&self, stopped: bool, current: impl FnOnce() -> bool) -> bool {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         // A concurrent delivery stop must win even after the plan's epoch changed.
         if !current() {
             return false;
@@ -151,7 +214,7 @@ impl Host {
         true
     }
     pub(super) fn cancel_installation(&self, installation: &str) {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.children.retain(|_, (owner, child)| {
             if owner.entry().installation != installation {
                 return true;
@@ -161,7 +224,7 @@ impl Host {
         });
     }
     pub(super) fn fault(&self, plan: u64, node: &str) -> Option<Fault> {
-        self.0
+        self.state
             .lock()
             .unwrap()
             .failures
@@ -178,7 +241,9 @@ impl Host {
             before_spawn: None,
             #[cfg(test)]
             after_exchange: None,
-            generation: self.0.lock().unwrap().generation,
+            #[cfg(test)]
+            before_file_write: None,
+            generation: self.state.lock().unwrap().generation,
         }
     }
 }
@@ -187,6 +252,8 @@ pub(crate) struct Branch {
     pub(crate) before_spawn: Option<Box<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     pub(crate) after_exchange: Option<Box<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) before_file_write: Option<Box<dyn Fn() + Send + Sync>>,
     log: Arc<crate::log::Log>,
     root: PathBuf,
     grant: Grant,
@@ -202,7 +269,7 @@ impl Branch {
     // Acquire inside the OSC callback, after waiting for the order and OSC locks.
     // Keep the guard through dispatch so saving a disconnect cannot overtake it.
     pub(crate) fn delivery_guard(&self) -> Option<impl Drop + '_> {
-        let state = self.host.0.lock().unwrap();
+        let state = self.host.state.lock().unwrap();
         if self.stopped(&state)
             || state
                 .failures
@@ -212,10 +279,15 @@ impl Branch {
         }
         Some(state)
     }
+    pub(crate) fn recording_guard(&self) -> Option<impl Drop + '_> {
+        let recording = self.host.recording.read().unwrap();
+        drop(self.delivery_guard()?);
+        Some(recording)
+    }
     pub(crate) fn run(&self, text: &str) -> Result<String, Fault> {
         let key = (self.grant.plan(), self.grant.node().to_owned());
         {
-            let mut state = self.host.0.lock().unwrap();
+            let mut state = self.host.state.lock().unwrap();
             if self.stopped(&state) {
                 return Err(Fault::Stopped);
             }
@@ -232,7 +304,7 @@ impl Branch {
         if let Some(hook) = &self.after_exchange {
             hook();
         }
-        let mut state = self.host.0.lock().unwrap();
+        let mut state = self.host.state.lock().unwrap();
         if self.stopped(&state) {
             return Err(Fault::Stopped);
         }
@@ -281,6 +353,12 @@ impl Branch {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
+            #[cfg(target_os = "linux")]
+            // SAFETY: the hook runs after the process group is set and before
+            // exec. It uses only stack data and direct kernel operations.
+            unsafe {
+                command.pre_exec(keep_process_group);
+            }
         }
         #[cfg(windows)]
         {
@@ -295,7 +373,7 @@ impl Branch {
         let node = self.grant.node();
         let deadline = Instant::now() + TIMEOUT;
         let (mut stdin, stdout) = {
-            let mut s = self.host.0.lock().unwrap();
+            let mut s = self.host.state.lock().unwrap();
             if self.stopped(&s) {
                 return Err(Fault::Stopped);
             }
@@ -361,7 +439,7 @@ impl Branch {
                     receive(message)?;
                     pending -= 1;
                 }
-                let mut s = self.host.0.lock().unwrap();
+                let mut s = self.host.state.lock().unwrap();
                 if s.generation != self.generation {
                     return Err(Fault::Stopped);
                 }
@@ -401,7 +479,7 @@ impl Branch {
                 .map_err(|_| Fault::Permission)?;
             Ok(frame.text)
         })();
-        let mut s = self.host.0.lock().unwrap();
+        let mut s = self.host.state.lock().unwrap();
         if s.generation == self.generation
             && let Some((_, mut child)) = s.children.remove(node)
         {

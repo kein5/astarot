@@ -539,8 +539,12 @@ fn write_stream(
             match &packet.data {
                 Data::Text(text) => {
                     let transformed;
+                    let _recording;
                     let text = if let Some(branch) = &branch {
                         transformed = branch.run(text).map_err(|_| io::ErrorKind::InvalidData)?.replace(['\r', '\n'], " ");
+                        #[cfg(test)]
+                        if let Some(hook) = &branch.before_file_write { hook(); }
+                        _recording = branch.recording_guard().ok_or(io::ErrorKind::PermissionDenied)?;
                         &transformed
                     } else {
                         text
@@ -770,6 +774,30 @@ mod tests {
             assert!(progress.live());
             assert_eq!(progress.cleanup.lock().unwrap().len(), if reordered { 2 } else { 1 });
         }
+    }
+
+    #[test]
+    fn plugin_disconnect_before_file_write_withholds_the_cue() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        branch.before_file_write = Some(Box::new(move || {
+            let mut draft = p.clone();
+            draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+            draft.sync_runtime_from_graph();
+            c.save_project(draft).unwrap();
+        }));
+        let (tx, rx) = sync_channel(1);
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let result = write_stream(&folder, "chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+        assert!(!dir.path().join("chat.srt").exists());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(at, 1234);
     }
 
     #[test]
