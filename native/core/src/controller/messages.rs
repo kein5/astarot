@@ -1115,7 +1115,7 @@ impl Core {
                         let sent: &[String] = if translated { &translations } else { &[] };
                         branch.run(&format_message(&snapshot.format_parts, sent, original))
                     });
-                    let revoked = std::cell::Cell::new(false);
+                    let rejected = std::cell::Cell::new(false);
                     let switched_off = std::cell::Cell::new(false);
                     let live_route = || {
                         if !current() {
@@ -1138,12 +1138,16 @@ impl Core {
                             let live = live_route()?;
                             if let Some(result) = &transformed {
                                 let text = result.as_ref().ok()?;
-                                if route.translate != live.translate || text.trim().is_empty()
-                                    || word_filtered(&self.config().read_json(keys::MIC_WORD_FILTER), text) {
+                                if route.translate != live.translate {
                                     return None;
                                 }
-                                let Some(guard) = plugin.as_ref()?.delivery_guard() else {
-                                    revoked.set(true);
+                                let branch = plugin.as_ref()?;
+                                if !branch.accepts_output(text) {
+                                    rejected.set(true);
+                                    return None;
+                                }
+                                let Some(guard) = branch.delivery_guard() else {
+                                    rejected.set(true);
                                     return None;
                                 };
                                 delivery.set(Some(guard));
@@ -1179,7 +1183,7 @@ impl Core {
                                 payload.insert("delivery_reason".into(), json!("vrchat_off"));
                             }
                         }
-                        Ok(Chatbox::Withheld) if (revoked.get() || matches!(transformed, Some(Err(_)))) && current() => {
+                        Ok(Chatbox::Withheld) if (rejected.get() || matches!(transformed, Some(Err(_)))) && current() => {
                             self.output_failed("osc", spec, id.as_ref(), &current, &mut failures);
                             if spec.realtime && spec.kind == "mic" {
                                 payload.insert("delivery_outcome".into(), json!("not_delivered"));

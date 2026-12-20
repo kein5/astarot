@@ -38,6 +38,7 @@ struct State {
     generation: u64,
     stopped: bool,
     closing: bool,
+    retired: BTreeSet<String>,
     children: BTreeMap<String, (Grant, Child)>,
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
@@ -127,6 +128,7 @@ pub(crate) struct Host {
     // Serialize permission changes with individual cue writes. Stop must still
     // be able to acquire state while the filesystem is blocked.
     recording: Arc<RwLock<()>>,
+    pub(super) registry: Arc<Mutex<()>>,
 }
 impl Host {
     pub(crate) fn save_permissions(
@@ -208,13 +210,22 @@ impl Host {
         }
         s.children.clear();
         s.busy.clear();
+        // A plan switch invalidates existing branches, but a concurrent removal
+        // can still have its old entry on disk. Never wait for that edit on Stop.
+        if self.registry.try_lock().is_ok() {
+            s.retired.clear();
+        }
         if !stopped {
             s.failures.clear()
         }
         true
     }
     pub(super) fn cancel_installation(&self, installation: &str) {
+        // A finished child may have results waiting for OSC or a file write.
+        // Take the same locks, in the same order, as a permission change.
+        let _recording = self.recording.write().unwrap();
         let mut s = self.state.lock().unwrap();
+        s.retired.insert(installation.into());
         s.children.retain(|_, (owner, child)| {
             if owner.entry().installation != installation {
                 return true;
@@ -231,11 +242,18 @@ impl Host {
             .get(&(plan, node.into()))
             .copied()
     }
-    pub(super) fn branch(&self, root: PathBuf, grant: Grant, log: Arc<crate::log::Log>) -> Branch {
+    pub(super) fn branch(
+        &self,
+        root: PathBuf,
+        grant: Grant,
+        log: Arc<crate::log::Log>,
+        config: Arc<crate::config::Config>,
+    ) -> Branch {
         Branch {
             root,
             grant,
             log,
+            config,
             host: self.clone(),
             #[cfg(test)]
             before_spawn: None,
@@ -243,6 +261,8 @@ impl Host {
             after_exchange: None,
             #[cfg(test)]
             before_file_write: None,
+            #[cfg(test)]
+            after_file_guard: None,
             generation: self.state.lock().unwrap().generation,
         }
     }
@@ -254,7 +274,10 @@ pub(crate) struct Branch {
     pub(crate) after_exchange: Option<Box<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     pub(crate) before_file_write: Option<Box<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) after_file_guard: Option<Box<dyn Fn() + Send + Sync>>,
     log: Arc<crate::log::Log>,
+    config: Arc<crate::config::Config>,
     root: PathBuf,
     grant: Grant,
     host: Host,
@@ -264,7 +287,15 @@ impl Branch {
     fn stopped(&self, state: &State) -> bool {
         state.generation != self.generation
             || state.stopped
+            || state.retired.contains(&self.grant.entry().installation)
             || (state.closing && self.grant.sink() == "core.chatbox")
+    }
+    pub(crate) fn accepts_output(&self, text: &str) -> bool {
+        !text.trim().is_empty()
+            && !crate::controller::messages::word_filtered(
+                &self.config.read_json(crate::config::keys::MIC_WORD_FILTER),
+                text,
+            )
     }
     // Acquire inside the OSC callback, after waiting for the order and OSC locks.
     // Keep the guard through dispatch so saving a disconnect cannot overtake it.

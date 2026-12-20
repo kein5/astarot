@@ -23,20 +23,20 @@ impl Core {
         self.config().environment().state_dir.join("plugins")
     }
     pub fn plugins(&self) -> io::Result<Vec<Entry>> {
-        Ok(registry::entries(&self.plugin_root())?
-            .into_values()
-            .collect())
+        let _edit = self.plugins.registry.lock().unwrap();
+        registry::list(&self.plugin_root())
     }
     pub fn install_plugin(
         &self,
         folder: Option<&Path>,
         replace: Option<&Entry>,
     ) -> io::Result<Entry> {
+        let _edit = self.plugins.registry.lock().unwrap();
         registry::install(&self.plugin_root(), folder, replace, &self.plugins)
     }
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
-        self.plugins.cancel_installation(&entry.installation);
-        registry::remove(&self.plugin_root(), entry)
+        let _edit = self.plugins.registry.lock().unwrap();
+        registry::remove(&self.plugin_root(), entry, &self.plugins)
     }
     pub fn plugin_proposal(&self, p: &Project, node: &str) -> io::Result<Grant> {
         if p.revision == 0 || !p.unresolved.is_empty() {
@@ -117,9 +117,11 @@ impl Core {
                 && p.graph.node_is_enabled_in_graph(g.node())
                 && p.graph.node_is_enabled_in_graph(g.destination())
         })?;
-        Some(
-            self.plugins
-                .branch(self.plugin_root(), grant.clone(), self.log().clone()),
-        )
+        Some(self.plugins.branch(
+            self.plugin_root(),
+            grant.clone(),
+            self.log().clone(),
+            self.config().clone(),
+        ))
     }
 }

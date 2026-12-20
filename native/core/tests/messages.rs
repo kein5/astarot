@@ -1366,6 +1366,10 @@ fn queued_small_log_uses_the_translation_switch_at_draw_time() {
 }
 
 fn plugin_chatbox() -> (Run, astarot_core::controller::messages::plan::Project, String, String) {
+    plugin_chatbox_with(None)
+}
+
+fn plugin_chatbox_with(folder: Option<&std::path::Path>) -> (Run, astarot_core::controller::messages::plan::Project, String, String) {
     let run = start(json!({}), None);
     let core = run.ui.backend.core();
     let mut p = core.default_project().duplicate("Final text".into());
@@ -1375,7 +1379,7 @@ fn plugin_chatbox() -> (Run, astarot_core::controller::messages::plan::Project, 
     let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
     p.graph.connect_ports(&input, "text", &plugin, "text").unwrap();
     p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
-    core.install_plugin(None, None).unwrap().bind(&mut p, &plugin).unwrap();
+    core.install_plugin(folder, None).unwrap().bind(&mut p, &plugin).unwrap();
     let mut p = core.save_project(p).unwrap();
     assert!(core.plugin_proposal(&p, &plugin).is_err());
     let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
@@ -1429,5 +1433,55 @@ fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
     assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc","error_code":"MESSAGE_OUTPUT_FAILED"}]));
     let failure = run.ui.wait_endpoint(mark, "/run/message_output_error");
     assert_eq!(failure["result"]["data"]["id"], "four");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}
+
+#[test]
+fn plugin_retired_installation_cannot_send_pending_chatbox_output() {
+    for replace in [false, true] {
+        let (run, _, _, _) = plugin_chatbox();
+        let core = run.ui.backend.core();
+        let entry = core.plugins().unwrap().pop().unwrap();
+        let osc = run.osc.last();
+        osc.hold_sends(true);
+        let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"held", "message":"pending"})));
+        eventually("plugin output waiting for OSC", || osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1);
+        let changed = if replace { core.install_plugin(None, Some(&entry)).map(drop) } else { core.remove_plugin(&entry) };
+        osc.hold_sends(false);
+        changed.unwrap();
+        let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
+        assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+        assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
+    }
+}
+
+#[test]
+fn plugin_filtered_chatbox_result_reports_output_failure() {
+    let (run, _, _, _) = plugin_chatbox();
+    run.ui.backend.core().config().set("MIC_WORD_FILTER", json!(["ASTAROT"])).unwrap();
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"filtered", "message":"allowed"})));
+    let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
+    let failure = run.ui.wait_endpoint(mark, "/run/message_output_error");
+    assert_eq!(failure["result"]["data"]["id"], "filtered");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_blank_chatbox_result_reports_output_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"id":"blank","version":"1","license":"MIT","os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("child"), r#"#!/bin/sh
+/bin/cat >/dev/null
+echo '{"text":"   "}'
+"#).unwrap();
+    let (run, p, plugin, _) = plugin_chatbox_with(Some(dir.path()));
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"blank","message":"allowed"})));
+    let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(run.ui.backend.core().plugin_fault(p.id, &plugin), None);
+    assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
 }
