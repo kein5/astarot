@@ -108,13 +108,13 @@ pub struct LiveAudienceSummary {
 
 impl LiveAudienceSummary {
     /// Same order as Core::running_features. Use the same sample for the graph and the host.
-    pub(crate) fn running_switches(&self) -> [bool; 6] {
+    pub fn running_switches(&self) -> [bool; 6] {
         [self.translation_live, self.mic_live, self.listening_live, self.ocr_live, self.tts_live, self.rvc_live]
     }
 
-    /// Manual chat can still be translating after Stop All has confirmed every switch off.
-    pub(crate) fn chat_only(&self) -> bool {
-        self.manual_chat_live && !self.running_switches().contains(&true)
+    /// Stop these tasks too, but neither supplies switches to resume.
+    pub(crate) fn only_chat_or_phrase(&self) -> bool {
+        (self.manual_chat_live || self.recording_phrase) && !self.running_switches().contains(&true)
             && !self.talk_live && self.recording_files.is_none()
     }
 
@@ -544,7 +544,7 @@ impl NodeGraphViewState {
         // Another stop request can come from a hotkey. Idle frames cannot replace
         // a live snapshot while its acknowledgement is in flight.
         let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
-        if !preserve_existing || (audience.any_live() && !audience.chat_only()) {
+        if !preserve_existing || (audience.any_live() && !audience.only_chat_or_phrase()) {
             let live_project = projects.active.as_ref().unwrap_or(&projects.default);
             self.pending_stop_snapshot =
                 Some(Self::capture_stop_snapshot_for_audience(live_project, audience));
@@ -3372,6 +3372,20 @@ pub(crate) mod tests {
             assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
             assert_eq!(graph.has_stop_receipt(), !unconfirmed);
         }
+    }
+
+    #[test]
+    fn phrase_only_stop_preserves_the_last_confirmed_nodes() {
+        let projects = sample_projects();
+        let mut graph = NodeGraphView::new();
+        let idle = LiveAudienceSummary::default();
+        graph.begin_stop(&projects, &LiveAudienceSummary { listening_live: true, ..Default::default() });
+        graph.observe_stop(false, Some((1, true)), &idle);
+        let phrase = LiveAudienceSummary { recording_phrase: true, ..Default::default() };
+        graph.begin_stop(&projects, &phrase);
+        assert!(graph.stop_pending);
+        graph.observe_stop(false, Some((2, true)), &idle);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
     }
 
     #[test]
