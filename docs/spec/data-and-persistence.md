@@ -249,9 +249,11 @@ The shape shared by sent messages, microphone and speaker recognition results, a
 
 In the built-in plan, stopping microphone captions clears only that session's partials from the large VR log. With captions off, a line held for confirmation arrives through `/run/transcription_send_mic_message`, as it does from the recorder. The main window appends it to the message box for the user to review and send.
 
-Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace` and `item_id`. `revision` is the update number of the same row.
+Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace`, `streaming` (absent means false) and `item_id`. `revision` is the update number of the same row.
 
-Within each connection, `start_order` counts utterances from 1 in the order the recognizer opens them. Once the latest microphone caption shows a newer utterance, an earlier final or translation cannot replace it. When `connection_revision` advances, the UI clears the previous connection's preview. When the workflow stops captions while the microphone stays on, the core sends `mic.captions_active: false` in the `/get/data/realtime_asr_state` notification to clear the preview.
+For a bundled Haas-ja v1.5 microphone session, a second GPU recognizer can send `streaming: true` with `partial` and `discarded` only. It uses 160 ms chunks and 640 ms of right context. Its completion withdraws its own preview. Only the ordinary recognizer produces finals. The two rows can show the same words briefly. They have independent item IDs and ordering, and the UI never matches them by time. While the second recognizer starts, or if the device, memory or connection check fails, the ordinary recognizer supplies previews.
+
+Within each connection and row type, `start_order` counts utterances from 1 in the order the recognizer opens them. Once the latest microphone caption shows a newer utterance, an earlier final or translation cannot replace it. When `connection_revision` advances, the UI clears the previous connection's preview. When the workflow stops captions while the microphone stays on, the core sends `mic.captions_active: false` in the `/get/data/realtime_asr_state` notification to clear the preview.
 
 `partial` means recognition in progress and `final` means recognition finalized; neither means that delivery is complete. They carry the recognized text in `text` and an array of translations in `translations`. `translated` updates `original` (with the readings of the original text) and `translations`, but does not release the wait for delivery. `discarded` retires an empty final result, or a caption whose deadline passed before it was shown.
 
@@ -873,9 +875,11 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 
 組み込みの実行計画でマイクの字幕だけを止めると、VRの大きなログからそのセッションの未確定文だけが消える。字幕停止後の確認待ちの文は、従来の録音と同じく`/run/transcription_send_mic_message`で通知する。メイン画面の入力欄に文が加わり、利用者が送信するまでそこに残る。
 
-リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`item_id`の組で識別する。`revision`は同じ行の更新番号である。
+リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`streaming`（省略時はfalse）、`item_id`の組で識別する。`revision`は同じ行の更新番号である。
 
-同じ接続の中で認識器が発話を開いた順に、`start_order`を1から振る。マイクの最新字幕に次の発話が見えていれば、前の発話の確定文や訳文が届いても表示を戻さない。`connection_revision`が進んだら古い接続の途中字幕を消す。マイクを使い続けたまま字幕を止めるときは、`/get/data/realtime_asr_state`の通知に`mic.captions_active: false`を付けて途中字幕を消す。
+同梱の音声サーバーでマイクにHaas-ja v1.5を使うときは、GPUで逐次認識も動かせる。チャンクは160 ms、右文脈は640 msとする。逐次認識の通知には`streaming: true`を付ける。状態は`partial`と`discarded`だけで、認識が終わると逐次字幕を消す。確定文は通常認識だけが出す。2行に同じ言葉が一時的に出ることがある。行ごとに発話のIDと順序を管理し、時刻で対応付けない。通常認識の準備ができた時点で、同じGPUの空きメモリが6.5 GiBに満たなければ逐次認識を起動しない。2026-12-20の実測では2プロセスの同時合計が5,562 MiBで、通常認識の準備直後からGPU全体が最大4,855 MiB増えた。空き5 GiBだと余裕が265 MiBしかないため、6.5 GiBを境目とする。この確認はメモリを確保するものではなく、空きを境目まで実際に減らした試験はしていない。逐次認識の起動中や、GPUや空きメモリの確認に失敗したとき、接続できないときは、通常認識の途中字幕を出す。
+
+接続と行の種類ごとに、認識器が発話を開いた順に、`start_order`を1から振る。マイクの最新字幕に次の発話が見えていれば、前の発話の確定文や訳文が届いても表示を戻さない。`connection_revision`が進んだら古い接続の途中字幕を消す。マイクを使い続けたまま字幕を止めるときは、`/get/data/realtime_asr_state`の通知に`mic.captions_active: false`を付けて途中字幕を消す。
 
 `partial`は認識途中、`final`は認識の確定であり、どちらも配送完了ではない。`text`に認識文、`translations`に訳の配列を持つ。`translated`は原文の読みを含む`original`と`translations`を更新するが、配送の待機は解除しない。`discarded`は空の確定結果や、表示前に期限が切れた字幕を退役させる。
 
