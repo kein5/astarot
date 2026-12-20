@@ -5,7 +5,7 @@
 //! keys stay in memory and the providers are not on any network. What the panel draws from a
 //! state is covered in `native/ui/tests/control_panel.rs`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use astarot_audio_routing::graph::OutputOption;
@@ -1081,33 +1081,33 @@ fn held_input_waits_for_the_send_reply_so_a_failed_message_can_be_restored() {
     }
 }
 
+// Hold a core reply while the test exercises a saved phrase with a write in flight.
+#[derive(Default)]
+struct Gate {
+    held: Mutex<Option<&'static str>>,
+    released: Condvar,
+}
+impl Gate {
+    fn hold(&self, endpoint: &'static str) {
+        *self.held.lock().unwrap() = Some(endpoint);
+    }
+    fn release(&self) {
+        *self.held.lock().unwrap() = None;
+        self.released.notify_all();
+    }
+    fn pass(&self, endpoint: &str) {
+        let held = self.held.lock().unwrap();
+        let _ = self.released.wait_timeout_while(held, TIMEOUT, |h| *h == Some(endpoint)).unwrap();
+    }
+}
+
 // CT-13 (docs/spec/contracts.md): a saved phrase hotkey never silently sends stale text while an
 // edit is saving, unsaved, or failed, and sends the new text once saving succeeds.
 #[test]
 fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed() {
-    use std::sync::Condvar;
     use astarot_ui::settings_frame::PageId;
     use cpui::Key;
     use cpui::accesskit::Role;
-
-    #[derive(Default)]
-    struct Gate {
-        held: Mutex<Option<&'static str>>,
-        released: Condvar,
-    }
-    impl Gate {
-        fn hold(&self, endpoint: &'static str) {
-            *self.held.lock().unwrap() = Some(endpoint);
-        }
-        fn release(&self) {
-            *self.held.lock().unwrap() = None;
-            self.released.notify_all();
-        }
-        fn pass(&self, endpoint: &str) {
-            let held = self.held.lock().unwrap();
-            let _ = self.released.wait_timeout_while(held, TIMEOUT, |h| *h == Some(endpoint)).unwrap();
-        }
-    }
 
     let _language = astarot_i18n::testing::use_language("en");
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1361,10 +1361,14 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
 
     let sent_messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let kept_messages = Arc::clone(&sent_messages);
+    let gate = Arc::new(Gate::default());
+    let passed = Arc::clone(&gate);
     let hooks = Hooks {
         line: Some(Arc::new(move |raw: &str| {
             let line: Value = serde_json::from_str(raw).expect("every line is JSON");
-            if line["endpoint"].as_str() == Some("/run/send_message_box")
+            let endpoint = line["endpoint"].as_str().unwrap_or_default();
+            passed.pass(endpoint);
+            if endpoint == "/run/send_message_box"
                 && let Some(msg) = line["result"]["original"]["message"].as_str()
             {
                 kept_messages.lock().unwrap().push(msg.to_owned());
@@ -1462,6 +1466,7 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
     frames(&mut ctx, &mut target, &mut app, 3);
     click_button(&mut ctx, &mut target, &mut app, &mut frames, "Audio for saved phrase 1: Choose file");
     let dialog_id = opened_dialog.take().expect("file picker opened for new wav");
+    gate.hold("/run/import_saved_phrases_audio");
     ctx.input.file_dialog = Some((dialog_id, vec![new_wav.clone()]));
     let config = link.backend().core().config();
     let deadline = Instant::now() + TIMEOUT;
@@ -1470,8 +1475,19 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
         frames(&mut ctx, &mut target, &mut app, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
+    // The core updates the file name before its reply reaches the page. A hotkey
+    // during that gap is correctly held back and will not be replayed.
     ctx.set_window_focused(false);
     frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(app.saved_phrases_page_mut().waits(&link), "the import reply is still held");
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(says(&ctx, "Saved phrase 1 is still saving."));
+    gate.release();
+    eventually("slot 1 audio import reply reaches the page", || !app.saved_phrases_page_mut().waits(&link));
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(messages(), vec!["Other phrase"], "the pending import must not send slot 1");
+
     assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
     eventually("slot 1 sends after valid audio import", || messages() == vec!["Other phrase", "Slot 1"]);
 
@@ -1482,29 +1498,9 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
 // before `poll` runs on the unfocused frame.
 #[test]
 fn losing_focus_before_poll_cancels_record_after_save() {
-    use std::sync::Condvar;
     use astarot_ui::settings_frame::PageId;
     use cpui::Key;
     use cpui::accesskit::Role;
-
-    #[derive(Default)]
-    struct Gate {
-        held: Mutex<Option<&'static str>>,
-        released: Condvar,
-    }
-    impl Gate {
-        fn hold(&self, endpoint: &'static str) {
-            *self.held.lock().unwrap() = Some(endpoint);
-        }
-        fn release(&self) {
-            *self.held.lock().unwrap() = None;
-            self.released.notify_all();
-        }
-        fn pass(&self, endpoint: &str) {
-            let held = self.held.lock().unwrap();
-            let _ = self.released.wait_timeout_while(held, TIMEOUT, |h| *h == Some(endpoint)).unwrap();
-        }
-    }
 
     let _language = astarot_i18n::testing::use_language("en");
     let dir = tempfile::tempdir().expect("tempdir");
