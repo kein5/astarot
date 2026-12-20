@@ -163,7 +163,6 @@ pub enum NodeGraphAction {
     ApplyProject(Box<Project>),
     StopAll,
     RestorePrevious,
-    StopSpeech,
     ToggleMute,
     StopFiles(u64),
     PersistViewState(Box<GraphViewState>),
@@ -986,7 +985,7 @@ impl NodeGraphViewState {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
-                                self.render_top_bar(ui, cx, true, unlocked, &project_snapshot, &mut actions);
+                                self.duplicate_button(ui, cx, unlocked, &project_snapshot);
                             });
                             self.render_recovery(ui, cx, &mut actions);
                             if shallow {
@@ -1244,68 +1243,17 @@ impl NodeGraphViewState {
         actions
     }
 
-    fn render_top_bar(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &NodeGraphContext<'_>,
-        shallow: bool,
-        unlocked: bool,
-        project: &Project,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
-        let theme = cx.theme;
-        if shallow { ui.row() } else { ui.flow().w_fill() }
-            .gap(theme.spacing.small)
-            .items_center()
-            .children(|ui| {
-                let dup = ui
-                    .button("")
-                    .icon(IconName::Copy).icon_only()
-                    .aria_label(tr!(ng::DUPLICATE_PLAN)).tooltip(tr!(ng::DUPLICATE_PLAN))
-                    .small()
-                    .ghost()
-                    .disabled(!unlocked || !project.unresolved.is_empty())
-                    .response();
-                if dup.clicked() {
-                    self.promote_default_to_draft(cx.projects);
-                }
-
-                Self::voice_actions(ui, cx, actions);
-            });
-    }
-
-    fn voice_actions(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
-        let theme = cx.theme;
-        let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
-        let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
-        let muted = cx.voice.muted();
-
-        let mut mute_on = muted;
-        let mute_resp = ui
-            .toggle(&mut mute_on, "")
-            .icon(if muted { IconName::VolumeOff } else { IconName::VolumeHigh }).icon_only()
-            .tooltip(tr!(voice_ui::MUTE_ROW))
+    fn duplicate_button(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, unlocked: bool, project: &Project) {
+        let dup = ui
+            .button("")
+            .icon(IconName::Copy).icon_only()
+            .aria_label(tr!(ng::DUPLICATE_PLAN)).tooltip(tr!(ng::DUPLICATE_PLAN))
             .small()
-            .disabled(!can_mute)
-            .aria_label(tr!(voice_ui::MUTE_ROW))
+            .ghost()
+            .disabled(!unlocked || !project.unresolved.is_empty())
             .response();
-        if mute_resp.changed() && can_mute {
-            actions.push(NodeGraphAction::ToggleMute);
-        }
-
-        if can_stop_speech {
-            let scope = cx.voice.stop_scope().to_string();
-            let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-                ui.button("").icon(IconName::Stop).icon_only().small().ghost()
-                    .aria_label(cx.voice.stop_name()).aria_description(&scope)
-                    .tooltip(cx.voice.stop_name()).response()
-            });
-            if stop.clicked() {
-                actions.push(NodeGraphAction::StopSpeech);
-            }
-        } else {
-            let width = ui.theme().control_height_sm;
-            ui.column().w(width).children(|_| {});
+        if dup.clicked() {
+            self.promote_default_to_draft(cx.projects);
         }
     }
 

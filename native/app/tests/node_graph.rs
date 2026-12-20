@@ -960,6 +960,7 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
 }
 
 struct LargeGraphHost {
+    mute_requests: usize,
     stops: usize,
     theme: SegalTheme,
     view: NodeGraphView,
@@ -981,7 +982,13 @@ impl App for LargeGraphHost {
             width: self.width,
             height: self.height,
         };
-        self.stops += self.view.show(ui, &cx).iter().filter(|action| **action == NodeGraphAction::StopAll).count();
+        for action in self.view.show(ui, &cx) {
+            match action {
+                NodeGraphAction::ToggleMute => self.mute_requests += 1,
+                NodeGraphAction::StopAll => self.stops += 1,
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1151,6 +1158,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
         view.restore_view_state(vs, &projects);
         let mut host = LargeGraphHost {
+            mute_requests: 0,
             stops: 0,
             theme,
             view,
@@ -1552,6 +1560,7 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     };
 
     LargeGraphHost {
+        mute_requests: 0,
         stops: 0,
         theme: SegalTheme::dark_studio(),
         view: NodeGraphView::new(),
@@ -1584,7 +1593,11 @@ fn changing_output_keeps_status_bar_controls_in_place() {
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
         let mut baseline = None;
-        for state in ["idle", "live", "long", "failed", "mixed", "idle"] {
+        for state in ["idle", "live", "long", "failed", "mixed", "muted", "confirming", "faulted", "idle"] {
+            let requested = matches!(state, "muted" | "confirming" | "faulted");
+            let phase = if requested { state } else { "open" };
+            host.voice.apply_route(&json!({"phase": phase, "requested_muted": requested, "managed": true}));
+            host.voice.apply_status(&json!({"active": state == "live", "queued": 0}));
             host.audience = LiveAudienceSummary::default();
             if state == "mixed" {
                 host.audience.active_routes = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER]
@@ -1599,7 +1612,7 @@ fn changing_output_keeps_status_bar_controls_in_place() {
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
             let tree = ctx.accessibility();
             let has = |text: &str| tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(text)));
-            assert_eq!(has(&idle), state == "idle", "{width} {scale} {state}");
+            assert_eq!(has(&idle), state == "idle" || requested, "{width} {scale} {state}");
             assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some(&idle)));
             match state {
                 "live" => assert!(has(&live)),
@@ -1617,13 +1630,22 @@ fn changing_output_keeps_status_bar_controls_in_place() {
             }).expect("zoom percentage");
             let bell = if has(&ng::UNREAD_NOTIFICATIONS.to_string()) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
             let controls = [bounds(ng::GRAPH_ZOOM), percent, bounds(ng::RESET_ZOOM),
-                bounds(ng::FIT_VIEW), bounds(bell), bounds(flow_text::STOP_ALL)];
+                bounds(ng::FIT_VIEW), bounds(bell), bounds(voice_ui::MUTE_ROW), bounds(flow_text::STOP_ALL)];
+            let mut buttons = tree.nodes.iter().filter(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string()));
+            let mute = &buttons.next().unwrap().1;
+            assert!(buttons.next().is_none());
+            assert_eq!(mute.toggled(), Some(cpui::accesskit::Toggled::from(requested)));
+            assert_eq!(mute.is_disabled(), host.voice.resume_blocked());
+            assert!(mute.description().unwrap().contains(&host.voice.mute_scope().to_string()));
+            assert!(!has(&host.voice.stop_name()));
+            assert_eq!(controls[5].y0, controls[6].y0);
+            assert!(controls.windows(2).all(|pair| pair[0].x1 <= pair[1].x0));
             eprintln!("bar {width} {scale} {state} {controls:?}");
             assert_eq!(controls.last().unwrap().x1, f64::from(width));
             assert_eq!(baseline.get_or_insert(controls), &controls);
             for (_, node) in &tree.nodes {
                 if let Some(rect) = node.bounds()
-                    && rect.y0 >= controls[5].y0
+                    && rect.y0 >= controls[6].y0
                     && (node.role() == Role::Status || node.label() == Some(&flow_text::FILE_LIVE.to_string())
                         || node.label() == Some(&ng::LIVE_AUDIENCE_RECORDING.to_string()))
                 {
@@ -3200,6 +3222,34 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
         assert!(app.is_graph_workspace());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
         save_offscreen_png(&target, "resources-return.png");
+    }
+    run.shutdown();
+}
+
+#[test]
+fn graph_output_mute_dispatches_only_the_existing_request_and_waits_for_confirmation() {
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    let label = voice_ui::MUTE_ROW.to_string();
+    for (phase, count) in [("open", 1), ("confirming", 1), ("faulted", 1), ("muted", 2)] {
+        host.voice.apply_route(&json!({"phase": phase, "requested_muted": phase != "open"}));
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        let (id, mute) = tree.nodes.iter().find(|(_, n)| n.label() == Some(&label)).unwrap();
+        if phase == "muted" {
+            assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+                action: cpui::accesskit::Action::Click,
+                target_tree: cpui::accesskit::TreeId::ROOT, target_node: *id, data: None,
+            }));
+            let _ = ctx.frame(&mut target, &mut host);
+        } else {
+            click_graph_control(&mut ctx, &mut target, &mut host, mute.bounds().unwrap());
+        }
+        assert_eq!(host.mute_requests, count, "{phase}");
+        assert_eq!(host.stops, 0);
     }
     run.shutdown();
 }

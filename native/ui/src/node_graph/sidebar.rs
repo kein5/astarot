@@ -289,6 +289,44 @@ impl NodeGraphViewState {
         tools.finish(ui);
     }
 
+    fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        let voice = cx.voice;
+        let muted = voice.muted();
+        let notice = voice.mute_notice();
+        let scope = tr!(voice_ui::MUTE_ROW_DESCRIPTION, scope = voice.mute_scope().to_string()).to_string();
+        let name = voice_ui::MUTE_ROW.to_string();
+        let (title, description) = match notice {
+            Some(reason) => (name.clone(), format!("{reason}\n{scope}")),
+            None if muted => (voice_ui::TOPBAR_MUTED.to_string(), format!("{}\n{scope}", voice_ui::RESUME_OUTPUT)),
+            None => (name.clone(), scope),
+        };
+        let tip = format!("{title}\n{description}");
+        let uncertain = notice.is_some() && voice.mute_known();
+        let icon = if uncertain {
+            IconName::Alert
+        } else if muted {
+            IconName::VolumeOff
+        } else {
+            IconName::VolumeHigh
+        };
+        let mut colors = ui.theme();
+        if muted || uncertain {
+            colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
+            colors.foreground = cx.theme.palette.state_warning;
+            colors.muted_foreground = colors.foreground;
+        }
+        let enabled = !blocked && cx.voice_ready && !voice.resume_blocked();
+        let mut pressed = muted;
+        let response = ui.with_theme(colors, |ui| {
+            ui.toggle(&mut pressed, "").icon(icon).icon_only()
+                .aria_label(&name).aria_description(&description).tooltip(&tip)
+                .disabled(!enabled).response()
+        });
+        if enabled && response.changed() {
+            actions.push(NodeGraphAction::ToggleMute);
+        }
+    }
+
     pub(crate) fn status_bar(
         &mut self,
         ui: &mut Ui<'_>,
@@ -451,6 +489,9 @@ impl NodeGraphViewState {
                                 });
                             });
                         });
+                    }
+                    if graph {
+                        Self::output_mute(ui, cx, blocked, actions);
                     }
                     let mut danger = danger_theme(&ui.theme(), t);
                     danger.control_height = 44.;
@@ -818,13 +859,7 @@ impl NodeGraphViewState {
                 .gap(cx.theme.spacing.small)
                 .items_center()
                 .children(|ui| {
-                    let back = ui
-                        .button(tr!(ng::BACK_TO_GRAPH))
-                        .small()
-                        .ghost()
-                        .response();
-                    Self::voice_actions(ui, cx, actions);
-                    back
+                    ui.button(tr!(ng::BACK_TO_GRAPH)).small().ghost().response()
                 });
             if !blocked
                 && (back.clicked() || ui.input().preedit.is_empty() && ui.take_key(Key::Escape))

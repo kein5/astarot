@@ -115,7 +115,7 @@ voice:
     # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
     mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。マイク入力の認識は続きます。"
     mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。マイク入力の認識は続きます。"
-    mute_scope_device: "Windowsではすべての出力先で読み上げと変換後の声とおしゃべりAIの応答をミュートします。マイクの音声認識は続きます。"
+    mute_scope_device: "Windowsの読み上げと変換後の声、仮想マイクへ送るおしゃべりAIの応答をミュートします。手元のおしゃべりAIの音声とマイクの認識は続くことがあります。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"
@@ -2388,7 +2388,8 @@ voice_ui:
     # 短い言葉は名前が入らない上のバーのためのもので、アクセシブルな名前は名前のまま（StopActions.tsx）。
     mute_row: "ASTAROTの音声出力をミュート"
     mute_short: "ミュート"
-    mute_row_description: "{{scope}}画面上部の「ASTAROTの音声出力をミュート」と同じ操作です。"
+    resume_output: "解除すると、仮想マイクの送り先にも音声が届くことがあります。"
+    mute_row_description: "{{scope}}ミュートの設定はワークフローとは別に保存されます。"
     monitor_heading: "モニター"
     generation_heading: "生成の設定"
     speech_active: "読み上げ音声を生成・再生中…"

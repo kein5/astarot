@@ -2428,9 +2428,6 @@ impl App for SettingsApp {
                     ui.waker().wake();
                     ui.request_repaint();
                 }
-                NodeGraphAction::StopSpeech => {
-                    stop_speech_clicked = true;
-                }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
                 }

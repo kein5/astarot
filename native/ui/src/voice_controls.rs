@@ -195,6 +195,16 @@ impl VoiceState {
         self.muted() && self.route_phase != Some(RoutePhase::Muted)
     }
 
+    /// Keep the requested mute separate from confirmation by the audio route.
+    pub(crate) fn mute_notice(&self) -> Option<Key> {
+        match self.route_phase {
+            Some(RoutePhase::Faulted | RoutePhase::Unavailable) => Some(voice::GATE_ERROR),
+            Some(RoutePhase::Confirming) => Some(voice::GATE_PENDING),
+            None | Some(RoutePhase::Closed) => Some(voice::GATE_UNKNOWN),
+            Some(RoutePhase::Muted | RoutePhase::Open) => None,
+        }
+    }
+
     /// What Mute silences on this route, in the shipping app's words.
     pub fn mute_scope(&self) -> Key {
         if self.managed {
