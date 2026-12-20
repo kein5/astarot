@@ -342,6 +342,8 @@ impl NodeGraphViewState {
         let live = compute_live_node_ids(active, cx.audience);
         let mut rows = vec![(0, &projects.default)];
         rows.extend(projects.saved.iter().map(|p| (p.id, p)));
+        let missing = self.missing_draft_ids(projects);
+        rows.extend(missing.iter().map(|&id| (id, &self.drafts[&id].project)));
         rows.extend(
             self.unsaved_order
                 .iter()
@@ -364,7 +366,9 @@ impl NodeGraphViewState {
                     let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
                     let running = !self.sidebar.offline && applied && cx.audience.any_live();
                     let count = item.graph.nodes.len();
-                    let detail = if !item.unresolved.is_empty() {
+                    let detail = if missing.binary_search(&id).is_ok() {
+                        words::MISSING_SOURCE.to_string()
+                    } else if !item.unresolved.is_empty() {
                         ng::STATE_READ_ONLY.to_string()
                     } else if self.sidebar.offline
                         || (applied
@@ -383,7 +387,7 @@ impl NodeGraphViewState {
                     } else {
                         tr!(words::OFF, count = count).to_string()
                     };
-                    let title = if draft.is_some() {
+                    let title = if draft.is_some() || missing.binary_search(&id).is_ok() {
                         format!("{} · {name}", ng::STATE_DRAFT)
                     } else {
                         name
@@ -734,6 +738,15 @@ impl NodeGraphViewState {
     }
 }
 
+fn route_enabled(default: &Project, project: &Project, id: &str) -> bool {
+    default.routes.get(id).on && project.routes.get(id).on
+}
+
+fn captions_live(default: &Project, project: &Project, listening: bool, ocr: bool) -> bool {
+    (listening && route_enabled(default, project, "speaker_caption"))
+        || (ocr && route_enabled(default, project, "ocr_caption"))
+}
+
 impl LiveAudienceSummary {
     /// Shared by the graph and the VR log. Always pass the applied project, never an editor draft.
     pub fn read(
@@ -758,7 +771,7 @@ impl LiveAudienceSummary {
         let rvc_on = active[5];
         let send_to_chatbox = core.config().read(keys::SEND_MESSAGE_TO_VRC);
         let default = core.default_project();
-        let enabled = |id: &str| default.routes.get(id).on && project.routes.get(id).on;
+        let enabled = |id: &str| route_enabled(&default, project, id);
         let mic_chatbox_route_on = enabled("mic_chatbox");
         summary.mic_live = mic_on;
         summary.translation_live = active[0];
@@ -794,9 +807,7 @@ impl LiveAudienceSummary {
         }
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
-        if (listening_on && project.routes.get("speaker_caption").on)
-            || (ocr_on && project.routes.get("ocr_caption").on)
-        {
+        if captions_live(&default, project, listening_on, ocr_on) {
             summary.active_routes.push(words::CAPTIONS.to_string());
         }
         summary
@@ -824,6 +835,20 @@ impl LiveAudienceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captions_require_a_running_source_and_both_route_switches() {
+        let mut default = super::super::tests::sample_projects().default;
+        let mut project = default.clone();
+        for (route, listening) in [("speaker_caption", true), ("ocr_caption", false)] {
+            for (live, saved) in [(false, true), (true, false), (true, true), (false, false)] {
+                default.routes.get_mut(route).unwrap().on = live;
+                project.routes.get_mut(route).unwrap().on = saved;
+                assert_eq!(captions_live(&default, &project, listening, !listening), live && saved);
+                assert!(!captions_live(&default, &project, false, false));
+            }
+        }
+    }
 
     #[test]
     fn limits_and_missing_measurements_are_distinct_from_measured_zero() {
