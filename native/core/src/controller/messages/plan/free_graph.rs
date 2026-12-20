@@ -281,6 +281,28 @@ pub struct GraphNode {
 }
 
 impl GraphNode {
+    pub const DEFAULT_WIDTH: i32 = 284;
+    pub const MIN_WIDTH: i32 = 220;
+    pub const MAX_WIDTH: i32 = 720;
+
+    /// Keep optional layout metadata in the extensible map. Older schema 3 readers
+    /// reject unknown top-level fields but preserve additional settings.
+    pub fn card_width(&self) -> i32 {
+        self.settings.get("cardWidth").and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok()).unwrap_or(Self::DEFAULT_WIDTH)
+            .clamp(Self::MIN_WIDTH, Self::MAX_WIDTH)
+    }
+
+    pub fn set_card_width(&mut self, width: i32) {
+        let width = width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH);
+        if width == Self::DEFAULT_WIDTH {
+            self.settings.remove("cardWidth");
+        } else {
+            self.settings.insert("cardWidth".into(), json!(width));
+        }
+    }
+
+
     /// Custom user-assigned name if non-empty, otherwise `None` (caller falls back to kind name).
     pub fn custom_name(&self) -> Option<&str> {
         self.settings

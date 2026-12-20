@@ -517,9 +517,7 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    if !inline && !stacked {
-                                        ui.tooltip(&resp, &aria);
-                                    }
+                                    ui.tooltip(&resp, &aria);
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
@@ -556,21 +554,7 @@ impl SearchPanel {
 }
 
 fn fit_single_line(p: &mut cpui::Painter<'_>, font: Font, text: &str, max_width: f32) -> String {
-    if p.measure(font, text) <= max_width {
-        return text.to_owned();
-    }
-    let ellipsis = "…";
-    let ellipsis_w = p.measure(font, ellipsis);
-    let budget = (max_width - ellipsis_w).max(0.0);
-    let mut end = 0;
-    for (idx, ch) in text.char_indices() {
-        let next_end = idx + ch.len_utf8();
-        if p.measure(font, &text[..next_end]) > budget {
-            break;
-        }
-        end = next_end;
-    }
-    format!("{}{ellipsis}", &text[..end])
+    segal_cpui::middle_ellipsis(text, max_width, |v| p.measure(font, v))
 }
 
 #[cfg(test)]

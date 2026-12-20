@@ -77,7 +77,7 @@ impl VoiceRefusal {
             VoiceAction::Mute => voice_ui::MUTE_ROW,
         };
         let check = tr!(voice_ui::CHECK_SETTINGS, page = page.to_string());
-        format!("{} · {check}", self.code)
+        format!("{}\n{check}", self.code)
     }
 }
 

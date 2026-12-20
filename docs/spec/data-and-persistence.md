@@ -513,6 +513,8 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 ## Workflow preferences and consent
 
+Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. The `astarot-routes-1` export carries neither positions nor widths. Reading a width never changes a route.
+
 In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
@@ -1137,6 +1139,8 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 - 0.5.xに戻すと、移したキーは`secrets.json`にないので入れ直しが要る。キーはOSのストアに残っている。0.4以前に戻した場合も同じである。
 - Windowsのアンインストーラーで「アプリケーションデータを削除する」を選ぶと、アンインストーラーはインストール先の`secrets.json`から`store_id`を読み、資格情報マネージャーから`ASTAROT/<store_id>/`と0.6.0の`VRCT-VOX/<store_id>/`で始まる汎用の資格情報を消してから、`secrets.json`を消す。消しきれなかった項目があるときは`secrets.json`を残し、もう一度アプリのデータごとアンインストールしたとき（同じフォルダーにもう一度インストールしてから行う）に、同じ`store_id`で残りを消し直せるようにする。ほかの`store_id`の項目（別のインストールや`ASTAROT_CONFIG_DIR`で分けた設定のもの）には触れない。`store_id`がないとき、16桁の小文字の16進でないときは、資格情報を消さない。消せなかった項目があれば、`secrets.json`を残したことと名前の始まりを示して、アンインストールをし直すか、資格情報マネージャーの「Windows資格情報」で消すよう伝える（[Windowsのアンインストールで消すもの](#windowsのアンインストールで消すもの)）。
 ## ワークフローの設定と同意
+
+形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。共有用の `astarot-routes-1` に座標と幅は入りません。幅を読み込んでも経路は変わりません。
 
 `config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
 

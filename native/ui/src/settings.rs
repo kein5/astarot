@@ -2186,11 +2186,7 @@ impl App for SettingsApp {
                             |_| {},
                         );
                         if developer_tools {
-                            ui.text(&settings_file)
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
                         frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2261,11 +2257,7 @@ impl App for SettingsApp {
                         // The menu and the page scroll on their own inside the frame.
                         ui.column().fill().gap(6.0).children(|ui| {
                             if developer_tools {
-                                ui.text(&settings_file)
-                                    .mono()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text)
-                                    .truncate();
+                                segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
                             frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2319,7 +2311,7 @@ impl App for SettingsApp {
                 audience: &graph_audience, width: win_w, height: win_h,
             };
             ui.row().w_fill().px(12.).children(|ui| {
-                if self.node_graph.status_bar(ui, &cx, false, &mut graph_actions) {
+                if self.node_graph.status_bar(ui, &cx, false, false, &mut graph_actions) {
                     open_graph_clicked = true;
                 }
             });
@@ -2707,7 +2699,12 @@ impl App for SettingsApp {
                 // Left to the panel for now. Looked at again when its time is up: a panel that
                 // was minimized meanwhile has taken nothing, and the notices then show here.
                 Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
-                None => self.show_notices(ui),
+                None => {
+                    for notice in self.notices.take() {
+                        self.node_graph.notify(notice);
+                        ui.request_repaint();
+                    }
+                },
             }
             self.show_startup_failure(ui, &theme, &link);
         }
@@ -4951,10 +4948,7 @@ impl SettingsApp {
                         if ui.button(tr!(text::developer::SELECT)).small().aria_label(&name).clicked() {
                             *clicked_row = Some(i);
                         }
-                        ui.text(&self.config_rows[i].display)
-                            .mono()
-                            .text_size(theme.typography.readout)
-                            .truncate();
+                        segal_cpui::identifier_label(ui, ("config", i), &self.config_rows[i].display, cpui::Font::mono(theme.typography.readout), theme.palette.text);
                     });
             });
         *list_response = Some(resp);

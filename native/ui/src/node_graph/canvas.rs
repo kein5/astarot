@@ -20,9 +20,9 @@ use cpui::{
 use segal_cpui::SegalTheme;
 
 use super::card_frame::{
-    CARD_WIDTH, CARD_WIDGET_WIDTH, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
+    CARD_WIDTH, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
     PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y, card_height,
-    hit_test_card, paint_card_frame, paint_ghost_card, port_center_local,
+    hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
     LinkReleaseFilter, NodeCardState, display_kind_name, kind_visual, port_display_label,
@@ -88,10 +88,14 @@ impl EdgeKey {
 }
 
 /// Returns the variable logical `(width, height)` of a node card for `kind`.
-/// Width is always `CARD_WIDTH` (284 px); height depends strictly on port row count.
+/// Default width is 284 px; height depends strictly on port row count.
 pub fn node_card_size(kind: &str) -> (f32, f32) {
     let (in_ports, out_ports) = ports_for_kind(kind);
     (CARD_WIDTH, card_height(in_ports.len(), out_ports.len()))
+}
+
+fn size_of_node(node: &GraphNode) -> (f32, f32) {
+    (node.card_width() as f32, node_card_size(&node.kind).1)
 }
 
 /// Returns the exact graph-space center `(gx, gy)` of port `(dir, port_id)` on `node`.
@@ -102,7 +106,7 @@ pub fn port_graph_position(node: &GraphNode, dir: PortDirection, port_id: &str) 
         PortDirection::Out => out_ports,
     };
     let index = ports.iter().position(|p| p.id == port_id)?;
-    let (lx, ly) = port_center_local(dir, index);
+    let (lx, ly) = port_center_at(node.card_width() as f32, dir, index);
     Some((node.xy[0] as f32 + lx, node.xy[1] as f32 + ly))
 }
 
@@ -161,7 +165,7 @@ impl Camera {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         for n in nodes {
-            let (nw, nh) = node_card_size(&n.kind);
+            let (nw, nh) = size_of_node(n);
             let x = n.xy[0] as f32;
             let y = n.xy[1] as f32;
             min_x = min_x.min(x);
@@ -170,7 +174,7 @@ impl Camera {
             max_y = max_y.max(y + nh);
         }
         let pad = 36.0;
-        let content_w = (max_x - min_x).max(CARD_WIDTH);
+        let content_w = (max_x - min_x).max(1.);
         let content_h = (max_y - min_y).max(card_height(1, 1));
         let avail_w = (viewport_w - pad * 2.0).max(64.0);
         let avail_h = (viewport_h - pad * 2.0).max(64.0);
@@ -188,7 +192,7 @@ impl Camera {
         if ensure_readable && self.zoom < 0.80 {
             self.zoom = 1.0;
         }
-        let (nw, nh) = node_card_size(&node.kind);
+        let (nw, nh) = size_of_node(node);
         let cx = node.xy[0] as f32 + nw * 0.5;
         let cy = node.xy[1] as f32 + nh * 0.5;
         self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
@@ -206,7 +210,7 @@ impl Camera {
         if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
             return false;
         }
-        let (nw, nh) = node_card_size(&node.kind);
+        let (nw, nh) = size_of_node(node);
         let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
         let x1 = x0 + nw * self.zoom;
         let y1 = y0 + nh * self.zoom;
@@ -288,6 +292,7 @@ pub struct InlineRenameState {
 /// Active pointer drag gesture on the canvas.
 #[derive(Debug, Clone)]
 enum DragGesture {
+    Resize { id: String, origin: f32, start: i32, width: i32 },
     Pan {
         start_pointer: (f32, f32),
         start_pan: (f32, f32),
@@ -311,6 +316,7 @@ enum DragGesture {
 /// Events produced by the canvas widget in a frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasEvent {
+    ResizeNode { id: String, width: i32 },
     SelectNode { id: String, focus_inspector: bool },
     ClearSelection,
     CloseDrawer,
@@ -567,6 +573,13 @@ impl GraphCanvas {
             return events;
         }
 
+        // During a drag, only the displayed graph changes. Release commits one edit.
+        let mut preview;
+        let project = if let Some(DragGesture::Resize { id, width, .. }) = &self.drag {
+            preview = project.clone();
+            if let Some(node) = preview.graph.nodes.iter_mut().find(|n| &n.id == id) { node.set_card_width(*width); }
+            &preview
+        } else { project };
         let nodes_by_id: HashMap<&str, &GraphNode> =
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let meta_by_id: HashMap<&str, &NodeMeta> =
@@ -734,7 +747,7 @@ impl GraphCanvas {
                             let is_multi = self.multi_selected.contains(&meta.id);
                             let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
                             let is_pending_focus = self.pending_focus.as_deref() == Some(meta.id.as_str());
-                            let (nw, nh) = node_card_size(&node.kind);
+                            let (nw, nh) = size_of_node(node);
 
                             // Viewport culling using exact variable card height.
                             if vw > 1.0 && vh > 1.0 && !is_selected && !is_roving && !is_pending_focus {
@@ -846,7 +859,7 @@ impl GraphCanvas {
         let (lx, ly) = self
             .camera
             .graph_to_local(node.xy[0] as f32 + TITLE_X, node.xy[1] as f32 + TITLE_Y);
-        let w = (TITLE_W * self.camera.zoom).max(110.0);
+        let w = ((TITLE_W + node.card_width() as f32 - CARD_WIDTH) * self.camera.zoom).max(110.0);
         let mut commit = false;
         let mut cancel = false;
 
@@ -954,7 +967,7 @@ impl GraphCanvas {
                             } else {
                                 base_aria
                             };
-                            let short_status = truncate_chars(&meta.status_line, 20);
+                            let short_status = &meta.status_line;
                             let label = if let Some(plabel) = kw_port {
                                 format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
                             } else {
@@ -962,6 +975,7 @@ impl GraphCanvas {
                             };
                             let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
                                 ui.button(&label)
+                                    .tooltip(&aria)
                                     .small()
                                     .when(is_selected || kw_port.is_some(), |b| b.primary())
                                     .when(!is_selected && kw_port.is_none(), |b| b.outline())
@@ -1035,6 +1049,22 @@ impl GraphCanvas {
             }
         }
 
+        if let Some(DragGesture::Resize { id, origin, start, width }) = self.drag.clone() {
+            if !can_edit_graph || ui.take_key(Key::Escape) || ui.input().secondary {
+                self.drag = None;
+            } else {
+                let width = pointer.map_or(width, |(x,_)| (start + ((x - origin) / self.camera.zoom).round() as i32).clamp(GraphNode::MIN_WIDTH, GraphNode::MAX_WIDTH));
+                if ui.input().down {
+                    self.drag = Some(DragGesture::Resize { id, origin, start, width });
+                } else {
+                    self.drag = None;
+                    if width != start { events.push(CanvasEvent::ResizeNode { id, width }); }
+                }
+            }
+            ui.request_repaint();
+            return;
+        }
+
         // 0. Placement mode click / right-click cancel / Escape cancel.
         if let Some(kind) = self.placing_kind.clone() {
             if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
@@ -1100,6 +1130,15 @@ impl GraphCanvas {
                 if resp.focused() {
                     any_node_focused = true;
                     self.roving_focus_id = Some(id.clone());
+                    if can_edit_graph && ui.input().shift && let Some(node) = nodes_by_id.get(id.as_str()) {
+                        let width = if ui.take_key(Key::Left) { Some(node.card_width() - 20) }
+                            else if ui.take_key(Key::Right) { Some(node.card_width() + 20) }
+                            else if ui.take_key(Key::Down) { Some(GraphNode::DEFAULT_WIDTH) } else { None };
+                        if let Some(width) = width {
+                            events.push(CanvasEvent::ResizeNode {id:id.clone(), width});
+                            return;
+                        }
+                    }
                     self.handle_node_keyboard(ui, Some(resp), id, catalog, can_edit_graph, events);
                     self.handle_canvas_shortcuts(ui, selected_id, events);
                 }
@@ -1194,7 +1233,12 @@ impl GraphCanvas {
                     let card_x = gx - node.xy[0] as f32;
                     let card_y = gy - node.xy[1] as f32;
                     let (in_ports, out_ports) = ports_for_kind(&node.kind);
-                    match hit_test_card(card_x, card_y, in_ports.len(), out_ports.len()) {
+                    let start = node.card_width();
+                    if can_edit_graph && (card_x - start as f32).abs() <= 9. && card_y < 78. {
+                        self.drag = Some(DragGesture::Resize { id: id.clone(), origin: ptr.0, start, width: start });
+                        return;
+                    }
+                    match hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len()) {
                         CardHitZone::Port { dir, index } if can_edit_graph => {
                             let port_spec = match dir {
                                 PortDirection::In => &in_ports[index],
@@ -1264,6 +1308,7 @@ impl GraphCanvas {
         // 5. Continue or finish active drag gesture.
         if let Some(gesture) = self.drag.clone() {
             match gesture {
+                DragGesture::Resize { .. } => return,
                 DragGesture::Pan { start_pointer, start_pan, mut moved, middle } => {
                     let still_down = if middle { ui.input().middle_down } else { ui.input().down };
                     if let Some(ptr) = pointer {
@@ -1399,7 +1444,7 @@ impl GraphCanvas {
                         self.drag = None;
                         self.multi_selected.clear();
                         for node in nodes_by_id.values() {
-                            let (nw, nh) = node_card_size(&node.kind);
+                            let (nw, nh) = size_of_node(node);
                             let (nx0, ny0) = self.camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
                             let nx1 = nx0 + nw * self.camera.zoom;
                             let ny1 = ny0 + nh * self.camera.zoom;
@@ -1532,7 +1577,7 @@ fn find_nearest_compatible_port_inner(
             if p.kind != wire.port_kind {
                 continue;
             }
-            let (lx, ly) = port_center_local(target_dir, idx);
+            let (lx, ly) = port_center_at(node.card_width() as f32, target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
             if let Some((camera, viewport, overlay_rect)) = visibility {
@@ -1595,6 +1640,7 @@ fn render_node_widget(
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
 ) -> Response {
+    let width = node.card_width() as f32;
     let aria = node_aria_label(meta, selected);
     let (in_specs, out_specs) = ports_for_kind(&node.kind);
     let card_h = card_height(in_specs.len(), out_specs.len());
@@ -1653,6 +1699,8 @@ fn render_node_widget(
         })
         .collect();
 
+    let ports = in_owned.iter().chain(&out_owned).map(|port| port.1.as_str()).collect::<Vec<_>>().join(", ");
+    let aria = if ports.is_empty() { aria } else { format!("{aria}\n{ports}") };
     let title = meta.title.clone();
     let short = if node.custom_name().is_none() {
         super::catalog::short_card_name(&node.kind)
@@ -1677,7 +1725,7 @@ fn render_node_widget(
         .top(node.xy[1] as f32)
         .children(|ui| {
             let mut canvas = ui
-                .canvas(CARD_WIDGET_WIDTH, card_h)
+                .canvas(width + 2. * PORT_OVERHANG, card_h)
                 .aria_role(Role::Button)
                 .aria_label(&aria)
                 .rounded(theme.radii.control);
@@ -1711,12 +1759,13 @@ fn render_node_widget(
                     .collect();
 
                 let font = cpui::Font::ui(theme_copy.typography.subheading).weight(cpui::FontWeight::SEMIBOLD);
-                let label = if p.measure(font, &title) > super::card_frame::TITLE_W {
+                let label = if p.measure(font, &title) > TITLE_W + width - CARD_WIDTH {
                     short.as_deref().unwrap_or(&title)
                 } else {
                     &title
                 };
                 let spec = CardFrameSpec {
+                    width,
                     title: label,
                     icon_color,
                     needs_confirm_badge: needs_confirm,
@@ -1738,7 +1787,7 @@ fn render_node_widget(
                 // no longer fit. Fit the text before applying the camera transform.
                 if !show_detail {
                     let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, &status_line, CARD_WIDTH - 38.);
+                    let text = super::card_frame::fit_text_width(p, font, &status_line, width - 38.);
                     let color = match spec.status_tone {
                         super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
                         _ => theme_copy.palette.text,
@@ -1746,19 +1795,10 @@ fn render_node_widget(
                     p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
                 }
             });
+            if active_wire.is_none() && !resp.pressed() { ui.tooltip(&resp, &aria); }
             result = Some(resp);
         });
     result.expect("node widget rendered")
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
-    }
 }
 
 /// Precomputed edge geometry in graph space using exact per-port positions.
@@ -2040,7 +2080,7 @@ mod tests {
         };
         let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
         assert!(cam.reveal_node_in_bounds(&node, bounds));
-        let (nw, nh) = node_card_size(&node.kind);
+        let (nw, nh) = size_of_node(node);
         let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
         assert!(x0 >= 0.0 && x0 + nw * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
         assert!(y0 >= 0.0 && y0 + nh * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");
@@ -2215,7 +2255,7 @@ mod tests {
         let nodes_by_id: HashMap<&str, &GraphNode> =
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let asr = nodes_by_id["asr.mic"];
-        let (px, py) = port_center_local(PortDirection::In, 0);
+        let (px, py) = port_center_at(CARD_WIDTH, PortDirection::In, 0);
         let gx = asr.xy[0] as f32 + px;
         let gy = asr.xy[1] as f32 + py;
         let wire = WireDragState {

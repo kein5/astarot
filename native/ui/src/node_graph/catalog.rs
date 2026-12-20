@@ -570,8 +570,7 @@ impl AddNodeDialog {
                             ui.text(&heading)
                                 .text_size(theme.typography.subheading)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill()
-                                .truncate();
+                                .w_fill();
                             let close = ui
                                 .button(tr!(ng::INSPECTOR_CLOSE))
                                 .small()
@@ -660,19 +659,21 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
     let needs_confirm = requires_consent_kind(kind);
     let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
     let aria = if needs_confirm {
-        format!("{title} ({}) · {desc}", ng::stage2::STATUS_CONFIRM_ARIA)
+        format!("{title} ({})", ng::stage2::STATUS_CONFIRM_ARIA)
     } else {
-        format!("{title} · {desc}")
+        title.clone()
     };
     let palette = theme.palette;
     let radius = theme.radii.control;
     const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
 
+    let hint = format!("{aria}\n{desc}");
     let resp = ui.key(("ng-add-tile", kind), |ui| {
         ui.canvas(Sizing::FILL, 56.0)
             .keys(&TILE_KEYS)
             .aria_role(Role::Button)
             .aria_label(&aria)
+            .aria_description(&desc)
             .rounded(radius)
             .paint(move |p| {
                 let (w, h) = p.size();
@@ -708,7 +709,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 
                 let text_x = 50.0;
                 let max_title_w = (w - text_x - 10.0 - badge_reserve).max(40.0);
-                let fitted_title = fit_text_width(p, title_font, &title, max_title_w);
+                let fitted_title = segal_cpui::node_card::fit_identifier(p, title_font, &title, max_title_w);
                 p.text(title_font, (text_x, 10.0), &fitted_title, palette.text);
 
                 let max_desc_w = (w - text_x - 10.0).max(40.0);
@@ -716,6 +717,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
             })
     });
+    ui.tooltip(&resp, &hint);
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
 
@@ -947,8 +949,7 @@ impl TemplateDialog {
                             ui.text(tr!(ng::stage2::TEMPLATE_DIALOG_TITLE))
                                 .text_size(theme.typography.subheading)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill()
-                                .truncate();
+                                .w_fill();
                             let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
                             if close.clicked() {
                                 action = Some(TemplateDialogAction::Close);
@@ -977,18 +978,19 @@ impl TemplateDialog {
                                     let is_sel = self.selected == tpl;
                                     let title = template_name(tpl);
                                     let flow = template_flow(tpl);
-                                    let aria = format!("{title} · {flow}");
                                     let palette = theme.palette;
                                     let radius = theme.radii.control;
                                     const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
                                     let title_sz = theme.typography.body;
                                     let flow_sz = theme.typography.description;
                                     let (flow_y, row_height) = template_layout(title_sz, flow_sz);
+                                    let hint = format!("{title}\n{flow}");
                                     let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
                                         ui.canvas(Sizing::FILL, row_height)
                                             .keys(&TPL_ROW_KEYS)
                                             .aria_role(Role::Button)
-                                            .aria_label(&aria)
+                                            .aria_label(&title)
+                                            .aria_description(&flow)
                                             .rounded(radius)
                                             .paint(move |p| {
                                                 let (w, h) = p.size();
@@ -1012,12 +1014,13 @@ impl TemplateDialog {
                                                 }
                                                 let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
                                                 let ff = Font::ui(flow_sz);
-                                                let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
+                                                let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
                                                 let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
                                                 p.text(tf, (12.0, 8.0), &t_fit, palette.text);
                                                 p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
+                                    ui.tooltip(&resp, &hint);
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && ui.input().preedit.is_empty()

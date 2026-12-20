@@ -1477,6 +1477,12 @@ mod tests {
             let mut draft = core.default_project().duplicate(format!("Tpl {idx}"));
             draft.graph = tpl.build_graph(&draft.tab);
             let expected_origin = tpl.origin().unwrap();
+            let initial = draft.share();
+            let first = &mut draft.graph.nodes[0];
+            assert_eq!(first.card_width(), 284);
+            first.set_card_width(520);
+            assert_eq!(draft.share(), initial);
+            assert_eq!(draft.duplicate("Layout".into()).graph.nodes[0].card_width(), 520);
             let saved = core.save_project(draft).unwrap();
             assert_eq!(saved.graph.template_origin.as_ref(), Some(&expected_origin));
 
@@ -1487,6 +1493,10 @@ mod tests {
             let reloaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
             assert!(reloaded.unresolved.is_empty());
             assert_eq!(reloaded.graph.template_origin.as_ref(), Some(&expected_origin));
+            let mut first = reloaded.graph.nodes[0].clone();
+            assert_eq!(first.card_width(), 520);
+            first.set_card_width(284);
+            assert!(!first.settings.contains_key("cardWidth"));
         }
 
         // 2. Empty workflow omits templateOrigin and stays empty across save/reload.

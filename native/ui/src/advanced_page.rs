@@ -671,7 +671,7 @@ impl AdvancedPage {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if !config_path.is_empty() {
                             // i18n-exempt: a path of this PC
-                            ui.text(&config_path).mono().w_fill().text_size(theme.typography.description).truncate().tooltip(&config_path).selectable();
+                            ui.text(&config_path).mono().w_fill().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
                         }
                         let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
                         let response = ui.button(tr!(text::open_config_filepath::OPEN_FOLDER)).small().outline().disabled(disabled).response();

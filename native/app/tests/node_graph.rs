@@ -1623,6 +1623,21 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         let stop = tree.nodes.iter().find(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())).unwrap().1.clone();
         assert_eq!(stop.description(), Some(ng::STOP_SCOPE.to_string().as_str()));
         let b = stop.bounds().unwrap();
+        if shot == "sidebar-live" {
+            let mut now = std::time::Instant::now();
+            ctx.input.pointer = Some((b.x0 as f32 + 22., b.y0 as f32 + 22.));
+            for _ in 0..8 {
+                now += std::time::Duration::from_millis(50);
+                ctx.input.time = Some(now);
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tip = format!("{}\n{}", flow_text::STOP_ALL, ng::STOP_SCOPE);
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&tip)));
+            assert_eq!(host.stops, 0);
+            save_offscreen_png(&target, "stop-hint-100.png");
+            ctx.input.pointer = None;
+            ctx.input.time = None;
+        }
         assert_eq!((b.width(), b.height()), (44., 44.));
         assert!(b.x1 >= w as f64 - 1. && b.y1 >= h as f64 - 5., "{shot} {b:?}");
         for label in [flow_text::STOP_ALL, ng::sidebar::VOICE, ng::SEARCH_LIST] {
@@ -1700,7 +1715,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 .iter()
                 .filter(|(_, n)| {
                     n.label()
-                        .is_some_and(|l| l.contains("ワークフロー") && l.contains(" · "))
+                        .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
                             .is_some_and(|b| b.y0 >= 0. && b.y1 + 64. <= resources.y0 && b.height() == 104.)
                 })
@@ -1713,9 +1728,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
-            let menu = button(&format!("{} 配信中の字幕を日本語と英語で表示するワークフロー 100", ng::sidebar::MENU));
-            assert!(last.y0 >= 0. && menu.y0 >= last.y1 && menu.y1 <= resources.y0,
-                "selected row and its own controls must be visible: {last:?} {menu:?}");
+            let toggle = tree.nodes.iter().find_map(|(_,n)| (n.label()?.ends_with("ワークフロー 100") && n.role()!=Role::Button).then(||n.bounds()).flatten()).unwrap();
+            assert!(last.y0 >= 0. && toggle.y0 >= last.y1 && toggle.y1 <= resources.y0, "{last:?} {toggle:?}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
@@ -1797,7 +1811,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 }
                 assert_eq!(host.view.current_plan_id(), id - 1);
                 assert!(
-                    focused_label(&ctx).starts_with(&format!("{} / 101  配信中の字幕を日本語と英語で表示するワークフロー {id}  ·", id + 1)),
+                    focused_label(&ctx).starts_with(&format!("{} / 101  配信中の字幕を日本語と英語で表示するワークフロー {id}  {} ノード ・ オフ", id + 1, host.projects.saved[id as usize - 1].graph.nodes.len())),
                     "{id} {}",
                     focused_label(&ctx)
                 );
@@ -1990,7 +2004,7 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
     save_offscreen_png(&target, "save-failed.png");
     assert_eq!(core.saved_projects().len(), 1);
     assert_eq!(app.node_graph().current_plan_id(), draft);
-    assert!(has(&ctx, &format!("{} · 保存前", ng::STATE_DRAFT)));
+    assert!(has(&ctx, &format!("{}  保存前", ng::STATE_DRAFT)));
     assert!(has(&ctx, &ng::sidebar::SAVE_FAILED.to_string()));
     run.shutdown();
 }
@@ -2019,8 +2033,8 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         ng::SEARCH_LIST,
         ng::UNDO,
         ng::REDO,
-        ng::ZOOM_IN,
-        ng::ZOOM_OUT,
+        ng::RESET_ZOOM,
+        ng::NOTIFICATIONS,
         ng::FIT_VIEW,
         ng::COMMON_SETTINGS,
         flow_text::STOP_ALL,
@@ -2222,6 +2236,86 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
     assert!(named(ng::sidebar::UNKNOWN).is_some());
     assert!(named(ng::LIVE_STRIP_IDLE).is_none());
     assert!(named(flow_text::STOP_ALL).unwrap().1.is_disabled());
+}
+
+#[test]
+fn resize_keeps_both_ends_and_commits_once() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let mut p = core.default_project().duplicate("字幕".into());
+    p.graph = Default::default();
+    let id = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let other = p.graph.add_node("core.plugin", [0, 190]).unwrap();
+    let name = "配信用の字幕を読みやすく整えるプラグイン-ja.wav";
+    p.graph.rename_node(&id, name).unwrap();
+    p.graph.rename_node(&other, &name.replace("-ja","-en")).unwrap();
+    p.sync_runtime_from_graph();
+    let saved = core.save_project(p).unwrap();
+    GraphViewState { last_plan_id: saved.id, ..Default::default() }
+        .save(&core.config().environment().state_dir).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let camera = &mut app.node_graph_mut().canvas.camera;
+    camera.zoom = 1.;
+    camera.pan_x = 50.;
+    camera.pan_y = 50.;
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let bounds = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_,n)| {
+        (n.role()==Role::Button && n.label()?.contains(name)).then(||n.bounds()).flatten()
+    }).expect("complete node name");
+    let initial = bounds(&ctx);
+    assert_eq!(initial.width(),300.);
+    save_offscreen_png(&target, "width-default100.png");
+    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+60.) as f32) };
+    let start = grip(&ctx);
+    drag_between(&mut ctx,&mut target,&mut app,start,(start.0+470.,start.1));
+    assert_eq!(bounds(&ctx).width(),736.);
+    assert_eq!(bounds(&ctx).height(),initial.height());
+    save_offscreen_png(&target,"width-max100.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::UNDO.to_string());
+    assert_eq!(bounds(&ctx),initial);
+    let start = grip(&ctx);
+    ctx.input.pointer = Some(start);
+    step_frames(&mut ctx,&mut target,&mut app,2);
+    (ctx.input.pressed,ctx.input.down)=(true,true);
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.pressed=false;
+    ctx.input.pointer=Some((start.0+160.,start.1));
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    assert_eq!(bounds(&ctx).width(),460.);
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx,&mut target,&mut app,2);
+    (ctx.input.down,ctx.input.released)=(false,true);
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.released=false;
+    ctx.input.pointer=None;
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    assert_eq!(bounds(&ctx),initial);
+    drag_between(&mut ctx,&mut target,&mut app,start,(start.0-120.,start.1));
+    assert_eq!(bounds(&ctx).width(),236.);
+    save_offscreen_png(&target,"width-min100.png");
+    app.node_graph_mut().canvas.request_focus_node(id.clone());
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    assert!(focused_label(&ctx).contains(name));
+    let mut now = ctx.input.time.unwrap_or_else(Instant::now);
+    for _ in 0..10 {
+        now += std::time::Duration::from_millis(60);
+        ctx.input.time = Some(now);
+        let _=ctx.frame(&mut target,&mut app);
+    }
+    save_offscreen_png(&target,"width-tooltip100.png");
+    assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name))));
+    ctx.input.shift=true;
+    for (key,width) in [(Key::Right,256.),(Key::Left,236.),(Key::Down,300.)] {
+        ctx.input.push_key(key);
+        step_frames(&mut ctx,&mut target,&mut app,4);
+        assert_eq!(bounds(&ctx).width(),width);
+    }
+    run.shutdown();
 }
 
 #[test]
@@ -2513,14 +2607,18 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Down);
     press!(Enter);
     assert_eq!(core.saved_projects().iter().map(|p|p.id).collect::<Vec<_>>(),[b.id,a.id]);
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     save_offscreen_png(&target,"workflow-menu.png");
     press!(Escape);
     assert_eq!(app.node_graph().current_plan_id(),0);
     assert!(core.running_workflow().is_none());
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     press!(Up);
     press!(Enter);
     save_offscreen_png(&target,"delete.png");
@@ -2546,8 +2644,10 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Enter);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert!(!core.active_features().contains(&true));
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     press!(Up);
     press!(Up);
     press!(Enter);
@@ -2605,7 +2705,11 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert_eq!(core.saved_projects().len(),1);
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
-    click_access_node(&mut ctx,&mut target,&mut app,"音声認識エンジン");
+    let mic = ctx.accessibility().nodes.into_iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some("マイク入力")
+            && n.description() == Some("音声認識エンジンが未選択です。")).then(|| n.bounds()).flatten()
+    }).expect("the microphone action explains the missing engine");
+    click_at(&mut ctx, &mut target, &mut app, (mic.x0 + mic.x1) as f32 / 2., (mic.y0 + mic.y1) as f32 / 2.);
     step_frames(&mut ctx,&mut target,&mut app,4);
     save_offscreen_png(&target,"caption-engine.png");
     assert_eq!(app.settings_frame().revealed_setting().map(|entry|entry.id),Some("transcription.engine"));
@@ -2681,8 +2785,9 @@ fn stop_report_lists_all_five_results() {
     let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
     step_frames(&mut ctx,&mut target,&mut app,4);
     click_access_node(&mut ctx,&mut target,&mut app,&flow_text::STOP_ALL.to_string());
-    wait_for_graph(&mut ctx,&mut target,&mut app,ng::sidebar::REPORT);
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::REPORT.to_string());
+    wait_for_graph(&mut ctx,&mut target,&mut app,ng::UNREAD_NOTIFICATIONS);
+    save_offscreen_png(&target,"unread100.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::UNREAD_NOTIFICATIONS.to_string());
     save_offscreen_png(&target,"stop-report.png");
     let tree=ctx.accessibility();
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {

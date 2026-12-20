@@ -84,8 +84,7 @@ impl<'a> InspectorRowLayout<'a> {
                     .text_size(self.theme.typography.description)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.theme.palette.secondary_text)
-                    .w_fill()
-                    .truncate();
+                    .w_fill();
                 ui.column()
                     .w_fill()
                     .bg(self.theme.palette.surface)
@@ -119,12 +118,10 @@ impl<'a> InspectorRowLayout<'a> {
                 ui.text(label)
                     .w_fill()
                     .text_size(self.theme.typography.body)
-                    .text_color(self.theme.palette.text)
-                    .truncate();
+                    .text_color(self.theme.palette.text);
                 ui.text(value)
                     .text_size(self.theme.typography.description)
-                    .text_color(self.theme.palette.secondary_text)
-                    .truncate();
+                    .text_color(self.theme.palette.secondary_text);
             });
     }
 
@@ -148,14 +145,12 @@ impl<'a> InspectorRowLayout<'a> {
                     ui.text(label)
                         .w_fill()
                         .text_size(self.theme.typography.body)
-                        .text_color(self.theme.palette.text)
-                        .truncate();
+                        .text_color(self.theme.palette.text);
                     if let Some(sub) = subtitle {
                         ui.text(sub)
                             .w_fill()
                             .text_size(self.theme.typography.description)
-                            .text_color(self.theme.palette.secondary_text)
-                            .truncate();
+                            .text_color(self.theme.palette.secondary_text);
                     }
                 });
                 control(ui);
@@ -284,14 +279,12 @@ pub(super) fn show_inspector(
                         ui.text(&heading)
                             .text_size(theme.typography.subheading)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .w_fill()
-                            .truncate();
+                            .w_fill();
                         let sub = kind_description(&meta.kind);
                         ui.text(&sub)
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.secondary_text)
-                            .w_fill()
-                            .truncate();
+                            .w_fill();
                     });
                     let mut node_on = meta.enabled;
                     let toggle_resp = scaled_switch(

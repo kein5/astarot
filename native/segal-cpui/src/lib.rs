@@ -23,7 +23,13 @@ mod color;
 mod rules;
 pub mod components;
 pub mod fonts;
-// From kein5/segal#236, fb545fbc20cc4cec9231d023d8b0e8e6ad471e3f.
+// From kein5/segal#238, e77ed3a.
+pub mod compact_text;
+pub mod compact_controls;
+pub mod step_meter;
+pub use compact_text::{identifier_label,middle_ellipsis,sentence_prefix};
+pub use step_meter::{step_meter,MeterStyle};
+pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod item_list;
 pub mod node_card;
 pub mod themes;
