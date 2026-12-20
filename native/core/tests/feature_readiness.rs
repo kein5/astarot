@@ -16,6 +16,41 @@ fn readiness_after(ui: &Ui, from: usize, what: &str, matches: impl Fn(&Value) ->
     ui.wait_from(from, what, |line| line["endpoint"] == ENDPOINT && line["status"] == 200 && matches(&line["result"]))["result"].clone()
 }
 
+// Watch::run sends changes on this same endpoint without a request id.
+fn send_readiness(ui: &Ui) -> (usize, String) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let id = format!("readiness-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let from = ui.send_raw(&json!({ "endpoint": ENDPOINT, "request_id": id }).to_string());
+    (from, id)
+}
+
+fn readiness_reply(ui: &Ui, from: usize, id: &str) -> Value {
+    let answer = ui.wait_from(from, id, |line| line["endpoint"] == ENDPOINT && line["request_id"] == id);
+    assert_eq!(answer["status"], 200, "{id}: {answer}");
+    answer["result"].clone()
+}
+
+fn request_readiness(ui: &Ui) -> Value {
+    let (from, id) = send_readiness(ui);
+    readiness_reply(ui, from, &id)
+}
+
+#[test]
+fn readiness_reply_skips_a_push_and_an_earlier_reply() {
+    let ui = Ui::start();
+    ui.ready();
+    // Start the search before a real watch push so it is always ahead of both replies.
+    let from = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
+    readiness_after(&ui, from, "reading enabled", |r| r["tts"]["reason"] != "tts_source");
+    let (_, earlier) = send_readiness(&ui);
+    assert_ne!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+
+    ui.ok("/set/data/voice_settings", Some(json!({ "mode": "off" })));
+    let (_, current) = send_readiness(&ui);
+    assert_eq!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+}
+
 #[test]
 fn the_start_up_carries_every_switch_and_a_request_reads_the_same() {
     let ui = Ui::start();
@@ -33,7 +68,7 @@ fn the_start_up_carries_every_switch_and_a_request_reads_the_same() {
             None => panic!("{id}: {switch}"),
         }
     }
-    assert_eq!(ui.ok(ENDPOINT, None), readiness);
+    assert_eq!(request_readiness(&ui), readiness);
 }
 
 #[test]
@@ -45,7 +80,7 @@ fn a_setting_that_changes_what_a_switch_needs_sends_it_again() {
     // without a request for it.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
     let reading = readiness_after(&ui, mark, "text to speech with something to read", |result| result["tts"]["reason"] != "tts_source");
-    assert_eq!(ui.ok(ENDPOINT, None), reading);
+    assert_eq!(request_readiness(&ui), reading);
     // Nothing to read again: held off, said first, leading to its page.
     let mark = ui.send("/set/data/voice_settings", Some(json!({ "mode": "off" })));
     let held = readiness_after(&ui, mark, "text to speech held off", |result| result["tts"]["reason"] == "tts_source");
@@ -140,7 +175,7 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
     ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(4)));
     let mark = ui.send("/set/enable/safe_mode", None);
     ui.wait_from(mark, "safe mode on", |line| line["endpoint"] == "/set/enable/safe_mode");
-    assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"], json!({ "ready": true }));
+    assert_eq!(request_readiness(&ui)["transcription_send"], json!({ "ready": true }));
     // A deduction out of range is refused and the saved one stays.
     let refused = ui.request("/set/data/resource_budget_deduction_gib", Some(json!(65)));
     assert_eq!(refused["result"]["error_code"], "VALIDATION_CONFIG_VALUE_INVALID", "{refused}");
@@ -444,7 +479,7 @@ fn apply_user_model_backfills_on_reload_only_when_both_asr_and_vad_are_applied()
         // While running before reload, engine is still unselected, so readiness reports asr_engine
         // and direct enable is refused even though both models are present.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        let readiness = ui.ok(ENDPOINT, None);
+        let readiness = request_readiness(&ui);
         assert_eq!(readiness["transcription_send"]["reason"], "asr_engine");
         assert_eq!(readiness["transcription_receive"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
@@ -532,7 +567,7 @@ fn manual_external_server_and_model_paths_backfill_only_when_working_asr_is_conf
         );
         // Before reload, engine is still null -> blocked with asr_engine and refused on start.
         assert_eq!(ui.ok("/get/data/selected_transcription_engine", None), Value::Null);
-        assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"]["reason"], "asr_engine");
+        assert_eq!(request_readiness(&ui)["transcription_send"]["reason"], "asr_engine");
         let refused = ui.request("/set/enable/transcription_send", None);
         assert_eq!(refused["status"], 400, "{refused}");
         assert_eq!(refused["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{refused}");
@@ -816,7 +851,7 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     );
 
     // Valid GGUF files: ready and NOTHING marked unreadable.
-    let ok_readiness = ui.ok(ENDPOINT, None);
+    let ok_readiness = request_readiness(&ui);
     assert_eq!(ok_readiness["transcription_send"], json!({ "ready": true }));
     assert_eq!(ok_readiness["tts"], json!({ "ready": true }));
     assert_eq!(ui.ok("/get/data/model_download_state", None)["unreadable"], json!([]));
@@ -825,7 +860,7 @@ fn readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_ma
     // both downloads unreadable, while the still-valid VAD download is NOT marked.
     std::fs::write(&asr_path, b"NOTGcorrupted").unwrap();
     std::fs::write(&ja_tts_path, b"NOTGcorrupted").unwrap();
-    let bad_readiness = ui.ok(ENDPOINT, None);
+    let bad_readiness = request_readiness(&ui);
     assert_eq!(bad_readiness["transcription_send"]["reason"], "asr_model_invalid");
     assert_eq!(bad_readiness["tts"]["reason"], "tts_model");
     let unreadable = ui.ok("/get/data/model_download_state", None)["unreadable"].as_array().unwrap().clone();
