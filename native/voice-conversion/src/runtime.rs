@@ -977,6 +977,8 @@ impl RuntimeSetup {
             "warning_code": null, "received_bytes": 0, "total_bytes": 0, "error_code": null, "path": null,
         });
         let Value::Object(job) = job else { unreachable!() };
+        // A concurrent stop must see the new generation before the worker can run.
+        shared.generation.fetch_add(1, Ordering::Release);
         inner.jobs.retain(|(id, _)| id != runtime.id);
         inner.jobs.push((runtime.id.to_owned(), job));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -994,7 +996,6 @@ impl RuntimeSetup {
                 })
                 .map_err(|_| Code::VcRuntimeFailed)?,
         );
-        shared.generation.fetch_add(1, Ordering::Release);
         drop(inner);
         Ok(shared.state())
     }

@@ -501,6 +501,8 @@ impl Downloads {
         let asked = self.inner.unreadable.lock().unwrap().next;
         let job_id = job.job_id.clone();
         let id = entry.id.clone();
+        // Invalidate an earlier stop before publishing a job or spawning a worker.
+        self.inner.generation.fetch_add(1, Ordering::Release);
         // What the new job replaces, put back if its thread cannot be started.
         let replaced = match state.job(&id) {
             Some(slot) => Some(std::mem::replace(slot, job)),
@@ -525,7 +527,6 @@ impl Downloads {
         });
         match started {
             Ok(handle) => {
-                self.inner.generation.fetch_add(1, Ordering::Release);
                 state.worker = Some(Worker { handle, done });
                 Ok(self.inner.answer(&state))
             }
@@ -583,6 +584,8 @@ impl Downloads {
         drop(state);
         worker.is_none_or(|done| done.wait(Duration::from_secs(2)))
             && apply.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && !self.inner.state.lock().unwrap().busy()
+            && self.generation() == generation
     }
 
     /// Cancels the job if it is still active. A job id that is not the entry's current one:

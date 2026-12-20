@@ -367,10 +367,11 @@ impl Core {
     /// an unconfirmed child exit to success based on an empty model slot.
     pub fn recheck_workflow_stop(&self, targets: StopTargets, report: &mut StopReport) {
         use StopState::*;
-        match self.workflow_downloads_idle() {
-            Some(false) => report.downloads = StillRunning,
-            None => report.downloads = Unconfirmed,
-            Some(true) => {}
+        // Both owners confirmed completion under their locks. Every subsequent
+        // start increments its generation before publishing work. A concurrent
+        // status reader alone cannot invalidate that confirmation.
+        if self.workflow_downloads_idle() == Some(false) {
+            report.downloads = StillRunning;
         }
         if !self.speech_servers().owned_idle() {
             report.speech_servers = StillRunning;

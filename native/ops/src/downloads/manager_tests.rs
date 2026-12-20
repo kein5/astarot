@@ -1082,8 +1082,10 @@ fn a_download_whose_thread_cannot_start_puts_the_entry_back_and_can_be_asked_for
 #[test]
 fn a_first_download_whose_thread_cannot_start_leaves_no_job_behind() {
     let s = setup();
+    let before = s.manager.generation();
     s.manager.hooks().thread_unavailable = true;
     assert!(matches!(start(&s.manager), Err(Error::Io(_))));
+    assert_ne!(s.manager.generation(), before, "admission precedes the attempted spawn");
     assert_eq!(job(&s.manager), Json::Null, "no entry was started");
     assert!(s.opened.lock().unwrap().is_empty(), "nothing was fetched");
 
