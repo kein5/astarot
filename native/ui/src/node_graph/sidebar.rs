@@ -647,10 +647,7 @@ impl NodeGraphViewState {
                 let name = if id == 0 {
                     words::DEFAULT_NAME.to_string()
                 } else {
-                    match draft.and_then(|d| d.recovered_from.as_ref()) {
-                        Some((_, source)) => tr!(flow_text::RECOVERED_DRAFT, source = source, name = &item.name).to_string(),
-                        None => item.name.clone(),
-                    }
+                    item.name.clone()
                 };
                 let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
                 let running = !self.sidebar.offline
@@ -690,6 +687,11 @@ impl NodeGraphViewState {
                 } else {
                     tr!(words::OFF, count = count).to_string()
                 };
+                // Keep the source out of the middle-ellipsized title.
+                if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
+                    let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
+                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running);
+                }
                 if draft.is_some() && t.ui_scaling_percent >= 150 {
                     return (name, format!("{} · {detail}", ng::STATE_DRAFT), running);
                 }
