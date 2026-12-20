@@ -2816,6 +2816,7 @@ model_downloads:
     # M2M100 1.2B (the notice of its translation_models.json entry); the memory was measured with the published files.
     notice_translation_m2m100_1_2b: "A local translation model for ONNX Runtime, converted from M2M100 1.2B. It runs on your PC; the text you translate is never uploaded. Translating uses about 2.2 GiB of memory. The default model stays M2M100 418M; this model is used only when you choose it."
     notice_haas: "Japanese speech recognition with punctuation for speech.cpp 0.9.4 or later. Apache-2.0, by Third Intelligence, converted by sakasegawa. Review the model card before use."
+    notice_haas_15: "Third Intelligence released Haas-ja v1.5 under Apache-2.0. sakasegawa converted it to GGUF. It transcribes Japanese with punctuation and keeps fillers. Try Q8_0 on Vulkan if you have enough VRAM, or Q4_K on CPU."
     rvc_requirements: "This downloads only the RVC voice model and index. Conversion also needs the RVC runtime (Python environment, HuBERT and RMVPE). A finished download does not mean conversion is ready."
     notice_qwen_asr: "Speech recognition in 30 languages that detects the spoken language itself. Apache-2.0, by the Qwen team, converted by sakasegawa. 1.7B makes fewer mistakes than 0.6B (CER 9.49% against 11.89% on Common Voice Japanese in speech.cpp's measurement) but needs more space and memory. Review the model card before use."
     notice_reazonspeech: "Japanese-only speech recognition that writes punctuation. Apache-2.0, by Reazon Research, trained on the ReazonSpeech v2.0 corpus and converted by sakasegawa. Review the model card before use."
@@ -2847,6 +2848,7 @@ model_downloads:
         parakeet_ja_dialogue: "Japanese only. Parakeet ja tuned for conversation: it rarely writes anything for noise alone and makes fewer mistakes, at the same speed."
         parakeet_v3: "For 25 European languages, such as English and German, and tells which one is spoken. It does not recognize Japanese."
         haas: "Japanese only. Writes Japanese speech with punctuation, and can be given words to recognize, such as VRChat terms."
+        haas_15: "Japanese only. Adds punctuation and keeps fillers such as “um”."
         nemotron_asr: "A large model for 40 languages. It uses more than 18 GiB of memory, so it is for PCs with a large GPU."
         cohere_asr_2: "Writes speech in 14 languages, Japanese included, and tells which language is spoken. Few mistakes in Japanese, for more memory than the light models."
         cohere_asr_2_nano: "The small Cohere Transcribe. The same 14 languages in less memory, with more mistakes than 2.0."
