@@ -245,12 +245,15 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
             || n.value().is_some_and(|v| v.contains("ワークフロー"))
     }));
 
-    // Emergency stop & always-visible audience strip are present before zooming or selecting.
+    // Stop stays visible. The idle status is named for screen readers and paints no text.
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
     assert!(!graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())), "idle speech cannot be stopped");
     assert!(tree.nodes.iter().any(|(_, n)| {
         n.role() == Role::Status && n.label() == Some("何も流れていません")
+            && n.bounds().is_some_and(|b| b.width() <= 1. && b.height() <= 1.)
     }));
+
+    assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some("何も流れていません")));
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
 
@@ -1228,7 +1231,7 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     });
     assert!(has_stop_all, "Emergency Stop button must stay visible on graph workspace");
     assert!(has_mute, "Mute button must stay visible on graph workspace");
-    assert!(has_live_strip, "Live audience status strip must stay visible on graph workspace");
+    assert!(has_live_strip, "Live audience status must stay accessible on graph workspace");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
