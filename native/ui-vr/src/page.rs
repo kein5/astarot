@@ -17,6 +17,7 @@ pub struct VrPage {
     project: String,
     file_progress: Option<String>,
     file_warning: Option<String>,
+    pub audience: String,
     pub active_count: Option<usize>,
     pub state_read: Option<std::time::Instant>,
     theme: SegalTheme,
@@ -43,6 +44,7 @@ impl VrPage {
             project: String::new(),
             file_progress: None,
             file_warning: None,
+            audience: String::new(),
             active_count: None,
             state_read: None,
             theme,
@@ -106,6 +108,9 @@ impl App for VrPage {
                             self.stop_all = true;
                         }
                     });
+                if !self.audience.is_empty() {
+                    ui.text(&self.audience).w_fill().text_size(20.).text_color(palette.text);
+                }
                 for line in self.file_progress.iter().chain(&self.file_warning) {
                     ui.text(line).w_fill().text_size(20.).text_color(palette.text);
                 }

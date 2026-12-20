@@ -871,7 +871,7 @@ impl TemplateDialog {
         self.open = false;
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<TemplateDialogAction> {
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, taken: impl Fn(&str) -> bool) -> Option<TemplateDialogAction> {
         if !self.open {
             return None;
         }
@@ -889,7 +889,7 @@ impl TemplateDialog {
                 ui.column()
                     .w_fill()
                     .max_w(560.0)
-                    .h(540.0)
+                    .h_fill().max_h(540.0)
                     .bg(theme.palette.rail)
                     .rounded(theme.radii.control + 4.0)
                     .border(1.0, theme.palette.border)
@@ -986,7 +986,11 @@ impl TemplateDialog {
                         });
 
                         let trimmed_name = self.name.trim();
-                        let name_error = if trimmed_name.chars().count() > 64 {
+                        let name_error = if trimmed_name.is_empty() {
+                            Some(ng::sidebar::MISSING.to_string())
+                        } else if taken(trimmed_name) {
+                            Some(ng::sidebar::DUPLICATE.to_string())
+                        } else if trimmed_name.chars().count() > 64 {
                             Some(ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string())
                         } else if trimmed_name.chars().any(char::is_control) {
                             Some(ng::stage2::TEMPLATE_NAME_INVALID.to_string())

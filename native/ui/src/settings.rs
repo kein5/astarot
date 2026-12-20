@@ -1971,7 +1971,12 @@ impl App for SettingsApp {
             None
         };
         let graph_audience = if graph_workspace {
-            self.build_live_audience(graph_projects.as_ref())
+            match (&self.realtime, &graph_projects) {
+                (Some(controller), Some(p)) => LiveAudienceSummary::read(
+                    controller, p.active.as_ref().unwrap_or(&p.default), p.saving,
+                ),
+                _ => LiveAudienceSummary::default(),
+            }
         } else {
             LiveAudienceSummary::default()
         };
@@ -2118,9 +2123,10 @@ impl App for SettingsApp {
                         voice: &voice_state,
                         voice_ready,
                         audience: &graph_audience,
-                        width: (win_w - 24.0).max(200.0),
+                        width: win_w,
                         height: (win_h - 24.0).max(200.0),
                     };
+                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, self.realtime.is_some());
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else if use_unified_scroll {
@@ -2323,6 +2329,10 @@ impl App for SettingsApp {
         }
         for action in graph_actions {
             match action {
+                NodeGraphAction::ReloadWorkflows => {
+                    self.io_flow.refresh_library();
+                    ui.request_repaint();
+                }
                 NodeGraphAction::OpenCommonSettings(page) => {
                     self.graph_workspace = false;
                     if let Some(p) = page {
@@ -3717,57 +3727,6 @@ impl SettingsApp {
 
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
-    /// Builds the always-visible active-routes & audience summary for the node graph status strip.
-    fn build_live_audience(&self, projects: Option<&Projects>) -> LiveAudienceSummary {
-        use astarot_i18n::keys::node_graph as ng;
-        let mut summary = LiveAudienceSummary::default();
-        if let Some(p) = projects {
-            summary.recording_files = p.saving;
-        }
-        let Some(controller) = &self.realtime else {
-            return summary;
-        };
-        let core = controller.backend().core();
-        // Active feature order from `Core::active_features`:
-        // [translation, mic_input, listening, chat_reading, tts, rvc]
-        let active = core.active_features();
-        let mic_on = active[1];
-        let listening_on = active[2];
-        let ocr_on = active[3];
-        let tts_on = active[4];
-        let rvc_on = active[5];
-        let send_to_chatbox = self.config.read(keys::SEND_MESSAGE_TO_VRC);
-        let mic_chatbox_route_on = projects
-            .map(|p| p.active.as_ref().unwrap_or(&p.default).routes.get("mic_chatbox").on)
-            .unwrap_or(true);
-        let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
-        summary.mic_chatbox_live = mic_chatbox_live;
-        summary.tts_live = tts_on;
-        summary.rvc_live = rvc_on;
-        if mic_chatbox_live {
-            summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
-            summary.has_external_audience = true;
-        }
-        if tts_on || rvc_on {
-            let (virtual_mic, local) = core.voice_output_routes();
-            if virtual_mic {
-                summary.virtual_mic_live = true;
-                summary.active_routes.push(ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string());
-                summary.has_external_audience = true;
-            }
-            if local {
-                summary.local_speaker_live = true;
-                summary.active_routes.push(ng::LIVE_AUDIENCE_LOCAL_SPEAKER.to_string());
-            }
-        }
-        summary.listening_live = listening_on;
-        summary.ocr_live = ocr_on;
-        if listening_on || ocr_on {
-            summary.active_routes.push(ng::LIVE_AUDIENCE_CAPTIONS.to_string());
-        }
-        summary
-    }
-
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         self.check_project_stop();
         match command {

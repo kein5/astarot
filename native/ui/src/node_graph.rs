@@ -7,6 +7,7 @@ pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
 pub mod search;
+mod sidebar;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -126,6 +127,7 @@ pub struct NodeGraphContext<'a> {
 /// Actions requested by [`NodeGraphView`] for its host (`SettingsApp`) to execute.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeGraphAction {
+    ReloadWorkflows,
     OpenCommonSettings(Option<PageId>),
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
@@ -272,6 +274,7 @@ impl NodeGraphView {
 /// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
 pub struct NodeGraphViewState {
+    sidebar: sidebar::Sidebar,
     /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
     current_plan_id: u64,
     /// Next synthetic ID to assign to a newly created unsaved duplicate (decrements from `u64::MAX`).
@@ -319,6 +322,7 @@ pub struct NodeGraphViewState {
 impl Default for NodeGraphViewState {
     fn default() -> Self {
         Self {
+            sidebar: sidebar::Sidebar::default(),
             current_plan_id: 0,
             next_unsaved_id: u64::MAX,
             unsaved_order: Vec::new(),
@@ -638,7 +642,7 @@ impl NodeGraphViewState {
     fn promote_default_to_draft(&mut self, projects: &Projects) {
         let base = self.current_project(projects);
         let base_name = if base.name.is_empty() {
-            ng::PRESET_DEFAULT.to_string()
+            ng::sidebar::DEFAULT_NAME.to_string()
         } else {
             base.name.clone()
         };
@@ -689,6 +693,7 @@ impl NodeGraphViewState {
                 && seq > self.stop_pending_after
             {
                 self.stop_pending = false;
+                self.sidebar.unconfirmed = !ok || any_live;
                 if ok && !any_live {
                     self.emergency_stopped = true;
                     if let Some(snapshot) = self.pending_stop_snapshot.take() {
@@ -781,16 +786,17 @@ impl NodeGraphViewState {
         let mut consent_action = None;
 
         ui.stack().fill().children(|ui| {
-            ui.column()
+            ui.row().fill().gap(theme.spacing.small).children(|ui| {
+                self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
+                if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
+                    return;
+                }
+                ui.column()
                 .fill()
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    // 1. Top bar (Workflow selector, + New, Duplicate | Emergency badge | Common settings, Mute, Stop speech, Stop all).
-                    self.render_top_bar(ui, cx, compact, unlocked, &project_snapshot, &mut actions);
-
-                    // 2. Always-visible live status & audience strip OR Emergency Stop banner (never hidden below 680px).
-                    self.render_live_audience_strip(ui, cx, compact, &mut actions);
+                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
 
                     // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
                     self.render_canvas_toolbar(
@@ -967,6 +973,7 @@ impl NodeGraphViewState {
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
                     self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
                 });
+            });
 
             // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
             // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
@@ -979,7 +986,10 @@ impl NodeGraphViewState {
                             add_dialog_action = self.add_dialog.show(ui, theme);
                         }
                         if self.template_dialog.open {
-                            template_dialog_action = self.template_dialog.show(ui, theme);
+                            template_dialog_action = self.template_dialog.show(ui, theme, |name| {
+                                cx.projects.saved.iter().any(|p| p.name.trim() == name)
+                                    || self.drafts.values().any(|d| d.project.name.trim() == name)
+                            });
                         }
                         if let Some(pending) = self.pending_consent.as_mut() {
                             consent_action = show_consent_dialog(ui, theme, pending);
@@ -988,6 +998,10 @@ impl NodeGraphViewState {
             }
         });
 
+        if let Some(id) = self.sidebar.open.take() {
+            self.switch_plan(id, cx.projects);
+            ui.request_repaint();
+        }
         if let Some(action) = add_dialog_action {
             self.apply_add_dialog_action(
                 action,
@@ -1037,34 +1051,11 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
-        compact: bool,
         unlocked: bool,
         project: &Project,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        let mut options: Vec<(String, String)> = Vec::new();
-        options.push(("0".to_owned(), ng::PRESET_DEFAULT.to_string()));
-        for p in &cx.projects.saved {
-            let label = if !p.unresolved.is_empty() {
-                format!("{} ({})", p.name, ng::STATE_READ_ONLY)
-            } else {
-                p.name.clone()
-            };
-            options.push((p.id.to_string(), label));
-        }
-        for &unsaved_id in &self.unsaved_order {
-            if let Some(draft) = self.drafts.get(&unsaved_id) {
-                let name = if draft.project.name.trim().is_empty() {
-                    ng::STATE_DRAFT.to_string()
-                } else {
-                    draft.project.name.clone()
-                };
-                options.push((unsaved_id.to_string(), format!("{name} ({})", ng::STATE_DRAFT)));
-            }
-        }
-
-        let mut chosen_key = self.current_plan_id.to_string();
         let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
         let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
         let muted = cx.voice.muted();
@@ -1074,34 +1065,6 @@ impl NodeGraphViewState {
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                // Left: Workflow selector + New from template + Duplicate button.
-                if !compact {
-                    ui.text(tr!(ng::ROUTE_PRESET))
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                }
-                let _sel = ui
-                    .select(&mut chosen_key, &options)
-                    .w(if compact { 148.0 } else { 200.0 })
-                    .disabled(!unlocked)
-                    .aria_label(tr!(ng::ROUTE_PRESET))
-                    .response();
-                if chosen_key != self.current_plan_id.to_string()
-                    && let Ok(parsed_id) = chosen_key.parse::<u64>()
-                {
-                    self.switch_plan(parsed_id, cx.projects);
-                }
-
-                let new_from_tpl = ui
-                    .button(tr!(ng::stage2::NEW_WORKFLOW))
-                    .small()
-                    .outline()
-                    .disabled(!unlocked)
-                    .response();
-                if new_from_tpl.clicked() && unlocked {
-                    self.template_dialog.open_dialog();
-                }
-
                 let dup = ui
                     .button(tr!(ng::DUPLICATE_PLAN))
                     .small()
@@ -1125,15 +1088,6 @@ impl NodeGraphViewState {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.palette.state_failed);
                         });
-                }
-
-                let common = ui
-                    .button(tr!(ng::COMMON_SETTINGS))
-                    .small()
-                    .outline()
-                    .response();
-                if common.clicked() {
-                    actions.push(NodeGraphAction::OpenCommonSettings(None));
                 }
 
                 let mut mute_on = muted;
@@ -1169,96 +1123,22 @@ impl NodeGraphViewState {
                 if stop_speech.clicked() && can_stop_speech {
                     actions.push(NodeGraphAction::StopSpeech);
                 }
-
-                let can_stop_all = !cx.projects.stopping;
-                let stop_all = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-                    ui.button(tr!(flow_text::STOP_ALL))
-                        .small()
-                        .outline()
-                        .disabled(!can_stop_all)
-                        .response()
-                });
-                if stop_all.clicked() && can_stop_all {
-                    // Repeat clicks still send StopAll, but idle frames cannot replace
-                    // a live snapshot while its acknowledgement is in flight.
-                    let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
-                    if cx.audience.any_live() || !preserve_existing {
-                        let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
-                        self.pending_stop_snapshot =
-                            Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
-                    }
-                    self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
-                    self.stop_pending = true;
-                    self.emergency_stopped = false;
-                    actions.push(NodeGraphAction::StopAll);
-                }
             });
     }
 
-    /// Always-pinned live status strip, or the red-bordered Emergency Stop banner when stopped.
-    /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
-    /// Note: one-click restore UI stays hidden until host-wired restart + consent handling lands
-    /// in the follow-up PR (decision set 422); `pre_stop_snapshot` is still preserved in state.
-    fn render_live_audience_strip(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &NodeGraphContext<'_>,
-        _compact: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
-        let theme = cx.theme;
-        if !(self.stop_pending || cx.projects.stopping) && self.emergency_stopped {
-            ui.column()
-                .w_fill()
-                .bg(theme.palette.state_failed.alpha(0.12))
-                .rounded(theme.radii.control)
-                .border(1.0, theme.palette.state_failed)
-                .p(theme.spacing.small)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    status_readout(
-                        ui,
-                        theme,
-                        ReadoutTone::Failed,
-                        &ng::EMERGENCY_STOPPED_BANNER.to_string(),
-                    );
-                });
-            return;
+    fn request_stop(&mut self, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        // Repeat clicks still send StopAll, but idle frames cannot replace
+        // a live snapshot while its acknowledgement is in flight.
+        let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
+        if cx.audience.any_live() || !preserve_existing {
+            let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
+            self.pending_stop_snapshot =
+                Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
         }
-
-        let (tone, message) = if self.stop_pending || cx.projects.stopping {
-            (ReadoutTone::Warning, flow_text::STOPPING.to_string())
-        } else if cx.audience.active_routes.is_empty() && cx.audience.recording_files.is_none() {
-            (ReadoutTone::Info, ng::LIVE_STRIP_IDLE.to_string())
-        } else {
-            let mut items = cx.audience.active_routes.clone();
-            if cx.audience.recording_files.is_some() {
-                items.push(ng::LIVE_AUDIENCE_RECORDING.to_string());
-            }
-            let joined = items.join(&flow_text::LIST_SEPARATOR.to_string());
-            let tone = if cx.audience.has_external_audience {
-                ReadoutTone::Warning
-            } else {
-                ReadoutTone::Active
-            };
-            (tone, tr!(ng::LIVE_STRIP_ACTIVE, routes = joined).to_string())
-        };
-
-        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                status_readout(ui, theme, tone, &message);
-            });
-            if let Some(run_id) = cx.audience.recording_files {
-                let stop_files = ui
-                    .button(tr!(flow_text::FILE_STOP))
-                    .small()
-                    .outline()
-                    .response();
-                if stop_files.clicked() {
-                    actions.push(NodeGraphAction::StopFiles(run_id));
-                }
-            }
-        });
+        self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
+        self.stop_pending = true;
+        self.emergency_stopped = false;
+        actions.push(NodeGraphAction::StopAll);
     }
 
     fn render_canvas_toolbar(
@@ -1589,7 +1469,7 @@ impl NodeGraphViewState {
             .projects
             .active
             .as_ref()
-            .map_or_else(|| ng::PRESET_DEFAULT.to_string(), |p| p.name.clone());
+            .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
         let project = self.current_project(cx.projects);
         let active_ref = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
         let is_applied = active_ref == &project;
@@ -1617,7 +1497,8 @@ impl NodeGraphViewState {
                     | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
                     _ => ReadoutTone::Info,
                 };
-                status_readout(ui, theme, tone, &notice.to_string());
+                let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
+                status_readout(ui, theme, tone, &message.to_string());
             }
             if !project.provider_matches(&cx.projects.default) {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
@@ -1628,7 +1509,7 @@ impl NodeGraphViewState {
                 .gap(theme.spacing.small)
                 .items_center()
                 .children(|ui| {
-                    ui.text(tr!(flow_text::ACTIVE_PROJECT, name = active_name))
+                    ui.text(tr!(ng::sidebar::APPLIED, name = active_name))
                         .text_size(theme.typography.description)
                         .font_weight(FontWeight::SEMIBOLD);
                     ui.text(state_label.to_string())
@@ -1647,8 +1528,8 @@ impl NodeGraphViewState {
                         let name_resp = ui
                             .text_input(&mut next_name)
                             .w(inspector::INPUT_WIDTH_MEDIUM)
-                            .placeholder(tr!(flow_text::PLAN_NAME))
-                            .aria_label(tr!(flow_text::PLAN_NAME))
+                            .placeholder(tr!(ng::sidebar::NAME))
+                            .aria_label(tr!(ng::sidebar::NAME))
                             .disabled(!unlocked)
                             .response();
                         if name_resp.changed() {
@@ -1675,7 +1556,8 @@ impl NodeGraphViewState {
                     }
 
                     let save = ui
-                        .button(tr!(flow_text::SAVE_PLAN))
+                        .button(tr!(ng::sidebar::SAVE))
+                        .aria_label(tr!(flow_text::SAVE_PLAN))
                         .small()
                         .when(can_save, |b| b.primary())
                         .when(!can_save, |b| b.outline())
@@ -2004,6 +1886,7 @@ impl NodeGraphViewState {
     fn apply_template_dialog_action(&mut self, action: TemplateDialogAction, projects: &Projects) {
         self.template_dialog.close();
         if let TemplateDialogAction::Create { name, template } = action {
+            self.close_sidebar_page();
             self.create_workflow_from_template(name, template, projects);
         }
     }
@@ -2186,7 +2069,7 @@ impl NodeGraphViewState {
                     .map(str::to_owned)
                     .unwrap_or_else(|| display_kind_name(&node.kind));
                 let plan_name = if snap.name.is_empty() {
-                    ng::PRESET_DEFAULT.to_string()
+                    ng::sidebar::DEFAULT_NAME.to_string()
                 } else {
                     snap.name.clone()
                 };

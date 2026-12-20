@@ -1058,8 +1058,12 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     assert!(has_mute, "Mute button must stay visible on graph workspace");
     assert!(has_live_strip, "Live audience status strip must stay visible on graph workspace");
 
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+    save_offscreen_png(&target, "resources.png");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
+    save_offscreen_png(&target, "settings.png");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     assert!(app.is_graph_workspace(), "Route graph button returns cleanly to graph workspace");
@@ -1305,9 +1309,204 @@ fn vertical_mode_first_frame_opens_overlay_and_chatbox_off_hides_public_audience
     // Live audience strip must not falsely list public VRChat chatbox while send_to_chatbox is false.
     let tree = ctx.accessibility();
     assert!(
-        !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()))),
+        !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()) || l.contains(&ng::sidebar::CHAT.to_string()))),
         "chatbox off must not advertise public chatbox audience"
     );
 
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let default = run.realtime.backend().core().default_project();
+    let saved = (1..=100)
+        .map(|id| {
+            let mut item = default.duplicate(format!(
+                "配信中の字幕を日本語と英語で表示するワークフロー {id}"
+            ));
+            item.id = id;
+            item
+        })
+        .collect();
+    let projects = Projects {
+        default,
+        active: None,
+        saved,
+        forecast: Vec::new(),
+        recording: false,
+        saving: None,
+        file_updates: Vec::new(),
+        warning_ids: Vec::new(),
+        incomplete: false,
+        epoch: 1,
+        problems: Vec::new(),
+        setup: Vec::new(),
+        preview: None,
+        prepared: None,
+        busy: false,
+        stopping: false,
+        last_stop: None,
+        notice: None,
+    };
+
+    let mut host = LargeGraphHost {
+        theme: SegalTheme::dark_studio(),
+        view: NodeGraphView::new(),
+        projects,
+        voice: VoiceState::default(),
+        width: 1280.,
+        height: 720.,
+        audience: LiveAudienceSummary {
+            active_routes: vec![
+                ng::sidebar::CHAT.to_string(),
+                ng::sidebar::VOICE.to_string(),
+            ],
+            mic_chatbox_live: true,
+            virtual_mic_live: true,
+            tts_live: true,
+            has_external_audience: true,
+            ..Default::default()
+        },
+    };
+    for (w, h, scale, failed, shot) in [
+        (1280., 720., 100, false, "sidebar-live"),
+        (860., 640., 100, true, "sidebar-failed"),
+        (640., 560., 100, false, "sidebar-rail"),
+        (1280., 720., 200, false, "sidebar-scale200"),
+    ] {
+        host.width = w;
+        host.height = h;
+        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+        host.projects.last_stop = failed.then_some((1, false));
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(w, h, 1.);
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        save_offscreen_png(&target, &format!("{shot}.png"));
+        let tree = ctx.accessibility();
+        for label in [flow_text::STOP_ALL, ng::sidebar::VOICE, ng::SEARCH_LIST] {
+            let bounds = tree
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.label()? == label.to_string())
+                        .then(|| n.bounds())
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{shot} missing {label}"));
+            assert!(
+                bounds.x0 >= 0.
+                    && bounds.x1 <= w as f64
+                    && bounds.y0 >= 0.
+                    && bounds.y1 <= h as f64,
+                "{shot} {label} {bounds:?}"
+            );
+        }
+        if failed {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()))
+            );
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core
+        .save_project(core.default_project().duplicate("会話用".into()))
+        .unwrap();
+    let bad = run._dir.path().join("991.astarot-graph.json");
+    std::fs::write(&bad, b"{").unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    save_offscreen_png(&target, "sidebar-broken.png");
+    assert!(
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|s| s.contains("991")))
+    );
+    click_access_node(&mut ctx, &mut target, &mut app, "会話用");
+    assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    assert_eq!(std::fs::read(&bad).unwrap(), b"{");
+    std::fs::remove_file(&bad).unwrap();
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::sidebar::RETRY.to_string(),
+    );
+    assert!(
+        !ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|s| s.contains("991")))
+    );
+
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::NEW_WORKFLOW.to_string(),
+    );
+    for (input, message) in [
+        ("  ", ng::sidebar::MISSING),
+        ("会話用", ng::sidebar::DUPLICATE),
+    ] {
+        app.node_graph_mut().template_dialog.name = input.into();
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        assert!(
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some(&message.to_string()))
+        );
+        assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    }
+    app.node_graph_mut().template_dialog.name = "字幕用".into();
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    click_access_node(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
+    );
+    let draft = app.node_graph().current_plan_id();
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
+    click_access_node(&mut ctx, &mut target, &mut app, "会話用");
+    assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    click_access_node(&mut ctx, &mut target, &mut app, "字幕用");
+    assert_eq!(app.node_graph().current_plan_id(), draft);
+    let mut narrow = offscreen_with_jp_fonts(640., 560., 1.);
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    click_access_node(
+        &mut ctx,
+        &mut narrow,
+        &mut app,
+        &ng::sidebar::WORKFLOWS.to_string(),
+    );
+    save_offscreen_png(&narrow, "sidebar-list-640.png");
+    ctx.input.push_key(Key::Up);
+    step_frames(&mut ctx, &mut narrow, &mut app, 3);
+    assert_eq!(app.node_graph().current_plan_id(), draft);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut narrow, &mut app, 3);
+    assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    assert!(core.active_project().is_none());
+    assert_eq!(core.saved_projects().len(), 1);
+    assert!(!core.active_features().contains(&true));
     run.shutdown();
 }

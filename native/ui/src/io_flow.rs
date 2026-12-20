@@ -470,13 +470,14 @@ struct Switching {
     deadline: Instant,
 }
 
+fn measured_total(usage: &Value, app: &Value) -> Option<u64> {
+    if usage["state"] != "ready" || usage["age_ms"].as_u64()? > STALE_MS { return None; }
+    PARTS.iter().try_fold(0u64, |total, key| total.checked_add(app[*key].as_u64()?))
+}
+
 fn measured(usage: &Value) -> String {
-    let total = |app: &Value| {
-        if usage["state"] != "ready" || usage["age_ms"].as_u64()? > STALE_MS { return None; }
-        PARTS.iter().try_fold(0u64, |total, key| total.checked_add(app[*key].as_u64()?))
-    };
-    tr!(text::MEASURED, ram = format_bytes(total(&usage["ram"]["app"])),
-        vram = format_bytes(total(&usage["vram"]["memory"]["app"]))).to_string()
+    tr!(text::MEASURED, ram = format_bytes(measured_total(usage, &usage["ram"]["app"])),
+        vram = format_bytes(measured_total(usage, &usage["vram"]["memory"]["app"]))).to_string()
 }
 
 fn forecast(outlook: Option<Outlook>) -> Vec<String> {
@@ -533,6 +534,7 @@ pub struct IoFlow {
     stop_seq: u64,
     last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
+    pub(crate) graph_memory: Option<(u64, Option<u64>)>,
     switching: Option<Switching>,
     notice: Option<astarot_i18n::Key>,
     flow: Option<Value>,
@@ -747,7 +749,6 @@ impl IoFlow {
     pub fn projects(&mut self, controller: &RealtimeController, open: bool, refresh: bool) -> Projects {
         let core = controller.backend().core();
         if open && (refresh || self.library.is_none()) {
-            if self.library.is_none() { self.library = Some(core.saved_projects()); }
             use astarot_core::controller::audio_devices::Source;
             self.setup.clear();
             for (source, key) in [(Source::Mic, text::FILE_MISSING_MIC), (Source::Speaker, text::FILE_MISSING_SPEAKER)] {
@@ -756,11 +757,21 @@ impl IoFlow {
                 }
             }
             self.problems.clear();
-            for id in core.broken_plans() {
-                self.problems.push(tr!(text::BROKEN_PLAN, id = id).to_string());
+            use astarot_i18n::keys::node_graph::sidebar;
+            let (saved, broken, error) = core.workflow_library();
+            if self.library.is_none() { self.library = Some(saved); }
+            if error.is_some() {
+                self.problems.push(sidebar::UNREADABLE.to_string());
             }
-            self.estimates = forecast(core.resource_outlook());
-            self.estimates.insert(0, measured(&core.resource_usage()));
+            for id in broken {
+                self.problems.push(tr!(sidebar::BROKEN, id = id).to_string());
+            }
+            let outlook = core.resource_outlook();
+            let usage = core.resource_usage();
+            self.graph_memory = measured_total(&usage, &usage["vram"]["memory"]["app"])
+                .map(|used| (used, outlook.as_ref().and_then(|o| o.vram_limit)));
+            self.estimates = forecast(outlook);
+            self.estimates.insert(0, measured(&usage));
         }
         let mut problems = self.problems.clone();
         problems.extend(self.recovery.iter().cloned());
@@ -859,10 +870,15 @@ impl IoFlow {
         Some(wait(self.flow_asked, FLOW_EVERY).min(wait(self.gpu_asked, GPU_EVERY)))
     }
 
+    pub(crate) fn refresh_library(&mut self) {
+        self.library = None;
+    }
+
     /// Drops what was read of the routes and the GPUs' memory and the reads on their way, as
     /// when the section closes: nothing read before is shown as new later. The times of the
     /// messages are kept. Called also when the whole panel closes.
     pub fn forget(&mut self) {
+        self.graph_memory = None;
         self.library = None;
         self.flow_read.cancel();
         self.gpu_read.cancel();

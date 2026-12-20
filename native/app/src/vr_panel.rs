@@ -155,16 +155,28 @@ fn tick(
     let open = host.app().open;
     let awaiting_resize = host.size() != layout.atlas;
     let core = controller.backend().core();
+    let files = core.file_status();
+    let mut audience_changed = false;
     if host.app().state_read.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
         let switches = core.active_features().into_iter().filter(|on| *on).count();
         host.app_mut().active_count = Some(switches + usize::from(core.talk_ai_active()));
+        let project = core.active_project().unwrap_or_else(|| core.default_project());
+        let summary = astarot_ui::node_graph::LiveAudienceSummary::read(controller, &project, files.active);
+        let audience = if stops.stop_notice().is_some() && !summary.any_live() {
+            String::new()
+        } else {
+            summary.description()
+        };
+        audience_changed = host.app().audience != audience;
+        host.app_mut().audience = audience;
         host.app_mut().state_read = Some(std::time::Instant::now());
     }
     let name = core.active_project_name().unwrap_or_else(|| words::PROJECT_DEFAULT.to_string());
     use astarot_i18n::keys::io_flow as words;
-    let files = core.file_status();
     let (progress, warning) = file_notices(&files);
-    let project = if let Some(notice) = stops.stop_notice() {
+    let project = if stops.stop_notice() == Some(words::STOP_FAILED) {
+        astarot_i18n::keys::node_graph::sidebar::UNCONFIRMED.to_string()
+    } else if let Some(notice) = stops.stop_notice() {
         notice.to_string()
     } else if files.active.is_some() {
         words::FILE_LIVE.to_string()
@@ -177,7 +189,7 @@ fn tick(
     host.pump_then_update(|page| {
         let changed = page.update(layout, caption, language);
         let notices_changed = page.update_notices(project, progress, warning);
-        let redraw = changed || notices_changed || page.saving != files.active;
+        let redraw = audience_changed || changed || notices_changed || page.saving != files.active;
         page.saving = files.active;
         redraw
     })?;
