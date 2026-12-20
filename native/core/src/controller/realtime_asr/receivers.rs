@@ -109,7 +109,10 @@ fn chatbox_texts(socket: &UdpSocket) -> Vec<String> {
     }
 }
 
-fn check_case(case: Case) {
+#[derive(Clone, Copy, PartialEq)]
+enum PreviewMode { Off, Ready, Refused }
+
+fn check_case(case: Case, mode: PreviewMode) {
     use Case::*;
     let listening = case == Listening;
     let source = if listening { Source::Speaker } else { Source::Mic };
@@ -207,7 +210,47 @@ fn check_case(case: Case) {
         assert!(core.select_project(p, core.revoke_delivery()));
     }
     let endpoint = if listening { "/set/enable/transcription_receive" } else { "/set/enable/transcription_send" };
-    let child = if case == CaptionsOnly {
+    let mut stream_release = None;
+    let child = if mode != PreviewMode::Off {
+        let other = FakeAsr::start();
+        *other.behaviour.text.lock().unwrap() = "こん別文".into();
+        other.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
+        let (tx, rx) = channel();
+        *other.behaviour.realtime_final_gate.lock().unwrap() = Some(rx);
+        if mode == PreviewMode::Ready { stream_release = Some(tx); }
+        let generation = {
+            let mut state = core.realtime().state();
+            state.requested[0] = true;
+            advance(&mut state, 0)
+        };
+        let options = Options {
+            base_url: asr.base(),
+            model: speechcpp::Model {
+                id: "Haas-ja-v1.5".into(), languages: vec!["ja".into()], accepts_language: true,
+                detects_language: false, options: Vec::new(),
+            },
+            language: "ja".into(), vocabulary: Vec::new(), silence_duration_ms: None,
+            vad_threshold_percent: None, diarizes: false, limits: Default::default(), diagnostics: None,
+        };
+        let endpoint = Endpoint { cookie: 1, serial: 1, name: "alsa.mic".into(), media_class: "Audio/Source".into() };
+        let session = Session::new(Source::Mic, options, endpoint, Arc::new((*capture).clone()));
+        let delivery = core.realtime_delivery(Source::Mic, generation, &session, false, None, String::new(), None);
+        let (started, attempted) = channel();
+        let session = session.with_preview(&delivery, move |_| {
+            started.send(()).unwrap();
+            if mode == PreviewMode::Refused {
+                return Err("preview_insufficient_memory");
+            }
+            Ok((other.base(), Box::new(())))
+        });
+        session.start().unwrap();
+        delivery.start().unwrap();
+        eventually("preview attempted", || attempted.try_recv().is_ok());
+        if mode == PreviewMode::Ready {
+            eventually("second socket configured", || session.preview_active());
+        }
+        Some((session, delivery))
+    } else if case == CaptionsOnly {
         Some(captions_only(core, &asr, &capture))
     } else {
         assert_eq!(ui.ok(endpoint, None), true);
@@ -223,7 +266,18 @@ fn check_case(case: Case) {
     let sound = if case == Quiet { Sound { level: 600, duration: Duration::from_millis(650) } } else { speech(650) };
     capture.hear(source, &[Sound { level: 0, duration: Duration::from_millis(100) }, sound]);
     eventually("both previews consumed", || core.messages.receivers.lock().unwrap().iter().filter(|s| **s == "display_done").count() == 2);
-    let previews = case.previews();
+    let mut previews = case.previews();
+    if let Some(tx) = stream_release {
+        eventually("both independent previews visible", || ui.on(mark, CAPTION).len() == 2);
+        assert!(ui.on(mark, CAPTION).iter().all(|line| line["result"]["streaming"] == true));
+        assert_eq!(rows(&ui, mark), previews);
+        tx.send(()).unwrap();
+        eventually("preview completion only retires the row", || ui.on(mark, CAPTION).len() == 3);
+        let mut discarded = previews[0].clone();
+        discarded["state"] = json!("discarded");
+        discarded["text"] = json!("");
+        previews.push(discarded);
+    }
     assert_eq!(rows(&ui, mark), previews, "{case:?}");
     let before = std::mem::take(&mut *core.messages.receivers.lock().unwrap());
     let expected = if listening || matches!(case, RouteStopped | CaptionsOnly) {
@@ -292,6 +346,19 @@ fn check_case(case: Case) {
 #[test]
 fn previews_reach_only_display_and_textless_interruption() {
     for &case in CASES {
-        check_case(case);
+        check_case(case, PreviewMode::Off);
     }
+}
+
+#[test]
+fn independent_previews_and_their_completion_reach_no_message_receiver() {
+    for case in [Case::Send, Case::PluginApproved] {
+        check_case(case, PreviewMode::Ready);
+    }
+}
+
+
+#[test]
+fn refused_preview_keeps_ordinary_partials_and_final() {
+    check_case(Case::Send, PreviewMode::Refused);
 }
