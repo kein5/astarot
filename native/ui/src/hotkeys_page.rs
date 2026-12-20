@@ -33,7 +33,8 @@ use crate::settings_frame::{PageUi, sections};
 
 /// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
 /// shown: a key bound for nothing would be taken from every other program for no effect.
-pub const SERVED: [&str; 13] = [
+pub const SERVED: [&str; 14] = [
+    "stop_all",
     "stop_voice",
     "toggle_voice_mute",
     "open_quick_chat",
@@ -65,7 +66,7 @@ pub fn served_actions(config: &Config) -> Vec<&'static str> {
 }
 
 /// The actions of the "Stop and mute" part, first on the page.
-const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
+const STOP: [&str; 3] = ["stop_voice", "toggle_voice_mute", "stop_all"];
 /// The action of the "Quick Chat" part, shown on the Hotkeys page alongside "Stop and mute"
 /// because Quick Chat carries the default shortcut.
 const QUICK_CHAT: &str = "open_quick_chat";
@@ -97,6 +98,7 @@ const TRIAL: &str = "hotkeys_page.trial";
 /// The row of an action, by its id among the settings the search finds.
 pub fn row_id(action: &str) -> &'static str {
     match action {
+        "stop_all" => "hotkeys.stop_all",
         "stop_voice" => "hotkeys.stop_voice",
         "toggle_voice_mute" => "hotkeys.toggle_voice_mute",
         "open_quick_chat" => "hotkeys.open_quick_chat",
@@ -125,6 +127,7 @@ pub fn row_id(action: &str) -> &'static str {
 /// The name of an action, as its row says it.
 pub fn action_label(action: &str) -> String {
     match action {
+        "stop_all" => astarot_i18n::keys::io_flow::STOP_ALL.to_string(),
         "stop_voice" => text::stop_voice::LABEL.to_string(),
         "toggle_voice_mute" => text::toggle_voice_mute::LABEL.to_string(),
         "open_quick_chat" => quick_chat::LABEL.to_string(),
@@ -715,6 +718,8 @@ mod tests {
         assert_eq!(ids.len(), SERVED.len());
         assert!(!ids.contains(&"hotkeys.other"));
         assert_eq!(STOP.len() + 1 + TOGGLES.len() + TALK_AI_HOTKEYS.len(), SERVED.len());
+        assert!(STOP.contains(&"stop_all"));
+        assert_eq!(action_label("stop_all"), "Stop all");
         assert!(SERVED.contains(&QUICK_CHAT));
         assert_eq!(action_label(QUICK_CHAT), "Open quick chat");
         assert_eq!(action_label("toggle_translation"), "Toggle Translation");

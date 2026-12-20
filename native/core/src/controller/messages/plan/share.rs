@@ -83,6 +83,8 @@ pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::
     if !project.portable(engines) || project.share() != *data {
         return Err(InvalidData.into());
     }
+    let mut project = project;
+    project.enforce_consent(true);
     Ok(project)
 }
 

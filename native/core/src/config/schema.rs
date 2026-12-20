@@ -514,7 +514,8 @@ pub const SAVED_PHRASE_AUDIO_NAME_MAX_CHARS: usize = 255;
 pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 2] = ["file", "recording"];
 
 /// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
-const HOTKEY_ACTIONS: [&str; 9] = [
+const HOTKEY_ACTIONS: [&str; 10] = [
+    "stop_all",
     "open_quick_chat",
     "toggle_vrct_visibility",
     "toggle_translation",
@@ -1210,6 +1211,8 @@ pub fn keys() -> Vec<Key> {
         // (#1572, decision ★6 (a)): true until then. An update keeps it off
         // (Config::migrate_first_run_setup_auto_open).
         key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
+        key("WORKFLOW_CARD_DISMISSED", b()),
+        key("WORKFLOW_SIDEBAR_COLLAPSED", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1499,6 +1502,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
         ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
+        ("WORKFLOW_CARD_DISMISSED", json!(false)),
+        ("WORKFLOW_SIDEBAR_COLLAPSED", json!(false)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),
