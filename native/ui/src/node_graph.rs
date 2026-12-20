@@ -686,6 +686,11 @@ impl NodeGraphViewState {
         }
     }
 
+    fn is_applied(project: &Project, projects: &Projects) -> bool {
+        // A library refresh can replace a clean draft while the previous revision keeps running.
+        projects.active.as_ref().unwrap_or(&projects.default) == project
+    }
+
     fn is_dirty(&self, projects: &Projects) -> bool {
         if self.current_plan_id == 0 {
             return false;
@@ -883,7 +888,9 @@ impl NodeGraphViewState {
                 } else if self.add_dialog.is_open() {
                     self.add_dialog.close();
                 }
-            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0 {
+            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
+                && !(matches!(self.drawer, DetailDrawer::Search) && self.search.editing_query())
+            {
                 if ui.take_key(Key::Undo) {
                     self.undo_current();
                 } else if ui.take_key(Key::Redo) {
@@ -898,8 +905,7 @@ impl NodeGraphViewState {
         let dirty = self.is_dirty(cx.projects);
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
         let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
-            && self.current_plan_id == active_plan_id
-            && !dirty;
+            && !dirty && Self::is_applied(&project_snapshot, cx.projects);
         let workflow_running = displayed_is_active
             && any_live
             && !self.stop_pending
@@ -1705,8 +1711,7 @@ impl NodeGraphViewState {
             .as_ref()
             .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
         let project = self.current_project(cx.projects);
-        let active_ref = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
-        let is_applied = active_ref == &project;
+        let is_applied = Self::is_applied(&project, cx.projects);
         let state_label = if !project.unresolved.is_empty() {
             ng::STATE_READ_ONLY
         } else if dirty {
@@ -2978,10 +2983,57 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn search_history_does_not_edit_the_open_workflow() {
+        use cpui::{App, Context, Key, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Edited".into());
+        view.open_search();
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(),
+                    projects: &self.1,
+                    voice: &VoiceState::default(),
+                    voice_ready: true,
+                    audience: &LiveAudienceSummary::default(),
+                    width: 1200.0,
+                    height: 700.0,
+                });
+            }
+        }
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        let mut host = Host(view, projects);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        ctx.input.text = "mic".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.0.search.query, "mic");
+        for (key, query) in [(Key::Undo, ""), (Key::Redo, "mic")] {
+            ctx.input.push_key(key);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.0.current_project(&host.1).name, "Edited");
+            assert_eq!(host.0.search.query, query);
+        }
+        host.0.close_search();
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.0.current_project(&host.1).name, host.1.saved[0].name);
+    }
+
+    #[test]
     fn library_refresh_updates_clean_drafts_but_preserves_local_edits_and_missing_sources() {
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
         view.switch_plan(1, &projects);
+        projects.active = Some(projects.saved[0].clone());
+        assert!(NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
         projects.saved[0].revision += 1;
         projects.saved[0].name = "External".into();
         view.template_dialog.open_dialog();
@@ -2994,6 +3046,7 @@ pub(crate) mod tests {
         assert_eq!(view.template_dialog.selected, WorkflowTemplate::Listening);
         assert!(view.selected_node.is_none());
         assert_eq!(view.current_project(&projects), projects.saved[0]);
+        assert!(!NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
         assert!(!view.is_dirty(&projects));
         view.switch_plan(2, &projects);
         view.rename_current_plan("Local".into());
