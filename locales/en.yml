@@ -5113,6 +5113,7 @@ cpui:
         state_on: "ON"
         state_off: "OFF"
 node_graph:
+    row_actions: "Right-click or press Shift+F10 for actions"
     sidebar:
         checklist: "Review setup"
         close_setup: "Dismiss setup card"

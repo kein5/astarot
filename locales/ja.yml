@@ -5098,6 +5098,7 @@ cpui:
         state_on: "ON"
         state_off: "OFF"
 node_graph:
+    row_actions: "右クリックかShift+F10で操作を開きます"
     sidebar:
         checklist: "設定状況を見る"
         close_setup: "初回設定を閉じる"

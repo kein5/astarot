@@ -564,7 +564,7 @@ impl NodeGraphViewState {
                 } else {
                     name
                 };
-                (title, format!("· {detail}"), running)
+                (title, detail, running)
             })
             .collect();
         let rename = words::RENAME.to_string();
@@ -617,6 +617,7 @@ impl NodeGraphViewState {
                 }],
             })
             .collect();
+        self.sidebar.rows.0.context_actions();
         let event = self.sidebar.rows.0.show(
             ui,
             t,
@@ -627,7 +628,7 @@ impl NodeGraphViewState {
                 open: &words::WORKFLOWS.to_string(),
                 selected: &words::SELECTED.to_string(),
                 pending: &words::PENDING.to_string(),
-                menu: &words::MENU.to_string(),
+                menu: &ng::ROW_ACTIONS.to_string(),
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
