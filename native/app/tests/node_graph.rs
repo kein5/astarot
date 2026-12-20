@@ -1521,10 +1521,7 @@ fn click_graph_control(
     ctx.input.pointer = None;
 }
 
-#[test]
-fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
-    let _lang = astarot_i18n::testing::use_language("ja");
-    let run = TestRealtime::start();
+fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
     let default = run.realtime.backend().core().default_project();
     let saved = (1..=100)
         .map(|id| {
@@ -1554,7 +1551,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         notice: None,
     };
 
-    let mut host = LargeGraphHost {
+    LargeGraphHost {
         stops: 0,
         theme: SegalTheme::dark_studio(),
         view: NodeGraphView::new(),
@@ -1570,7 +1567,79 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             has_external_audience: true,
             ..Default::default()
         },
-    };
+    }
+}
+
+#[test]
+fn changing_output_keeps_status_bar_controls_in_place() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let idle = ng::LIVE_STRIP_IDLE.to_string();
+    let live = ng::sidebar::CAPTIONS.to_string();
+    let long = ng::sidebar::CHAT.to_string().repeat(12);
+    for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200)] {
+        let mut host = sidebar_host(&run);
+        host.width = width;
+        host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+        let mut baseline = None;
+        for state in ["idle", "live", "long", "failed", "mixed", "idle"] {
+            host.audience = LiveAudienceSummary::default();
+            if state == "mixed" {
+                host.audience.active_routes = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER]
+                    .map(|key| key.to_string()).to_vec();
+                host.audience.recording_files = Some(7);
+            } else if state == "live" {
+                host.audience.active_routes.push(live.clone());
+            } else if state == "long" {
+                host.audience.active_routes.push(long.clone());
+            }
+            host.projects.last_stop = matches!(state, "failed" | "mixed").then_some((1, false));
+            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            let has = |text: &str| tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(text)));
+            assert_eq!(has(&idle), state == "idle", "{width} {scale} {state}");
+            assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some(&idle)));
+            match state {
+                "live" => assert!(has(&live)),
+                "long" => assert!(has(&long)),
+                "failed" | "mixed" => assert!(has(&ng::sidebar::UNCONFIRMED.to_string())),
+                _ => assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Status && n.label() == Some(&idle))),
+            }
+            let bounds = |key: astarot_i18n::Key| tree.nodes.iter()
+                .find_map(|(_, n)| (n.label()? == key.to_string()).then(|| n.bounds()).flatten())
+                .unwrap_or_else(|| panic!("missing {key} at {width} {scale} {state}"));
+            let percent = tree.nodes.iter().find_map(|(_, n)| {
+                let value = n.value()?.trim().strip_suffix('%')?;
+                value.parse::<i32>().ok()?;
+                n.bounds()
+            }).expect("zoom percentage");
+            let bell = if has(&ng::UNREAD_NOTIFICATIONS.to_string()) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
+            let controls = [bounds(ng::GRAPH_ZOOM), percent, bounds(ng::RESET_ZOOM),
+                bounds(ng::FIT_VIEW), bounds(bell), bounds(flow_text::STOP_ALL)];
+            eprintln!("bar {width} {scale} {state} {controls:?}");
+            assert_eq!(controls.last().unwrap().x1, f64::from(width));
+            assert_eq!(baseline.get_or_insert(controls), &controls);
+            for (_, node) in &tree.nodes {
+                if let Some(rect) = node.bounds()
+                    && rect.y0 >= controls[5].y0
+                    && (node.role() == Role::Status || node.label() == Some(&flow_text::FILE_LIVE.to_string())
+                        || node.label() == Some(&ng::LIVE_AUDIENCE_RECORDING.to_string()))
+                {
+                    assert!(rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
+                }
+            }
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
     let two_routes = host.audience.clone();
     for (w, h, scale, failed, shot) in [
         (1280., 720., 100, false, "sidebar-live"),

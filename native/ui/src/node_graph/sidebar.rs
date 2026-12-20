@@ -72,7 +72,6 @@ pub(super) struct Sidebar {
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
     zoom_drag: bool,
-    zoom_open: bool,
     pub(super) focus_bell: bool,
 }
 
@@ -275,14 +274,13 @@ impl NodeGraphViewState {
         self.sidebar.unread = true;
     }
 
-    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, focus: bool) {
+    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         use astarot_core::controller::messages::plan::view_state::{ZOOM_MIN, ZOOM_MAX};
         let mut value = self.canvas.camera.zoom_percent();
         let response = ui.row().w((cx.width * 0.18).clamp(142., 252.)).children(|ui| {
             segal_cpui::percent_slider(ui, cx.theme, &ng::GRAPH_ZOOM.to_string(), &mut value,
                 (ZOOM_MIN * 100.).round() as i32..=(ZOOM_MAX * 100.).round() as i32)
         });
-        if focus { ui.focus(&response); }
         if !blocked && response.changed() {
             let v = self.canvas.viewport;
             self.canvas.camera.zoom_at(v.w * 0.5, v.h * 0.5, value as f32 / 100.);
@@ -393,36 +391,12 @@ impl NodeGraphViewState {
                     });
                     self.sidebar.notice_rect = None;
                     if graph && self.sidebar.page == Page::Graph && cx.width > super::canvas::VERTICAL_BREAKPOINT {
-                        if cx.audience.any_live() && cx.width < 960. {
-                            let label = format!("{}  {}%", ng::GRAPH_ZOOM, self.canvas.camera.zoom_percent());
-                            let zoom = ui.button("").small().icon(IconName::ZoomIn).icon_only().ghost().aria_label(&label).tooltip(&label).response();
-                            if !blocked && zoom.clicked() {
-                                self.sidebar.notifications_open = false;
-                                self.sidebar.zoom_open = !self.sidebar.zoom_open;
-                            }
-                            if self.sidebar.zoom_open && !blocked {
-                                if ui.take_key(Key::Escape) {
-                                    self.sidebar.zoom_open = false;
-                                    ui.focus(&zoom);
-                                } else {
-                                    let anchor = zoom.rect();
-                                    let rect = cpui::Rect::new((anchor.x - 280.).max(4.), (anchor.y - 62.).max(0.), 292., 56.);
-                                    self.sidebar.notice_rect = Some(rect);
-                                    ui.overlay(cpui::Place::At(rect.x,rect.y)).w(rect.w).h(rect.h).bg(t.palette.surface_elevated)
-                                        .rounded(t.radii.control).children(|ui| {
-                                            ui.row().fill().items_center().gap(6.).px(8.).children(|ui| self.zoom_controls(ui,cx,blocked,zoom.clicked()));
-                                        });
-                                }
-                            }
-                        } else {
-                            self.sidebar.zoom_open = false;
-                            self.zoom_controls(ui, cx, blocked, false);
-                        }
+                        self.zoom_controls(ui, cx, blocked);
                     }
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
                     if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
-                    if bell.clicked() && !blocked { self.sidebar.zoom_open = false; self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
+                    if bell.clicked() && !blocked { self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
                     if self.sidebar.notifications_open && !blocked {
                         self.sidebar.unread = false;
                         let r = bell.rect();
