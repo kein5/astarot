@@ -199,7 +199,11 @@ fn describe_node(
     } else {
         NodeCardState::Running
     };
-    let status_line = format_card_status_line(&node.kind, card_state, &summary);
+    let status_line = if !enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
+        format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else {
+        format_card_status_line(&node.kind, card_state, &summary)
+    };
     let needs_confirm = requires_consent_kind(&node.kind);
 
     let (in_ports, out_ports) = ports_for_kind(&node.kind);

@@ -6,34 +6,14 @@
 mod common;
 
 use common::Ui;
+use common::readiness::{ENDPOINT, readiness_reply, request_readiness, send_readiness};
 use serde_json::{Value, json};
 
-const ENDPOINT: &str = "/get/data/feature_readiness";
 const SWITCHES: [&str; 6] = ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"];
 
 /// The first answer on the endpoint after `from` whose result matches.
 fn readiness_after(ui: &Ui, from: usize, what: &str, matches: impl Fn(&Value) -> bool) -> Value {
     ui.wait_from(from, what, |line| line["endpoint"] == ENDPOINT && line["status"] == 200 && matches(&line["result"]))["result"].clone()
-}
-
-// Watch::run sends changes on this same endpoint without a request id.
-fn send_readiness(ui: &Ui) -> (usize, String) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(1);
-    let id = format!("readiness-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let from = ui.send_raw(&json!({ "endpoint": ENDPOINT, "request_id": id }).to_string());
-    (from, id)
-}
-
-fn readiness_reply(ui: &Ui, from: usize, id: &str) -> Value {
-    let answer = ui.wait_from(from, id, |line| line["endpoint"] == ENDPOINT && line["request_id"] == id);
-    assert_eq!(answer["status"], 200, "{id}: {answer}");
-    answer["result"].clone()
-}
-
-fn request_readiness(ui: &Ui) -> Value {
-    let (from, id) = send_readiness(ui);
-    readiness_reply(ui, from, &id)
 }
 
 #[test]
@@ -49,6 +29,18 @@ fn readiness_reply_skips_a_push_and_an_earlier_reply() {
     ui.ok("/set/data/voice_settings", Some(json!({ "mode": "off" })));
     let (_, current) = send_readiness(&ui);
     assert_eq!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
+}
+
+#[test]
+fn readiness_reply_skips_an_earlier_reply_even_without_a_leading_push() {
+    let ui = Ui::start();
+    ui.ready();
+    let (from, earlier) = send_readiness(&ui);
+    assert_eq!(readiness_reply(&ui, from, &earlier)["tts"]["reason"], "tts_source");
+
+    ui.ok("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": "Speakers" })));
+    let (_, current) = send_readiness(&ui);
+    assert_ne!(readiness_reply(&ui, from, &current)["tts"]["reason"], "tts_source");
 }
 
 #[test]

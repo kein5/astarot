@@ -63,7 +63,11 @@ pub struct FakeVoice(Arc<Inner>);
 impl FakeVoice {
     pub fn new() -> Self {
         let fake = Self::default();
-        *fake.0.worker.lock().unwrap() = PathBuf::from(env!("CARGO_BIN_EXE_fake-rvc-worker"));
+        // Cargo only builds the stand-in binaries for integration tests.
+        // Core unit tests use the same in-memory devices without workers.
+        if let Some(worker) = option_env!("CARGO_BIN_EXE_fake-rvc-worker") {
+            *fake.0.worker.lock().unwrap() = PathBuf::from(worker);
+        }
         fake
     }
 
@@ -346,7 +350,7 @@ impl VoicePlatform for FakeVoice {
         self.0.voicevox_launcher.lock().unwrap().clone().unwrap_or_else(|| Arc::new(OwnedLauncher))
     }
     fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
-        let built = PathBuf::from(env!("CARGO_BIN_EXE_fake-voicevox-worker"));
+        let built = PathBuf::from(option_env!("CARGO_BIN_EXE_fake-voicevox-worker")?);
         if !built.as_os_str().is_empty() {
             return Some(built);
         }
