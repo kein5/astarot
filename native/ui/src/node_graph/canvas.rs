@@ -788,7 +788,7 @@ impl GraphCanvas {
                                 (lx, ly),
                                 camera.zoom,
                                 title,
-                                glyph,
+                                |p, center, color| super::card_frame::draw_kind_icon(p, glyph, center, color),
                                 color,
                                 in_c,
                                 out_c,
@@ -1702,7 +1702,6 @@ fn render_node_widget(
 
                 let spec = CardFrameSpec {
                     title: &title,
-                    icon_glyph,
                     icon_color,
                     needs_confirm_badge: needs_confirm,
                     toggle_on,
@@ -1719,7 +1718,7 @@ fn render_node_widget(
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                 };
-                paint_card_frame(p, &theme_copy, &spec);
+                paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
             });
             result = Some(resp);
         });
