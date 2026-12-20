@@ -107,7 +107,9 @@ impl ScrollAnchor {
             || input.touch_scroll
             || input.down
             || input.keys.iter().any(|k| matches!(k, Key::Tab | Key::PageUp | Key::PageDown | Key::Home | Key::End));
-        let offset_changed = self.last.is_some_and(|l| (metrics.offset - l.offset).abs() > 0.01);
+        // On first layout a reveal can already have moved the offset while rects
+        // still describe the unscrolled page. Do not pin a row from that stale layout.
+        let offset_changed = (metrics.offset - self.last.map_or(0.0, |l| l.offset)).abs() > 0.01;
         let clamped_by_shrink = offset_changed
             && !user_scroll_input
             && self.last.is_some_and(|l| {
@@ -227,6 +229,36 @@ mod tests {
             self.anchor.end_in(ui, &area, false);
             self.scroll_offset = ui.scroll_offset(&area);
         }
+    }
+
+    #[test]
+    fn first_frame_reveal_is_not_undone_by_the_previous_layout() {
+        struct Reveal(ScrollAnchor, bool, f32);
+        impl App for Reveal {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.begin();
+                let (_, area) = ui.scroll().fill().children_with_response(|ui| {
+                    for i in 0..10 {
+                        let (_, row) = ui.column().w_fill().h(100.).children_with_response(|_| {});
+                        self.0.add(&row, AnchorKind::Section);
+                        if i == 8 {
+                            self.2 = row.rect().y;
+                            if self.1 {
+                                ui.scroll_into_view(&row);
+                            }
+                        }
+                    }
+                });
+                self.0.end_in(ui, &area, std::mem::take(&mut self.1));
+            }
+        }
+        let mut app = Reveal(ScrollAnchor::new(), true, 0.);
+        let mut ctx = Context::new(cpui::Theme::dark());
+        let mut target = Offscreen::new(400., 300., 1.).unwrap();
+        for _ in 0..7 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!((0.0..=200.).contains(&app.2), "target y={}", app.2);
     }
 
     #[test]

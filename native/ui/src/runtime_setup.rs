@@ -506,7 +506,7 @@ impl RuntimeSetup {
                 ui.text(tr!(model_text::DESTINATION)).text_size(small);
                 ui.text(&runtime.destination).mono().text_size(small).selectable();
 
-                ui.checkbox(&mut review.consent, tr!(text::CONSENT));
+                crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
                 let (back_words, start_words) = (model_text::BACK.to_string(), text::START.to_string());
                 (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, review.consent, busy);
             });

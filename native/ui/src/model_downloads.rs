@@ -1823,6 +1823,10 @@ impl ModelDownloads {
         }
     }
 
+    pub(crate) fn reveal_catalog(&self, ui: &mut Ui<'_>, page: &mut crate::settings_frame::PageUi<'_>) {
+        page.reveal_item(ui, "models.catalog", self.scroll_anchors.first().map(|(card, _)| card), !self.fetch.catalog_answered());
+    }
+
     /// Hands the card containers drawn in this pass to a settings page's scroll anchor so banners
     /// or notices changing height above the catalog do not shift the viewed card.
     pub fn register_scroll_anchors(&mut self, page: &mut crate::settings_frame::PageUi<'_>) {
@@ -2422,13 +2426,13 @@ impl ModelDownloads {
                     ui.text(url).mono().text_size(theme.typography.description).selectable();
                 }
 
-                ui.checkbox(&mut review.consent, tr!(text::CONSENT));
+                crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
                 // One more box per restriction, each ticked on its own. A kind without words
                 // has no box, so it can never be acknowledged.
                 for kind in model.restrictions.iter().filter(|kind| RESTRICTIONS.contains(&kind.as_str())) {
                     let Some(words) = model.restriction_words(kind, "acknowledge") else { continue };
                     let mut ticked = review.acknowledged.contains(kind);
-                    if ui.checkbox(&mut ticked, words).changed() {
+                    if crate::first_run::wrapped_checkbox(ui, theme, &mut ticked, &words, false).changed() {
                         if ticked {
                             review.acknowledged.insert(kind.clone());
                         } else {

@@ -948,6 +948,7 @@ impl SettingsFrame {
                     anchors: &mut self.page_anchor,
                     anchor_reset: &mut self.anchor_reset,
                     has_content: false,
+                    waiting_for_content: false,
                 };
                 page_ui.stops.begin();
                 page_ui.anchors.begin();
@@ -991,6 +992,7 @@ pub struct PageUi<'f> {
     anchors: &'f mut ScrollAnchor,
     anchor_reset: &'f mut bool,
     has_content: bool,
+    waiting_for_content: bool,
 }
 
 impl<'f> PageUi<'f> {
@@ -1043,6 +1045,7 @@ impl<'f> PageUi<'f> {
                 ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
             })
         });
+        self.waiting_for_content = false;
         let (result, response) = ui.key(("settings-section", name), |ui| {
             let container = ui.column().w_fill();
             let container = if marked {
@@ -1054,7 +1057,7 @@ impl<'f> PageUi<'f> {
         });
         self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
-            if std::mem::take(&mut reveal.scroll) {
+            if !self.waiting_for_content && std::mem::take(&mut reveal.scroll) {
                 *self.anchor_reset = true;
                 ui.scroll_into_view(&response);
             }
@@ -1069,6 +1072,21 @@ impl<'f> PageUi<'f> {
             }
         }
         result
+    }
+
+    /// A loading placeholder has no useful scroll destination. Reveal the first
+    /// loaded item once, unless the user already moved away from the landing.
+    pub(crate) fn reveal_item(&mut self, ui: &mut Ui<'_>, id: &str, first: Option<&Response>, loading: bool) {
+        let Some(reveal) = self.reveal.as_mut().filter(|r| r.entry.id == id && r.scroll) else { return };
+        if !reveal.landing || ui.input().scroll != 0.0 {
+            reveal.scroll = false;
+        } else if let Some(item) = first {
+            *self.anchor_reset = true;
+            ui.scroll_into_view(item);
+            reveal.scroll = false;
+        } else {
+            self.waiting_for_content = loading;
+        }
     }
 
     /// Tells the frame of a control of the page that takes the keyboard, in Tab order, so that

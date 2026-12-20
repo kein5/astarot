@@ -871,6 +871,12 @@ impl Default for TemplateDialog {
     }
 }
 
+// Reserve a full line box for each font, including Japanese ascenders and descenders.
+fn template_layout(title: f32, flow: f32) -> (f32, f32) {
+    let flow_y = 8.0 + (title * 1.5).ceil();
+    (flow_y, (flow_y + (flow * 1.5).ceil() + 5.0).max(52.0))
+}
+
 impl TemplateDialog {
     pub fn open_dialog(&mut self) {
         self.open = true;
@@ -900,8 +906,8 @@ impl TemplateDialog {
             .children(|ui| {
                 ui.column()
                     .w_fill()
-                    .max_w(560.0)
-                    .h_fill().max_h(540.0)
+                    .max_w(560.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
+                    .h_fill().max_h(540.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
                     .bg(theme.palette.rail)
                     .rounded(theme.radii.control + 4.0)
                     .border(1.0, theme.palette.border)
@@ -948,8 +954,9 @@ impl TemplateDialog {
                                     const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
                                     let title_sz = theme.typography.body;
                                     let flow_sz = theme.typography.description;
+                                    let (flow_y, row_height) = template_layout(title_sz, flow_sz);
                                     let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
-                                        ui.canvas(Sizing::FILL, 52.0)
+                                        ui.canvas(Sizing::FILL, row_height)
                                             .keys(&TPL_ROW_KEYS)
                                             .aria_role(Role::Button)
                                             .aria_label(&aria)
@@ -979,7 +986,7 @@ impl TemplateDialog {
                                                 let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
                                                 let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
                                                 p.text(tf, (12.0, 8.0), &t_fit, palette.text);
-                                                p.text(ff, (12.0, 29.0), &f_fit, palette.secondary_text);
+                                                p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
                                     let activated = resp.clicked()
@@ -1068,6 +1075,14 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn enlarged_template_keeps_both_lines_inside_the_row() {
+        let (second, height) = template_layout(28., 24.);
+        assert!(second >= 8. + 42.);
+        assert!(height >= second + 36.);
+        assert_eq!(template_layout(14., 12.), (29., 52.));
+    }
 
     fn sample_project_with_config() -> Project {
         let dir = tempfile::tempdir().unwrap();
