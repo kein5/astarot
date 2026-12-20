@@ -5300,6 +5300,7 @@ node_graph:
         port_reply_voice: "Reply voice"
         port_reply_text: "Reply text"
         port_text_short: "Text"
+        status_consent_required: "Consent required"
         status_prefix_off: "Off"
         status_prefix_stopped: "Stopped"
         status_prefix_safe_mode: "Stopped by safe mode"

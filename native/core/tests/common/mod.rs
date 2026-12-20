@@ -9,6 +9,7 @@ pub mod fake_osc;
 pub mod fake_tts;
 pub mod fake_voice;
 pub mod net;
+pub mod readiness;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
