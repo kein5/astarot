@@ -76,6 +76,22 @@ fn handle(mut stream: TcpStream, mode: &str, diarization: bool) {
         if line.starts_with("GET /health ") {
             return respond(&mut stream, "200 OK", "application/json", "", br#"{"status":"ok"}"#);
         }
+        if mode.starts_with("haas") {
+            let preview = mode.ends_with("_preview");
+            let mut rows = vec![
+                serde_json::json!({"id":"vad","speech":{"task":"detection","device":"CPU"}}),
+                serde_json::json!({"id":"Haas-ja-v1.5","speech":{"task":"recognition","device":"Vulkan0"}}),
+            ];
+            if preview {
+                let chunk = if mode.starts_with("haas_mismatch") { 80 } else { 160 };
+                rows[1]["defaults"] = serde_json::json!({"chunk_size_ms":chunk, "right_context_ms":640});
+            }
+            if diarization {
+                rows.push(serde_json::json!({"id":"who","speech":{"task":"diarization","device":"CPU"}}));
+            }
+            let body = serde_json::json!({"data": rows}).to_string();
+            return respond(&mut stream, "200 OK", "application/json", "", body.as_bytes());
+        }
         let mut tasks = if mode == "asr" { vec!["recognition", "detection"] } else { vec!["synthesis"] };
         if mode == "asr" && diarization {
             tasks.push("diarization");
@@ -174,7 +190,16 @@ fn main() {
         std::process::exit(2);
     }
     without_loader();
-    let mode = stem(args.get(2));
+    let mut mode = stem(args.get(2));
+    if mode.starts_with("haas") {
+        let preview = args.iter().any(|arg| arg == "--asr.chunk-size-ms");
+        let name = if preview { "preview.args" } else { "regular.args" };
+        std::fs::write(Path::new(&args[2]).with_file_name(name), args.join(" ")).unwrap();
+        if preview {
+            if mode == "haas_fail" { std::process::exit(1); }
+            mode.push_str("_preview");
+        }
+    }
     if let Some(model) = args.get(2) {
         let _ = HELD.set(format!("{model}.held"));
     }

@@ -1,5 +1,8 @@
 //! One owned speech.cpp server: started once, watched until it ends.
 
+mod preview;
+pub use preview::PreviewServer;
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -123,7 +126,7 @@ pub enum Binary {
     /// checked against the pinned hashes at each start. Which build runs is chosen per start
     /// ([`crate::builds`]).
     Bundled(Vec<PathBuf>),
-    /// A given executable, unchecked and never asked for its devices. For tests.
+    /// A given executable for tests. Only preview admission asks it for GPU memory.
     Fixed(PathBuf),
 }
 
@@ -245,6 +248,8 @@ impl Done {
 }
 
 struct Shared {
+    preview_device: Option<String>,
+    preview: Option<Arc<SpeechServer>>,
     health: Health,
     options: StartOptions,
     /// The bundled build this start runs; None for a fixed executable or before the choice.
@@ -267,6 +272,8 @@ impl Shared {
 }
 
 struct Inner {
+    // Only a dedicated preview has a required device. Never fall back to CPU here.
+    streaming: Option<String>,
     profile: Profile,
     launch: Launch,
     hooks: Hooks,
@@ -285,7 +292,13 @@ pub struct SpeechServer {
 
 impl SpeechServer {
     pub fn new(profile: Profile, options: StartOptions, launch: Launch, hooks: Hooks) -> SpeechServer {
+        Self::with_preview_device(profile, options, launch, hooks, None)
+    }
+
+    fn with_preview_device(profile: Profile, options: StartOptions, launch: Launch, hooks: Hooks, streaming: Option<String>) -> Self {
         let shared = Shared {
+            preview_device: None,
+            preview: None,
             health: Health::stopped(),
             options,
             build: None,
@@ -300,6 +313,7 @@ impl SpeechServer {
         };
         SpeechServer {
             inner: Arc::new(Inner {
+                streaming,
                 profile,
                 launch,
                 hooks,
@@ -388,6 +402,9 @@ impl SpeechServer {
             let mut shared = self.inner.shared.lock().unwrap();
             self.inner.stop.store(true, Ordering::SeqCst);
             shared.health.base_url = None;
+            if let Some(child) = &shared.preview {
+                child.stop();
+            }
             if matches!(shared.health.state, State::Preparing | State::Ready) {
                 shared.health.state = State::Stopping;
             }
@@ -419,7 +436,12 @@ impl SpeechServer {
                 let _ = thread.join();
             }
         }
-        finished && self.inner.shared.lock().unwrap().cleanup_ok
+        let shared = self.inner.shared.lock().unwrap();
+        let preview = shared.preview.clone();
+        let clean = finished && shared.cleanup_ok;
+        drop(shared);
+        let closed = preview.is_none_or(|child| child.close(deadline.saturating_duration_since(Instant::now())));
+        clean && closed
     }
 }
 
@@ -527,7 +549,11 @@ impl Inner {
     }
 
     fn arguments(&self, options: &StartOptions) -> Vec<String> {
-        arguments(options)
+        let mut args = arguments(options);
+        if self.streaming.is_some() {
+            args.extend(["--asr.chunk-size-ms", "160", "--asr.right-context-ms", "640"].map(str::to_owned));
+        }
+        args
     }
 
     /// The server answered on `port`: check what it serves, then warm it up off this thread.
@@ -564,6 +590,13 @@ impl Inner {
         expected.sort_unstable();
         if tasks != expected {
             return Err(Failure::new(Code::SpeechServerModelTasks, READY, "tasks_mismatch"));
+        }
+        if let Some(device) = &self.streaming {
+            if preview::model_device(rows, true) != Some(device.as_str()) {
+                return Err(Failure::new(Code::SpeechServerReadiness, READY, "preview_defaults_or_device"));
+            }
+        } else if self.profile == Profile::Asr {
+            self.shared.lock().unwrap().preview_device = preview::model_device(rows, false).map(str::to_owned);
         }
         if !self.profile.recognizes() {
             if let (Some(hook), Some(pid)) = (&self.hooks.on_listener, self.shared.lock().unwrap().pid) {
@@ -794,6 +827,14 @@ impl Inner {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), RunFailure> {
             let deadline = Instant::now() + self.launch.start_timeout;
             let Some(binary) = self.binary()? else { return Ok(()) };
+            if let Some(device) = &self.streaming {
+                if self.stopping() { return Ok(()); }
+                if self.shared.lock().unwrap().options.device != *device {
+                    return Err(Failure::new(Code::SpeechServerDeviceFailed, LAUNCH, "preview_device_changed").into());
+                }
+                let rows = device_rows(&binary, &self.launch.environment).unwrap_or_default();
+                preview::check_memory(&rows, device).map_err(|code| Failure::new(code, LAUNCH, "preview_gpu_memory"))?;
+            }
             Ok(self.watch(binary, deadline, &mut warm, &mut lines)?)
         }));
         let watched = match outcome {
@@ -804,7 +845,14 @@ impl Inner {
         let cleanup = Instant::now();
 
         // End the warm-up first: it holds a request to the child that is about to go.
-        let token = self.shared.lock().unwrap().warm_token.clone();
+        let token = {
+            let mut shared = self.shared.lock().unwrap();
+            shared.preview_device = None;
+            if let Some(child) = &shared.preview {
+                child.stop();
+            }
+            shared.warm_token.clone()
+        };
         if let Some(token) = token {
             token.cancel();
         }
