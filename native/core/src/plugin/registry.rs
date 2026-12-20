@@ -133,6 +133,7 @@ pub(super) fn install(
     root: &Path,
     folder: Option<&Path>,
     replace: Option<&Entry>,
+    host: &super::Host,
 ) -> io::Result<Entry> {
     let (manifest, bytes) = if let Some(folder) = folder {
         let raw = project_file::read(&folder.join("plugin.json"))?;
@@ -198,7 +199,15 @@ pub(super) fn install(
     }
     result?;
     if let Some(previous) = replace {
-        let _ = fs::remove_dir_all(previous.dir(root)?);
+        // The index now blocks new launches of the old copy. Release running
+        // processes before removing their files, particularly on Windows.
+        host.cancel_installation(&previous.installation);
+        if let Err(error) = remove_copy(root, previous) {
+            // Only discard the staged copy once the prior entry is visible again.
+            save(&path, Some(&serde_json::to_value(&index)?), &old)?;
+            remove_copy(root, &entry)?;
+            return Err(error);
+        }
     }
     Ok(entry)
 }
@@ -208,12 +217,14 @@ pub(super) fn remove(root: &Path, entry: &Entry) -> io::Result<()> {
     if index.remove(&entry.manifest.id).as_ref() != Some(entry) {
         return Err(InvalidData.into());
     }
-    let dir = entry.dir(root)?;
     // Retain the entry on a cleanup error so the user can retry.
-    match fs::remove_dir_all(dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
+    remove_copy(root, entry)?;
     save(&path, old.as_ref(), &index)
+}
+fn remove_copy(root: &Path, entry: &Entry) -> io::Result<()> {
+    match fs::remove_dir_all(entry.dir(root)?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }

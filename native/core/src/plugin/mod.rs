@@ -32,11 +32,7 @@ impl Core {
         folder: Option<&Path>,
         replace: Option<&Entry>,
     ) -> io::Result<Entry> {
-        let entry = registry::install(&self.plugin_root(), folder, replace)?;
-        if let Some(old) = replace {
-            self.plugins.cancel_installation(&old.installation)
-        }
-        Ok(entry)
+        registry::install(&self.plugin_root(), folder, replace, &self.plugins)
     }
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
         self.plugins.cancel_installation(&entry.installation);

@@ -37,6 +37,7 @@ struct Frame {
 struct State {
     generation: u64,
     stopped: bool,
+    closing: bool,
     children: BTreeMap<String, (Grant, Child)>,
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
@@ -103,6 +104,12 @@ impl Host {
             registry::save(&file, Some(&serde_json::to_value(&grants)?), &before)?;
             return Err(error);
         }
+        // A child can already have exited while its result is still waiting for OSC.
+        for grant in previous.graph.grants.values().filter(|g| removed(g)) {
+            state
+                .failures
+                .insert((grant.plan(), grant.node().into()), Fault::Permission);
+        }
         state.children.retain(|_, (grant, child)| {
             if !removed(grant) {
                 return true;
@@ -111,6 +118,18 @@ impl Host {
             false
         });
         Ok(())
+    }
+
+    pub(crate) fn begin_shutdown(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.closing = true;
+        state.children.retain(|_, (grant, child)| {
+            if grant.sink() != "core.chatbox" {
+                return true;
+            }
+            terminate(child);
+            false
+        });
     }
 
     pub(crate) fn reset_if(&self, stopped: bool, current: impl FnOnce() -> bool) -> bool {
@@ -157,6 +176,8 @@ impl Host {
             host: self.clone(),
             #[cfg(test)]
             before_spawn: None,
+            #[cfg(test)]
+            after_exchange: None,
             generation: self.0.lock().unwrap().generation,
         }
     }
@@ -164,6 +185,8 @@ impl Host {
 pub(crate) struct Branch {
     #[cfg(test)]
     pub(crate) before_spawn: Option<Box<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) after_exchange: Option<Box<dyn Fn() + Send + Sync>>,
     log: Arc<crate::log::Log>,
     root: PathBuf,
     grant: Grant,
@@ -171,11 +194,29 @@ pub(crate) struct Branch {
     generation: u64,
 }
 impl Branch {
+    fn stopped(&self, state: &State) -> bool {
+        state.generation != self.generation
+            || state.stopped
+            || (state.closing && self.grant.sink() == "core.chatbox")
+    }
+    // Acquire inside the OSC callback, after waiting for the order and OSC locks.
+    // Keep the guard through dispatch so saving a disconnect cannot overtake it.
+    pub(crate) fn delivery_guard(&self) -> Option<impl Drop + '_> {
+        let state = self.host.0.lock().unwrap();
+        if self.stopped(&state)
+            || state
+                .failures
+                .contains_key(&(self.grant.plan(), self.grant.node().into()))
+        {
+            return None;
+        }
+        Some(state)
+    }
     pub(crate) fn run(&self, text: &str) -> Result<String, Fault> {
         let key = (self.grant.plan(), self.grant.node().to_owned());
         {
             let mut state = self.host.0.lock().unwrap();
-            if state.generation != self.generation || state.stopped {
+            if self.stopped(&state) {
                 return Err(Fault::Stopped);
             }
             if let Some(fault) = state.failures.get(&key) {
@@ -187,8 +228,12 @@ impl Branch {
             }
         }
         let result = self.exchange(text);
+        #[cfg(test)]
+        if let Some(hook) = &self.after_exchange {
+            hook();
+        }
         let mut state = self.host.0.lock().unwrap();
-        if state.generation != self.generation || state.stopped {
+        if self.stopped(&state) {
             return Err(Fault::Stopped);
         }
         state.busy.remove(&key.1);
@@ -251,7 +296,7 @@ impl Branch {
         let deadline = Instant::now() + TIMEOUT;
         let (mut stdin, stdout) = {
             let mut s = self.host.0.lock().unwrap();
-            if s.stopped || s.generation != self.generation {
+            if self.stopped(&s) {
                 return Err(Fault::Stopped);
             }
             if let Some(f) = s.failures.get(&(self.grant.plan(), node.into())) {

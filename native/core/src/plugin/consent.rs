@@ -30,6 +30,13 @@ impl Grant {
     pub fn destination(&self) -> &str {
         &self.target
     }
+    pub(crate) fn recording_nodes(&self) -> std::collections::BTreeSet<String> {
+        self.path
+            .iter()
+            .map(|(id, _)| id.clone())
+            .chain([self.node.clone(), self.target.clone()])
+            .collect()
+    }
     pub fn source(&self) -> &str {
         &self.source
     }
@@ -89,10 +96,17 @@ impl Grant {
         let source = loop {
             let mut inputs = g.edges.iter().filter(|e| e.to[0] == cursor);
             let input = inputs.next()?;
-            if !input.is_enabled() || inputs.next().is_some() || path.len() >= g.nodes.len() {
+            if inputs.next().is_some()
+                || path.len() >= g.nodes.len()
+                || (!input.is_enabled()
+                    && (target.kind == "core.chatbox" || !input.is_recording_upstream()))
+            {
                 return None;
             }
             let prev = node(&input.from[0])?;
+            if prev.explicit_enabled() == Some(false) {
+                return None;
+            }
             path.push((prev.id.clone(), prev.kind.clone()));
             match prev.kind.as_str() {
                 "core.chat" => break "chat",

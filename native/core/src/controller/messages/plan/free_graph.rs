@@ -328,6 +328,20 @@ pub struct GraphEdge {
 }
 
 impl GraphEdge {
+    pub(crate) fn is_recording_upstream(&self) -> bool {
+        matches!(
+            (self.from[0].as_str(), self.to[0].as_str()),
+            ("in.mic", "asr.mic")
+                | ("asr.mic", "tx.mic")
+                | ("tx.mic", "tts.self")
+                | ("in.chat", "tx.chat")
+                | ("tx.chat", "tts.self")
+                | ("in.speaker", "asr.speaker")
+                | ("asr.speaker", "tx.speaker")
+                | ("in.ocr", "tx.ocr")
+        )
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)
     }
@@ -1352,24 +1366,11 @@ impl FreeGraph {
                 self.node_is_enabled_in_graph(id)
             }
         };
-        let is_canonical_upstream_edge = |e: &GraphEdge| {
-            matches!(
-                (e.from[0].as_str(), e.to[0].as_str()),
-                ("in.mic", "asr.mic")
-                    | ("asr.mic", "tx.mic")
-                    | ("tx.mic", "tts.self")
-                    | ("in.chat", "tx.chat")
-                    | ("tx.chat", "tts.self")
-                    | ("in.speaker", "asr.speaker")
-                    | ("asr.speaker", "tx.speaker")
-                    | ("in.ocr", "tx.ocr")
-            )
-        };
         self.nodes_between(
             |n| n.id == start_id,
             |n| n.id == target_id,
             node_ok,
-            |e| e.is_enabled() || is_canonical_upstream_edge(e),
+            |e| e.is_enabled() || e.is_recording_upstream(),
         )
     }
 
@@ -1463,6 +1464,15 @@ impl FreeGraph {
         live
     }
 
+    // Only the authorized path to this particular file can use the recording
+    // exception. Disabled edges elsewhere, including Chatbox, stay disabled.
+    fn plugin_recording_nodes(&self, target: &str, slot: usize) -> Option<BTreeSet<String>> {
+        let (id, grant) = self.grants.iter().find(|(_, g)| {
+            g.destination() == target && files::SOURCES.get(slot) == Some(&g.source())
+        })?;
+        self.node_is_enabled_in_graph(id).then(|| grant.recording_nodes())
+    }
+
     fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {
         for n in &self.nodes {
             let Some((_, _, bit, port_kind)) = FILE_FORMATS.iter().find(|(_, kind, ..)| *kind == n.kind) else {
@@ -1473,6 +1483,9 @@ impl FreeGraph {
             }
             let is_audio = *port_kind == PortKind::Audio;
             let input_nodes = |slot| {
+                if let Some(nodes) = self.plugin_recording_nodes(&n.id, slot) {
+                    return nodes;
+                }
                 self.nodes_between(
                     |m| Some(m.kind.as_str()) == source_kind_for_index(slot),
                     |m| m.id == n.id,
@@ -1561,10 +1574,8 @@ impl FreeGraph {
             !n.id.starts_with("out.file.")
                 && n.kind == *target_kind
                 && self.node_is_enabled_in_graph(&n.id)
-                && self
-                    .nodes
-                    .iter()
-                    .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+                && (self.plugin_recording_nodes(&n.id, src_idx).is_some()
+                    || self.nodes.iter().any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id)))
         })
     }
 

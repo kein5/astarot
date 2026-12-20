@@ -559,3 +559,159 @@ fn plugin_disconnect_between_verification_and_spawn_blocks_input() {
     assert_eq!(branch.run("synthetic"), Err(Fault::Permission));
     assert!(!marker.exists());
 }
+
+#[test]
+fn plugin_file_uses_default_translation_input_with_chatbox_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let mut p = c.default_project().duplicate("Recording".into());
+    p.routes.get_mut("chat_chatbox").unwrap().on = false;
+    p.graph = free_graph::FreeGraph::canonical(&p.routes, &p.tab, p.files, &Default::default());
+    let id = p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let out = p.graph.add_node("core.file.srt", [400, 200]).unwrap();
+    p.graph
+        .connect_ports("tx.chat", "text", &id, "text")
+        .unwrap();
+    p.graph.connect_ports(&id, "text", &out, "text").unwrap();
+    entry.bind(&mut p, &id).unwrap();
+    let mut p = c.save_project(p).unwrap();
+    assert!(
+        p.graph
+            .edges
+            .iter()
+            .any(|e| e.from[0] == "in.chat" && e.to[0] == "tx.chat" && !e.is_enabled())
+    );
+    let shown = c.plugin_proposal(&p, &id).unwrap();
+    let mut off = p.clone();
+    off.graph
+        .edges
+        .iter_mut()
+        .find(|e| e.to[0] == id)
+        .unwrap()
+        .enabled = Some(false);
+    assert!(c.plugin_proposal(&off, &id).is_err());
+    let mut off = p.clone();
+    off.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "tx.chat")
+        .unwrap()
+        .settings
+        .insert("enabled".into(), false.into());
+    assert!(c.plugin_proposal(&off, &id).is_err());
+    c.approve_plugin(&mut p, &shown).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert_eq!(p.files[1], files::SRT);
+    assert!(p.graph.has_active_non_canonical_file(1, files::SRT));
+    assert!(!p.routes.get("chat_chatbox").on);
+    assert_eq!(c.saved_projects(), [p.clone()]);
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    c.start_files(&p, dir.path(), c.delivery_epoch()).unwrap();
+    c.file_text("chat", Instant::now(), None, Some("recorded"), false);
+    c.stop_files();
+    c.finish_files();
+    assert!(fs::read_dir(dir.path()).unwrap().flatten().any(|e| {
+        e.path().to_string_lossy().ends_with("chat.srt")
+            && fs::read_to_string(e.path())
+                .unwrap()
+                .contains("[ASTAROT] recorded")
+    }));
+}
+
+#[test]
+fn plugin_disconnect_blocks_completed_and_returning_results() {
+    for returning in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, id, out) = approved(&c, &entry);
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        let disconnect = move || {
+            let mut draft = p.clone();
+            draft
+                .graph
+                .disconnect_edge(&id, "text", &out, "text")
+                .unwrap();
+            draft.sync_runtime_from_graph();
+            c.save_project(draft).unwrap();
+        };
+        if returning {
+            branch.after_exchange = Some(Box::new(disconnect));
+            assert_eq!(branch.run("cue"), Err(Fault::Permission));
+        } else {
+            branch.run("cue").unwrap();
+            assert!(branch.delivery_guard().is_some());
+            disconnect();
+            assert!(branch.delivery_guard().is_none());
+        }
+    }
+}
+
+#[test]
+fn plugin_shutdown_drains_accepted_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (p, _, _) = approved(&c, &entry);
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    c.start_files(&p, dir.path(), c.delivery_epoch()).unwrap();
+    for text in ["first", "last"] {
+        c.file_text("chat", Instant::now(), None, Some(text), false);
+    }
+    c.request_shutdown();
+    c.finish_files();
+    let path = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().ends_with("chat.srt"))
+        .unwrap();
+    let data = fs::read_to_string(path).unwrap();
+    for text in ["first", "last"] {
+        assert!(data.contains(&format!("[ASTAROT] {text}")));
+    }
+}
+
+#[test]
+fn plugin_replacement_keeps_failed_cleanup_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let path = c.plugin_root().join(&entry.installation);
+    fs::remove_dir_all(&path).unwrap();
+    fs::write(&path, "blocked").unwrap();
+    assert!(c.install_plugin(None, Some(&entry)).is_err());
+    assert_eq!(c.plugins().unwrap(), [entry.clone()]);
+    fs::remove_file(path).unwrap();
+    let new = c.install_plugin(None, Some(&entry)).unwrap();
+    assert_eq!(c.plugins().unwrap(), [new]);
+}
+
+#[test]
+fn plugin_interrupted_save_does_not_restore_missing_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (p, id, out) = approved(&c, &entry);
+    let mut draft = p.clone();
+    draft
+        .graph
+        .disconnect_edge(&id, "text", &out, "text")
+        .unwrap();
+    draft.sync_runtime_from_graph();
+    let path = c.plugin_root().join("consent.json");
+    let mut interrupted = None;
+    // Capture the durable state between the two writes without killing the test process.
+    let saved = c
+        .plugins
+        .save_permissions(&c.plugin_root(), &p, &draft, || {
+            interrupted = Some(fs::read(&path)?);
+            Err(std::io::ErrorKind::Interrupted.into())
+        });
+    assert_eq!(saved.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    assert!(c.can_select_project(&p));
+    fs::write(path, interrupted.unwrap()).unwrap();
+    assert!(!c.can_select_project(&p));
+    assert!(!c.saved_projects()[0].graph.node_is_enabled_in_graph(&id));
+}

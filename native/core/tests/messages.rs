@@ -1365,8 +1365,7 @@ fn queued_small_log_uses_the_translation_switch_at_draw_time() {
     run.ui.stop();
 }
 
-#[test]
-fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
+fn plugin_chatbox() -> (Run, astarot_core::controller::messages::plan::Project, String, String) {
     let run = start(json!({}), None);
     let core = run.ui.backend.core();
     let mut p = core.default_project().duplicate("Final text".into());
@@ -1389,6 +1388,30 @@ fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
     core.approve_plugin(&mut p, &shown).unwrap();
     let p = core.save_project(p).unwrap();
     assert!(core.select_project(p.clone(), core.revoke_delivery()));
+    (run, p, plugin, sink)
+}
+
+#[test]
+fn plugin_chatbox_disconnect_while_waiting_for_osc_withholds_the_transformed_line() {
+    let (run, mut p, plugin, sink) = plugin_chatbox();
+    let osc = run.osc.last();
+    osc.hold_sends(true);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"held", "message":"pending"})));
+    eventually("plugin output waiting for OSC", || osc.sends_waiting.load(std::sync::atomic::Ordering::SeqCst) == 1);
+    p.graph.disconnect_edge(&plugin, "text", &sink, "text").unwrap();
+    p.sync_runtime_from_graph();
+    let saved = run.ui.backend.core().save_project(p);
+    osc.hold_sends(false);
+    saved.unwrap();
+    let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc", "error_code":"MESSAGE_OUTPUT_FAILED"}]));
+}
+
+#[test]
+fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
+    let (run, p, _, _) = plugin_chatbox();
+    let core = run.ui.backend.core();
     run.chat("one", "first");
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("[ASTAROT] first"));
     core.config().set("MIC_WORD_FILTER", json!(["ASTAROT"])).unwrap();

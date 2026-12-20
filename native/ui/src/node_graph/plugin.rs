@@ -48,12 +48,10 @@ impl Panel {
         };
         for m in cards.iter_mut().filter(|m| m.kind == "core.plugin") {
             let cause = if let Some(message) = self.unavailable.get(&m.id) {
-                m.enabled = false;
                 Some(message.clone())
             } else if self.invalid.contains(&m.id)
                 || core.plugin_fault(p.id, &m.id) == Some(Fault::Permission)
             {
-                m.enabled = false;
                 Some(t::PLUGIN_INVALID_GRANT.to_string())
             } else {
                 core.plugin_fault(p.id, &m.id).map(reason).or_else(|| {
@@ -99,16 +97,18 @@ impl Panel {
             .and_then(|n| n.settings.get("pluginId"));
         rows.section(ui, &t::PLUGIN_RUN.to_string(), |ui| {
             rows.info_row(ui, &t::PLUGIN_COMMAND.to_string(), &m.summary);
-            rows.info_row(
-                ui,
-                &t::PLUGIN_ACCESS.to_string(),
-                &if m.enabled {
-                    t::PLUGIN_READY
-                } else {
-                    t::PLUGIN_MISSING
-                }
-                .to_string(),
-            );
+            let access = if let Some(cause) = self.unavailable.get(&m.id) {
+                cause.clone()
+            } else if self.invalid.contains(&m.id) {
+                t::PLUGIN_INVALID_GRANT.to_string()
+            } else if let Some(fault) = core.plugin_fault(p.id, &m.id) {
+                reason(fault)
+            } else if m.enabled {
+                t::PLUGIN_READY.to_string()
+            } else {
+                t::PLUGIN_MISSING.to_string()
+            };
+            rows.info_row(ui, &t::PLUGIN_ACCESS.to_string(), &access);
             let log = core
                 .plugin_fault(p.id, &m.id)
                 .map(reason)
@@ -371,6 +371,41 @@ mod tests {
         options.logs = false;
         let link = CoreLink::start(options, Hooks::default());
         (dir, link)
+    }
+
+    #[test]
+    fn plugin_unavailable_keeps_configured_switch_on_until_user_disables_it() {
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let entry = core.install_plugin(None, None).unwrap();
+        let mut p = core.default_project().duplicate("Saved".into());
+        let id = p.graph.add_node("core.plugin", [300, 400]).unwrap();
+        let out = p.graph.add_node("core.file.srt", [600, 400]).unwrap();
+        p.graph
+            .connect_ports("in.chat", "text", &id, "text")
+            .unwrap();
+        p.graph.connect_ports(&id, "text", &out, "text").unwrap();
+        entry.bind(&mut p, &id).unwrap();
+        let mut p = core.save_project(p).unwrap();
+        let shown = core.plugin_proposal(&p, &id).unwrap();
+        core.approve_plugin(&mut p, &shown).unwrap();
+        let mut panel = Panel {
+            core: Arc::downgrade(core),
+            ..Default::default()
+        };
+        panel.unavailable.insert(id.clone(), "missing".into());
+        for _ in 0..2 {
+            let mut cards = super::super::search::build_node_catalog(&p);
+            panel.decorate(&p, &mut cards);
+            let card = cards.iter().find(|m| m.id == id).unwrap();
+            assert!(card.enabled);
+            assert!(matches!(card.card_state, NodeCardState::SelfOff));
+            panel.unavailable.clear();
+            panel.invalid.push(id.clone());
+        }
+        p.graph.set_node_enabled(&id, false).unwrap();
+        assert!(!p.graph.node_is_enabled_in_graph(&id));
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 
     #[test]

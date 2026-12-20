@@ -18,6 +18,8 @@ Use the target OS and architecture names from Rust. Windows requires an `.exe` f
 
 The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
 
+Saving a disconnection cancels transformed messages still waiting for Chatbox. On normal shutdown, recording workers have up to two seconds to finish queued files. Stop All stops plugins immediately. Windows uses a job to stop helpers. On Unix, helpers must stay in the process group that ASTAROT starts. ASTAROT cannot stop helpers that leave the group.
+
 ## OSC to VRChat
 
 In a direct Gemini Live conversation, CPUI can request reviewed replies when the user shares the VRChat window. The screen request binds the source, destination, model, node, protocol and app version to the session. Silent scene changes need a separate opt-in. The first frame waits for speech. The core compares a 160-pixel-wide grayscale image with the last successful write. During silence, two consecutive samples must each differ by more than 24 levels in at least 15% of pixels. The minimum interval is the configured interval or one second, whichever is longer, and at least three seconds during silence. JPEGs keep their aspect ratio and have a maximum long side of 768 pixels.
@@ -551,6 +553,8 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。登録ごとに作業フォルダーを分けます。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
 
 確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
+
+配線を外して保存すると、変換を終えてVRChatチャットへの送信を待っている文も送信しません。通常の終了時は、受け付けた録音をファイルに書き終えるまで最長2秒間待ちます。「すべて停止」ではプラグインをすぐに止めます。Windowsではジョブを使って補助プロセスを停止します。Unixでは補助プロセスをASTAROTが起動したプロセスグループ内で動かしてください。グループから外れるとASTAROTからは停止できません。
 
 ## VRChatへのOSC
 
