@@ -952,6 +952,8 @@ On 2026-12-15 ASTAROT copied that revision's source, test data and MIT license i
 
 On 2026-12-18 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.0. All three still use Apache-2.0. The renderer now also uses x11rb 0.13.2, already in the lockfile.
 
+On 2026-12-20 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.1 (Apache-2.0). The X11 input method uses zed-xim 0.4.0-zed. Two of its dependencies, xim-ctext 0.3.0 and xim-parser 0.2.2, omit the MIT license text from their packages. The [license register](../../licenses/rust/supplements.json) links to the text at each published revision. The build also uses tiny-keccak 2.0.2 (CC0-1.0) through const-random-macro.
+
 ## Rust licenses by app (2026-12-13)
 
 `tools/rust_licenses.py` collects the license texts for the app the package carries and for both workers. The default is CPUI. When building the older Tauri app, `tools/build_linux.py --app tauri` and `tools/build.bat --tauri` pass `--app tauri` to the collector. This replaces the combined list described above. A missing license text still stops the build.
@@ -1920,6 +1922,8 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 2026-12-15に同じ版のソース、テストデータ、MITライセンスを`native/segal-cpui`に取り込みました。ライセンスとCPUIの依存指定はワークスペースから引き継ぎます。パスで参照するようになっても配布物にSegalのライセンスを同梱します。CPUI、cpui-icons、cpui-renderの0.3.0は引き続きApache-2.0です。
 
 2026-12-18にcpui、cpui-icons、cpui-renderを0.4.0に更新しました。3つとも引き続きApache-2.0です。描画を担うcpui-renderも、すでにロックファイルにあるx11rb 0.13.2を使うようになりました。
+
+2026-12-20にcpui、cpui-icons、cpui-renderを0.4.1に更新しました。3つともApache-2.0です。X11の文字入力にはzed-xim 0.4.0-zedを使います。依存先のxim-ctext 0.3.0とxim-parser 0.2.2にはMITライセンスの本文が入っていないため、[台帳](../../licenses/rust/supplements.json)に各公開版の原文へのリンクを記録しました。ビルド時にはconst-random-macroを通じてtiny-keccak 2.0.2（CC0-1.0）も使います。
 
 ## アプリごとのRustのライセンス（2026-12-13）
 
