@@ -22,7 +22,6 @@ use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Place, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, idle_danger_theme, status_readout};
-use serde_json::json;
 
 use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
@@ -2035,14 +2034,7 @@ impl NodeGraphViewState {
             && node_id == pending.node_id
         {
             let mut candidate = self.current_project(projects);
-            if let Some(node) = candidate.graph.nodes.iter_mut().find(|n| n.id == node_id) {
-                node.settings.insert("consentConfirmed".into(), json!(true));
-            }
-            let result = match pending.route {
-                Some(route) => candidate.set_route_enabled(route, true),
-                None => candidate.graph.set_node_enabled(&node_id, true),
-            };
-            match result {
+            match pending.approve(&mut candidate) {
                 Ok(_) => {
                     // This approval belongs to the new draft, even on the first edit.
                     self.ensure_editable_draft(projects);

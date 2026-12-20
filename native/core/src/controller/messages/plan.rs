@@ -456,7 +456,8 @@ impl Project {
         Ok(changed)
     }
 
-    fn needs_chatbox_consent(&self, route_id: &str) -> bool {
+    /// Whether switching this route on must first prompt for Chatbox consent.
+    pub fn needs_chatbox_consent(&self, route_id: &str) -> bool {
         matches!(route_id, "mic_chatbox" | "chat_chatbox")
             && !self.routes.get(route_id).on
             && self.graph.nodes.iter().any(|n| n.id == "out.chatbox" && !n.consent_confirmed())
