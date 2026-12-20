@@ -610,6 +610,9 @@ fn write_stream(
             return Ok(());
         }
         let result = folder.open().and_then(|_confirmed| {
+            #[cfg(test)]
+            if let Some(hook) = branch.as_ref().and_then(|b| b.before_publish.as_ref()) { hook(); }
+            let _permission = branch.as_ref().map(|b| b.publication_guard()).transpose()?;
             publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)
         });
         // Only the last segment has drained the channel. Earlier failures
@@ -852,6 +855,38 @@ mod tests {
     fn plugin_file_checks_current_filter_after_conversion() { plugin_recording_case("filter"); }
     #[test]
     fn plugin_stop_after_guard_discards_uncommitted_cue() { plugin_recording_case("stop"); }
+
+    #[test]
+    fn plugin_retirement_after_sync_prevents_publication() {
+        for action in ["remove", "replace", "disconnect"] {
+            let dir = tempfile::tempdir().unwrap();
+            let c = core(dir.path(), Services::default());
+            let entry = c.install_plugin(None, None).unwrap();
+            let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+            let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+            branch.before_publish = Some(Box::new(move || match action {
+                "remove" => c.remove_plugin(&entry).unwrap(),
+                "replace" => { c.install_plugin(None, Some(&entry)).unwrap(); }
+                _ => {
+                    let mut draft = p.clone();
+                    draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+                    draft.sync_runtime_from_graph();
+                    c.save_project(draft).unwrap();
+                }
+            }));
+            let (tx, rx) = sync_channel(2);
+            for at in [200, 100] {
+                tx.send(Packet { at, end: at + 50, data: Data::Text("pending".into()) }).unwrap();
+            }
+            drop(tx);
+            let folder = destination::Folder::select(dir.path()).unwrap();
+            let mut at = 0;
+            let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+            assert!(!dir.path().join("astarot-chat.srt").exists(), "{action}");
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(!unfinished(dir.path()).unwrap().names.is_empty());
+        }
+    }
 
     #[test]
     fn plugin_switch_never_delivers_a_pending_cue_to_the_new_workflow() {

@@ -5372,6 +5372,7 @@ node_graph:
         plugin_invalid_grant: "Permission invalid"
         plugin_missing: "Permission required"
         plugin_unavailable: "Select a registered program."
+        plugin_cleanup_pending: "Program updated. Reopen the list to resume cleanup of the old copy. Approve the new program before running it."
         plugin_invalid: "Check plugin.json and the program for your OS."
         plugin_selection_changed: "The selection changed. The plugin was not registered. Choose the folder again."
         plugin_changed: "Check the program and grant permission again."

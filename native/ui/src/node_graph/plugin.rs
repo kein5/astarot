@@ -4,7 +4,7 @@ use super::{
 };
 use astarot_core::{
     controller::{Core, messages::plan::Project},
-    plugin::{Entry, Fault, PluginStatus},
+    plugin::{Entry, Fault, Installation, PluginStatus},
 };
 use astarot_i18n::keys::node_graph::stage2 as t;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
@@ -309,7 +309,7 @@ impl NodeGraphViewState {
             match outcome {
                 DialogOutcome::Cancelled => return,
                 DialogOutcome::Picked(paths) if paths.len() == 1 => core
-                    .install_plugin(Some(&paths[0]), replace.as_ref())
+                    .install_plugin_with_status(Some(&paths[0]), replace.as_ref())
                     .map(Some),
                 _ => Err(std::io::ErrorKind::InvalidInput.into()),
             }
@@ -327,20 +327,35 @@ impl NodeGraphViewState {
                     }
                     return;
                 }
-                Some(Command::Sample) => core.install_plugin(None, None).map(Some),
-                Some(Command::Bind(e)) => Ok(Some(e)),
+                Some(Command::Sample) => core.install_plugin_with_status(None, None).map(Some),
+                Some(Command::Bind(entry)) => Ok(Some(Installation {
+                    entry,
+                    cleanup_error: None,
+                })),
                 Some(Command::Delete(e)) => core.remove_plugin(&e).map(|_| None),
             }
         };
+        self.finish_plugin_command(&id, projects, result);
+    }
+
+    fn finish_plugin_command(
+        &mut self,
+        id: &str,
+        projects: &Projects,
+        result: std::io::Result<Option<Installation>>,
+    ) {
         self.plugins.entries = None;
         self.plugins.checked = None;
         let mut p = self.current_project(projects);
         match result {
-            Ok(Some(entry)) if entry.bind(&mut p, &id).is_ok() => {
-                self.commit_candidate_edit(p, projects)
+            Ok(Some(installed)) if installed.entry.bind(&mut p, id).is_ok() => {
+                self.commit_candidate_edit(p, projects);
+                if installed.cleanup_error.is_some() {
+                    self.plugin_warning(t::PLUGIN_CLEANUP_PENDING.to_string());
+                }
             }
             Ok(None) => {
-                let _ = p.graph.set_node_enabled(&id, false);
+                let _ = p.graph.set_node_enabled(id, false);
                 self.commit_candidate_edit(p, projects)
             }
             _ => self.plugin_warning(t::PLUGIN_INVALID.to_string()),
@@ -371,6 +386,33 @@ mod tests {
         options.logs = false;
         let link = CoreLink::start(options, Hooks::default());
         (dir, link)
+    }
+
+    #[test]
+    fn plugin_cleanup_warning_keeps_new_binding_disabled() {
+        let (_dir, link) = setup();
+        let core = link.backend().core();
+        let mut projects = super::super::tests::sample_projects();
+        let mut view = super::super::NodeGraphView::new();
+        let p = &mut projects.saved[0];
+        view.current_plan_id = p.id;
+        let id = p.graph.add_node("core.plugin", [300, 400]).unwrap();
+        let entry = core.install_plugin(None, None).unwrap();
+        let installed = Installation {
+            entry,
+            cleanup_error: Some(std::io::ErrorKind::PermissionDenied),
+        };
+        view.ensure_draft(&projects);
+        view.finish_plugin_command(&id, &projects, Ok(Some(installed)));
+        let updated = view.current_project(&projects);
+        let node = updated.graph.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.settings["pluginId"], "org.astarot.prefix");
+        assert_eq!(node.settings["enabled"], false);
+        assert_eq!(
+            view.toast.as_ref().unwrap().message,
+            t::PLUGIN_CLEANUP_PENDING.to_string()
+        );
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 
     #[test]

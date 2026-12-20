@@ -4,7 +4,7 @@ mod registry;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
 pub use consent::Grant;
-pub use registry::{Entry, Manifest};
+pub use registry::{Entry, Installation, Manifest};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -31,6 +31,13 @@ impl Core {
         folder: Option<&Path>,
         replace: Option<&Entry>,
     ) -> io::Result<Entry> {
+        Ok(self.install_plugin_with_status(folder, replace)?.entry)
+    }
+    pub fn install_plugin_with_status(
+        &self,
+        folder: Option<&Path>,
+        replace: Option<&Entry>,
+    ) -> io::Result<Installation> {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::install(&self.plugin_root(), folder, replace, &self.plugins)
     }

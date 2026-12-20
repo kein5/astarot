@@ -158,12 +158,17 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<Entry>> {
     }
     Ok(current.into_values().collect())
 }
+#[derive(Debug)]
+pub struct Installation {
+    pub entry: Entry,
+    pub cleanup_error: Option<io::ErrorKind>,
+}
 pub(super) fn install(
     root: &Path,
     folder: Option<&Path>,
     replace: Option<&Entry>,
     host: &super::Host,
-) -> io::Result<Entry> {
+) -> io::Result<Installation> {
     install_with_cleanup(root, folder, replace, host, remove_copy)
 }
 fn install_with_cleanup(
@@ -172,7 +177,7 @@ fn install_with_cleanup(
     replace: Option<&Entry>,
     host: &super::Host,
     cleanup: impl FnOnce(&Path, &Entry) -> io::Result<()>,
-) -> io::Result<Entry> {
+) -> io::Result<Installation> {
     let (manifest, bytes) = if let Some(folder) = folder {
         let raw = project_file::read(&folder.join("plugin.json"))?;
         if !raw.is_object() {
@@ -245,18 +250,24 @@ fn install_with_cleanup(
         let _ = fs::remove_dir_all(dir);
     }
     result?;
-    if let Some(previous) = replace {
+    let cleanup_error = replace.and_then(|previous| {
         // The index now blocks new launches of the old copy. Release running
         // processes before removing their files, particularly on Windows.
         host.cancel_installation(&previous.installation);
         // Cleanup may already have removed the old executable. Never roll
         // back to it. An interruption leaves the cleanup record for list().
-        cleanup(root, previous)?;
-        let expected = serde_json::to_value(&index)?;
-        index.remove(&cleanup_key(previous));
-        save(&path, Some(&expected), &index)?;
-    }
-    Ok(entry)
+        let finish = || {
+            cleanup(root, previous)?;
+            let expected = serde_json::to_value(&index)?;
+            index.remove(&cleanup_key(previous));
+            save(&path, Some(&expected), &index)
+        };
+        finish().err().map(|error| error.kind())
+    });
+    Ok(Installation {
+        entry,
+        cleanup_error,
+    })
 }
 pub(super) fn remove(root: &Path, entry: &Entry, host: &super::Host) -> io::Result<()> {
     let path = root.join("registry.json");
@@ -286,7 +297,7 @@ mod tests {
     fn plugin_cleanup_record_cannot_delete_an_active_installation() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let live = install(root, None, None, &Host::default()).unwrap();
+        let live = install(root, None, None, &Host::default()).unwrap().entry;
         let path = root.join("registry.json");
         let (old, mut index) = load::<Index>(&path).unwrap();
         index.insert(cleanup_key(&live), live.clone());
@@ -296,20 +307,43 @@ mod tests {
     }
 
     #[test]
+    fn plugin_replacement_returns_the_committed_entry_on_cleanup_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::default();
+        let root = dir.path();
+        let old = install(root, None, None, &host).unwrap().entry;
+        let installed = install_with_cleanup(root, None, Some(&old), &host, |_, _| {
+            Err(io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap();
+        assert_eq!(
+            installed.cleanup_error,
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert_ne!(installed.entry.installation, old.installation);
+        assert_eq!(entries(root).unwrap()[&old.manifest.id], installed.entry);
+    }
+
+    #[test]
     fn plugin_partial_cleanup_never_rolls_back_to_a_missing_executable() {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::default();
         let root = dir.path().join("plugins");
-        let old = install(&root, None, None, &host).unwrap();
+        let old = install(&root, None, None, &host).unwrap().entry;
         let path = old.dir(&root).unwrap();
         fs::create_dir(path.join("work")).unwrap();
         let result = install_with_cleanup(&root, None, Some(&old), &host, |_, _| {
             fs::remove_file(path.join("plugin.exe"))?;
             Err(io::ErrorKind::PermissionDenied.into())
         });
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let committed = result.unwrap();
+        assert_eq!(
+            committed.cleanup_error,
+            Some(io::ErrorKind::PermissionDenied)
+        );
         let active = entries(&root).unwrap();
         let new = &active[&old.manifest.id];
+        assert_eq!(new, &committed.entry);
         assert_ne!(new.installation, old.installation);
         new.verify(&root).unwrap();
         assert_eq!(list(&root).unwrap(), [new.clone()]);
@@ -321,7 +355,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::default();
         let root = dir.path().join("plugins");
-        let old = install(&root, None, None, &host).unwrap();
+        let old = install(&root, None, None, &host).unwrap().entry;
         let path = old.dir(&root).unwrap();
         fs::create_dir(path.join("work")).unwrap();
         fs::write(path.join("work/old"), "fixture").unwrap();
@@ -330,7 +364,8 @@ mod tests {
             interrupted = Some(fs::read(root.join("registry.json"))?);
             Ok(())
         })
-        .unwrap();
+        .unwrap()
+        .entry;
         fs::write(root.join("registry.json"), interrupted.unwrap()).unwrap();
         assert!(path.exists());
         drop(host);

@@ -5357,6 +5357,7 @@ node_graph:
         plugin_invalid_grant: "許可が無効"
         plugin_missing: "許可が必要"
         plugin_unavailable: "登録済みのプログラムを選んでください。"
+        plugin_cleanup_pending: "プログラムを更新しました。一覧を開き直すと旧コピーの削除を再開します。実行前にもう一度許可してください。"
         plugin_invalid: "plugin.jsonと実行ファイルがOSに合うか確認してください。"
         plugin_selection_changed: "選択が変わったため、プラグインを登録しませんでした。もう一度フォルダーを選んでください。"
         plugin_changed: "実行ファイルを確認してもう一度許可してください。"

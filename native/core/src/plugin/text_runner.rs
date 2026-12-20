@@ -263,6 +263,8 @@ impl Host {
             before_file_write: None,
             #[cfg(test)]
             after_file_guard: None,
+            #[cfg(test)]
+            before_publish: None,
             generation: self.state.lock().unwrap().generation,
         }
     }
@@ -276,6 +278,8 @@ pub(crate) struct Branch {
     pub(crate) before_file_write: Option<Box<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     pub(crate) after_file_guard: Option<Box<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) before_publish: Option<Box<dyn Fn() + Send + Sync>>,
     log: Arc<crate::log::Log>,
     config: Arc<crate::config::Config>,
     root: PathBuf,
@@ -309,6 +313,22 @@ impl Branch {
             return None;
         }
         Some(state)
+    }
+    // Committed cues can finish draining on shutdown. Only a still-authorized
+    // installation may make the file visible. Serialize that step with revocation.
+    pub(crate) fn publication_guard(&self) -> std::io::Result<impl Drop + '_> {
+        let recording = self.host.recording.read().unwrap();
+        let retired = self
+            .host
+            .state
+            .lock()
+            .unwrap()
+            .retired
+            .contains(&self.grant.entry().installation);
+        if retired || self.grant.check(&self.root).is_err() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(recording)
     }
     pub(crate) fn recording_guard(&self) -> Option<impl Drop + '_> {
         let recording = self.host.recording.read().unwrap();
