@@ -32,6 +32,8 @@ use card_frame::{CardIconGlyph, draw_kind_icon};
 use cpui::accesskit::Role;
 use ng::sidebar as words;
 
+pub(super) const BAR_HEIGHT: f32 = 52.;
+
 #[derive(Debug, Default, PartialEq)]
 enum Page {
     #[default]
@@ -167,7 +169,8 @@ impl NodeGraphViewState {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
                         }
-                        if !short && cx.width >= COMPACT_BREAKPOINT
+                        if !short
+                            && cx.width >= COMPACT_BREAKPOINT
                             && ui
                                 .button("")
                                 .icon(IconName::ChevronsRight)
@@ -227,24 +230,15 @@ impl NodeGraphViewState {
                         self.plus(ui, cx, blocked);
                     }
                     self.setup_card(ui, t, compact, blocked, actions);
-                    if self.sidebar.report.is_some()
-                        && !cx.projects.stopping
-                        && ui.button(tr!(words::REPORT)).small().w_fill().clicked()
-                        && !blocked
-                    {
-                        self.sidebar.page = Page::Report;
-                    }
                     self.page_buttons(ui, t, compact, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(4.).children(navigation);
                     });
-                    self.audience(ui, cx, compact || cx.height < reserved * scale);
                 } else {
                     let mut navigation = navigation;
                     navigation(ui);
-                    self.audience(ui, cx, compact);
                 }
                 if let Some(id) = cx.audience.recording_files {
                     if ui
@@ -259,31 +253,135 @@ impl NodeGraphViewState {
                         actions.push(NodeGraphAction::StopFiles(id));
                     }
                 }
-                let label = if compact {
-                    words::STOP
-                } else {
-                    words::EMERGENCY
-                };
-                let mut stop_theme = danger_theme(&ui.theme(), t);
-                stop_theme.control_height = 44.;
-                if compact {
-                    // Leave room for both characters of the short stop label at 200%.
-                    stop_theme.spacing = 2.;
-                }
-                stop_theme.accent = t.palette.state_failed;
-                let stop = ui.with_theme(stop_theme, |ui| {
-                    ui.button(label.to_string())
-                        .primary()
-                        .w_fill()
-                        .aria_label(tr!(flow_text::STOP_ALL))
-                        .tooltip(tr!(flow_text::STOP_ALL))
-                        .disabled(cx.projects.stopping || self.sidebar.offline)
-                        .response()
-                });
-                if stop.clicked() && !cx.projects.stopping && !self.sidebar.offline && !blocked {
-                    self.request_stop(cx, actions);
-                }
             });
+    }
+
+    pub(crate) fn status_bar(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) -> bool {
+        let t = cx.theme;
+        let pending = self.stop_pending || cx.projects.stopping;
+        let failed = self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok);
+        let report = self.sidebar.report.filter(|_| !pending);
+        let mut open = false;
+        let mut bar = ui.theme();
+        bar.control_height = 44.;
+        bar.control_height_sm = 40.;
+        bar.font_size_sm = t.typography.description.max(13.);
+        bar.spacing = 4.;
+        ui.with_theme(bar, |ui| {
+            ui.row()
+                .w_fill()
+                .h(BAR_HEIGHT)
+                .gap(8.)
+                .items_center()
+                .bg(t.palette.rail)
+                .children(|ui| {
+                    let warning = failed || self.sidebar.offline;
+                    let status = if self.sidebar.offline {
+                        Some((words::UNKNOWN_SHORT, words::UNKNOWN))
+                    } else if pending {
+                        Some((flow_text::STOPPING, flow_text::STOPPING))
+                    } else if failed {
+                        Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
+                    } else if self.has_stop_receipt() {
+                        Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
+                    } else if !cx.audience.any_live() {
+                        Some((ng::LIVE_STRIP_IDLE, ng::LIVE_STRIP_IDLE))
+                    } else {
+                        None
+                    };
+                    if let Some((short, full)) = status {
+                        ui.text(short.to_string())
+                            .aria_role(Role::Status)
+                            .aria_label(full.to_string())
+                            .text_size(bar.font_size_sm)
+                            .text_color(if warning {
+                                t.palette.state_warning
+                            } else {
+                                t.palette.text
+                            });
+                    }
+                    if report.is_some() || (failed && !pending) {
+                        let targets = report
+                            .into_iter()
+                            .flat_map(report_items)
+                            .filter(|(_, state)| *state != StopState::Stopped)
+                            .map(|(key, _)| key.to_string())
+                            .collect::<Vec<_>>()
+                            .join(&flow_text::LIST_SEPARATOR.to_string());
+                        let caption = if targets.is_empty() {
+                            words::REPORT.to_string()
+                        } else {
+                            format!("{} · {targets}", words::REPORT)
+                        };
+                        if ui
+                            .button(if cx.width > 960. && targets.chars().count() <= 16 {
+                                caption.clone()
+                            } else {
+                                words::REPORT.to_string()
+                            })
+                            .small()
+                            .outline()
+                            .aria_label(tr!(words::REPORT))
+                            .aria_description(&caption)
+                            .tooltip(&caption)
+                            .clicked()
+                            && !blocked
+                        {
+                            self.sidebar.page = Page::Report;
+                            open = true;
+                        }
+                    }
+                    ui.row().w_fill().items_center().gap(4.).children(|ui| {
+                        if !self.sidebar.offline && cx.audience.any_live() {
+                            let detail = cx.audience.description();
+                            if ui
+                                .button("")
+                                .icon(IconName::ChevronUp)
+                                .icon_only()
+                                .small()
+                                .outline()
+                                .aria_label(tr!(words::AUDIENCE))
+                                .aria_description(&detail)
+                                .tooltip(&detail)
+                                .clicked()
+                                && !blocked
+                            {
+                                self.sidebar.page = Page::Audience;
+                                open = true;
+                            }
+                            self.route_icons(ui, cx);
+                        }
+                    });
+                    let mut danger = danger_theme(&ui.theme(), t);
+                    danger.control_height = 44.;
+                    danger.font_size = 22.;
+                    danger = danger.with_accent(t.palette.state_failed);
+                    let scope = ng::STOP_SCOPE.to_string();
+                    let tip = format!("{} · {scope}", flow_text::STOP_ALL);
+                    let stop = ui.with_theme(danger, |ui| {
+                        ui.button("")
+                            .primary()
+                            .icon(IconName::Stop)
+                            .icon_only()
+                            .w(44.)
+                            .aria_label(tr!(flow_text::STOP_ALL))
+                            .aria_description(&scope)
+                            .tooltip(&tip)
+                            .disabled(pending || self.sidebar.offline)
+                            .response()
+                    });
+                    if stop.clicked() && !pending && !self.sidebar.offline && !blocked {
+                        self.request_stop(cx, actions);
+                    }
+                });
+        });
+        open
     }
 
     fn page_buttons(
@@ -560,168 +658,65 @@ impl NodeGraphViewState {
         }
     }
 
-    fn audience(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, compact: bool) {
-        let t = cx.theme;
-        let size = t.typography.description.max(12.);
+    fn route_icons(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
         let a = cx.audience;
-        let pending = self.stop_pending || cx.projects.stopping;
-        let failed = self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok);
-        let message = if self.sidebar.offline {
-            Some(words::UNKNOWN)
-        } else if pending {
-            Some(flow_text::STOPPING)
-        } else if failed {
-            Some(words::UNCONFIRMED)
-        } else if self.has_stop_receipt() {
-            Some(ng::EMERGENCY_STOPPED_BANNER)
-        } else if a.recording_phrase {
-            Some(flow_text::RECORDING_NOW)
-        } else if !a.any_live() {
-            Some(ng::LIVE_STRIP_IDLE)
-        } else if a.active_routes.is_empty() && a.recording_files.is_none() {
-            Some(words::UNKNOWN)
+        let tone = if a.has_external_audience {
+            cx.theme.palette.state_warning
         } else {
-            None
+            cx.theme.palette.text
         };
-        let tone = if failed || self.sidebar.offline || a.has_external_audience {
-            t.palette.state_warning
-        } else {
-            t.palette.secondary_text
-        };
-        if !compact {
-            ui.text(tr!(words::AUDIENCE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(size * 13. / 12.);
-        }
-        if let Some(msg) = message {
-            if compact {
-                let short = if cx.width >= COMPACT_BREAKPOINT && msg == words::UNCONFIRMED {
-                    words::STOP_UNCONFIRMED.to_string()
-                } else if cx.width >= COMPACT_BREAKPOINT && msg == words::UNKNOWN {
-                    words::UNKNOWN_SHORT.to_string()
-                } else if msg == words::UNKNOWN || msg == words::UNCONFIRMED {
-                    "!".into()
-                } else if pending {
-                    "…".into()
-                } else if a.recording_phrase {
-                    "●".into()
-                } else {
-                    "■".into()
-                };
-                if ui
-                    .button(short)
-                    .small()
-                    .outline()
-                    .w_fill()
-                    .aria_label(msg.to_string())
-                    .tooltip(msg)
-                    .response()
-                    .clicked()
-                {
-                    self.sidebar.page = Page::Audience;
-                }
+        let show_text = cx.width > 960.
+            && a.description().chars().count() as f32 * cx.theme.typography.description
+                < cx.width - 160.
+            && a.active_routes.len() <= 2
+            && !self.sidebar.unconfirmed
+            && self.sidebar.report.is_none();
+        for route in &a.active_routes {
+            let glyph = if *route == words::CHAT.to_string()
+                || *route == ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()
+            {
+                CardIconGlyph::Chatbox
+            } else if *route == words::VOICE.to_string()
+                || *route == ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string()
+            {
+                CardIconGlyph::VirtualMic
+            } else if *route == words::CAPTIONS.to_string()
+                || *route == ng::LIVE_AUDIENCE_CAPTIONS.to_string()
+            {
+                CardIconGlyph::Caption
             } else {
-                ui.text(msg.to_string())
+                CardIconGlyph::SpeakerOut
+            };
+            if *route == words::UNCERTAIN.to_string() {
+                ui.text(words::UNKNOWN_SHORT.to_string())
+                    .aria_label(route)
+                    .text_color(cx.theme.palette.state_warning);
+            } else if show_text {
+                ui.text(route)
                     .aria_role(Role::Status)
-                    .aria_label(msg.to_string())
-                    .w_fill()
-                    .text_color(tone)
-                    .text_size(size);
+                    .aria_label(route)
+                    .text_size(cx.theme.typography.description)
+                    .text_color(tone);
+            } else {
+                let icon = ui
+                    .canvas(28., 28.)
+                    .aria_label(route)
+                    .aria_role(Role::Status)
+                    .paint(move |p| draw_kind_icon(p, glyph, (14., 14.), tone));
+                ui.tooltip(&icon, route);
             }
         }
-        if self.sidebar.offline {
-            return;
-        }
-        let routes = |ui: &mut Ui<'_>| {
-            for route in &a.active_routes {
-                if *route == words::UNCERTAIN.to_string() {
-                    if compact {
-                        if ui
-                            .button("!")
-                            .small()
-                            .outline()
-                            .w_fill()
-                            .aria_label(route)
-                            .tooltip(route)
-                            .response()
-                            .clicked()
-                        {
-                            self.sidebar.page = Page::Audience;
-                        }
-                    } else {
-                        ui.text(route)
-                            .aria_role(Role::Status)
-                            .aria_label(route)
-                            .w_fill()
-                            .text_size(size)
-                            .text_color(tone);
-                    }
-                    continue;
-                }
-                let glyph = if *route == words::CHAT.to_string()
-                    || *route == ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()
-                {
-                    CardIconGlyph::Chatbox
-                } else if *route == words::VOICE.to_string()
-                    || *route == ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string()
-                {
-                    CardIconGlyph::VirtualMic
-                } else if *route == words::CAPTIONS.to_string()
-                    || *route == ng::LIVE_AUDIENCE_CAPTIONS.to_string()
-                {
-                    CardIconGlyph::Caption
-                } else {
-                    CardIconGlyph::SpeakerOut
-                };
-                ui.row()
-                    .when(!compact, |row| row.w_fill())
-                    .gap(4.)
-                    .items_center()
-                    .children(|ui| {
-                        let icon = ui
-                            .canvas(
-                                if compact && cx.width < COMPACT_BREAKPOINT {
-                                    56.
-                                } else {
-                                    24.
-                                },
-                                24.,
-                            )
-                            .aria_label(route)
-                            .aria_role(if compact { Role::Button } else { Role::Status })
-                            .keys(if compact {
-                                &[Key::Enter, Key::Space]
-                            } else {
-                                &[]
-                            })
-                            .paint(move |p| {
-                                draw_kind_icon(p, glyph, (p.size().0 / 2., 12.), tone);
-                            });
-                        if compact {
-                            ui.tooltip(&icon, route);
-                        }
-                        if compact
-                            && (icon.clicked()
-                                || icon.focused()
-                                    && ui.input().preedit.is_empty()
-                                    && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
-                        {
-                            self.sidebar.page = Page::Audience;
-                        }
-                        if !compact {
-                            ui.text(route).w_fill().text_size(size).text_color(tone);
-                        }
-                    });
-            }
-        };
-        if compact {
-            ui.flow().w_fill().gap(2.).children(routes);
-        } else {
-            let mut routes = routes;
-            routes(ui);
-        }
-        if a.recording_files.is_some() && !compact {
-            ui.text(tr!(ng::LIVE_AUDIENCE_RECORDING)).text_size(size);
+        if a.recording_phrase || a.recording_files.is_some() || a.active_routes.is_empty() {
+            let label = if a.recording_phrase {
+                flow_text::RECORDING_NOW
+            } else if a.recording_files.is_some() {
+                ng::LIVE_AUDIENCE_RECORDING
+            } else {
+                words::UNKNOWN_SHORT
+            };
+            ui.text(label.to_string())
+                .text_size(cx.theme.typography.description)
+                .truncate();
         }
     }
 
@@ -776,7 +771,7 @@ impl NodeGraphViewState {
                                         status_readout(ui, cx.theme, tone, &text);
                                     }
                                 } else {
-                                    ui.text(tr!(flow_text::STOPPING));
+                                    ui.text(tr!(flow_text::STOP_FAILED));
                                 }
                             });
                     });
@@ -814,10 +809,9 @@ impl NodeGraphViewState {
                 Page::List if compact => self.workflow_list(ui, cx, blocked, actions),
                 Page::Audience => {
                     ui.scroll().fill().children(|ui| {
-                        ui.column()
-                            .w_fill()
-                            .gap(4.)
-                            .children(|ui| self.audience(ui, cx, false));
+                        ui.column().w_fill().gap(4.).children(|ui| {
+                            ui.text(cx.audience.description()).w_fill();
+                        });
                     });
                 }
                 _ => {}

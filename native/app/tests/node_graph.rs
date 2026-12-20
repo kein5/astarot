@@ -247,7 +247,7 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
 
     // Emergency stop & always-visible audience strip are present before zooming or selecting.
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
-    assert!(graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())));
+    assert!(!graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())), "idle speech cannot be stopped");
     assert!(tree.nodes.iter().any(|(_, n)| {
         n.role() == Role::Status && n.label() == Some("何も流れていません")
     }));
@@ -1232,12 +1232,13 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
-    for name in [voice_ui::MUTE_ROW.to_string(), VoiceState::default().stop_name()] {
-        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&name)), "{name}");
-    }
+    let resources = ctx.accessibility();
+    assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
+    assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
@@ -1363,10 +1364,17 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
     assert_eq!(app.node_graph().selected_node_id(), None, "empty-space click must clear selection");
 
-    // 5. Emergency Stop triggers red Emergency Stopped banner + inspector status, captured at 1280x720.
+    // 5. Stop confirmation stays in the status bar. Open details on the moved card.
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
     assert!(app.node_graph().has_stop_receipt());
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string())),
+        "the moved draft is not the stopped workflow");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::DEFAULT_NAME.to_string());
+    assert_eq!(app.node_graph().current_plan_id(), 0);
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
     let em_tree = ctx.accessibility();
     assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
     assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string()))));
@@ -1612,6 +1620,11 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         save_offscreen_png(&target, &format!("{shot}.png"));
         let tree = ctx.accessibility();
+        let stop = tree.nodes.iter().find(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())).unwrap().1.clone();
+        assert_eq!(stop.description(), Some(ng::STOP_SCOPE.to_string().as_str()));
+        let b = stop.bounds().unwrap();
+        assert_eq!((b.width(), b.height()), (44., 44.));
+        assert!(b.x1 >= w as f64 - 1. && b.y1 >= h as f64 - 5., "{shot} {b:?}");
         for label in [flow_text::STOP_ALL, ng::sidebar::VOICE, ng::SEARCH_LIST] {
             let bounds = tree
                 .nodes
@@ -1690,12 +1703,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, if shot == "four-scale200" { 1 } else { 2 }, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
             let panel = host.view.metrics.panel_rect.unwrap();
-            assert!(button(&flow_text::STOP_ALL.to_string()).x1 <= f64::from(panel.x));
+            let stop = button(&flow_text::STOP_ALL.to_string());
+            assert!(stop.y0 >= f64::from(panel.y + panel.h), "{shot}: {stop:?}, {panel:?}");
             for route in &host.audience.active_routes {
                 assert!(tree.nodes.iter().any(
                     |(_, n)| n.label() == Some(route) && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= h as f64)
@@ -1975,7 +1989,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         ng::ZOOM_OUT,
         ng::FIT_VIEW,
         ng::COMMON_SETTINGS,
-        flow_text::SAVE_PLAN,
+        flow_text::STOP_ALL,
     ] {
         assert!(
             tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
@@ -2063,6 +2077,11 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         step_frames(&mut ctx, &mut target, &mut app, 4);
         assert_eq!(focused_label(&ctx), label);
     }
+    // Save belongs to a draft, so check its label and target there.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::DUPLICATE_PLAN.to_string());
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.label() == Some(&flow_text::SAVE_PLAN.to_string())
+        && n.bounds().is_some_and(|r| r.width() >= 32. && r.height() >= 32. && r.x1 <= 640.)));
     run.shutdown();
 }
 

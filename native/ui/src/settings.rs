@@ -32,7 +32,7 @@ use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
+    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group,
     packaged_font, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
     ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
@@ -1995,10 +1995,10 @@ impl App for SettingsApp {
                 Some(p)
             }
         } else {
-            None
+            self.realtime.as_ref().map(|controller| self.io_flow.projects(controller, false, false))
         };
         let graph_online = realtime_snap.as_ref().is_some_and(|snap| snap.backend_exit_code.is_none());
-        let graph_audience = if graph_workspace && graph_online {
+        let graph_audience = if graph_online {
             self.build_live_audience(graph_projects.as_ref())
         } else {
             LiveAudienceSummary::default()
@@ -2159,7 +2159,9 @@ impl App for SettingsApp {
                     }
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
-        } else if use_unified_scroll {
+        } else {
+        ui.column().fill().children(|ui| {
+        if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
                 self.first_run.return_button(ui);
@@ -2307,6 +2309,22 @@ impl App for SettingsApp {
                         footer_rect = f_resp.rect();
                     }
                 });
+        }
+        if let Some(projects) = graph_projects.as_ref() {
+            self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+            self.node_graph.guidance(None, self.io_flow.stop_report);
+            self.node_graph.observe_stop(projects.stopping, projects.last_stop, graph_audience.any_live());
+            let cx = NodeGraphContext {
+                theme: &theme, projects, voice: &voice_state, voice_ready,
+                audience: &graph_audience, width: win_w, height: win_h,
+            };
+            ui.row().w_fill().px(12.).children(|ui| {
+                if self.node_graph.status_bar(ui, &cx, false, &mut graph_actions) {
+                    open_graph_clicked = true;
+                }
+            });
+        }
+        });
         }
         };
         let window_actions = match title_bar.as_mut() {
@@ -4970,24 +4988,18 @@ fn render_voice_actions(
     let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
     group(ui, group_style, &group_name, |ui| {
         let can_stop = voice_ready && voice.can_stop();
-        let stop_scope = voice.stop_scope().to_string();
-        let idle = !voice.stop_offered();
-        let scoped = if can_stop {
-            danger_theme(&ui.theme(), theme)
+        let width = ui.theme().control_height_sm;
+        if can_stop {
+            let scope = voice.stop_scope().to_string();
+            let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                ui.button("").icon(cpui::IconName::Stop).icon_only().small().outline()
+                    .aria_label(voice.stop_name()).aria_description(&scope).tooltip(voice.stop_name()).response()
+            });
+            if stop.clicked() {
+                *stop_speech_clicked = true;
+            }
         } else {
-            idle_danger_theme(&ui.theme(), theme)
-        };
-        let stop = ui.with_theme(scoped, |ui| {
-            ui.button(voice.stop_words())
-                .small()
-                .outline()
-                .aria_label(voice.stop_name())
-                .when(idle, |button| button.aria_value(&stop_scope))
-                .tooltip(&stop_scope)
-                .response()
-        });
-        if stop.clicked() && can_stop {
-            *stop_speech_clicked = true;
+            ui.column().w(width).children(|_| {});
         }
 
         let mute_name = voice_ui::MUTE_ROW.to_string();
@@ -5449,6 +5461,34 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_speech_adds_a_keyboard_stop_without_moving_mute() {
+        struct Host(SegalTheme, VoiceState);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                render_voice_actions(ui, &self.0, true, &self.1, false, &mut false, &mut false);
+            }
+        }
+        let mut host = Host(SegalTheme::dark_studio().with_ui_scaling(200), VoiceState::default());
+        let mut ctx = cpui::Context::new(host.0.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(400., 300., 1.).unwrap();
+        let mute = |ctx: &cpui::Context| ctx.accessibility().nodes.iter().find_map(|(_, n)|
+            (n.label()? == voice_ui::MUTE_ROW.to_string()).then(|| n.bounds()).flatten()).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        let before = mute(&ctx);
+        host.1.apply_status(&serde_json::json!({"queued": 1, "active": false}));
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        assert_eq!(before, mute(&ctx));
+        for (back, label) in [(false, host.1.stop_name()), (false, voice_ui::MUTE_ROW.to_string()), (true, host.1.stop_name())] {
+            ctx.input.shift = back;
+            ctx.input.push_key(cpui::Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(id,n)| *id == tree.focus && n.label() == Some(&label)));
+        }
+    }
 
     #[test]
     fn a_model_deadline_wakes_the_app_without_a_window_frame() {
