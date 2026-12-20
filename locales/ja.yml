@@ -2809,6 +2809,7 @@ model_downloads:
     # M2M100 1.2B（translation_models.json の notice）。メモリは公開したファイルで測った値。
     notice_translation_m2m100_1_2b: "M2M100 1.2BをONNX Runtime用に変換したローカル翻訳モデルです。お使いのPCで動き、翻訳する文章を送信することはありません。翻訳の間は約2.2 GiBのメモリを使います。既定のM2M100 418Mは変わらず、このモデルは選んだときだけ使います。"
     notice_haas: "speech.cpp 0.9.4以降用の、句読点付きで書き起こす日本語音声認識モデルです。Third Intelligence提供、sakasegawa変換、Apache-2.0です。利用前にモデルカードを確認してください。"
+    notice_haas_15: "Third IntelligenceがApache-2.0で公開し、sakasegawaがGGUFに変換しました。日本語に句読点を付けて「ええと」なども残します。VulkanでVRAMに余裕があればQ8_0を、CPUではQ4_Kをおすすめします。"
     rvc_requirements: "取得するのはRVC音声モデルと検索インデックス（.index）だけです。変換にはRVCの実行環境（Python環境・HuBERT・RMVPE）も必要です。取得完了だけでは変換の準備完了になりません。"
     notice_qwen_asr: "30言語を認識し、話している言語も自動で判定する音声認識モデルです。Qwenチーム提供、sakasegawa変換、Apache-2.0です。1.7Bは0.6Bより誤りが少ない一方で容量とメモリを多く使います（speech.cppによるCommon Voice日本語での測定ではCER 9.49%と11.89%）。利用前にモデルカードを確認してください。"
     notice_reazonspeech: "句読点付きで書き起こす日本語専用の音声認識モデルです。Reazon Research提供（ReazonSpeech v2.0コーパスで学習）、sakasegawa変換、Apache-2.0です。利用前にモデルカードを確認してください。"
@@ -2840,6 +2841,7 @@ model_downloads:
         parakeet_ja_dialogue: "日本語専用です。Parakeet jaを会話向けに調整したもので、雑音だけの音にはほとんど何も書かず、誤りも少なめです。速さは同じです。"
         parakeet_v3: "英語やドイツ語などヨーロッパの25言語用で、話している言語も判定します。日本語には対応しません。"
         haas: "日本語専用です。句読点付きで書き起こし、VRChatの用語など覚えさせたい言葉を指定できます。"
+        haas_15: "日本語専用です。句読点を付けて「ええと」なども残します。"
         nemotron_asr: "40言語に対応する大きなモデルです。メモリを18 GiB以上使うので、大容量のGPUを積んだPC向けです。"
         cohere_asr_2: "日本語を含む14言語を文字にし、話している言語も判定します。日本語の誤りが少ない一方、軽いモデルよりメモリを多く使います。"
         cohere_asr_2_nano: "小さいCohere Transcribeです。同じ14言語を少ないメモリで扱い、誤りは2.0より多くなります。"
