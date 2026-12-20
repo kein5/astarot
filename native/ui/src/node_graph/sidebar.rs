@@ -368,7 +368,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     }
-                    ui.row().w_fill().items_center().gap(4.).children(|ui| {
+                    ui.row().w_fill().items_center().gap(if cx.width > 960. { 16. } else { 4. }).children(|ui| {
                         if !self.sidebar.offline && cx.audience.any_live() {
                             let detail = cx.audience.description();
                             if ui
