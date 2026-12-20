@@ -6,8 +6,8 @@
 
 The download catalog offers speech.cpp's models at the revisions, sizes and SHA-256 that
 speech.cpp's own catalog pins (`speech models --json`). This tool writes them, as speech.cpp
-answers them, to native/ops/data/speechcpp_models.json, so the app holds no second, hand-typed
-copy. Run it with the speech.cpp release the app bundles
+answers them, to native/ops/data/speechcpp_models.json. The snapshot omits haas-ja-v1.5
+pending its separate review. Run the tool with the speech.cpp release the app bundles
 (tools/speechcpp_bundle.py VERSION); it refuses any other. The executable is started with an
 empty, temporary model folder, so it reads no model and fetches nothing.
 
@@ -55,6 +55,9 @@ def normalize(data, version):
     for model in data.get('models') or ():
         name, files = model.get('name'), model.get('files')
         _require(isinstance(name, str) and re.fullmatch(r'[a-z0-9][a-z0-9_.-]*', name), 'name')
+        # Keep the new recognizer out of the snapshot until its separate review is complete.
+        if name == 'haas-ja-v1.5':
+            continue
         _require(isinstance(model.get('repository'), str)
                  and re.fullmatch(r'[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+', model['repository']), 'repository')
         _require(_hex(model.get('revision'), 40), 'revision')

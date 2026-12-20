@@ -4,7 +4,7 @@
 
 ## `speechcpp_models.json`
 
-speech.cpp のカタログ（`speech models --json`）の写しです。`tools/speechcpp_models.py` が書きます。手で直さないでください。同梱する speech.cpp の版（`tools/speechcpp-bundle-artifacts.json`）でツールを実行し直します。
+speech.cpp のカタログ（`speech models --json`）の写しです。評価中の `haas-ja-v1.5` は除いています。`tools/speechcpp_models.py` が書きます。手で直さないでください。同梱する speech.cpp の版（`tools/speechcpp-bundle-artifacts.json`）でツールを実行し直します。
 
 ```sh
 python tools/speechcpp_models.py --speech <同梱する版の speech の実行ファイル>
