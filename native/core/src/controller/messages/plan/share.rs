@@ -65,7 +65,7 @@ pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::
     let routes = RouteSwitches::from_stored(&data["routes"]);
     let files: [u8; 4] = serde_json::from_value(data["files"].clone())?;
     let graph = super::free_graph::FreeGraph::canonical(&routes, &tab, files, &std::collections::HashMap::new());
-    let project = Project {
+    let mut project = Project {
         id: 0,
         revision: 0,
         name,
@@ -83,6 +83,7 @@ pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::
     if !project.portable(engines) || project.share() != *data {
         return Err(InvalidData.into());
     }
+    project.reset_consent_for_new_plan();
     Ok(project)
 }
 

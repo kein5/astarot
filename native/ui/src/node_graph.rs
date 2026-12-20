@@ -1867,15 +1867,7 @@ impl NodeGraphViewState {
                     }
                     let mut candidate = self.current_project(projects);
                     if matches!(candidate.graph.rename_node(&id, &new_name), Ok(true)) {
-                        self.ensure_editable_draft(projects);
-                        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                            let prev = draft.project.clone();
-                            candidate.id = draft.project.id;
-                            candidate.revision = draft.project.revision;
-                            candidate.name = draft.project.name.clone();
-                            draft.project = candidate;
-                            draft.push_undo(prev);
-                        }
+                        self.commit_candidate_edit(candidate, projects);
                     }
                 }
                 CanvasEvent::ConnectPorts {
@@ -2052,6 +2044,8 @@ impl NodeGraphViewState {
             };
             match result {
                 Ok(_) => {
+                    // This approval belongs to the new draft, even on the first edit.
+                    self.ensure_editable_draft(projects);
                     self.commit_candidate_edit(candidate, projects);
                     // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
                     if let Some(snap) = self.pre_stop_snapshot.as_mut() {
@@ -2086,6 +2080,11 @@ impl NodeGraphViewState {
     /// Single commit point for every graph edit: derives runtime `routes` and `files` purely from
     /// `candidate.graph` via [`Project::sync_runtime_from_graph`] and records undo history.
     fn commit_candidate_edit(&mut self, mut candidate: Project, projects: &Projects) {
+        // The first edit was prepared against the default plan. Apply the same consent
+        // reset as the draft it will replace, including for edits unrelated to Chatbox.
+        if self.current_plan_id == 0 {
+            candidate = candidate.duplicate(String::new());
+        }
         candidate.sync_runtime_from_graph();
         self.ensure_editable_draft(projects);
         if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
@@ -2300,15 +2299,7 @@ impl NodeGraphViewState {
             }
         }
         if changed {
-            self.ensure_editable_draft(projects);
-            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                let prev = draft.project.clone();
-                candidate.id = draft.project.id;
-                candidate.revision = draft.project.revision;
-                candidate.name = draft.project.name.clone();
-                draft.project = candidate;
-                draft.push_undo(prev);
-            }
+            self.commit_candidate_edit(candidate, projects);
         }
     }
 
@@ -2325,16 +2316,8 @@ impl NodeGraphViewState {
             }
         }
         if !new_ids.is_empty() {
-            self.ensure_editable_draft(projects);
-            if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
-                let prev = draft.project.clone();
-                candidate.id = draft.project.id;
-                candidate.revision = draft.project.revision;
-                candidate.name = draft.project.name.clone();
-                draft.project = candidate;
-                draft.push_undo(prev);
-                self.canvas.multi_selected = new_ids;
-            }
+            self.commit_candidate_edit(candidate, projects);
+            self.canvas.multi_selected = new_ids;
         }
     }
 
@@ -3348,6 +3331,49 @@ mod tests {
     }
 
     #[test]
+    fn link_release_into_a_new_draft_keeps_both_chatboxes_off() {
+        use astarot_core::controller::messages::plan::free_graph::PortKind;
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.place_and_connect_link_release("core.chatbox", &catalog::LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [800, 400],
+        }, &projects);
+        let plan = view.current_project(&projects);
+        let id = view.selected_node_id().unwrap();
+        assert!(plan.graph.edges.iter().any(|e| e.from[0] == "in.chat" && e.to[0] == id));
+        assert!(!plan.graph.node_is_enabled_in_graph(id));
+        assert!(!plan.graph.node_is_enabled_in_graph("out.chatbox"));
+        assert!(!plan.routes.get("chat_chatbox").on);
+    }
+
+    #[test]
+    fn duplicate_chatbox_explains_consent_and_waits_for_approval() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        let card = |view: &NodeGraphView| {
+            search::build_node_catalog(&view.current_project(&projects))
+                .into_iter().find(|n| n.id == "out.chatbox").unwrap()
+        };
+        assert_eq!(card(&view).status_line, "オフ ・ オンにするには同意が必要です");
+        view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
+        assert_eq!(view.pending_consent.as_ref().unwrap().checks, [false; 3]);
+        view.apply_consent_action(ConsentAction::Cancelled, &projects);
+        assert!(!card(&view).enabled);
+        assert!(!view.current_project(&projects).routes.get("mic_chatbox").on);
+        view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
+        assert!(view.pending_consent.is_some());
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
+        assert!(card(&view).enabled);
+        assert!(view.current_project(&projects).routes.get("mic_chatbox").on);
+    }
+
+    #[test]
     fn inspector_chatbox_route_requires_consent_before_enabling_its_edges() {
         let mut projects = sample_projects();
         projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
@@ -3433,8 +3459,12 @@ mod tests {
         projects.default.sync_graph();
 
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
-        let draft_id = view.current_plan_id();
+        // Start with a saved legacy plan, before duplication turns off unconfirmed outputs.
+        let draft_id = 1;
+        let mut legacy = projects.default.clone();
+        legacy.id = draft_id;
+        view.current_plan_id = draft_id;
+        view.drafts.insert(draft_id, PlanDraft::new_saved(legacy));
         assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
         assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
         assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);

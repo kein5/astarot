@@ -766,6 +766,11 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     let core = realtime.backend().core();
     let mut plans = astarot_ui::io_flow::IoFlow::new();
     let mut draft = core.default_project().duplicate("Conversation".into());
+    // This pipeline exercises delivery after the user has approved Chatbox.
+    draft.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+        .settings.insert("consentConfirmed".into(), json!(true));
+    draft.graph.set_node_enabled("out.chatbox", true).unwrap();
+    draft.sync_runtime_from_graph();
     draft.routes.get_mut("ocr_caption").unwrap().on = false;
     let saved = plans.save(&realtime, draft).unwrap();
     assert_eq!(core.active_project(), None);

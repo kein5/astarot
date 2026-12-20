@@ -5267,6 +5267,7 @@ node_graph:
         port_reply_voice: "返事の声"
         port_reply_text: "返事の文"
         port_text_short: "テキスト"
+        status_consent_required: "オンにするには同意が必要です"
         status_prefix_off: "オフ"
         status_prefix_stopped: "停止中"
         status_prefix_safe_mode: "安全モードで停止中"

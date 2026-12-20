@@ -542,10 +542,32 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         after_kb.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"),
         "keyboard wiring must connect the glossary to Chatbox"
     );
-    assert_eq!(app.node_graph().pending_consent.as_ref().unwrap().node_id, "out.chatbox");
+    // Wiring preserves the duplicate's explicit OFF. Turn it on in the inspector.
     assert!(!after_kb.routes.get("chat_chatbox").on);
+    assert!(app.node_graph().pending_consent.is_none());
+    let chatbox = after_kb.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+    let camera = app.node_graph().canvas.camera;
+    app.node_graph_mut().canvas.camera.center_on(chatbox, vp.w, vp.h, true);
+    app.node_graph_mut().selected_node = Some(chatbox.id.clone());
+    app.node_graph_mut().drawer = DetailDrawer::Node(chatbox.id.clone());
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "chatbox-consent.png");
+    let title = ng::stage2::KIND_VRCHAT_CHAT.to_string();
+    let toggle = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Switch && n.label() == Some(title.as_str())).then(|| n.bounds()).flatten()
+    }).expect("Chatbox switch");
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((toggle.x0 + toggle.x1) * 0.5) as f32,
+        ((toggle.y0 + toggle.y1) * 0.5) as f32,
+    );
+    assert_eq!(app.node_graph().pending_consent.as_ref().unwrap().node_id, "out.chatbox");
+    assert!(!app.node_graph().current_project(&base_projects).routes.get("chat_chatbox").on);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::CONSENT_CANCEL.to_string());
     assert!(app.node_graph().pending_consent.is_none());
+    app.node_graph_mut().canvas.camera = camera;
     let cancelled = app.node_graph().current_project(&base_projects);
     assert!(!cancelled.routes.get("chat_chatbox").on);
     assert!(cancelled.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"));
