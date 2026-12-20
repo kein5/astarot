@@ -80,8 +80,22 @@ pub(super) fn model_device(rows: &[Value], streaming: bool) -> Option<&str> {
     if recognition.next().is_some() || row["id"] != MODEL {
         return None;
     }
-    if streaming && (row["defaults"]["chunk_size_ms"] != 160 || row["defaults"]["right_context_ms"] != 640) {
-        return None;
+    if streaming {
+        // speech.cpp 0.20 lists overrides in defaults and model defaults in speech.options.
+        let context = match row["defaults"].get("right_context_ms") {
+            Some(value) => value.as_u64()?,
+            None => {
+                let mut options = row["speech"]["options"].as_array()?.iter().filter(|o| o["name"] == "right_context_ms");
+                let option = options.next()?;
+                if options.next().is_some() || option["type"] != "int" {
+                    return None;
+                }
+                option["default"].as_u64()?
+            }
+        };
+        if row["defaults"]["chunk_size_ms"] != 160 || context != 640 {
+            return None;
+        }
     }
     row["speech"]["device"].as_str().filter(|name| is_named_gpu(name))
 }
@@ -111,6 +125,16 @@ pub(super) fn check_memory(rows: &[Value], device: &str) -> Result<(), Code> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn speech_020_reports_the_implicit_right_context_in_options() {
+        let mut row = json!({"id":MODEL,"defaults":{"chunk_size_ms":160},"speech":{
+            "task":"recognition","device":"Vulkan0",
+            "options":[{"name":"right_context_ms","type":"int","default":640}]}});
+        assert_eq!(model_device(&[row.clone()], true), Some("Vulkan0"));
+        row["speech"]["options"][0]["default"] = json!(320);
+        assert_eq!(model_device(&[row], true), None);
+    }
 
     #[test]
     fn only_the_unique_loaded_haas_recognizer_names_a_device() {

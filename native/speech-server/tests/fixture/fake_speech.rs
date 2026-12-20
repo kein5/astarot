@@ -84,7 +84,8 @@ fn handle(mut stream: TcpStream, mode: &str, diarization: bool) {
             ];
             if preview {
                 let chunk = if mode.starts_with("haas_mismatch") { 80 } else { 160 };
-                rows[1]["defaults"] = serde_json::json!({"chunk_size_ms":chunk, "right_context_ms":640});
+                rows[1]["defaults"] = serde_json::json!({"chunk_size_ms":chunk});
+                rows[1]["speech"]["options"] = serde_json::json!([{"name":"right_context_ms","type":"int","default":640}]);
             }
             if diarization {
                 rows.push(serde_json::json!({"id":"who","speech":{"task":"diarization","device":"CPU"}}));

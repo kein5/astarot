@@ -551,7 +551,7 @@ impl Inner {
     fn arguments(&self, options: &StartOptions) -> Vec<String> {
         let mut args = arguments(options);
         if self.streaming.is_some() {
-            args.extend(["--asr.chunk-size-ms", "160", "--asr.right-context-ms", "640"].map(str::to_owned));
+            args.extend(["--asr.chunk-size-ms", "160"].map(str::to_owned));
         }
         args
     }

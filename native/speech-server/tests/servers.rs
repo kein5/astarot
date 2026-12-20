@@ -776,7 +776,7 @@ fn preview_owns_only_its_child_and_releases_it_without_stopping_listening() {
     let stream = args("preview.args");
     assert!(!stream.contains("diarization.gguf"));
     assert!(stream.contains("--asr.chunk-size-ms 160"));
-    assert!(stream.contains("--asr.right-context-ms 640"));
+    assert!(!stream.contains("--asr.right-context-ms"));
     assert!(stream.contains("--device Vulkan0"));
     let pid = preview.pid().unwrap();
     assert!(preview.close(SECOND));
