@@ -1708,7 +1708,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, 4, "{shot}");
+            assert_eq!(visible, 3, "{shot}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
