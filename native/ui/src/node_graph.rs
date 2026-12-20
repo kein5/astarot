@@ -150,6 +150,9 @@ pub enum NodeGraphAction {
     ReloadWorkflows,
     Collapse(bool),
     AutoWidth,
+    SetupCard(bool),
+    Checklist,
+    OpenSetting(&'static str),
     Reorder(Vec<u64>),
     DeleteWorkflow(Box<Project>),
     UndoDelete,
@@ -2536,6 +2539,7 @@ impl NodeGraphViewState {
                     }
                 }
             }
+            InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
             }

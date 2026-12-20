@@ -2138,6 +2138,9 @@ impl App for SettingsApp {
                         height: (win_h - 24.0).max(200.0),
                     };
                     if let Some(controller) = &self.realtime { self.node_graph.sync_workflows(controller); }
+                    let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
+                    let setup = (!dismissed).then(|| self.setup_progress());
+                    self.node_graph.guidance(setup, self.io_flow.stop_report);
                     self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
@@ -2342,6 +2345,24 @@ impl App for SettingsApp {
         let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
+                NodeGraphAction::OpenSetting(id) => {
+                    self.graph_workspace = false;
+                    if !self.frame.open_setting(id) {
+                        self.frame.open_page(PageId::AdvancedSettings);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::Checklist => {
+                    self.first_run.open_checklist();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::SetupCard(dismissed) => {
+                    if let Some(controller) = &self.realtime {
+                        let result = controller.backend().core().set_setup_card_dismissed(dismissed);
+                        self.node_graph.setup_card_result(result.is_ok());
+                    }
+                    ui.request_repaint();
+                }
                 NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
                     if let Some(controller) = &self.realtime {
                         self.node_graph.run_workflow_action(ui, action, controller, &mut self.io_flow);
@@ -2637,7 +2658,8 @@ impl App for SettingsApp {
             self.telemetry.show_notice(ui, &theme, Some(&link));
             // The first-run setup opens by itself once, after the notice is settled.
             self.first_run.poll(&link, self.telemetry.is_settled());
-            let poll_vrchat = self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare;
+            let poll_vrchat = (self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare)
+                || (self.graph_workspace && !self.config.read(keys::WORKFLOW_CARD_DISMISSED));
             if let Some(wait) = self.setup_monitor.poll(&link, &self.config, Instant::now(), poll_vrchat) {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }

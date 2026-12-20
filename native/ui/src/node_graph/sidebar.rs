@@ -1,7 +1,7 @@
 //! Workflow navigation. Selection never changes the applied project or its live routes.
 use super::*;
 use astarot_core::controller::messages::plan::workflow::{
-    SidebarChange, StartChoice, StartPrompt, StartResult,
+    SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
 use segal_cpui::{ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow};
 
@@ -39,6 +39,7 @@ enum Page {
     List,
     Resources,
     Audience,
+    Report,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +58,8 @@ pub(super) struct Sidebar {
     refocus: bool,
     compact: bool,
     return_plus: bool,
+    setup: Option<crate::setup_progress::SetupProgress>,
+    report: Option<StopReport>,
 }
 
 fn memory_label(memory: Option<(u64, Option<u64>)>, compact: bool) -> (String, bool) {
@@ -117,7 +120,16 @@ impl NodeGraphViewState {
             } else {
                 0.
             };
-        let tight = cx.height < reserved * scale;
+        let extra = if self.sidebar.setup.is_some() {
+            440.
+        } else {
+            0.
+        } + if self.sidebar.report.is_some() {
+            46.
+        } else {
+            0.
+        };
+        let tight = cx.height < (reserved + extra) * scale;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -207,6 +219,14 @@ impl NodeGraphViewState {
                     if compact {
                         self.plus(ui, cx, blocked);
                     }
+                    self.setup_card(ui, t, compact, blocked, actions);
+                    if self.sidebar.report.is_some()
+                        && !cx.projects.stopping
+                        && ui.button(tr!(words::REPORT)).small().w_fill().clicked()
+                        && !blocked
+                    {
+                        self.sidebar.page = Page::Report;
+                    }
                     self.resources_button(ui, t, compact, blocked);
                     if ui
                         .button(tr!(words::SETTINGS))
@@ -227,7 +247,7 @@ impl NodeGraphViewState {
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(4.).children(navigation);
                     });
-                    self.audience(ui, cx, true);
+                    self.audience(ui, cx, compact || cx.height < reserved * scale);
                 } else {
                     let mut navigation = navigation;
                     navigation(ui);
@@ -743,13 +763,60 @@ impl NodeGraphViewState {
                 return;
             }
             match self.sidebar.page {
+                Page::Report => {
+                    ui.scroll().fill().children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .gap(cx.theme.spacing.small)
+                            .children(|ui| {
+                                if let Some(report) = self.sidebar.report {
+                                    for (key, state) in report_items(report) {
+                                        let text = format!("{}　{}", key, state_label(state));
+                                        let tone = if state == StopState::Stopped {
+                                            ReadoutTone::Info
+                                        } else {
+                                            ReadoutTone::Warning
+                                        };
+                                        status_readout(ui, cx.theme, tone, &text);
+                                    }
+                                } else {
+                                    ui.text(tr!(flow_text::STOPPING));
+                                }
+                            });
+                    });
+                }
                 Page::Resources => {
                     ui.text(tr!(words::RESOURCES)).font_weight(FontWeight::BOLD);
                     ui.text(memory_label(self.sidebar.memory, false).0).mono();
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(8.).children(|ui| {
+                            if ui.button(tr!(words::CATALOG)).outline().clicked() && !blocked {
+                                actions.push(NodeGraphAction::OpenSetting("models.catalog"));
+                            }
+                            if self.sidebar.setup.is_none()
+                                && ui.button(tr!(words::SHOW_SETUP)).outline().clicked()
+                                && !blocked
+                            {
+                                actions.push(NodeGraphAction::SetupCard(false));
+                            }
                             for line in &cx.projects.forecast {
                                 ui.text(line).w_fill();
+                            }
+                            let project = self.current_project(cx.projects);
+                            if project.unresolved.is_empty() {
+                                ui.text(tr!(words::NODE_LINKS))
+                                    .font_weight(FontWeight::SEMIBOLD);
+                                for node in search::build_node_catalog(&project) {
+                                    let label = format!("{:02}  {}", node.number, node.title);
+                                    if ui.button(label).w_fill().outline().clicked() && !blocked {
+                                        self.sidebar.page = Page::Graph;
+                                        self.apply_search_action(
+                                            SearchAction::JumpToNode(node.id),
+                                            &project,
+                                            cx.width >= RIGHT_DRAWER_BREAKPOINT,
+                                        );
+                                    }
+                                }
                             }
                         });
                     });
@@ -1181,5 +1248,192 @@ impl NodeGraphViewState {
         }
         flow.refresh_library();
         ui.request_repaint();
+    }
+}
+
+fn report_items(report: StopReport) -> [(astarot_i18n::Key, StopState); 5] {
+    [
+        (words::ROUTES, report.routes),
+        (words::DOWNLOADS, report.downloads),
+        (words::SERVERS, report.speech_servers),
+        (words::TRANSLATION, report.translation),
+        (words::CONNECTIONS, report.connections),
+    ]
+}
+
+fn state_label(state: StopState) -> astarot_i18n::Key {
+    match state {
+        StopState::Stopped => words::STOPPED,
+        StopState::StillRunning => words::ACTIVE_RETRY,
+        StopState::Unconfirmed => words::UNKNOWN_RETRY,
+    }
+}
+
+impl NodeGraphViewState {
+    pub(crate) fn guidance(
+        &mut self,
+        setup: Option<crate::setup_progress::SetupProgress>,
+        report: Option<StopReport>,
+    ) {
+        self.sidebar.setup = setup;
+        self.sidebar.report = report;
+    }
+
+    pub(crate) fn setup_card_result(&mut self, ok: bool) {
+        if !ok {
+            self.sidebar.message = Some(words::SAVE_FAILED);
+        }
+    }
+
+    fn setup_card(
+        &self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        compact: bool,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        use crate::setup_progress::{SetupStepId, StepStatus};
+        use astarot_i18n::keys::cpui::first_run as first;
+        use cpui::IconName;
+        use segal_cpui::{StatusCard, StatusLine};
+        let Some(progress) = &self.sidebar.setup else {
+            return;
+        };
+        let title = tr!(
+            first::PROGRESS,
+            done = progress.completed,
+            total = progress.total
+        )
+        .to_string();
+        let next = progress.next_step();
+        let detail = next.map_or_else(
+            || first::STATE_READY.to_string(),
+            |step| {
+                let name = match step.id {
+                    SetupStepId::Models => first::STEP_MODELS,
+                    SetupStepId::Device => first::STEP_DEVICE,
+                    SetupStepId::Vrchat => first::STEP_VRCHAT,
+                    SetupStepId::Captions => first::STEP_CAPTIONS,
+                };
+                format!(
+                    "{} · {}",
+                    name,
+                    crate::first_run::step_status_label(step.status)
+                )
+            },
+        );
+        let card = StatusCard {
+            title: &title,
+            lines: &[],
+            fallback: StatusLine {
+                icon: if next.is_none() {
+                    IconName::Check
+                } else {
+                    IconName::List
+                },
+                text: &detail,
+            },
+            alert: next.is_some_and(|step| step.status == StepStatus::Failed),
+            action: (),
+            label: &words::CHECKLIST.to_string(),
+            action_icon: IconName::List,
+            destructive: false,
+        };
+        if card
+            .show(ui, theme, compact, |p, i, r, c| p.icon(i, r, c))
+            .is_some()
+            && !blocked
+        {
+            actions.push(NodeGraphAction::Checklist);
+        }
+        if !compact {
+            for item in progress
+                .features
+                .iter()
+                .filter(|f| f.status != StepStatus::Ready)
+            {
+                let why = crate::first_run::feature_status_words(item)
+                    .unwrap_or_else(|| crate::first_run::step_status_label(item.status));
+                let label = format!("{} · {}", item.feature.label(), why);
+                ui.text(&why)
+                    .w_fill()
+                    .text_size(theme.typography.description);
+                if ui
+                    .button(item.feature.label().to_string())
+                    .aria_label(&label)
+                    .tooltip(&label)
+                    .small()
+                    .outline()
+                    .w_fill()
+                    .clicked()
+                    && !blocked
+                {
+                    let target = match item.block.as_ref().map(|b| b.reason.as_str()) {
+                        Some("asr_engine") => NodeGraphAction::OpenSetting("transcription.engine"),
+                        Some("asr_models") => {
+                            NodeGraphAction::OpenSetting("transcription.downloads")
+                        }
+                        Some("translation_model" | "translation_downloading") => {
+                            NodeGraphAction::OpenSetting("translation.downloads")
+                        }
+                        _ => NodeGraphAction::OpenCommonSettings(Some(item.target)),
+                    };
+                    actions.push(target);
+                }
+            }
+            for step in &progress.steps[1..] {
+                if step.status != StepStatus::Ready
+                    && ui
+                        .button(step.id.default_page().label().to_string())
+                        .small()
+                        .w_fill()
+                        .clicked()
+                    && !blocked
+                {
+                    actions.push(NodeGraphAction::OpenCommonSettings(Some(
+                        step.id.default_page(),
+                    )));
+                }
+            }
+            if ui
+                .button(tr!(words::CLOSE_SETUP))
+                .small()
+                .ghost()
+                .w_fill()
+                .clicked()
+                && !blocked
+            {
+                actions.push(NodeGraphAction::SetupCard(true));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stop_results {
+    use super::*;
+
+    #[test]
+    fn a_mixed_report_keeps_each_outcome_and_the_two_different_next_steps() {
+        use StopState::*;
+        let report = StopReport {
+            routes: Stopped,
+            downloads: StillRunning,
+            speech_servers: Unconfirmed,
+            translation: Stopped,
+            connections: Unconfirmed,
+        };
+        assert!(!report.complete());
+        assert_eq!(
+            report_items(report).map(|(_, state)| state_label(state)),
+            [
+                words::STOPPED,
+                words::ACTIVE_RETRY,
+                words::UNKNOWN_RETRY,
+                words::STOPPED,
+                words::UNKNOWN_RETRY
+            ]
+        );
     }
 }

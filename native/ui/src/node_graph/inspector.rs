@@ -233,6 +233,7 @@ pub enum InspectorAction {
     SetFileBit { source_index: usize, bit: u8, on: bool },
     ResetNodePosition(String),
     OpenCommonSettingsPage(PageId),
+    Catalog,
 }
 
 /// Renders the node detail inspector in the right or bottom detail drawer.
@@ -581,6 +582,10 @@ pub fn show_inspector(
                                                 );
                                             }
                                             has_prev = true;
+                                        }
+
+                                        if ui.button(tr!(ng::sidebar::CATALOG)).small().outline().clicked() {
+                                            action = Some(InspectorAction::Catalog);
                                         }
 
                                         if let Some(page) = meta.settings_page {

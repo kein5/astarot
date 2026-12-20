@@ -593,7 +593,7 @@ impl FirstRun {
     }
 }
 
-fn step_status_label(status: StepStatus) -> String {
+pub(crate) fn step_status_label(status: StepStatus) -> String {
     match status {
         StepStatus::Ready => tr!(own_text::STATE_READY).to_string(),
         StepStatus::NeedsSetup => tr!(own_text::STATE_NEEDS_SETUP).to_string(),
@@ -638,7 +638,7 @@ fn feature_action_label(feature: Feature) -> Option<String> {
     }
 }
 
-fn feature_status_words(item: &FeatureProgress) -> Option<String> {
+pub(crate) fn feature_status_words(item: &FeatureProgress) -> Option<String> {
     match item.status {
         StepStatus::Ready => Some(safeguard::NO_BLOCK.to_string()),
         StepStatus::Waiting => item.block.as_ref().map(short_block_reason),
