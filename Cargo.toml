@@ -64,7 +64,7 @@ flate2 = "=1.1.11"
 httparse = "=1.10.1"
 # WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
 hound = "=3.5.1"
-jiff = "=1.0.3"
+jiff = "=1.1.0"
 libc = "=0.2.191"
 # The version `ort` loads ONNX Runtime with.
 libloading = "=0.9.1"
@@ -74,11 +74,11 @@ libloading = "=0.9.1"
 # DirectML folder under "Application worker" in native/rvc-runtime/README.md.
 ort = { version = "=2.0.0-rc.15", default-features = false }
 proptest = { version = "=1.12.0", default-features = false }
-rcgen = { version = "=0.14.10", default-features = false }
-rustls = { version = "=0.23.46", default-features = false }
+rcgen = { version = "=0.14.11", default-features = false }
+rustls = { version = "=0.23.48", default-features = false }
 serde = "=1.0.229"
 serde_json = "=1.0.157"
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 # Tar archives: the RVC runtime's .tgz, and the tar.gz an update of the tar.gz copy unpacks.
 # Without xattr: only the files, their modes and their times are read.
 tar = { version = "=0.4.46", default-features = false }
@@ -92,7 +92,7 @@ windows = "=0.62.2"
 windows-sys = "=0.61.2"
 x11rb = { version = "=0.14.0", default-features = false }
 yaml-rust2 = { version = "=0.13.2", default-features = false }
-zbus = "=6.5.0"
+zbus = "=6.6.0"
 
 # Trim debug info in dev and test builds (#1849): test binaries inherit `dev`, and full debug info
 # made `astarot-core`'s integration tests dominate `target/debug`. Line tables stay for workspace crates so `RUST_BACKTRACE=1` keeps file names and line numbers; external dependencies
