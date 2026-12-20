@@ -476,6 +476,12 @@ impl Session {
         self.caption_worker.is_some()
     }
 
+    /// Run a test while another stop would find the worker slot busy.
+    #[cfg(feature = "test-worker-slot")]
+    pub fn hold_worker_slot(&self, f: impl FnOnce()) {
+        self.inner.worker.hold_slot(f);
+    }
+
     /// A stop request alone cannot confirm the child has closed its socket.
     pub fn caption_worker_stopping(&self) -> bool {
         self.stopped() && self.inner.worker.pending()

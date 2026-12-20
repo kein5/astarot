@@ -267,7 +267,9 @@ impl SettingsApp {
             && let Some(result) = self.io_flow.last_stop()
         {
             // A panel-only frame can receive the acknowledgement before the graph reopens.
-            self.node_graph.observe_stop(false, Some(result), false);
+            let projects = self.io_flow.projects(controller, false, false);
+            let audience = self.build_live_audience(Some(&projects));
+            self.node_graph.observe_stop(projects.stopping, Some(result), &audience);
         }
         let Some(saved) = &mut self.recovery else {
             return;
