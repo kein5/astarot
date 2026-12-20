@@ -251,6 +251,8 @@ In the built-in plan, stopping microphone captions clears only that session's pa
 
 Realtime speech recognition is notified with a 200 `/run/realtime_caption`. A row is identified by the combination of `source` (`mic` or `speaker`), `generation`, `namespace` and `item_id`. `revision` is the update number of the same row.
 
+Within each connection, `start_order` counts utterances from 1 in the order the recognizer opens them. Once the latest microphone caption shows a newer utterance, an earlier final or translation cannot replace it. When `connection_revision` advances, the UI clears the previous connection's preview. When the workflow stops captions while the microphone stays on, the core sends `mic.captions_active: false` in the `/get/data/realtime_asr_state` notification to clear the preview.
+
 `partial` means recognition in progress and `final` means recognition finalized; neither means that delivery is complete. They carry the recognized text in `text` and an array of translations in `translations`. `translated` updates `original` (with the readings of the original text) and `translations`, but does not release the wait for delivery. `discarded` retires an empty final result, or a caption whose deadline passed before it was shown.
 
 `speakers` is an array of the labels of the people who spoke in that utterance (`["A"]`, `["A", "B"]`). Only speaker `final` and `translated` rows have values, and only when the server has a speaker diarization model. `partial` rows, microphone rows and the case without diarization have an empty array. Labels are 1 to 3 upper-case letters, at most 4 of them, in the order the voices started speaking. A voice that spoke for 0.4 seconds or more is counted; if no voice reaches that, the longest voice alone is included. A label is a symbol that tells voices apart within one session, not a person's name. Labels are assigned again when the session changes. Diarization estimates can be wrong. A row keeps them as `speakers`, and the log shows "Speaker A, B" next to the state display.
@@ -872,6 +874,8 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 組み込みの実行計画でマイクの字幕だけを止めると、VRの大きなログからそのセッションの未確定文だけが消える。字幕停止後の確認待ちの文は、従来の録音と同じく`/run/transcription_send_mic_message`で通知する。メイン画面の入力欄に文が加わり、利用者が送信するまでそこに残る。
 
 リアルタイム音声認識は200の`/run/realtime_caption`で通知する。行は`source`（`mic`・`speaker`）、`generation`、`namespace`、`item_id`の組で識別する。`revision`は同じ行の更新番号である。
+
+同じ接続の中で認識器が発話を開いた順に、`start_order`を1から振る。マイクの最新字幕に次の発話が見えていれば、前の発話の確定文や訳文が届いても表示を戻さない。`connection_revision`が進んだら古い接続の途中字幕を消す。マイクを使い続けたまま字幕を止めるときは、`/get/data/realtime_asr_state`の通知に`mic.captions_active: false`を付けて途中字幕を消す。
 
 `partial`は認識途中、`final`は認識の確定であり、どちらも配送完了ではない。`text`に認識文、`translations`に訳の配列を持つ。`translated`は原文の読みを含む`original`と`translations`を更新するが、配送の待機は解除しない。`discarded`は空の確定結果や、表示前に期限が切れた字幕を退役させる。
 

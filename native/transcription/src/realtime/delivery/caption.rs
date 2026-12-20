@@ -9,6 +9,8 @@ struct Row {
     namespace: String,
     item_id: String,
     revision: u64,
+    connection_revision: u64,
+    start_order: u64,
     received: Instant,
 }
 
@@ -16,6 +18,7 @@ impl Row {
     fn payload(&self, state: &str, text: &str, speakers: &[String]) -> Value {
         json!({
             "source": self.source, "namespace": self.namespace, "item_id": self.item_id,
+            "connection_revision": self.connection_revision, "start_order": self.start_order,
             "revision": self.revision, "state": state, "text": text, "translations": [],
             "expires_ns": monotonic_ns(self.received) + FINAL_WINDOW.as_nanos() as u64,
             "speakers": speakers,
@@ -103,6 +106,7 @@ pub(super) enum Caption {
 pub(super) fn classify(raw: Update) -> Caption {
     let row = Row {
         source: raw.source, namespace: raw.namespace, item_id: raw.item_id,
+        connection_revision: raw.connection_revision, start_order: raw.start_order,
         revision: raw.revision, received: raw.received.unwrap_or_else(Instant::now),
     };
     let reason = if Instant::now() >= row.received + FINAL_WINDOW {
