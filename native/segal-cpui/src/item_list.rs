@@ -10,8 +10,8 @@ fn scale(theme: &SegalTheme) -> f32 {
     (theme.ui_scaling_percent as f32 / 100.).max(1.)
 }
 
-fn row_height(scale: f32, split: bool) -> f32 {
-    scale * if split { 84. } else { 52. }
+fn row_height(scale: f32) -> f32 {
+    scale * 52.
 }
 
 /// Width in logical pixels at 100% scaling, given the available application width.
@@ -90,7 +90,6 @@ enum Part {
 /// Keep one state per list. The caller owns order, selection and confirmation.
 pub struct ItemList<Id> {
     context: bool,
-    split_controls: bool,
     popup: Option<RowMenu<Id>>,
     viewport: Option<(f32, f32, f32)>,
     page: usize,
@@ -107,7 +106,6 @@ impl<Id> Default for ItemList<Id> {
     fn default() -> Self {
         Self {
             context: false,
-            split_controls: false,
             popup: None,
             viewport: None,
             page: 1,
@@ -223,11 +221,9 @@ struct Drag<Id>(Id, cpui::Id);
 
 impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
     /// Replace the visible menu button with secondary click, long press and Shift+F10.
-    /// Include the shortcut in the localized menu hint. At large sizes, callers can
-    /// reserve a second line for the switch to preserve the width of the title.
-    pub fn context_actions(&mut self, split_controls: bool) {
+    /// Include the shortcut in the localized menu hint.
+    pub fn context_actions(&mut self) {
         self.context = true;
-        self.split_controls = split_controls;
     }
 
     /// Call after acceptance, rejection or failure, including dialog cancellation.
@@ -298,8 +294,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.focus = None;
         let mut event = None;
         let scale = scale(theme);
-        let split = self.split_controls && scale >= 1.5;
-        let height = row_height(scale, split);
+        let height = row_height(scale);
         let last = rows.len().saturating_sub(1);
         let moving = self.moving.and_then(|(id, to)| Some((index(id)?, to.min(last))));
         if moving.is_none() {
@@ -328,8 +323,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 let busy = row.busy || self.pending.contains(&id);
                 let disabled = busy || row.toggle_disabled_reason.is_some();
                 let detail = if busy && row.toggle_disabled_reason.is_none() { labels.pending } else { row.detail };
-                let view =
-                    RowView { context: self.context, split, row: ItemRow { detail, ..row }, active, picked, disabled };
+                let view = RowView { context: self.context, row: ItemRow { detail, ..row }, active, picked, disabled };
                 let (name, switch, menu) = view.controls(ui, theme, labels, i, rows.len());
                 if switch.changed() && !disabled {
                     self.pending.push(id);
@@ -473,7 +467,6 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
 
 struct RowView<'a, Id, Action> {
     context: bool,
-    split: bool,
     row: ItemRow<'a, Id, Action>,
     active: bool,
     picked: bool,
@@ -489,7 +482,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         i: usize,
         count: usize,
     ) -> (cpui::Response, cpui::Response, Option<cpui::Response>) {
-        let Self { row, active, picked, disabled, context, split } = self;
+        let Self { row, active, picked, disabled, context } = self;
         let detail = row.detail;
         let reason = row.toggle_disabled_reason.filter(|&text| text != detail);
         let mut full = format!("{} / {}  {}  {}", i + 1, count, row.name, detail);
@@ -502,12 +495,18 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             full.push_str(state);
         }
         let scale = scale(theme);
-        let height = row_height(scale, split);
-        (if split { ui.column() } else { ui.row() })
+        let height = row_height(scale);
+        ui.row()
             .w_fill()
             .h(height)
             .items_center()
-            .gap(if split { 0. } else { 4. * scale })
+            .gap(4. * scale)
+            .rounded(6.)
+            .when(active, |r| r.bg(theme.palette.selected.alpha(0.55)))
+            .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
+            .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface }))
+            .focus_within(|r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
+            .active(|r| r.bg(theme.palette.primary_active))
             .children(|ui| {
                 let name = ui
                     .canvas(Sizing::FILL, 52. * scale)
@@ -568,17 +567,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
 
                     (switch, menu)
                 };
-                let (switch, menu) = if split {
-                    ui.row()
-                        .w_fill()
-                        .gap(4. * scale)
-                        .items_center()
-                        .justify_center()
-                        .when(active, |row| row.bg(theme.palette.selected))
-                        .children(buttons)
-                } else {
-                    buttons(ui)
-                };
+                let (switch, menu) = buttons(ui);
                 (name, switch, menu)
             })
     }
@@ -602,6 +591,13 @@ fn destination(ui: &mut Ui<'_>, i: usize, last: usize, page: usize) -> usize {
     }
 }
 
+/// Visible title for a name canvas, with space reserved for its ordinal.
+pub fn item_title(p: &Painter<'_>, s: f32, name: &str, number: &str) -> String {
+    let title = Font::ui(14. * s);
+    let x = p.size().0 - p.measure(Font::ui(12. * s), number) - 6. * s;
+    crate::middle_ellipsis(name, x - 30. * s, |v| p.measure(title, v))
+}
+
 fn paint_name<Id, Action>(
     p: &mut Painter<'_>,
     theme: &SegalTheme,
@@ -612,26 +608,8 @@ fn paint_name<Id, Action>(
 ) {
     let ItemRow { name, detail, on, .. } = row;
     let s = scale(theme);
-    let (w, h) = p.size();
+    let (w, _) = p.size();
     let c = theme.palette;
-    if picked || p.response().focus_ring() > 0. {
-        p.rounded(Rect::new(0., 0., w, h), 6., c.focus);
-    }
-    if active || picked || p.response().hovered() || p.response().focused() || p.response().pressed() {
-        p.rounded(
-            Rect::new(2., 2., w - 4., h - 4.),
-            6.,
-            if p.response().pressed() {
-                c.primary_active
-            } else if picked || p.response().focused() {
-                c.surface_elevated
-            } else if active {
-                c.selected.alpha(0.55)
-            } else {
-                c.surface
-            },
-        );
-    }
     let dot = if on { c.success } else { c.field_border };
     if on {
         p.rounded(Rect::new(6. * s, 18. * s, 16. * s, 16. * s), 8. * s, dot.alpha(0.2));
@@ -641,7 +619,7 @@ fn paint_name<Id, Action>(
     let title = Font::ui(14. * s);
     let number = if picked { format!("#{}", i + 1) } else { format!("{:02}", i + 1) };
     let x = w - p.measure(small, &number) - 6. * s;
-    p.text(small, (x, 7. * s), number, c.secondary_text);
+    p.text(small, (x, 7. * s), &number, c.secondary_text);
     if active || picked {
         p.icon(
             if picked { IconName::GripVertical } else { IconName::Check },
@@ -649,7 +627,7 @@ fn paint_name<Id, Action>(
             c.focus,
         );
     }
-    p.text(title, (26. * s, 5. * s), crate::middle_ellipsis(name, x - 30. * s, |v| p.measure(title, v)), c.text);
+    p.text(title, (26. * s, 5. * s), item_title(p, s, name, &number), c.text);
     p.text(
         small,
         (26. * s, 27. * s),

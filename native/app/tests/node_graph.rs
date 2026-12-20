@@ -1718,19 +1718,38 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 + 64. <= resources.y0 && b.height() == 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, 2, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
-            assert_eq!(second.y0 - first.y0, 168.);
-            assert!(second.width() >= 280.);
+            assert_eq!(second.y0 - first.y0, 104.);
+            let switch = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() != Role::Button && n.label()?.ends_with("ワークフロー 1")).then(|| n.bounds()).flatten()
+            }).expect("second workflow switch");
+            assert!(switch.x0 >= second.x1 && switch.y0 >= second.y0 && switch.y1 <= second.y1);
+            let graph = &host.view.metrics;
+            assert!(graph.canvas_w >= w * 0.70 && graph.canvas_h > 0. && switch.x1 <= (w - graph.canvas_w) as f64);
+            // Use the row painter and the same Japanese fonts, not the unabridged AccessKit label.
+            struct TitleProbe(f32, String, String);
+            impl App for TitleProbe {
+                fn ui(&mut self, ui: &mut Ui<'_>) {
+                    ui.canvas(self.0, 104.).paint(|p| {
+                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "02");
+                    });
+                }
+            }
+            let mut probe = TitleProbe(second.width() as f32, host.projects.saved[0].name.clone(), String::new());
+            let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
+            let mut surface = offscreen_with_jp_fonts(400., 104., 1.);
+            for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
+            assert_eq!(probe.2.replace('…', "").chars().count(), 4, "{shot}: {:?} {second:?}", probe.2);
         }
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
             let toggle = tree.nodes.iter().find_map(|(_,n)| (n.label()?.ends_with("ワークフロー 100") && n.role()!=Role::Button).then(||n.bounds()).flatten()).unwrap();
-            assert!(last.y0 >= 0. && toggle.y0 >= last.y1 && toggle.y1 <= resources.y0, "{last:?} {toggle:?}");
+            assert!(last.y0 >= 0. && toggle.y0 >= last.y0 && toggle.y1 <= last.y1 && toggle.y1 <= resources.y0, "{last:?} {toggle:?}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
@@ -1786,7 +1805,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
                     .then(|| n.bounds()).flatten()
             }).expect("new draft in the viewport");
-            assert!(selected.y0 >= 0. && selected.y1 + 64. <= resources.y0, "{selected:?}");
+            assert!(selected.y0 >= 0. && selected.y1 <= resources.y0, "{selected:?}");
             save_offscreen_png(&target, "draft-102.png");
             host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
             for _ in 0..4 {
@@ -1794,7 +1813,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             }
             assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
                 n.label().is_some_and(|s| s.starts_with("103 / 103  二つ目の字幕"))
-                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 + 64. <= resources.y0)
+                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0)
             }));
         }
         if shot == "sidebar-live" {

@@ -647,7 +647,10 @@ impl NodeGraphViewState {
                 let name = if id == 0 {
                     words::DEFAULT_NAME.to_string()
                 } else {
-                    item.name.clone()
+                    match draft.and_then(|d| d.recovered_from.as_ref()) {
+                        Some((_, source)) => tr!(flow_text::RECOVERED_DRAFT, source = source, name = &item.name).to_string(),
+                        None => item.name.clone(),
+                    }
                 };
                 let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
                 let running = !self.sidebar.offline
@@ -748,7 +751,7 @@ impl NodeGraphViewState {
                 }],
             })
             .collect();
-        self.sidebar.rows.0.context_actions(true);
+        self.sidebar.rows.0.context_actions();
         let event = self.sidebar.rows.0.show(
             ui,
             t,
