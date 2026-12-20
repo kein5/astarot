@@ -1700,6 +1700,49 @@ mod tests {
     }
 
     #[test]
+    fn copying_and_sharing_preserve_only_the_source_chatbox_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = legacy_plan(&core, "Approved");
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.routes.get_mut("chat_chatbox").unwrap().translate = true;
+        plan.sync_graph();
+        plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+            .settings.insert("consentConfirmed".into(), json!(true));
+        plan.graph.set_node_enabled("out.chatbox", true).unwrap();
+        let source = core.save_project(plan).unwrap();
+        assert!(core.select_project(source.clone(), core.delivery_epoch()));
+        let original = std::fs::read(core.project_path(source.id)).unwrap();
+
+        let copy = source.duplicate("Copy".into());
+        let saved = core.save_project(copy.clone()).unwrap();
+        let path = dir.path().join("approved.json");
+        let preset = core.shared_plan(&source).unwrap();
+        assert!(!preset.contains("consentConfirmed"));
+        std::fs::write(&path, preset).unwrap();
+        let imported = core.import_plan(&path, "Imported".into()).unwrap();
+        for new_plan in [&copy, &saved, &imported] {
+            let node = new_plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+            assert!(!node.settings.contains_key("consentConfirmed"));
+            assert_eq!(node.explicit_enabled(), Some(false));
+            assert_eq!(node.settings["guard"], "confirm_and_filter");
+            assert_eq!(new_plan.graph.edges, source.graph.edges);
+            for id in ["mic_chatbox", "chat_chatbox"] {
+                assert!(!new_plan.routes.get(id).on);
+                assert_eq!(new_plan.routes.get(id).translate, source.routes.get(id).translate);
+            }
+        }
+
+        let restored = core.saved_projects().into_iter().find(|p| p.id == source.id).unwrap();
+        assert_eq!(std::fs::read(core.project_path(source.id)).unwrap(), original);
+        assert_eq!(restored, source);
+        assert!(restored.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
+        assert_eq!(core.active_project(), Some(source));
+        assert!(core.output_route(Some("mic_chatbox")).on);
+        assert!(core.output_route(Some("chat_chatbox")).on);
+    }
+
+    #[test]
     fn offline_edits_cannot_enable_unconfirmed_chatbox() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
