@@ -943,6 +943,14 @@ fn shared_job_with_mic_check(check: MicCheck) {
             downloads.poll_with(&run.link, Some(config), Instant::now() + offset);
             checking.try_recv().is_ok()
         });
+        // The held reply blocks all output, but the check worker runs independently.
+        // Read its state directly before timing out the reply so the VAD start
+        // cannot race the check and trigger a legitimate download_busy retry.
+        eventually("the new mic check is ready while its reply is held", || {
+            let reply = run.link.backend().dispatcher().call(Some("/get/data/model_download_state"), &Value::Null);
+            let job = &reply.result["jobs"][id];
+            job["job_id"] != original && job["action"] == "check" && job["phase"] == "ready"
+        });
         offset += Duration::from_secs(11);
         downloads.poll_with(&run.link, Some(config), Instant::now() + offset);
         release_check.send(()).unwrap();
