@@ -318,17 +318,20 @@ impl Branch {
     // installation may make the file visible. Serialize that step with revocation.
     pub(crate) fn publication_guard(&self) -> std::io::Result<impl Drop + '_> {
         let recording = self.host.recording.read().unwrap();
-        let retired = self
-            .host
-            .state
-            .lock()
-            .unwrap()
-            .retired
-            .contains(&self.grant.entry().installation);
-        if retired || self.grant.check(&self.root).is_err() {
+        self.check_publication()?;
+        if self.grant.check(&self.root).is_err() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         Ok(recording)
+    }
+    // The last check, after source verification, commits publication under
+    // the same lock as reset_if. Stop never waits for the OS to create the link.
+    pub(crate) fn check_publication(&self) -> std::io::Result<()> {
+        let state = self.host.state.lock().unwrap();
+        if self.stopped(&state) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
     }
     pub(crate) fn recording_guard(&self) -> Option<impl Drop + '_> {
         let recording = self.host.recording.read().unwrap();

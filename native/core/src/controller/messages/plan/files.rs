@@ -480,10 +480,14 @@ fn publish(
     part: (&Path, File),
     sorted: Option<(&Path, File)>,
     progress: &Progress,
+    branch: Option<&crate::plugin::Branch>,
     remove: fn(&File, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let (source, file) = sorted.as_ref().unwrap_or(&part);
-    destination::link(file, source, target)?;
+    destination::link(file, source, target, || {
+        if let Some(branch) = branch { branch.check_publication()?; }
+        Ok(())
+    })?;
     if let Some(location) = folder.check_location(file, target) {
         progress.relocated.lock().unwrap().push(location);
     }
@@ -617,7 +621,7 @@ fn write_stream(
             #[cfg(test)]
             if let Some(hook) = branch.as_ref().and_then(|b| b.before_publish.as_ref()) { hook(); }
             let _permission = branch.as_ref().map(|b| b.publication_guard()).transpose()?;
-            publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)
+            publish(folder, &target, (&part, file), ordered, progress, branch.as_ref(), destination::cleanup)
         });
         // Only the last segment has drained the channel. Earlier failures
         // leave queued audio unwritten and still need the gap warning.
@@ -747,13 +751,13 @@ mod tests {
         let _confirmed = folder.open().unwrap();
         fs::rename(&selected, &moved).unwrap();
         fs::create_dir(&selected).unwrap();
-        publish(&folder, &target, (&part, file), None, &progress, destination::cleanup).unwrap();
+        publish(&folder, &target, (&part, file), None, &progress, None, destination::cleanup).unwrap();
         // One WAV worker may publish more than one segment through the same handle.
         let next = folder.path(&directory).join("next.wav");
         let temp = folder.path(&parts).join("next.wav.part");
         let file = create_part(&temp).unwrap();
         file.sync_all().unwrap();
-        publish(&folder, &next, (&temp, file), None, &progress, destination::cleanup).unwrap();
+        publish(&folder, &next, (&temp, file), None, &progress, None, destination::cleanup).unwrap();
         let actual = moved.join("captions.srt");
         assert_eq!(fs::read(&actual).unwrap(), b"captions");
         assert!(!selected.join("captions.srt").exists());
@@ -787,7 +791,7 @@ mod tests {
             let source = if reordered { &sorted } else { &part };
             let ordered = reordered.then(|| (sorted.as_path(), File::open(&sorted).unwrap()));
             let folder = destination::Folder::select(dir.path()).unwrap();
-            publish(&folder, &target, (&part, File::open(&part).unwrap()), ordered, &progress, |_, _| {
+            publish(&folder, &target, (&part, File::open(&part).unwrap()), ordered, &progress, None, |_, _| {
                 Err(io::ErrorKind::PermissionDenied.into())
             })
             .unwrap();
@@ -859,6 +863,65 @@ mod tests {
     fn plugin_file_checks_current_filter_after_conversion() { plugin_recording_case("filter"); }
     #[test]
     fn plugin_stop_after_guard_discards_uncommitted_cue() { plugin_recording_case("stop"); }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum StopAt { BeforeGuard, BeforeCommit, AfterCommit }
+
+    fn stop_during_publication(when: StopAt, switch: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        assert!(c.select_project(p.clone(), c.delivery_epoch()));
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        let (done, stopped) = sync_channel(1);
+        let path = dir.path().join("astarot-chat.srt");
+        let target = path.clone();
+        let stop = move || {
+            assert!(!target.exists());
+            let epoch = c.revoke_delivery();
+            if switch {
+                assert!(c.select_project(c.default_project(), epoch));
+            }
+            assert!(!target.exists());
+            done.send(()).unwrap();
+        };
+        match when {
+            StopAt::BeforeGuard => branch.before_publish = Some(Box::new(stop)),
+            StopAt::BeforeCommit => destination::BEFORE_COMMIT.set(Some(Box::new(stop))),
+            StopAt::AfterCommit => destination::AFTER_COMMIT.set(Some(Box::new(stop))),
+        }
+        let (tx, rx) = sync_channel(1);
+        tx.send(Packet { at: 100, end: 500, data: Data::Text("committed".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+        stopped.try_recv().expect("stop returned while publication was paused");
+        if when == StopAt::AfterCommit {
+            result.unwrap();
+            assert!(fs::read_to_string(path).unwrap().contains("[ASTAROT] committed"));
+            assert!(unfinished(dir.path()).unwrap().names.is_empty());
+            return;
+        }
+        assert!(!path.exists(), "published after stop: {:?}", fs::read_to_string(&path));
+        assert!(result.is_err());
+        let recovery = unfinished(dir.path()).unwrap();
+        assert_eq!(recovery.names.len(), 1);
+        assert!(fs::read_to_string(dir.path().join(&recovery.names[0])).unwrap().contains("[ASTAROT] committed"));
+    }
+
+    #[test]
+    fn plugin_stop_before_publication_guard() { stop_during_publication(StopAt::BeforeGuard, false); }
+    #[test]
+    fn plugin_switch_before_publication_guard() { stop_during_publication(StopAt::BeforeGuard, true); }
+    #[test]
+    fn plugin_stop_after_publication_guard() { stop_during_publication(StopAt::BeforeCommit, false); }
+    #[test]
+    fn plugin_switch_after_publication_guard() { stop_during_publication(StopAt::BeforeCommit, true); }
+
+    #[test]
+    fn plugin_stop_after_commit_returns_before_link() { stop_during_publication(StopAt::AfterCommit, false); }
 
     #[test]
     fn plugin_retirement_after_sync_prevents_publication() {

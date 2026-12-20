@@ -10,6 +10,8 @@ To try the example, add a Plugin node to a saved workflow. Connect typed chat to
 
 To use your own program, choose the folder containing `plugin.json`. Updating the copy or changing its destination requires permission again. Stop all ends the running plugin and its helpers in the Windows job or Linux process group. On Linux, programs that need to start a separate session or process group may fail. Stopping a plugin cannot undo file changes or network requests, or stop work passed to a separate service.
 
+Stop all does not wait for file writes. If you stop all activity or switch workflows before ASTAROT commits a recording of plugin output, the recording stays unfinished. If ASTAROT commits it first, the finished file may appear after Stop all has completed.
+
 Saving the workflow replaces the previous permission on this device. If you plan to return to a version without plugin support, turn off the plugin and save first. Otherwise that version opens the whole workflow as read-only.
 
 ## Usage data
