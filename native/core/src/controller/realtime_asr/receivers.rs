@@ -82,6 +82,11 @@ fn expected_calls(case: Case) -> &'static [&'static str] {
         RouteStopped => &["admit", "reserve", "confirm_check", "user_spoke", "filter", "file_original",
             "trace", "file_translation", "readings", "osc", "websocket",
             "conversation_log", "history", "latency"],
+        PluginApproved => &["admit", "reserve", "confirm_check", "user_spoke", "filter", "file_original",
+            "trace", "file_translation", "readings", "plugin", "osc", "websocket",
+            "conversation_log", "history", "latency", "settled"],
+        PluginUnapproved => &["admit", "reserve", "confirm_check", "user_spoke", "filter", "file_original",
+            "trace", "file_translation", "readings", "websocket", "conversation_log", "history", "latency", "settled"],
         Unfinished => &[],
     }
 }
@@ -180,6 +185,27 @@ fn check_case(case: Case) {
         if case == TranslationFailure { providers.fail("/deepl-free", 403); }
         core.start_files(&project, &ui.dir, core.delivery_epoch()).unwrap();
     }
+    if matches!(case, PluginApproved | PluginUnapproved) {
+        let mut p = core.default_project().duplicate("Mic plugin".into());
+        p.graph = Default::default();
+        let mic = p.graph.add_node("core.mic", [0, 0]).unwrap();
+        let asr = p.graph.add_node("core.asr", [200, 0]).unwrap();
+        let plugin = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+        let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
+        p.graph.connect_ports(&mic, "audio", &asr, "audio").unwrap();
+        p.graph.connect_ports(&asr, "text", &plugin, "text").unwrap();
+        p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
+        p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
+        p.graph.set_node_enabled(&sink, true).unwrap();
+        core.install_plugin(None, None).unwrap().bind(&mut p, &plugin).unwrap();
+        let mut p = core.save_project(p).unwrap();
+        let grant = core.plugin_proposal(&p, &plugin).unwrap();
+        if case == PluginApproved {
+            core.approve_plugin(&mut p, &grant).unwrap();
+            p = core.save_project(p).unwrap();
+        }
+        assert!(core.select_project(p, core.revoke_delivery()));
+    }
     let endpoint = if listening { "/set/enable/transcription_receive" } else { "/set/enable/transcription_send" };
     let child = if case == CaptionsOnly {
         Some(captions_only(core, &asr, &capture))
@@ -235,13 +261,14 @@ fn check_case(case: Case) {
     } else {
         assert!(small.lock().unwrap().is_empty());
     }
-    let mic_sent = matches!(case, Send | TranslationFailure | RouteStopped);
-    let expected_speech = if mic_sent {
+    let mic_sent = matches!(case, Send | TranslationFailure | RouteStopped | PluginApproved);
+    let mic_processed = mic_sent || case == PluginUnapproved;
+    let expected_speech = if mic_processed {
         vec![(SpeechStage::Original, FINAL.to_owned()), (SpeechStage::Translated, FINAL.to_owned())]
     } else { vec![] };
     assert_eq!(*speech_calls.lock().unwrap(), expected_speech, "{case:?}");
     let copies = copied.lock().unwrap().clone();
-    assert_eq!(copies.len(), usize::from(mic_sent));
+    assert_eq!(copies.len(), usize::from(mic_processed));
     assert!(copies.iter().all(|text| text.contains(FINAL) && !text.contains('…')));
     assert!(ui.on(mark, "/run/transcription_send_mic_message").is_empty());
     assert_eq!(ui.on(mark, "/run/word_filter").len(), usize::from(case == Filter));
@@ -251,6 +278,9 @@ fn check_case(case: Case) {
     let sent = chatbox_texts(&chatbox);
     assert_eq!(sent.len(), usize::from(mic_sent), "{case:?}");
     assert!(sent.iter().all(|line| line.contains(FINAL) && !line.contains('…')), "{case:?}");
+    if case == PluginApproved {
+        assert!(sent[0].starts_with("[ASTAROT] "), "{sent:?}");
+    }
     if let Some((session, delivery)) = child {
         assert!(delivery.close(Duration::from_secs(3)));
         assert!(session.close(Duration::from_secs(3)));

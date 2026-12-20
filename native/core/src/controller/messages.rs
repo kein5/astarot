@@ -1137,6 +1137,19 @@ impl Core {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
                 } else if current() {
+                    // Only the final text for this sink goes to the child. Run
+                    // outside the order and OSC locks, then recheck live gates.
+                    let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
+                    let transformed = plugin.as_ref().map(|branch| {
+                        if !current() { return Err(crate::plugin::Fault::Stopped); }
+                        let translated = snapshot.translation_enabled && route.translate;
+                        let original = if snapshot.send_only_translated && translated { "" } else { message };
+                        let sent: &[String] = if translated { &translations } else { &[] };
+                        #[cfg(test)]
+                        self.received_by("plugin");
+                        branch.run(&format_message(&snapshot.format_parts, sent, original))
+                    });
+                    let rejected = std::cell::Cell::new(false);
                     let switched_off = std::cell::Cell::new(false);
                     let live_route = || {
                         if !current() {
@@ -1154,8 +1167,26 @@ impl Core {
                             return Ok(false);
                         }
                         // Translation may have been switched off while waiting for the OSC lock.
+                        let delivery = std::cell::Cell::new(None);
                         self.chatbox_send(&|| {
                             let live = live_route()?;
+                            if let Some(result) = &transformed {
+                                let text = result.as_ref().ok()?;
+                                if route.translate != live.translate {
+                                    return None;
+                                }
+                                let branch = plugin.as_ref()?;
+                                if !branch.accepts_output(text) {
+                                    rejected.set(true);
+                                    return None;
+                                }
+                                let Some(guard) = branch.delivery_guard() else {
+                                    rejected.set(true);
+                                    return None;
+                                };
+                                delivery.set(Some(guard));
+                                return Some(text.clone());
+                            }
                             let translated = snapshot.translation_enabled && live.translate;
                             let original = if snapshot.send_only_translated && translated { "" } else { message };
                             let sent: &[String] = if translated { &translations } else { &[] };
@@ -1184,6 +1215,12 @@ impl Core {
                             // Same outcome as a route disabled before the first check.
                             if spec.format == "SEND" {
                                 payload.insert("delivery_reason".into(), json!("vrchat_off"));
+                            }
+                        }
+                        Ok(Chatbox::Withheld) if (rejected.get() || matches!(transformed, Some(Err(_)))) && current() => {
+                            self.output_failed("osc", spec, id.as_ref(), &current, &mut failures);
+                            if spec.realtime && spec.kind == "mic" {
+                                payload.insert("delivery_outcome".into(), json!("not_delivered"));
                             }
                         }
                         Ok(skipped) => {
