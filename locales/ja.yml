@@ -3595,6 +3595,8 @@ io_flow:
     project_default: "既定"
     active_project: "適用中の計画　{{name}}"
     edit_project: "編集中の計画　{{name}}"
+    recovered_draft: "復元元「{{source}}」 {{name}}"
+    recovery_full: "「{{name}}」を復元する下書きの空きがありません。元の下書きとやり直しの履歴は残っています。"
     copy_name: "{{name}}のコピー"
     duplicate: "計画を複製"
     save_plan: "計画を保存"
@@ -5096,6 +5098,7 @@ cpui:
         state_on: "ON"
         state_off: "OFF"
 node_graph:
+    row_actions: "右クリックかShift+F10で操作を開きます"
     sidebar:
         checklist: "設定状況を見る"
         close_setup: "初回設定を閉じる"

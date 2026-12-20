@@ -24,6 +24,8 @@ mod rules;
 pub mod components;
 pub mod fonts;
 // From kein5/segal#236, fb545fbc20cc4cec9231d023d8b0e8e6ad471e3f.
+pub mod compact_text;
+pub use compact_text::{identifier_label,middle_ellipsis,sentence_prefix};
 pub mod item_list;
 pub mod node_card;
 pub mod themes;
