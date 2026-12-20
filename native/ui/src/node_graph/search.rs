@@ -373,7 +373,9 @@ impl SearchPanel {
                     let restore = self.close_focus.is_some_and(|old| old != button.id()) && !self.focus_input;
                     if restore { ui.focus(&button); }
                     self.close_focus = (restore || button.focused()).then_some(button.id());
-                    if button.clicked() {
+                    // The button was drawn before focus could move to its new parent.
+                    if button.clicked() || (restore && ui.input().preedit.is_empty()
+                        && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space))) {
                         *action = Some(SearchAction::Close);
                     }
                 };
@@ -818,6 +820,13 @@ mod tests {
         ctx.input.push_key(Key::Enter);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.action, Some(SearchAction::Close));
+        for height in [128., 320.] {
+            host.height = height;
+            host.action = None;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, Some(SearchAction::Close), "Enter during resize to {height}");
+        }
     }
 
 }
