@@ -3298,6 +3298,11 @@ pub(crate) mod tests {
     fn typed_chat_and_talk_are_driven_by_independent_host_flags() {
         let mut project = sample_projects().default;
         let talk = project.graph.add_node("core.talk_ai", [0, 0]).unwrap();
+        assert!(matches!(
+            project.graph.set_node_enabled(&talk, true),
+            Err(GraphEditError::SafetyGuardBypass(reason)) if reason == "talk_ai_consent_required"
+        ));
+        project.graph.nodes.iter_mut().find(|node| node.id == talk).unwrap().confirm_consent();
         project.graph.set_node_enabled(&talk, true).unwrap();
         let typed = LiveAudienceSummary { manual_chat_live: true, ..Default::default() };
         let live = compute_live_node_ids(&project, &typed);
