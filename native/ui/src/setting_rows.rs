@@ -462,7 +462,7 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
             // The button's own words say what it does; its name adds what it does it to.
             let words = row.button.to_string();
             let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
             land(ui, page, row.id, &response, disabled);
             pressed = response.clicked() && !disabled;
             response.focused()
@@ -487,7 +487,7 @@ pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, 
         |ui| {
             // The button says where it leads; its row says what is set there.
             let said = [label, action].join(": ");
-            let response = ui.button(action).small().outline().aria_label(&said).row_description(description).response();
+            let response = ui.button(action).small().ghost().aria_label(&said).row_description(description).response();
             page.tab_stop(&response);
             pressed = response.clicked();
             response.focused()
@@ -781,7 +781,7 @@ impl Texts {
     pub(crate) fn delete_key(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &'static str, label: &str, words: &str, off: bool) -> (bool, bool) {
         if self.confirming == Some(id) && (off || ui.key_pressed(cpui::Key::Escape)) { self.confirming = None; }
         let mut button = |ui: &mut Ui<'_>, words: &str| {
-            let response = ui.button(words).small().outline().disabled(off).aria_label(format!("{label}: {words}")).response();
+            let response = ui.button(words).small().ghost().disabled(off).aria_label(format!("{label}: {words}")).response();
             if !off { page.tab_stop(&response); }
             response
         };
@@ -1071,7 +1071,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                     // Short on the button, so that it fits a narrow window; whole for
                     // assistive technology.
                     let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).row_description(row.description).response();
+                    let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
                     page.tab_stop(&button);
                     get_key = button.clicked();
                     focused |= button.focused();

@@ -22,6 +22,7 @@ mod color;
 #[cfg(test)]
 mod rules;
 pub mod components;
+pub mod setting_surface;
 pub mod fonts;
 pub mod node_card;
 pub mod themes;

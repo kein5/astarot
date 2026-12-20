@@ -8,7 +8,6 @@
 
 
 
-use std::cell::RefCell;
 use cpui::accesskit::Role;
 use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
 
@@ -49,42 +48,6 @@ const LABEL_WIDTH_RATIO: f32 = 0.48;
 const MIN_COMPACT_LABEL_AT_100: f32 = 160.0;
 const SWITCH_RESERVE_AT_100: f32 = 56.0;
 const BUTTON_RESERVE_AT_100: f32 = 220.0;
-
-thread_local! {
-    /// Counts setting rows emitted inside each active [`setting_group`] so sibling rows get a
-    /// quiet hairline divider without requiring callers to place separators by hand.
-    static GROUP_ROW_COUNTS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-}
-
-struct GroupRowScope;
-
-impl GroupRowScope {
-    fn enter() -> Self {
-        GROUP_ROW_COUNTS.with(|stack| stack.borrow_mut().push(0));
-        Self
-    }
-}
-
-impl Drop for GroupRowScope {
-    fn drop(&mut self) {
-        GROUP_ROW_COUNTS.with(|stack| {
-            let _ = stack.borrow_mut().pop();
-        });
-    }
-}
-
-fn next_group_row_index() -> usize {
-    GROUP_ROW_COUNTS.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        if let Some(count) = stack.last_mut() {
-            let index = *count;
-            *count += 1;
-            index
-        } else {
-            0
-        }
-    })
-}
 
 /// Compact control slot width (`COMPACT_CONTROL_WIDTH_AT_100` scaled by UI scaling, floored at
 /// [`COMPACT_CONTROL_MIN_WIDTH`] so CPUI's unscaled switch never overflows at low UI scaling).
@@ -418,43 +381,7 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
     });
 }
 
-/// Raised Dark Studio setting group card with a quiet section heading above it and a hairline
-/// border around its rows.
-pub fn setting_group(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    title: &str,
-    body: impl FnOnce(&mut Ui<'_>),
-) {
-    ui.column()
-        .w_fill()
-        .gap(theme.spacing.small)
-        .children(|ui| {
-            ui.row()
-                .w_fill()
-                .px(theme.spacing.small)
-                .children(|ui| {
-                    ui.text(title)
-                        .aria_role(Role::Heading)
-                        .aria_label(title)
-                        .text_size(theme.typography.subheading)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.palette.secondary_text);
-                });
-            ui.column()
-                .w_fill()
-                .px(theme.spacing.medium)
-                .py(theme.spacing.small)
-                .gap(theme.spacing.xsmall)
-                .bg(theme.palette.surface)
-                .border(1.0, theme.palette.border)
-                .rounded(theme.radii.group)
-                .children(|ui| {
-                    let _scope = GroupRowScope::enter();
-                    body(ui);
-                });
-        });
-}
+pub use crate::setting_surface::setting_group;
 
 /// Gives a control of a settings row the row's description as its own accessible description.
 ///
@@ -662,15 +589,6 @@ fn render_setting_row(
     control: impl FnOnce(&mut Ui<'_>) -> bool,
     under: impl FnOnce(&mut Ui<'_>),
 ) {
-    let row_index = next_group_row_index();
-    if row_index > 0 {
-        ui.row()
-            .w_fill()
-            .h(1.0)
-            .bg(theme.palette.border.alpha(0.6))
-            .children(|_| {});
-    }
-
     let (window_width, _) = ui.window_size();
     let available = ui.available_width();
     let label_width = match mode {
@@ -683,38 +601,40 @@ fn render_setting_row(
     let mut label_resp: Option<Response> = None;
     let mut control_focused = false;
 
-    ui.column()
-        .w_fill()
-        .py(theme.spacing.small)
-        .gap(theme.spacing.xsmall)
-        .children(|ui| {
-            match label_width {
-                None => {
-                    ui.column()
-                        .w_fill()
-                        .gap(theme.spacing.xsmall)
-                        .children(|ui| {
-                            label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
-                            control_focused = control(ui);
-                        });
-                }
-                Some(width) => {
-                    let row = ui.row().w_fill().gap(theme.spacing.medium).items_center();
-                    let row = if trailing { row.justify_between() } else { row };
-                    row.children(|ui| {
-                        label_resp = row_words(ui, theme, words, Some(width), !trailing, focusable_info, &mut info);
-                        if trailing {
-                            ui.row().items_center().children(|ui| {
+    crate::setting_surface::setting_surface(ui, theme, |ui| {
+        ui.column()
+            .w_fill()
+            .py(theme.spacing.small)
+            .gap(theme.spacing.xsmall)
+            .children(|ui| {
+                match label_width {
+                    None => {
+                        ui.column()
+                            .w_fill()
+                            .gap(theme.spacing.xsmall)
+                            .children(|ui| {
+                                label_resp = row_words(ui, theme, words, None, false, focusable_info, &mut info);
                                 control_focused = control(ui);
                             });
-                        } else {
-                            control_focused = control(ui);
-                        }
-                    });
+                    }
+                    Some(width) => {
+                        let row = ui.row().w_fill().gap(theme.spacing.medium).items_center();
+                        let row = if trailing { row.justify_between() } else { row };
+                        row.children(|ui| {
+                            label_resp = row_words(ui, theme, words, Some(width), !trailing, focusable_info, &mut info);
+                            if trailing {
+                                ui.row().items_center().children(|ui| {
+                                    control_focused = control(ui);
+                                });
+                            } else {
+                                control_focused = control(ui);
+                            }
+                        });
+                    }
                 }
-            }
-            under(ui);
-        });
+                under(ui);
+            });
+    });
 
     // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
     let description = words.hint();

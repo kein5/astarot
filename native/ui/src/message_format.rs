@@ -413,7 +413,7 @@ impl FormatEditor {
                             let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
                             let order = [first.as_str(), second.as_str()].join(" → ");
                             let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                            let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                            let button = ui.button(&order).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
                             land(ui, page, id, &button, disabled);
                             swap = button.clicked();
                             any_focused |= button.focused();
@@ -433,7 +433,6 @@ impl FormatEditor {
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .bg(theme.palette.rail)
-                    .border(1.0, theme.palette.border)
                     .rounded(theme.radii.control)
                     .children(|ui| {
                         // Stage header: Preview title on the left, color+word legend on the right.
@@ -643,7 +642,6 @@ fn chatbox_preview(ui: &mut Ui<'_>, theme: &SegalTheme, example: &Example) {
                 .gap(2.0)
                 .items_center()
                 .bg(p.canvas)
-                .border(1.0, p.border)
                 .rounded(theme.radii.dialog),
             &example.message,
             |ui| {
