@@ -261,6 +261,7 @@ impl Core {
         let Core {
             // A selection and a revocation counter, with no workers of their own.
             delivery: _,
+            plugins: _,
             config,
             // Each line is written as it comes.
             log: _,

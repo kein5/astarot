@@ -967,17 +967,30 @@ impl Core {
         self.switch_states(self.config().read(keys::ENABLE_TRANSLATION), voice.tts_on, voice.rvc_on)
     }
 
+    /// Confirmed switches only. A pending start must never become a restart request.
+    pub fn running_features(&self) -> [bool; 6] {
+        let (tts, rvc) = self.running_voice_switches();
+        let on = self.enabled_switches(self.config().read(keys::ENABLE_TRANSLATION), tts, rvc);
+        // Never infer an enabled switch from a reservation. A failed start may release it
+        // between reading the switch and checking whether it is still starting.
+        std::array::from_fn(|i| on[i] && !self.starting(Feature::ALL[i]))
+    }
+
     fn switch_states(&self, translation_on: bool, tts_on: bool, rvc_on: bool) -> [bool; 6] {
+        let on = self.enabled_switches(translation_on, tts_on, rvc_on);
+        std::array::from_fn(|i| on[i] || self.starting(Feature::ALL[i]))
+    }
+
+    fn enabled_switches(&self, translation_on: bool, tts_on: bool, rvc_on: bool) -> [bool; 6] {
         let config = self.config();
-        // A switch is on as it shows: its setting, or its realtime session (whose start turns the
-        // recorder's setting off) until it ends or fails, or a start of it under way.
+        // A realtime session turns the recorder setting off while the session is running.
         [
-            translation_on || self.starting(Feature::Translation),
-            config.read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_session_on(Source::Mic) || self.starting(Feature::TranscriptionSend),
-            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || self.realtime_session_on(Source::Speaker) || self.starting(Feature::TranscriptionReceive),
-            config.read(keys::ENABLE_OCR_CAPTURE) || self.starting(Feature::Ocr),
+            translation_on,
+            config.read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_session_on(Source::Mic),
+            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || self.realtime_session_on(Source::Speaker),
+            config.read(keys::ENABLE_OCR_CAPTURE),
             tts_on,
-            rvc_on || self.starting(Feature::Rvc),
+            rvc_on,
         ]
     }
 
@@ -1705,6 +1718,19 @@ mod tests {
         assert_eq!(predictions(&Settings { direct: &automatic, ..saved.settings(&none) }, false)[5].measured, false, "Automatic leaves an integrated GPU for the CPU");
     }
 
+    #[test]
+    fn a_failed_translation_start_never_requests_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_on(dir.path(), machine());
+        let start = core.budget_start(Feature::Translation);
+        assert!(core.active_features()[0]);
+        assert!(!core.running_features()[0]);
+        drop(start);
+        assert!(!core.running_features()[0]);
+        core.config().write(keys::ENABLE_TRANSLATION, true).unwrap();
+        assert!(core.running_features()[0]);
+    }
+
     /// A switch counts as on from the moment its start is taken (#1971), not only once its model
     /// has loaded, until the start ends: another switch pressed meanwhile is judged with it.
     #[test]
@@ -1715,6 +1741,7 @@ mod tests {
         assert_eq!(on(), [false; 6]);
         let first = core.budget_start(Feature::Rvc);
         let second = core.budget_start(Feature::Rvc);
+        assert!(!core.running_features()[5], "a pending start is not eligible for recovery");
         assert_eq!(on()[5], true);
         drop(first);
         assert_eq!(on()[5], true, "one start is still under way");

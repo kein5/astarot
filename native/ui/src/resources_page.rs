@@ -1618,7 +1618,7 @@ fn parse_held_features(readiness: &Value, outlook: Option<&Outlook>) -> Vec<Held
     let mut held = Vec::new();
     for feature in Feature::ALL {
         let Some(entry) = readiness.get(feature.id()) else { continue };
-        let Some(block) = Block::parse_for_resources(entry) else { continue };
+        let Some(block) = Block::parse(entry) else { continue };
         if block.reason != "resource_budget" {
             continue;
         }

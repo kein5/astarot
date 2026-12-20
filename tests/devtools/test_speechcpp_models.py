@@ -86,6 +86,19 @@ class KeepRevisions(unittest.TestCase):
         for offer in offered:
             self.assertEqual(pinned[offer["name"]], ledger.get(offer["name"]), offer["name"])
 
+    def test_a_refresh_keeps_both_haas_versions_and_only_reviewed_recognizers_are_offered(self):
+        data = snapshot(model("haas-ja-v1.0", OLD), model("haas-ja-v1.5", NEW))
+        result = speechcpp_models.normalize(data, data["version"])
+        self.assertEqual(result, data)
+        names = {m["name"] for m in speechcpp_models.current()["models"] if m["task"] == "recognition"}
+        offers = json.loads((ROOT / "native/ops/data/speechcpp_asr.json").read_text(encoding="utf-8"))["offers"]
+        offered = {row["name"] for row in offers}
+        self.assertTrue({"haas-ja-v1.0", "haas-ja-v1.5"} <= offered)
+        self.assertEqual(names - offered, {
+            "klab-asr-v1.0", "haas-ja-v1.0-dialogue",
+            "nemotron-3.5-asr-streaming-0.6b", "nemotron-3.5-asr-streaming-0.6b-ja-dialogue",
+        })
+
     def test_the_written_snapshot_is_what_the_check_accepts(self):
         current = speechcpp_models.current()
         normalized = speechcpp_models.normalize(copy.deepcopy(current), current["version"])

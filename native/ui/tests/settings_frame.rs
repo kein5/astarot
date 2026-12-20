@@ -809,6 +809,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Experimental",
         "About ASTAROT",
         "More pages (1)",
+        "First-run setup",
         FIELD,
         "More settings",
     ];
@@ -824,6 +825,8 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     // Shift+Tab goes the same way back.
     stage.tab_to(Role::TextInput, FIELD);
     stage.shift_tab();
+    assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
+    stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "More pages (1)"), "{:?}", stage.focused());
     stage.shift_tab();
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "{:?}", stage.focused());
@@ -832,6 +835,12 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::AboutVrct);
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "the keyboard stays on the page's row");
+
+    // Pressing the permanent sidebar entry requests opening First-run setup.
+    assert!(!stage.app.frame.take_open_first_run());
+    stage.click(Role::Button, "First-run setup");
+    assert!(stage.app.frame.take_open_first_run());
+    assert!(!stage.app.frame.take_open_first_run());
 }
 
 #[test]
@@ -1063,7 +1072,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // notice on every page except About; the diagnostic status footer stays hidden in normal mode.
         assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
-        assert_eq!(has("このページの変更はすぐに反映されます"), page != PageId::AboutVrct, "{}: {texts:?}", page.id());
+        let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+        assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
+        assert_eq!(has("このページの変更はすぐに反映されます"), !credentials && page != PageId::AboutVrct, "{}: {texts:?}", page.id());
         assert!(!texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
 }

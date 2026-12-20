@@ -220,7 +220,7 @@ sequenceDiagram
   participant P as Settings screen
   participant S as Core
   participant C as Cloud service
-  P->>S: /set/data/groq_whisper_auth_key (Enter, or focus leaving the key field)
+  P->>S: /set/data/groq_whisper_auth_key (Enter only)
   S->>C: Get the model list (Deepgram checks with /v1/auth/token)
   alt Authentication and every model check succeed
     S->>S: Apply the target key and the prepared state inside the shared lock
@@ -462,7 +462,7 @@ sequenceDiagram
   participant P as 設定画面
   participant S as 中核
   participant C as クラウドのサービス
-  P->>S: /set/data/groq_whisper_auth_key（Enterか、キーの欄を離れたとき）
+  P->>S: /set/data/groq_whisper_auth_key（Enterのみ）
   S->>C: モデル一覧の取得（Deepgram は /v1/auth/token で確認）
   alt 認証とモデルの確認がすべて成功
     S->>S: 共有ロック内で対象のキーと準備済みの状態を反映

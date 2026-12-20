@@ -943,6 +943,14 @@ fn shared_job_with_mic_check(check: MicCheck) {
             downloads.poll_with(&run.link, Some(config), Instant::now() + offset);
             checking.try_recv().is_ok()
         });
+        // The held reply blocks all output, but the check worker runs independently.
+        // Read its state directly before timing out the reply so the VAD start
+        // cannot race the check and trigger a legitimate download_busy retry.
+        eventually("the new mic check is ready while its reply is held", || {
+            let reply = run.link.backend().dispatcher().call(Some("/get/data/model_download_state"), &Value::Null);
+            let job = &reply.result["jobs"][id];
+            job["job_id"] != original && job["action"] == "check" && job["phase"] == "ready"
+        });
         offset += Duration::from_secs(11);
         downloads.poll_with(&run.link, Some(config), Instant::now() + offset);
         release_check.send(()).unwrap();
@@ -1498,4 +1506,392 @@ fn a_missing_voice_is_removed_from_the_choices_after_the_check_is_refused() {
         downloads.refusal().is_some() && downloads.downloaded_models("japanese").is_empty()
     });
     assert_eq!(downloads.status_of(&model, Some(config)), astarot_ui::model_downloads::ModelStatus::NotDownloaded);
+}
+
+#[test]
+fn asr_apply_proposes_bundled_switch_only_when_external_and_updates_readiness() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let core = run.link.backend().core();
+
+    // Start in external server mode with empty model name (exact beta.1 migration state),
+    // and ensure a valid VAD file exists so switching to bundled makes readiness ready:true.
+    let mut set_ext = astarot_ui::RequestSlot::new();
+    set_ext.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
+    );
+    eventually("external server saved", || set_ext.poll(&run.link).is_some());
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    let mut downloads = read_catalog(&run);
+
+    // 1. Applying a non-ASR model (VAD, then Japanese TTS) while external must NOT propose.
+    for non_asr in ["test-vad", "test-japanese"] {
+        assert!(downloads.prepare_review(non_asr, Some(config)));
+        downloads.tick_for_test(true, &[]);
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        eventually("non-asr applied", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy() && downloads.job(non_asr).is_some_and(|job| job.phase == "applied")
+        });
+        assert_eq!(downloads.bundled_proposal().phase(), None, "{non_asr} must not propose bundled switch");
+    }
+
+    // 2. Failed ASR apply (settings_changed) while external must NOT propose.
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("stale.gguf");
+        next
+    });
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("failed asr apply settles", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.refusal().is_some()
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None, "failed apply must not propose");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    // 3. Successful ASR apply while external opens the proposal without auto-switching.
+    assert!(downloads.use_model(&run.link, "test-asr", false, config, Instant::now()));
+    eventually("asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external", "must never auto-switch");
+    assert_eq!(core.feature_readiness()["transcription_send"]["ready"], false);
+    assert_eq!(core.feature_readiness()["transcription_send"]["reason"], "asr_external_model");
+
+    // 4. Declining keeps external untouched and records KeptExternal.
+    downloads.bundled_proposal_mut().decline();
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(downloads.bundled_proposal().outcome(), Some(Outcome::KeptExternal));
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+
+    // 5. Applying ASR for Listening while still external opens the proposal again;
+    // accepting twice back-to-back sends only one save request, switches to bundled while
+    // preserving base_url, and flips feature_readiness to ready:true.
+    let before_sets = run.received().iter().filter(|ep| *ep == "/set/data/realtime_asr_settings").count();
+    assert!(downloads.use_model(&run.link, "test-asr", true, config, Instant::now()));
+    eventually("listening asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    assert_eq!(downloads.bundled_proposal().phase(), Some(&Phase::Switching));
+    assert!(!downloads.bundled_proposal_mut().accept(&run.link), "double-press while switching must be ignored");
+    eventually("switched to bundled and readiness unblocked", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.bundled_proposal().outcome() == Some(Outcome::Switched)
+            && core.feature_readiness()["transcription_send"]["ready"] == true
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["base_url"], "http://127.0.0.1:8080", "external URL preserved");
+    let after_sets = run.received().iter().filter(|ep| *ep == "/set/data/realtime_asr_settings").count();
+    assert_eq!(after_sets - before_sets, 1, "exactly one switch save sent");
+
+    // 6. Applying an ASR model when already on bundled must NOT open the proposal.
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("");
+        next
+    });
+    assert!(downloads.use_model(&run.link, "test-asr", false, config, Instant::now()));
+    eventually("asr re-applied on bundled", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap_or("").is_empty()
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None, "already bundled must not propose");
+}
+
+#[test]
+fn asr_bundled_switch_failure_never_claims_switched_and_allows_retry() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+
+    // Put core into external mode with a saved caption permission file, then alter the file on disk
+    // so `expire_caption_permission` refuses switching server with 409 `realtime_settings_invalid`.
+    let core = run.link.backend().core();
+    let mut slot = astarot_ui::RequestSlot::new();
+    slot.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "haas-ja" })),
+    );
+    eventually("external saved", || slot.poll(&run.link).is_some());
+    assert!(core.set_caption_permission(&core.caption_permission(), true));
+
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("asr applied and proposal opened", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    let applied_path = config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap().to_owned();
+    assert!(!applied_path.is_empty());
+
+    // Tamper with the saved permission project file so the server switch write fails cleanly.
+    let perm_path = run.dir.path().join("mic-caption-worker.json");
+    let original_perm = std::fs::read_to_string(&perm_path).expect("permission file exists");
+    std::fs::write(&perm_path, r#"{"changed": true}"#).expect("tamper permission file");
+
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    eventually("switch fails without claiming switched", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        matches!(downloads.bundled_proposal().phase(), Some(Phase::Failed { .. }))
+    });
+    assert_eq!(downloads.bundled_proposal().outcome(), None, "must never report Switched on failure");
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external", "server stayed external");
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], applied_path, "model apply stayed intact");
+    if let Some(Phase::Failed { message }) = downloads.bundled_proposal().phase() {
+        assert!(!message.is_empty());
+        assert!(!message.contains("realtime_settings_invalid"), "error must be localized: {message}");
+    }
+
+    // Restore the file and retry: now switching succeeds cleanly.
+    std::fs::write(&perm_path, &original_perm).expect("restore permission file");
+    assert!(downloads.bundled_proposal_mut().accept(&run.link));
+    eventually("retry succeeds", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.bundled_proposal().outcome() == Some(Outcome::Switched)
+    });
+    assert_eq!(downloads.bundled_proposal().phase(), None);
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+}
+
+#[test]
+fn user_registered_asr_model_apply_proposes_bundled_switch_only_when_external() {
+    use astarot_ui::bundled_asr_proposal::{Outcome, Phase};
+    use astarot_ui::user_models::{UserModels, expected_of};
+
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let dialogs = astarot_platform::Platform::noop("0.10.0-test", true).dialogs;
+
+    let mut set_ext = astarot_ui::RequestSlot::new();
+    set_ext.send(
+        &run.link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
+    );
+    eventually("external saved", || set_ext.poll(&run.link).is_some());
+
+    let downloads = read_catalog(&run);
+    let uses = downloads.uses().to_vec();
+    let asr_file = run.dir.path().join("custom-asr.gguf");
+    let tts_file = run.dir.path().join("custom-tts.gguf");
+    std::fs::write(&asr_file, [b"GGUF".as_slice(), &[b'a'; 60]].concat()).unwrap();
+    std::fs::write(&tts_file, [b"GGUF".as_slice(), &[b't'; 60]].concat()).unwrap();
+
+    let mut user_models = UserModels::new();
+    eventually("user models initialized", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy()
+    });
+
+    // Register a custom TTS model and a custom ASR model.
+    user_models.fill_for_test("japanese", "My TTS", &[("model", tts_file.to_str().unwrap())]);
+    assert!(user_models.register(&run.link, &uses, Instant::now()));
+    eventually("tts registered", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.models().iter().any(|m| m.target == "japanese")
+    });
+    let tts_id = user_models.models().iter().find(|m| m.target == "japanese").unwrap().id.clone();
+
+    user_models.fill_for_test("asr", "My ASR", &[("model", asr_file.to_str().unwrap())]);
+    assert!(user_models.register(&run.link, &uses, Instant::now()));
+    eventually("asr registered", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.models().iter().any(|m| m.target == "asr")
+    });
+    let asr_id = user_models.models().iter().find(|m| m.target == "asr").unwrap().id.clone();
+
+    // Applying custom TTS while external must NOT propose.
+    let tts_expected = expected_of(config, "japanese").unwrap();
+    assert!(user_models.apply(&run.link, &tts_id, &tts_expected, Instant::now()));
+    eventually("custom tts applied", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy()
+    });
+    assert_eq!(user_models.bundled_proposal().phase(), None);
+
+    // Applying custom ASR while external opens the proposal; accepting switches to bundled.
+    let asr_expected = expected_of(config, "asr").unwrap();
+    assert!(user_models.apply(&run.link, &asr_id, &asr_expected, Instant::now()));
+    eventually("custom asr applied and proposal opened", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy() && user_models.bundled_proposal().phase() == Some(&Phase::Ask)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
+    assert!(user_models.bundled_proposal_mut().accept(&run.link));
+    eventually("custom asr switched to bundled", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        user_models.bundled_proposal().outcome() == Some(Outcome::Switched)
+    });
+    assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "bundled");
+
+    // Re-applying custom ASR once already bundled must NOT open the proposal.
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("");
+        next
+    });
+    let asr_expected = expected_of(config, "asr").unwrap();
+    assert!(user_models.apply(&run.link, &asr_id, &asr_expected, Instant::now()));
+    eventually("custom asr re-applied on bundled", || {
+        user_models.poll(&run.link, dialogs.as_ref(), Instant::now());
+        !user_models.is_busy() && !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().unwrap_or("").is_empty()
+    });
+    assert_eq!(user_models.bundled_proposal().phase(), None);
+}
+
+#[test]
+fn settings_app_transcription_review_click_and_vad_download_keep_card_pinned() {
+    use astarot_core::config::keys;
+    use astarot_i18n::keys::{model_catalog, model_downloads as dl_text};
+    use astarot_i18n::tr;
+    use astarot_ui::settings_frame::PageId;
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = speech_run();
+    let config = Arc::clone(run.link.backend().core().config());
+    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
+    config.write(keys::CATALOG_LAYOUT, "list".to_owned()).unwrap();
+
+    let mut app = astarot_ui::SettingsApp::new(
+        Arc::clone(&config),
+        astarot_platform::Platform::noop("0.10.0-test", true),
+        segal_cpui::FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled()
+    .with_core_link(Arc::clone(&run.link));
+    app.settings_frame_mut().open_page(PageId::Transcription);
+
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut step = |ctx: &mut cpui::Context, app: &mut astarot_ui::SettingsApp, n: u32| {
+        for _ in 0..n {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        }
+    };
+
+    let review_label = tr!(model_catalog::REVIEW_NAMED, name = "Test vad").to_string();
+    eventually("the transcription catalog renders Test vad", || {
+        step(&mut ctx, &mut app, 2);
+        std::thread::sleep(Duration::from_millis(10));
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(&review_label))
+    });
+
+    // Scroll so Test vad's Review button sits near the bottom of the 654 px viewport while
+    // Test asr sits below it, reproducing the click-drop geometry.
+    let find_node = |ctx: &cpui::Context, role: Role, label: &str| {
+        ctx.accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == role && n.label() == Some(label))
+            .map(|(_, n)| n)
+    };
+    let label_y = |ctx: &cpui::Context, needle: &str| {
+        ctx.accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s.contains(needle)))
+            .and_then(|(_, n)| n.bounds())
+            .map(|b| b.y0 as f32)
+    };
+
+    for _ in 0..20 {
+        let btn_y = find_node(&ctx, Role::Button, &review_label).and_then(|n| n.bounds()).map(|b| b.y0 as f32).unwrap();
+        if btn_y <= 560.0 {
+            break;
+        }
+        ctx.input.pointer = Some((500.0, 350.0));
+        ctx.input.scroll = 60.0;
+        step(&mut ctx, &mut app, 2);
+    }
+
+    let before_btn = find_node(&ctx, Role::Button, &review_label).unwrap().bounds().unwrap();
+    let before_vad_y = label_y(&ctx, "Test vad").expect("Test vad card visible");
+    assert!(before_btn.y0 >= 12.0 && before_btn.y1 <= 642.0, "button visible: {before_btn:?}");
+
+    // First click must open the review without moving on pointer press.
+    let (cx, cy) = (((before_btn.x0 + before_btn.x1) / 2.0) as f32, ((before_btn.y0 + before_btn.y1) / 2.0) as f32);
+    ctx.input.pointer = Some((cx, cy));
+    step(&mut ctx, &mut app, 1);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    step(&mut ctx, &mut app, 1);
+    let after_down = find_node(&ctx, Role::Button, &review_label).unwrap().bounds().unwrap();
+    assert_eq!(after_down.y0, before_btn.y0, "Review button must not scroll on pointer press");
+    (ctx.input.released, ctx.input.down) = (true, false);
+    step(&mut ctx, &mut app, 3);
+
+    // Consent and start the download from the real review dialog.
+    let consent_label = dl_text::CONSENT.to_string();
+    let start_label = dl_text::START.to_string();
+    let click_node = |ctx: &mut cpui::Context, app: &mut astarot_ui::SettingsApp, step: &mut dyn FnMut(&mut cpui::Context, &mut astarot_ui::SettingsApp, u32), role: Role, label: &str| {
+        let b = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == role && n.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing {role:?} {label}"))
+            .1
+            .bounds()
+            .unwrap();
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        step(ctx, app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        step(ctx, app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        step(ctx, app, 3);
+    };
+    click_node(&mut ctx, &mut app, &mut step, Role::CheckBox, &consent_label);
+    click_node(&mut ctx, &mut app, &mut step, Role::Button, &start_label);
+
+    // Wait for the real in-process core to download, verify, and auto-apply Test vad
+    // (removing both SETUP_NEEDS_VAD and VAD_MISSING_NOTE above the catalog).
+    let in_use = model_catalog::status::IN_USE.to_string();
+    eventually("Test vad finishes downloading and becomes in use", || {
+        step(&mut ctx, &mut app, 2);
+        std::thread::sleep(Duration::from_millis(15));
+        let applied = !config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty();
+        let shown = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|s| s == in_use));
+        applied && shown
+    });
+    step(&mut ctx, &mut app, 4);
+
+    let after_vad_y = label_y(&ctx, "Test vad").expect("Test vad card stays visible");
+    assert!(
+        (after_vad_y - before_vad_y).abs() < 1.0,
+        "Test vad card shifted after download + auto-apply: before={before_vad_y}, after={after_vad_y}"
+    );
+    assert!(run.link.shutdown(TIMEOUT));
 }

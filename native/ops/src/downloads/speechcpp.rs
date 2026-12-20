@@ -384,6 +384,29 @@ mod tests {
     }
 
     #[test]
+    fn haas_15_offers_five_single_file_downloads_and_keeps_the_old_id() {
+        let models = asr_models();
+        assert!(models.iter().any(|row| row.id == "haas-ja-q8" && row.repo == "sakasegawa/Haas-ja-v1.0-GGUF"));
+        let repo = "sakasegawa/Haas-ja-v1.5-GGUF";
+        let revision = "ddee7137f2df76c246607664c136d2a29aba30a2";
+        let rows: Vec<_> = models.iter().filter(|row| row.repo == repo).collect();
+        let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["haas-ja-v15-q8", "haas-ja-v15-f16", "haas-ja-v15-q6", "haas-ja-v15-q5", "haas-ja-v15-q4"]);
+        for row in rows {
+            assert_eq!(row.revision, revision);
+            assert_eq!((row.license.as_str(), row.notice.as_str()), ("Apache-2.0", "haas_15"));
+            assert_eq!(row.licenses, ["README.md", "LICENSE"].map(|file| format!("https://huggingface.co/{repo}/blob/{revision}/{file}")));
+            assert_eq!(row.artifacts.len(), 1);
+            let file = &row.artifacts[0];
+            assert_eq!(super::super::catalog::artifact_url(row, file), format!("https://huggingface.co/{repo}/resolve/{revision}/{}", file.filename));
+            let speech = speech_model(&row.id);
+            assert_eq!(speech.get("languages"), Some(&Json::Array(vec![Json::from("ja")])));
+            assert_eq!(speech.get("start"), Some(&Json::Array(Vec::new())));
+            assert_eq!(speech.get("default"), Some(&Json::Bool(row.id == "haas-ja-v15-q8")));
+        }
+    }
+
+    #[test]
     fn kanaria_has_five_reviewed_files_and_klab_stays_out_of_downloads() {
         let models = asr_models();
         assert!(models.iter().all(|row| !row.id.starts_with("klab-")));

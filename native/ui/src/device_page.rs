@@ -18,6 +18,7 @@
 //! The lists and the route are read when the page is shown, and the route again every second
 //! while its part is in view. Nothing is written by showing the page.
 
+use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
@@ -36,7 +37,7 @@ use crate::core_link::output::OutputMute;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{
-    ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, choice_row, land, page_pointer, refusal_words, said_under, slider_field, text_field,
+    ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field,
 };
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -209,7 +210,7 @@ pub fn mode_change(to: Mode, vad: bool, automatic: bool) -> (Option<bool>, Optio
 
 /// The threshold a typed text names, within 0 to `max`; none for a text that is no number.
 pub fn threshold_of(typed: &str, max: i64) -> Option<i64> {
-    typed.trim().parse::<i64>().ok().map(|value| value.clamp(0, max))
+    typed.trim().parse::<i64>().ok().filter(|value| (0..=max).contains(value))
 }
 
 /// What the speech recognition on this PC listens to instead of the page's choice, in words; none
@@ -357,6 +358,7 @@ pub struct DevicePage {
     /// A list the core sent by itself while its read was on its way is newer than the read's
     /// answer, which is then not taken.
     lists_said_since_read: [bool; 3],
+    list_failed: [bool; 3],
     checks: [Check; 2],
     /// The threshold the meter of each source marks while it is being set: the slider's value
     /// while it is held, or a typed value that holds. None: the saved one.
@@ -427,7 +429,7 @@ impl DevicePage {
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return None;
@@ -488,16 +490,18 @@ impl DevicePage {
     }
 
     fn take_reads(&mut self, link: &CoreLink) {
-        if let Some(Ok(answer)) = self.hosts_read.poll(link).map(|reply| reply.outcome)
+        if let Some(reply) = self.hosts_read.poll(link)
             && !self.lists_said_since_read[0]
         {
-            self.mic_hosts = host_list(&answer);
+            self.list_failed[0] = reply.outcome.is_err();
+            if let Ok(answer) = reply.outcome { self.mic_hosts = host_list(&answer); }
         }
         for source in Source::BOTH {
-            if let Some(Ok(answer)) = self.devices_read[source.at()].poll(link).map(|reply| reply.outcome)
+            if let Some(reply) = self.devices_read[source.at()].poll(link)
                 && !self.lists_said_since_read[1 + source.at()]
             {
-                self.devices[source.at()] = device_options(&answer);
+                self.list_failed[1 + source.at()] = reply.outcome.is_err();
+                if let Ok(answer) = reply.outcome { self.devices[source.at()] = device_options(&answer); }
             }
             if let Some(Ok(answer)) = self.endpoints_read[source.at()].poll(link).map(|reply| reply.outcome) {
                 self.endpoints[source.at()] = endpoint_rows(&answer);
@@ -533,14 +537,17 @@ impl DevicePage {
             self.push_seq = push.seq;
             match push.endpoint.as_str() {
                 "/run/selectable_mic_host_list" if push.status == 200 => {
+                    self.list_failed[0] = false;
                     self.mic_hosts = host_list(&push.result);
                     self.lists_said_since_read[0] = self.hosts_read.is_pending();
                 }
                 "/run/selectable_mic_device_options" if push.status == 200 => {
+                    self.list_failed[1 + Source::Mic.at()] = false;
                     self.devices[Source::Mic.at()] = device_options(&push.result);
                     self.lists_said_since_read[1 + Source::Mic.at()] = self.devices_read[Source::Mic.at()].is_pending();
                 }
                 "/run/selectable_speaker_device_options" if push.status == 200 => {
+                    self.list_failed[1 + Source::Speaker.at()] = false;
                     self.devices[Source::Speaker.at()] = device_options(&push.result);
                     self.lists_said_since_read[1 + Source::Speaker.at()] = self.devices_read[Source::Speaker.at()].is_pending();
                 }
@@ -695,9 +702,8 @@ impl DevicePage {
             return;
         }
         match threshold_of(typed, max_threshold(config, source)) {
-            // What is no number is given up: the field shows the saved value again.
-            None => self.texts.sent(entry),
-            Some(value) if value == threshold(config, source) => self.texts.sent(entry),
+            None => self.texts.set_problem(entry, Some(tr!(feedback::INTEGER_RANGE, min = "0", max = max_threshold(config, source).to_string()).to_string())),
+            Some(value) if !self.writes.is_pending(source.threshold_row()) && value == threshold(config, source) => self.texts.sent(entry),
             Some(value) => self.save_threshold(source, value, link),
         }
     }
@@ -716,6 +722,16 @@ impl DevicePage {
     /// Draws the page. Returns the page to open, when a row that leads to one was pressed.
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> Option<PageId> {
         let mut open = None;
+        let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
+        let off = reading || !link.is_some_and(CoreLink::is_ready);
+        let refresh = ui.button(if reading { feedback::LOADING } else { feedback::REFRESH_DEVICES }).small().outline().disabled(off).response();
+        if !off {
+            page.tab_stop(&refresh);
+            if refresh.clicked() {
+                self.asked = false;
+                ui.request_repaint();
+            }
+        }
         for source in Source::BOTH {
             let (section, heading) = match source {
                 Source::Mic => (sections::DEVICE_MIC, text::SECTION_LABEL_MIC),
@@ -842,7 +858,10 @@ impl DevicePage {
         };
         let label = label.to_string();
         let description = description.map(|key| key.to_string());
-        let none_found = text::NONE_FOUND.to_string();
+        let loading = self.devices_read[source.at()].is_pending();
+        let failed = self.list_failed[1 + source.at()] || (source == Source::Mic && self.list_failed[0]);
+        let none_found = if loading { feedback::LOADING } else if failed { feedback::LIST_FAILED } else { text::NONE_FOUND }.to_string();
+        let auto = self.writes.switch_value(source.auto_id(), auto);
         let auto_pending = self.writes.is_pending(source.auto_id());
         // While the core chooses, or is asked to, the choices take no change.
         let chosen_by_core = auto || auto_pending;
@@ -857,16 +876,47 @@ impl DevicePage {
         if !hosts.iter().any(|(id, _)| *id == host) {
             hosts.insert(0, (host.clone(), if host == NO_HOST || host.is_empty() { none_found.clone() } else { host.clone() }));
         }
+        let pipewire = source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux;
+        let routing_source = match source {
+            Source::Mic => astarot_core::controller::audio_devices::Source::Mic,
+            Source::Speaker => astarot_core::controller::audio_devices::Source::Speaker,
+        };
         let mut devices: Vec<(String, String)> = self.devices[source.at()]
             .iter()
+            .filter(|(id, _)| !pipewire || !id.is_empty())
             .map(|(id, label)| {
                 let shown = if id == NO_DEVICE || label == NO_DEVICE || label.is_empty() { none_found.clone() } else { label.clone() };
                 (id.clone(), shown)
             })
             .collect();
-        if !devices.iter().any(|(id, _)| *id == device_id) {
-            let name = if device_id == NO_DEVICE || device_name == NO_DEVICE || device_name.is_empty() { none_found.clone() } else { device_name.clone() };
-            devices.insert(0, (device_id.clone(), name));
+        let matched_id = devices
+            .iter()
+            .find(|(id, _)| astarot_core::controller::audio_devices::same_device_id(routing_source, id, &device_id))
+            .map(|(id, _)| id.clone());
+        let listed = matched_id.is_some();
+        let has_choices = !devices.is_empty();
+        let list_ready = !loading && !failed;
+        let named_device = device_id != NO_DEVICE && device_name != NO_DEVICE && !device_name.is_empty();
+        let disconnected_speaker = list_ready
+            && pipewire
+            && !auto
+            && !listed
+            && astarot_core::controller::audio_devices::pipewire_node_name(routing_source, &device_id).is_some();
+        let disconnected_mic = list_ready && source == Source::Mic && !auto && !listed && named_device;
+        if !listed {
+            let name = if named_device { device_name.clone() } else { none_found.clone() };
+            let shown = if disconnected_speaker {
+                tr!(text::speaker_device::OFFLINE, device = name).to_string()
+            } else if list_ready && !pipewire && named_device {
+                format!("{} · {}", name, feedback::DISCONNECTED)
+            } else if list_ready && pipewire && auto && (self.asked || !self.devices[source.at()].is_empty()) && device_id != NO_DEVICE {
+                text::speaker_device::SYSTEM_DEFAULT.to_string()
+            } else if list_ready && pipewire && !auto && device_id.is_empty() && has_choices {
+                text::speaker_device::CHOOSE.to_string()
+            } else {
+                name
+            };
+            devices.insert(0, (device_id.clone(), shown));
         }
         let (mut auto_pressed, mut host_chosen, mut device_chosen) = (false, None, None);
         let named = |part: Key| [label.as_str(), part.to_string().as_str()].join(": ");
@@ -874,7 +924,7 @@ impl DevicePage {
         setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let disabled = !ready || auto_pending;
+                let disabled = !ready;
                 let mut shown = auto;
                 let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
                 land(ui, page, source.device_row(), &response, disabled);
@@ -897,20 +947,25 @@ impl DevicePage {
                 // While the microphone's host changes, and until its list is read again, the list
                 // shown is the old host's: none of it is chosen.
                 let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
-                let disabled = !ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
-                let mut chosen = device_id.clone();
+                let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
+                let selected_key = matched_id.as_deref().unwrap_or(device_id.as_str());
+                let mut chosen = selected_key.to_owned();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response();
                 if !disabled {
                     page.tab_stop(&response);
                 }
                 focused |= response.focused();
-                if chosen != device_id && !disabled {
+                if chosen != selected_key && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
                     device_chosen = Some(chosen);
                 }
 
                 let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                 let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
-                said_under(ui, theme, None, refusal);
+                let reason = if loading { Some(feedback::LOADING) } else if failed { Some(feedback::LIST_FAILED) }
+                    else if disconnected_speaker { Some(text::speaker_device::DISCONNECTED) }
+                    else if disconnected_mic { Some(text::mic_host_device::DISCONNECTED) }
+                    else if chosen_by_core { Some(feedback::MANUAL_DEVICE) } else { None };
+                said_under(ui, theme, reason.map(|k| k.to_string()).as_deref(), refusal);
             });
             focused
         });
@@ -964,7 +1019,7 @@ impl DevicePage {
             ui,
             theme,
             page,
-            ChoiceRow { id: row, label, description: Some(description), value: mode.name(), options: &options, disabled: !ready || pending, refusal: refusal.as_deref() },
+            ChoiceRow { blocked: None, id: row, label, description: Some(description), value: mode.name(), options: &options, disabled: !ready || pending, refusal: refusal.as_deref() },
         );
         if !self.vad_available {
             // Why VAD is not among the choices, and what makes it one.
@@ -1049,6 +1104,9 @@ impl DevicePage {
         let pending = self.writes.is_pending(row);
         // While the slider is held, the field shows the value being set, as the meter does.
         let saved_text = self.sliders.held(row).unwrap_or(saved).to_string();
+        // An empty field quietly goes back to the saved threshold, so what it says while it
+        // is being retyped is the range, with the core's own maximum for this source.
+        let placeholder = range_placeholder(0, max);
         let (mut slid, mut typed) = (None, None);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
@@ -1067,16 +1125,16 @@ impl DevicePage {
 
                 let mut entered = false;
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = SliderSpec { id: row, name: &label, description: None, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready || pending };
+                    let spec = SliderSpec { blocked: None, id: row, name: &label, description: None, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready };
                     let slider = slider_field(ui, page, &mut self.sliders, spec);
                     focused |= slider.focused;
                     slid = slider.save;
-                    let spec = TextSpec { id: entry, name: &label, description: None, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
+                    let spec = TextSpec { blocked: None, range: Some((0, max)), id: entry, name: &label, description: None, saved: &saved_text, placeholder: Some(&placeholder), width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
                     (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                 });
                 focused |= field_focused;
                 typed = self.texts.settle(entry, &saved_text, field_focused, entered);
-                said_under(ui, theme, None, self.writes.refusal(row));
+                said_under(ui, theme, None, self.texts.problem(entry).or(self.writes.refusal(row)));
             });
             focused
         });
@@ -1121,6 +1179,7 @@ impl DevicePage {
             theme,
             page,
             ChoiceRow {
+                blocked: (ready && busy).then_some(if direct["observation_id"].is_null() { feedback::LOADING } else { feedback::STOP_AUDIO }),
                 id: rows::ROUTE,
                 label: voice::ROUTING,
                 description: None,
@@ -1370,7 +1429,10 @@ mod tests {
     fn a_typed_threshold_is_kept_within_its_range() {
         assert_eq!(threshold_of("300", 2000), Some(300));
         assert_eq!(threshold_of(" 12 ", 2000), Some(12));
-        assert_eq!(threshold_of("5000", 2000), Some(2000));
+        assert_eq!(threshold_of("5000", 2000), None);
+        assert_eq!(threshold_of("-1", 2000), None);
+        assert_eq!(threshold_of("0", 2000), Some(0));
+        assert_eq!(threshold_of("2000", 2000), Some(2000));
         assert_eq!(threshold_of("", 2000), None);
         assert_eq!(threshold_of("loud", 2000), None);
     }

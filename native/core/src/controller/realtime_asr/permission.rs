@@ -56,8 +56,13 @@ pub(super) fn load(env: &Environment) -> Decision {
 impl State {
     pub(super) fn failure_reason(&self, i: usize) -> Option<String> {
         let owner = self.owners[i].as_ref();
-        if owner.is_some_and(|o| o.session.uses_caption_child() && o.session.error().is_some()) {
-            return Some(FAILED.into());
+        if let Some(code) = owner.filter(|o| o.session.uses_caption_child()).and_then(|o| o.session.error()) {
+            use astarot_transcription::realtime::Code;
+            return Some(match code {
+                Code::AsrCaptureStreamCreateFailed | Code::AsrCaptureStartTimeout
+                | Code::RealtimeCaptureFailed | Code::RealtimeCaptureStopFailed => code.to_string(),
+                _ => FAILED.into(),
+            });
         }
         self.errors[i]
             .clone()
@@ -167,7 +172,13 @@ impl Core {
         }
         drop(_settings);
         self.publish_realtime_toggle(Source::Mic, None);
+        self.readiness_watch().poke();
         true
+    }
+
+    /// Whether `prepare_realtime` would refuse `source` for missing or unreadable caption permission.
+    pub(crate) fn realtime_caption_permission_required(&self, source: Source) -> bool {
+        self.realtime().state().external(self.config().environment(), source).is_err()
     }
 }
 

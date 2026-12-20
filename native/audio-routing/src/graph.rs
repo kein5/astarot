@@ -21,7 +21,9 @@ use crate::identity::Device;
 
 pub type Graph = Vec<Value>;
 
+pub(crate) const PORT: &str = "PipeWire:Interface:Port";
 pub const NODE: &str = "PipeWire:Interface:Node";
+pub const DEVICE: &str = "PipeWire:Interface:Device";
 pub const CORE: &str = "PipeWire:Interface:Core";
 pub const LINK: &str = "PipeWire:Interface:Link";
 pub const CLIENT: &str = "PipeWire:Interface:Client";
@@ -136,12 +138,12 @@ pub fn endpoint(graph: &[Value], name: &str, media_class: &str) -> Result<Endpoi
     Ok(Endpoint { cookie, serial, name: name.to_owned(), media_class: media_class.to_owned() })
 }
 
-/// The input named `name`, refusing anything that feeds the virtual microphone.
+/// The input named `name`, refusing app-owned nodes, feedback routes, null-sinks,
+/// virtual devices, and virtual nodes masquerading as hardware microphones.
 pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
     let source = endpoint(graph, name, "Audio/Source")?;
     let item = node(graph, name)?;
-    let marked = props(item).is_some_and(has_route_marker);
-    if is_virtual_name(name) || marked {
+    if is_disallowed_source(graph, name, item) {
         return Err(Error::new(Code::SourceBridgeFeedbackSource));
     }
     Ok(source)
@@ -281,7 +283,12 @@ fn default_for(entries: &[(String, String)], key: &str) -> Option<String> {
 pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     let found = sources(graph);
     let devices: Vec<Device> =
-        found.iter().zip(microphone_names(&found)).enumerate().map(|(index, (item, name))| Device { index: index as i64, name, node_name: Some(item.id.name.clone()), ..Device::default() }).collect();
+        found.iter().zip(microphone_names(&found)).enumerate().map(|(index, (item, name))| Device {
+            index: index as i64, name, node_name: Some(item.id.name.clone()),
+            object_serial: item.id.serial.parse().ok(),
+            endpoint_id: Some(format!("{}:{}:{}", item.id.cookie, item.id.serial, item.id.name)),
+            ..Device::default()
+        }).collect();
     let defaults = default_names(graph, false);
     for key in ["default.audio.source", "default.configured.audio.source"] {
         let wanted = default_for(&defaults, key);
@@ -291,6 +298,13 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     }
     let first = devices.first().cloned();
     (devices, first)
+}
+
+/// Consent needs one effective default. A configured preference may be offline.
+pub fn current_sink(graph: &[Value]) -> Option<String> {
+    let mut defaults = default_names(graph, true).into_iter().filter(|(key, _)| key == "default.audio.sink");
+    let (_, name) = defaults.next()?;
+    (defaults.next().is_none() && !name.is_empty()).then_some(name)
 }
 
 /// The session's default sink name. For the monitor only: speech never uses a default.
@@ -313,16 +327,252 @@ pub struct OutputOption {
 
 /// Every sink, by node name.
 pub fn enumerate_outputs(graph: &[Value]) -> Result<Vec<OutputOption>> {
-    let mut result = Vec::new();
-    for item in graph {
-        if prop_str(item, "media.class") != Some("Audio/Sink") {
-            continue;
-        }
+    outputs(graph).collect()
+}
+
+fn outputs(graph: &[Value]) -> impl Iterator<Item = Result<OutputOption>> {
+    graph.iter().filter(|item| prop_str(item, "media.class") == Some("Audio/Sink")).map(|item| {
         let name = node_name(item).ok_or_else(|| Error::new(Code::PipewireUnavailable))?;
         let label = prop_str(item, "node.description").unwrap_or(name);
-        result.push(OutputOption { id: name.to_owned(), label: label.to_owned() });
+        Ok(OutputOption { id: name.to_owned(), label: label.to_owned() })
+    })
+}
+
+/// Manual listening is limited to sinks we can identify as physical playback devices.
+/// Reuse the output list, but never offer a managed route or guess the first sink.
+pub fn speaker_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
+    let outputs: Vec<_> = outputs(graph).flatten().collect();
+    let mut devices = Vec::new();
+    for output in &outputs {
+        let Ok(item) = node(graph, &output.id) else { continue };
+        if output.id.is_empty() || is_own_name(&output.id) || output.id.contains('\0') || output.id.len() > 512
+            || prop(item, "vrct.asr.capture").is_some()
+        {
+            continue;
+        }
+        let bluetooth = prop_str(item, "device.api") == Some("bluez5");
+        let endpoint = if bluetooth { bluetooth_monitor(graph, item, &output.id) } else { local_playback(graph, &output.id) };
+        let Some(endpoint) = endpoint else { continue };
+        // BlueZ node names can contain the device address. Use the serial to distinguish labels.
+        let name = if output.label.is_empty() || output.label == crate::identity::NO_DEVICE || output.label == output.id {
+            if bluetooth { format!("Bluetooth ({})", endpoint.serial) } else { output.id.clone() }
+        } else if outputs.iter().filter(|other| other.label == output.label).count() > 1 {
+            if bluetooth { format!("{} ({})", output.label, endpoint.serial) } else { format!("{} ({})", output.label, output.id) }
+        } else {
+            output.label.clone()
+        };
+        devices.push(Device {
+            index: devices.len() as i64,
+            name,
+            host_api: Some(PIPEWIRE_MIC_HOST.to_owned()),
+            node_name: Some(output.id.clone()),
+            object_serial: Some(endpoint.serial),
+            endpoint_id: Some(format!("{}:{}:{}", endpoint.cookie, endpoint.serial, endpoint.name)),
+            is_loopback: Some(true),
+            ..Device::default()
+        });
     }
-    Ok(result)
+    // As in realtime capture, skip the managed mix when it is the session default.
+    // A different virtual default must not send a meter to an unrelated physical sink.
+    let default = default_output(graph).ok().and_then(|name| {
+        let wanted = if is_own_name(&name) || node(graph, &name).is_ok_and(|item| props(item).is_some_and(has_route_marker)) {
+            default_for(&default_names(graph, true), "default.configured.audio.sink")?
+        } else {
+            name
+        };
+        devices.iter().find(|d| d.node_name.as_ref() == Some(&wanted)).cloned()
+    });
+    (devices, default)
+}
+
+/// Rebuild the exact monitor selected in a device snapshot. A node name alone is insufficient.
+pub fn speaker_endpoint(device: &Device) -> Option<Endpoint> {
+    if device.is_loopback != Some(true) { return None; }
+    node_endpoint(device)
+}
+
+/// Both sources and monitors are bound to one PipeWire server and node lifetime.
+pub fn node_endpoint(device: &Device) -> Option<Endpoint> {
+    let (cookie, rest) = device.endpoint_id.as_deref()?.split_once(':')?;
+    let (serial, name) = rest.split_once(':')?;
+    let serial = serial.parse().ok()?;
+    if device.node_name.as_deref() != Some(name) || device.object_serial != Some(serial) {
+        return None;
+    }
+    Some(Endpoint { cookie: cookie.parse().ok()?, serial, name: name.to_owned(), media_class: if device.is_loopback == Some(true) { "Audio/Sink" } else { "Audio/Source" }.into() })
+}
+
+fn routed_or_virtual(item: &Value) -> bool {
+    prop(item, "node.virtual").is_some_and(|v| v != false)
+        || prop(item, "node.loopback").is_some_and(|v| v != false)
+        || prop(item, "node.link-group").is_some()
+        || props(item).is_some_and(has_route_marker)
+}
+
+fn is_own_node(item: &Value) -> bool {
+    node_name(item).is_some_and(|name| is_virtual_name(name) || is_own_name(name))
+        || props(item).is_some_and(has_route_marker)
+        || prop(item, "vrct.asr.capture").is_some()
+}
+
+fn is_hardware_source_identity(name: &str, item: &Value) -> bool {
+    name.starts_with("alsa_input.")
+        || name.starts_with("bluez_input.")
+        || matches!(prop_str(item, "device.api"), Some("alsa" | "alsa:pcm" | "bluez5"))
+}
+
+/// Whether `item` shares a `node.link-group` with, or receives audio forward through
+/// `PipeWire:Interface:Link` / `node.link-group` hops from, any of the app's own nodes.
+fn reaches_from_own_node(graph: &[Value], item: &Value) -> bool {
+    let mut tainted_groups: std::collections::HashSet<&str> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| prop_str(n, "node.link-group").filter(|g| !g.is_empty()))
+        .collect();
+    let Some(target_id) = item.get("id").and_then(as_int) else {
+        return prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g));
+    };
+    let mut tainted: std::collections::HashSet<u64> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| n.get("id").and_then(as_int))
+        .collect();
+    loop {
+        let before = (tainted.len(), tainted_groups.len());
+        for n in nodes(graph) {
+            let id = n.get("id").and_then(as_int);
+            let group = prop_str(n, "node.link-group").filter(|g| !g.is_empty());
+            if let (Some(id), Some(group)) = (id, group) {
+                if tainted.contains(&id) {
+                    tainted_groups.insert(group);
+                } else if tainted_groups.contains(group) {
+                    tainted.insert(id);
+                }
+            }
+        }
+        for link in graph.iter().filter(|entry| kind(entry) == Some(LINK)) {
+            let Some(info) = link.get("info") else { continue };
+            let (Some(out_id), Some(in_id)) = (
+                info.get("output-node-id").and_then(as_int),
+                info.get("input-node-id").and_then(as_int),
+            ) else {
+                continue;
+            };
+            if tainted.contains(&out_id) {
+                tainted.insert(in_id);
+            }
+        }
+        if (tainted.len(), tainted_groups.len()) == before {
+            break;
+        }
+    }
+    tainted.contains(&target_id)
+        || prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g))
+}
+
+fn is_disallowed_source(graph: &[Value], name: &str, item: &Value) -> bool {
+    if is_virtual_name(name) || is_own_name(name) || is_own_node(item) {
+        return true;
+    }
+    if prop_str(item, "factory.name") == Some("support.null-audio-sink")
+        || prop(item, "node.loopback").is_some_and(|v| v != false)
+        || prop_str(item, "device.bus") == Some("virtual")
+        || has_virtual_parent(graph, item)
+    {
+        return true;
+    }
+    if prop(item, "node.link-group").is_some_and(|v| v.as_str().is_none_or(str::is_empty)) {
+        return true;
+    }
+    // Virtual/loopback nodes may never masquerade as ALSA or BlueZ hardware microphones.
+    // Non-hardware PipeWire software sources (filter-chains, noise suppressors, private-graph
+    // test loopbacks) remain selectable unless they carry ASTAROT's own audio.
+    if is_hardware_source_identity(name, item) && routed_or_virtual(item) {
+        return true;
+    }
+    reaches_from_own_node(graph, item)
+}
+
+fn has_virtual_parent(graph: &[Value], item: &Value) -> bool {
+    let Some(id) = prop(item, "device.id").and_then(as_int) else {
+        return false;
+    };
+    graph.iter().any(|obj| {
+        obj.get("id").and_then(as_int) == Some(id)
+            && kind(obj) == Some(DEVICE)
+            && (routed_or_virtual(obj) || prop_str(obj, "device.bus") == Some("virtual"))
+    })
+}
+
+/// PipeWire puts the bus on the Device. A bus copied to a node cannot stand
+/// in for a missing parent, or override conflicting evidence on either side.
+pub fn local_playback(graph: &[Value], name: &str) -> Option<Endpoint> {
+    let item = node(graph, name).ok()?;
+    if prop_str(item, "device.api") != Some("alsa")
+        || prop_str(item, "factory.name") != Some("api.alsa.pcm.sink")
+        || prop_str(item, "api.alsa.pcm.stream") != Some("playback")
+    {
+        return None;
+    }
+    let parent = playback_parent(graph, item)?;
+    if !matches!(prop_str(parent, "device.api"), Some("alsa" | "alsa:pcm")) {
+        return None;
+    }
+    let bus = prop_str(parent, "device.bus")?;
+    let card = as_int(prop(parent, "api.alsa.card")?)?;
+    if !matches!(bus, "pci" | "usb")
+        || prop(item, "device.bus").is_some_and(|value| value != bus)
+        || as_int(prop(item, "api.alsa.pcm.card")?)? != card
+    {
+        return None;
+    }
+    endpoint(graph, name, "Audio/Sink").ok()
+}
+
+fn playback_parent<'a>(graph: &'a [Value], item: &Value) -> Option<&'a Value> {
+    if routed_or_virtual(item) {
+        return None;
+    }
+    let id = u32::try_from(as_int(prop(item, "device.id")?)?).ok()?;
+    let mut matches = graph.iter().filter(|obj| obj.get("id").and_then(as_int) == Some(u64::from(id)));
+    let parent = matches.next()?;
+    if matches.next().is_some() || kind(parent) != Some(DEVICE)
+        || prop_str(parent, "media.class") != Some("Audio/Device")
+        || routed_or_virtual(parent)
+    {
+        return None;
+    }
+    Some(parent)
+}
+
+/// Listening only. Sharing still requires local_playback, even for a connected headset.
+fn bluetooth_monitor(graph: &[Value], item: &Value, name: &str) -> Option<Endpoint> {
+    if prop_str(item, "factory.name") != Some("api.bluez5.a2dp.sink")
+        || prop_str(item, "api.bluez5.profile") != Some("a2dp-sink")
+        || prop(item, "device.bus").is_some_and(|bus| bus != "bluetooth")
+    {
+        return None;
+    }
+    let parent = playback_parent(graph, item)?;
+    let address = prop_str(item, "api.bluez5.address")?;
+    if prop_str(parent, "device.api") != Some("bluez5")
+        || prop_str(parent, "device.bus") != Some("bluetooth")
+        || prop_str(parent, "api.bluez5.connection") != Some("connected")
+        || prop_str(parent, "api.bluez5.address") != Some(address)
+        || address.len() != 17
+        || !address.split(':').all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let id = as_int(item.get("id")?)?;
+    let monitor = graph.iter().any(|port| {
+        kind(port) == Some(PORT)
+            && prop(port, "node.id").and_then(as_int) == Some(id)
+            && prop_str(port, "port.direction") == Some("out")
+            && prop(port, "port.monitor") == Some(&Value::Bool(true))
+    });
+    if !monitor {
+        return None;
+    }
+    endpoint(graph, name, "Audio/Sink").ok()
 }
 
 /// The mute state of one managed node.

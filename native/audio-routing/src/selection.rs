@@ -53,18 +53,79 @@ pub fn candidates(snapshot: &DeviceSnapshot, source: Source, host: &str) -> Vec<
     rows(snapshot, source).into_iter().filter(|(h, _)| source == Source::Speaker || *h == Some(host)).map(|(_, d)| d.clone()).collect()
 }
 
+/// Extracts the stable PipeWire `node.name` from either the canonical stable ID
+/// (`pipewire:<node.name>`) or an ephemeral 0.10.0-beta.1 ID
+/// (`<source>:PipeWire:<cookie>:<serial>:<node.name>`).
+pub fn pipewire_node_name(source: Source, id: &str) -> Option<&str> {
+    if let Some(node) = id.strip_prefix("pipewire:") {
+        return (!node.is_empty()).then_some(node);
+    }
+    let prefix = match source {
+        Source::Mic => "mic:PipeWire:",
+        Source::Speaker => "speaker:PipeWire:",
+    };
+    let rest = id.strip_prefix(prefix)?;
+    let (cookie, rest) = rest.split_once(':')?;
+    let (serial, node) = rest.split_once(':')?;
+    cookie.parse::<u32>().ok()?;
+    serial.parse::<u64>().ok()?;
+    (!node.is_empty()).then_some(node)
+}
+
+/// Canonical persistent PipeWire ID (`pipewire:<node.name>`) for `id`, if `id` is a
+/// PipeWire identity (stable or ephemeral) for `source`.
+pub fn stable_pipewire_id(source: Source, id: &str) -> Option<String> {
+    pipewire_node_name(source, id).map(|node| format!("pipewire:{node}"))
+}
+
+/// Whether two device IDs refer to the same persistent selection for `source`.
+pub fn same_device_id(source: Source, a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    match (pipewire_node_name(source, a), pipewire_node_name(source, b)) {
+        (Some(na), Some(nb)) => na == nb,
+        _ => false,
+    }
+}
+
+impl Saved {
+    /// Retain a disconnected manual monitor until the user picks another or enables Auto.
+    pub fn pinned_monitor(&self) -> bool {
+        !self.auto && pipewire_node_name(Source::Speaker, &self.id).is_some()
+    }
+}
+
 /// The row the saved choice names, if exactly one does (`_selectedAudioDevice`).
 pub fn selected(snapshot: &DeviceSnapshot, source: Source, saved: &Saved) -> Option<Device> {
     let devices = candidates(snapshot, source, &saved.host);
-    resolve_device(&devices, &saved.id, Some(&saved.name)).cloned()
+    let canonical = stable_pipewire_id(source, &saved.id);
+    let lookup = canonical.as_deref().unwrap_or(saved.id.as_str());
+    resolve_device(&devices, lookup, Some(&saved.name))
+        .filter(|row| source != Source::Speaker || row.node_name.is_none() || !saved.id.is_empty())
+        .cloned()
 }
 
 /// What to open (`_audioTarget`): the saved choice unless Auto Select follows the OS
-/// default, then the default, then the first row. `None` when nothing is listed, or when
+/// default, then the default, then the first row. A manual microphone never falls back. `None` also when
 /// an old name-only choice matches two rows and Auto Select is off (no guessing which).
 pub fn target(snapshot: &DeviceSnapshot, source: Source, saved: &Saved, follow_default: bool) -> Option<Device> {
     if let Some(chosen) = selected(snapshot, source, saved).filter(|_| !(saved.auto && follow_default)) {
         return Some(chosen);
+    }
+    if source == Source::Mic && !saved.auto {
+        return None;
+    }
+    if source == Source::Speaker {
+        if saved.pinned_monitor() {
+            return None;
+        }
+        if snapshot.speaker_devices.iter().any(|d| d.node_name.is_some()) {
+            return (!snapshot.default_speaker_device.is_no_device()).then(|| snapshot.default_speaker_device.clone());
+        }
     }
     let available: Vec<Device> = rows(snapshot, source).into_iter().map(|(_, d)| d).filter(|d| !d.is_no_device()).cloned().collect();
     if !saved.auto && saved.id.is_empty() && available.iter().filter(|d| d.name == saved.name).count() > 1 {
@@ -108,6 +169,10 @@ fn native_part<'a>(id: &'a str, source: Source, host: &str) -> Option<&'a str> {
 /// identity), the one row with the same name (MME cuts names at 31 characters).
 /// `None` when the saved host is listed, nothing is listed, or no single row matches.
 pub fn migrate_mic(snapshot: &DeviceSnapshot, saved: &Saved) -> Option<(String, Device)> {
+    if let Some(canonical) = stable_pipewire_id(Source::Mic, &saved.id).filter(|id| id != &saved.id) {
+        let devices = snapshot.mics(&saved.host)?;
+        return resolve_device(devices, &canonical, None).map(|device| (saved.host.clone(), device.clone()));
+    }
     if saved.host.is_empty() || saved.host == NO_HOST || snapshot.mics(&saved.host).is_some() {
         return None;
     }
@@ -131,11 +196,15 @@ pub fn migrate_mic(snapshot: &DeviceSnapshot, saved: &Saved) -> Option<(String, 
     }
 }
 
-/// A speaker identity saved under another host label (`speaker:<host>:<native>`) that
-/// does not match as it is: the one row with the same native endpoint ID.
+/// A speaker identity saved under another host label (`speaker:<host>:<native>`) or a
+/// 0.10.0-beta.1 ephemeral PipeWire ID that does not match as it is: the one row that
+/// matches the same device.
 pub fn migrate_speaker(snapshot: &DeviceSnapshot, saved: &Saved) -> Option<Device> {
     if saved.id.is_empty() || resolve_device(&snapshot.speaker_devices, &saved.id, None).is_some() {
         return None;
+    }
+    if let Some(canonical) = stable_pipewire_id(Source::Speaker, &saved.id).filter(|id| id != &saved.id) {
+        return resolve_device(&snapshot.speaker_devices, &canonical, None).cloned();
     }
     let native = native_part(&saved.id, Source::Speaker, "")?;
     let matches: Vec<&Device> = snapshot.speaker_devices.iter().filter(|d| d.endpoint_id.as_deref() == Some(native)).collect();
@@ -175,7 +244,9 @@ mod tests {
         assert_eq!(target(&s, Source::Mic, &auto, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
         assert_eq!(target(&s, Source::Mic, &auto, false).unwrap().name, "Mic A");
         let gone = saved("Windows WASAPI", "Gone", "mic:Windows WASAPI:{gone}", false);
-        assert_eq!(target(&s, Source::Mic, &gone, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)", "the default replaces a missing device");
+        assert_eq!(target(&s, Source::Mic, &gone, true), None);
+        assert_eq!(target(&s, Source::Mic, &gone, false), None);
+        assert_eq!(target(&s, Source::Mic, &Saved { auto: true, ..gone }, true).unwrap().name, "CABLE Output (VB-Audio Virtual Cable)");
     }
 
     #[test]
@@ -210,5 +281,88 @@ mod tests {
         assert!(ambiguous(&s, Source::Mic, None, &old));
         assert_eq!(host_of(&s, Some(&s.mic_devices[0].1[1])), "Windows WASAPI");
         assert_eq!(host_of(&s, None), "NoHost");
+    }
+
+    #[test]
+    fn pipewire_two_layer_selection_and_legacy_formats() {
+        let mic_node = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+        let spk_node = "bluez_output.E4_DC_43_13_CA_B0.1";
+        let mic = Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some(mic_node.into()),
+            object_serial: Some(478),
+            endpoint_id: Some(format!("3648287801:478:{mic_node}")),
+            id: Some(format!("pipewire:{mic_node}")),
+            ..Device::default()
+        };
+        let other_mic = Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some("alsa_input.other".into()),
+            object_serial: Some(900),
+            endpoint_id: Some("3648287801:900:alsa_input.other".into()),
+            id: Some("pipewire:alsa_input.other".into()),
+            ..Device::default()
+        };
+        let spk = Device {
+            name: "HUAWEI FreeBuds Neo".into(),
+            host_api: Some("PipeWire".into()),
+            node_name: Some(spk_node.into()),
+            object_serial: Some(512),
+            endpoint_id: Some(format!("9999999:512:{spk_node}")),
+            id: Some(format!("pipewire:{spk_node}")),
+            is_loopback: Some(true),
+            ..Device::default()
+        };
+        let snap = DeviceSnapshot {
+            mic_devices: vec![("PipeWire".into(), vec![mic.clone(), other_mic.clone()])],
+            default_mic_device: DefaultMic { host: Host { index: 0, name: "PipeWire".into() }, device: other_mic.clone() },
+            speaker_devices: vec![spk.clone()],
+            default_speaker_device: spk.clone(),
+        };
+
+        // 0.9.x stable format and 0.10.0-beta.1 ephemeral format both resolve to the current node.
+        for id in [format!("pipewire:{mic_node}"), format!("mic:PipeWire:3648287801:70:{mic_node}")] {
+            let choice = saved("PipeWire", "HyperX SoloCast Analog Stereo", &id, false);
+            assert_eq!(selected(&snap, Source::Mic, &choice), Some(mic.clone()), "{id}");
+            assert_eq!(target(&snap, Source::Mic, &choice, true), Some(mic.clone()), "{id}");
+        }
+        for id in [format!("pipewire:{spk_node}"), format!("speaker:PipeWire:3648287801:447:{spk_node}")] {
+            let choice = saved("", "HUAWEI FreeBuds Neo", &id, false);
+            assert!(choice.pinned_monitor(), "{id}");
+            assert_eq!(selected(&snap, Source::Speaker, &choice), Some(spk.clone()), "{id}");
+            assert_eq!(target(&snap, Source::Speaker, &choice, true), Some(spk.clone()), "{id}");
+        }
+
+        // Cross-source ephemeral IDs never match.
+        assert_eq!(
+            selected(&snap, Source::Speaker, &saved("", "HUAWEI FreeBuds Neo", &format!("mic:PipeWire:3648287801:447:{spk_node}"), false)),
+            None
+        );
+        assert_eq!(
+            selected(&snap, Source::Mic, &saved("PipeWire", "HyperX SoloCast Analog Stereo", &format!("speaker:PipeWire:3648287801:70:{mic_node}"), false)),
+            None
+        );
+
+        // Missing manual mic or speaker never falls back to default or same display name.
+        for id in ["pipewire:alsa_input.gone", "mic:PipeWire:3648287801:70:alsa_input.gone"] {
+            let gone = saved("PipeWire", "HyperX SoloCast Analog Stereo", id, false);
+            assert_eq!(selected(&snap, Source::Mic, &gone), None, "{id}");
+            assert_eq!(target(&snap, Source::Mic, &gone, true), None, "{id}");
+            assert_eq!(migrate_mic(&snap, &gone), None, "{id}");
+        }
+        for id in ["pipewire:bluez_output.gone", "speaker:PipeWire:3648287801:447:bluez_output.gone"] {
+            let gone = saved("", "HUAWEI FreeBuds Neo", id, false);
+            assert!(gone.pinned_monitor(), "{id}");
+            assert_eq!(selected(&snap, Source::Speaker, &gone), None, "{id}");
+            assert_eq!(target(&snap, Source::Speaker, &gone, true), None, "{id}");
+            assert_eq!(migrate_speaker(&snap, &gone), None, "{id}");
+        }
+
+        // Duplicate stable IDs in a snapshot are ambiguous and never resolved.
+        let mut dup = snap.clone();
+        dup.mic_devices[0].1.push(mic.clone());
+        assert_eq!(selected(&dup, Source::Mic, &saved("PipeWire", "HyperX SoloCast Analog Stereo", &format!("pipewire:{mic_node}"), false)), None);
+        dup.speaker_devices.push(spk.clone());
+        assert_eq!(selected(&dup, Source::Speaker, &saved("", "HUAWEI FreeBuds Neo", &format!("pipewire:{spk_node}"), false)), None);
     }
 }

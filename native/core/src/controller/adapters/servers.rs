@@ -196,7 +196,12 @@ impl Adapters {
 
     /// `stopWebSocketServer`: also cancels a start still binding.
     pub(super) fn stop_websocket(&self) {
+        self.stop_websocket_if(&|| true);
+    }
+
+    pub(super) fn stop_websocket_if(&self, current: &impl Fn() -> bool) {
         let mut slot = self.websocket.lock().unwrap();
+        if !current() { return; }
         let Some(server) = slot.as_ref() else { return };
         server.stop();
         if server.is_stopped() {
@@ -254,7 +259,12 @@ impl Adapters {
     }
 
     pub(super) fn stop_obs(&self) {
+        self.stop_obs_if(&|| true);
+    }
+
+    pub(super) fn stop_obs_if(&self, current: &impl Fn() -> bool) {
         let mut slot = self.obs.lock().unwrap();
+        if !current() { return; }
         self.stop_obs_locked(&mut slot);
     }
 

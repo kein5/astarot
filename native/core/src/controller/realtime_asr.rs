@@ -29,12 +29,13 @@ use astarot_audio_routing::selection::{self, Saved};
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::{CaptureError, CapturePlatform, Code as CaptureCode};
 use astarot_speech_server::{Code as SpeechCode, Profile};
-use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session, Update};
+use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session};
+use astarot_transcription::realtime::delivery::{Display, FinalTranscript, Current};
 use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
-use crate::config::{Setting, SettingValue, keys};
+use crate::config::{Platform, Setting, SettingValue, keys};
 use crate::voice_settings::{RealtimeAsrSettings, RealtimeInput, RealtimeServer};
 
 /// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
@@ -81,9 +82,8 @@ struct Owner {
     /// The device the session records, by the name the device list shows it with (#1314, M-6):
     /// the inputs and outputs panel says which microphone and which output the captions use.
     device: String,
-    /// The endpoint it records, by its name: a change of the Device page's choice starts a
-    /// session that follows it again only when the choice now names another (#1510).
-    endpoint: String,
+    /// Include the server and node incarnation when following a speaker change.
+    endpoint: Endpoint,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -161,7 +161,11 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 
 #[derive(Default)]
 struct Toggle {
+    #[cfg(test)]
+    before_notice: Option<Box<dyn FnOnce() + Send>>,
     shown: [bool; 2],
+    /// An OFF notice waiting for the worker slot. A new generation supersedes it.
+    deferred_reason: [Option<(u64, String)>; 2],
     /// A session that starts again on the Device page's new choice (#1510): the switch shows on
     /// until the new one has started or failed, so the end of the old one changes nothing. The
     /// restart lifts it under the same lock as it tells the switch its outcome.
@@ -288,7 +292,7 @@ fn input(settings: &RealtimeAsrSettings, source: Source) -> &RealtimeInput {
 }
 
 /// `realtime_endpoint`: the pinned endpoint, `Ok(None)` to resolve the system default.
-fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static str> {
+pub(crate) fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static str> {
     match &input.endpoint {
         Some(endpoint) => Ok(Some(endpoint.clone())),
         None if input.follow_default => Ok(None),
@@ -296,12 +300,24 @@ fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static s
     }
 }
 
-/// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
-/// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
-/// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
-fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
+/// Match the PipeWire node lifetime or native WASAPI microphone ID. Only legacy lists
+/// without native identities use a unique label (#1510).
+pub(super) fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
     if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
-        return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+        let mut matches = listed.iter().filter(|(endpoint, _)| endpoint.name == node);
+        let (found, None) = (matches.next()?, matches.next()) else { return None };
+        if device.is_loopback == Some(true) || device.endpoint_id.is_some() {
+            let wanted = astarot_audio_routing::graph::node_endpoint(device)?;
+            return (found.0 == wanted).then_some(wanted);
+        }
+        return Some(found.0.clone());
+    }
+    if device.is_loopback == Some(false) && let Some(id) = &device.endpoint_id {
+        let exact = astarot_audio_routing::naming::microphone_identity(id, &device.name);
+        if listed.iter().any(|(e, _)| astarot_audio_routing::naming::device_host(&e.name)
+            .is_some_and(|host| host.starts_with("Windows WASAPI:"))) {
+            return listed.iter().find(|(e, _)| e.name == exact).map(|(e, _)| e.clone());
+        }
     }
     let label = device.name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&device.name);
     let mut named = listed.iter().filter(|(_, listed)| listed == label);
@@ -843,13 +859,13 @@ impl Core {
 
     /// `_publishRealtimeToggle`: shows the realtime state on the main switch; `reason` says why
     /// a session stopped that nobody asked to stop.
-    pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
+    pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<(u64, String)>) {
         self.publish_realtime_toggle_shown(source, reason);
     }
 
     /// [`Self::publish_realtime_toggle`], answering what the switch shows once it is told, read
     /// under the same lock: a later change tells the switch again.
-    fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<String>) -> bool {
+    fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<(u64, String)>) -> bool {
         let toggles = self.realtime_toggles();
         let (told, shown) = {
             let mut toggle = self.realtime().toggle();
@@ -867,17 +883,38 @@ impl Core {
     /// last shown, with `reason` for one that turned off. `toggles` is [`Self::realtime_toggles`],
     /// read before the lock. `false` when nothing was looked at: the switches are not shown and
     /// this one is not on.
-    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<String>) -> bool {
+    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<(u64, String)>) -> bool {
         let i = index(source);
         if !toggles && !toggle.shown[i] {
             return false;
         }
+        #[cfg(test)]
+        if let Some(hook) = toggle.before_notice.take() {
+            hook();
+        }
         let dir = direction(source);
-        let active = Self::realtime_active(&self.realtime().state(), source);
+        let (active, reason) = {
+            let state = self.realtime().state();
+            let generation = state.generation[i];
+            let deferred = toggle.deferred_reason[i].take().filter(|(at, _)| *at == generation);
+            // Manual OFF can advance state even while we hold toggle. Never
+            // attribute a fresh or deferred failure to the generation we just read.
+            let reason = reason.filter(|(at, _)| *at == generation).or(deferred);
+            // Even a second stop on an empty worker slot can briefly hold its lock.
+            // Keep the indication until exit is confirmed, without authorizing delivery.
+            // The ended callback may no longer know why this generation stopped.
+            if state.owners[i].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping()) {
+                if toggle.shown[i] {
+                    toggle.deferred_reason[i] = reason;
+                }
+                return false;
+            }
+            (Self::realtime_active(&state, source), reason)
+        };
         if active != toggle.shown[i] {
             toggle.shown[i] = active;
             match reason.filter(|_| !active) {
-                Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
+                Some((_, reason)) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
                 None => {
                     let state = if active { "enable" } else { "disable" };
                     self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
@@ -905,7 +942,8 @@ impl Core {
         if wanted {
             self.transcription().revoke(source);
         }
-        self.publish_realtime_toggle(source, wanted.then(|| code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())));
+        let reason = wanted.then(|| (generation, code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())));
+        self.publish_realtime_toggle(source, reason);
     }
 
     /// `_releaseAsrServer`: stops each bundled ASR server a switch started once no source uses it
@@ -1122,7 +1160,7 @@ impl Core {
     /// The endpoint a source's captions open. While the source follows the Device page (#1510),
     /// the device the recorder opens there (`AudioDevices::target`): the system default while Auto
     /// Select follows it, else the chosen row's endpoint, or the system default when the page lists
-    /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
+    /// none and no monitor is pinned. Otherwise the input chosen in the realtime
     /// settings. It asks the system for its lists: never called under the state's lock. A failure
     /// is the start's reason (`details.reason`): the capture's own code, or the core's.
     fn capture_endpoint(&self, input: &RealtimeInput, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
@@ -1145,6 +1183,7 @@ impl Core {
             return match selection::target(&self.audio_devices().snapshot(), source, saved, true) {
                 Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
                     .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
+                _ if source == Source::Mic || saved.pinned_monitor() => Err(UiErrorCode::RealtimeDeviceMissing.to_string()),
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
@@ -1198,6 +1237,9 @@ impl Core {
         let devices = self.audio_devices();
         let endpoint = loop {
             let choice = selected_input.follow_devices.then(|| devices.saved(source));
+            if choice.as_ref().is_some_and(|saved| !saved.auto) {
+                devices.refresh();
+            }
             let found = self.capture_endpoint_for(selected_input, source, platform.as_ref(), choice.as_ref());
             if !self.realtime_start_current(source, expected) {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
@@ -1313,6 +1355,29 @@ impl Core {
         if declined {
             return ok(json!(self.publish_realtime_toggle_shown(source, None)));
         }
+        // Preserve settings_resume decline after a bundled server stop (#1396 / realtime_servers)
+        // before enforcing engine selection for new starts: a session started via the Settings
+        // page can be paused and its server stopped even when no engine is selected, and closing
+        // Settings must still decline cleanly with `200 false`.
+        if !active && blocked.contains(&true) {
+            let bundled = self.realtime().state().settings.bundled();
+            if bundled {
+                let refused = self.select_asr_server(source, blocked).is_none();
+                if !self.realtime_start_current(source, expected) {
+                    return Reply::error(not_ready(source, UiErrorCode::RealtimeStaleStart.as_str()));
+                }
+                if refused {
+                    return ok(json!(self.publish_realtime_toggle_shown(source, None)));
+                }
+            }
+        }
+        // Keep the same ordering as the non-realtime path: Talk AI conflict, stale generation,
+        // and mute-sync / manual-start / stopped-server resume decline come first; starting a new
+        // toggle without a selected engine is then refused before opening servers or capture.
+        if !active && self.transcription_engine_unselected() {
+            self.publish_realtime_toggle(source, None);
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
+        }
         // Only a start that turned Mic input on counts as its start (#1999). One that found a
         // session running may have come between a loss's count and the loss's stop of it.
         let turned_on = !active;
@@ -1359,9 +1424,14 @@ impl Core {
 
     /// `_disableRealtimeToggle`.
     pub(crate) fn disable_realtime_toggle(self: &Arc<Self>, source: Source) -> Reply {
-        self.invalidate_locked(&mut self.realtime().state(), source);
+        let unconfirmed = {
+            let mut state = self.realtime().state();
+            self.invalidate_locked(&mut state, source);
+            state.owners[index(source)].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping())
+        };
         self.publish_realtime_toggle(source, None);
-        ok(json!(false))
+        // The microphone switch already treats true as an unconfirmed stop.
+        ok(json!(unconfirmed))
     }
 
     /// The Device page's choice of `source` was saved ([`super::audio_devices::AudioDevices::on_choice`]):
@@ -1377,39 +1447,109 @@ impl Core {
     fn device_follow_failed(&self, source: Source) {
         self.step("[asr] could not start the device change worker");
         // The selection has already been saved. Do not keep recording a different input.
-        let mut state = self.realtime().state();
         let i = index(source);
-        if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
-            return;
-        }
+        let toggles = self.realtime_toggles();
         let code = Code::RealtimeStartFailed.as_str().to_string();
-        self.invalidate_locked(&mut state, source);
-        state.errors[i] = Some(code.clone());
-        drop(state);
-        self.publish_realtime_toggle(source, Some(code));
+        // Hold the toggle lock across invalidation and notification so the stopped session's
+        // `realtime_ended` cannot publish a reasonless OFF before this failure reaches the UI
+        // (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
+        let told = {
+            let mut toggle = self.realtime().toggle();
+            let reason = {
+                let mut state = self.realtime().state();
+                if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
+                    None
+                } else {
+                    self.invalidate_locked(&mut state, source);
+                    state.errors[i] = Some(code.clone());
+                    Some((state.generation[i], code))
+                }
+            };
+            reason.is_some() && !toggle.restarting[i] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason)
+        };
+        if told {
+            self.release_asr_server();
+        }
     }
 
     fn follow_device_choice(self: &Arc<Self>, source: Source) {
         let i = index(source);
         let _one = self.realtime().following[i].lock().unwrap_or_else(|e| e.into_inner());
-        let (settings, recorded) = {
+        let (settings, observed, recorded) = {
             let state = self.realtime().state();
             if state.closed || !Self::realtime_active(&state, source) {
                 return;
             }
             let Some(owner) = &state.owners[i] else { return };
-            (input(&state.settings, source).clone(), owner.endpoint.clone())
+            (input(&state.settings, source).clone(), owner.id, owner.endpoint.clone())
         };
         if !settings.follow_devices {
             return;
         }
+        let saved = self.audio_devices().saved(source);
         let platform = (self.services().transcription.capture)(self.config().environment());
-        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| wanted.name == recorded) {
+        let wanted = self.capture_endpoint_for(&settings, source, platform.as_ref(), Some(&saved));
+        if wanted.as_ref().is_ok_and(|wanted| *wanted == recorded) {
             return;
         }
         // Talk AI holds the microphone: the session it left running stays as it is.
         let Ok(microphone) = self.microphone.recognition(source) else { return };
+        // Keep the pinned (cookie, serial, name) endpoint while capture runs:
+        // - If another incarnation appeared under the same node.name, stop instead of migrating.
+        // - On Linux, if a manual selection still targeting the recorded node fails to resolve
+        //   (`Err`), stop instead of entering `restart_realtime` (whose `prepare_realtime`
+        //   refreshes devices and could silently reopen a replacement serial under the same name).
+        // - Auto select and explicit switches to a different device still restart as before.
+        let switched_to_other_node = selection::pipewire_node_name(source, &saved.id)
+            .is_some_and(|node| node != recorded.name);
+        let stop_reason = match &wanted {
+            Ok(endpoint) if endpoint.name == recorded.name => Some(UiErrorCode::RealtimeDeviceMissing.as_str()),
+            Err(code)
+                if !saved.auto
+                    && self.config().environment().platform == Platform::Linux
+                    && !switched_to_other_node =>
+            {
+                Some(code.as_str())
+            }
+            _ => None,
+        };
+        if let Some(code) = stop_reason {
+            self.stop_realtime_for_endpoint_loss(source, observed, code);
+            return;
+        }
         self.restart_realtime(source, &microphone);
+    }
+
+    fn stop_realtime_for_endpoint_loss(self: &Arc<Self>, source: Source, observed: u64, code: &str) {
+        let i = index(source);
+        let toggles = self.realtime_toggles();
+        // Hold the toggle lock across invalidation and notification so the stopped session's
+        // `realtime_ended` cannot win `toggle()` first and emit a reasonless `200 /set/disable/...`
+        // before `code` is reported (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
+        let stopped = {
+            let mut toggle = self.realtime().toggle();
+            let reason = {
+                let mut state = self.realtime().state();
+                if state.closed
+                    || !Self::realtime_active(&state, source)
+                    || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
+                {
+                    None
+                } else {
+                    self.invalidate_locked(&mut state, source);
+                    state.errors[i] = Some(code.to_owned());
+                    Some((state.generation[i], code.to_owned()))
+                }
+            };
+            let stopped = reason.is_some();
+            if stopped {
+                self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
+            }
+            stopped
+        };
+        if stopped {
+            self.release_asr_server();
+        }
     }
 
     /// Stops a running session and starts it again, as its switch or its page started it, keeping
@@ -1436,13 +1576,14 @@ impl Core {
         };
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
+            let mut at = expected;
             let result = match self.prepare_realtime(source, expected, starter, [false; 2]) {
                 Ok(None) => None,
-                Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
-                Err(refusal) => Some(refusal),
+                Ok(Some(options)) => self.start_realtime_attempt(source, &mut at, options, microphone).err(),
+                Err(refusal) => Some(refusal.code),
             };
             self.finish_server_wait(source, expected);
-            result
+            result.map(|code| (at, code))
         });
         // The outcome is told as the mark is lifted, under the same lock. The session this one
         // replaced ends on a thread of its own at about the same time, and a start that fails at
@@ -1451,7 +1592,7 @@ impl Core {
         // A start that went stale did not fail: a stop, a settings change or another start moved
         // the generation on, and the switch shows what that asked for, with no reason (★1 (a) of
         // PR #1702).
-        let reason = refused.map(|refusal| refusal.code).filter(|code| code != UiErrorCode::RealtimeStaleStart.as_str());
+        let reason = refused.filter(|(_, code)| code != UiErrorCode::RealtimeStaleStart.as_str());
         let toggles = self.realtime_toggles();
         {
             let mut toggle = self.realtime().toggle();
@@ -1538,7 +1679,14 @@ impl Core {
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
     /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
     /// the microphone: read again where the session is placed ([`super::microphone`]).
-    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+    fn start_realtime_session(self: &Arc<Self>, source: Source, mut expected: u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+        self.start_realtime_attempt(source, &mut expected, prepared, microphone)
+    }
+
+    // A restart reports preflight failures against the expected generation.
+    // If launch fails after placement, its own invalidation advances it again.
+    fn start_realtime_attempt(self: &Arc<Self>, source: Source, at: &mut u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+        let expected = *at;
         let i = index(source);
         let Prepared { starter, resume, options: prepared, bundled } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
@@ -1617,12 +1765,13 @@ impl Core {
             state.errors[i] = None;
             (generation, options, endpoint, detect, language, external)
         };
-        let fail_start = |code: &str| -> String {
+        let mut fail_start = |code: &str| -> String {
             let mut state = self.realtime().state();
             if state.generation[i] == generation {
                 self.transcription().revoke(source);
                 let returning = state.talk_owner;
                 self.invalidate_locked(&mut state, source);
+                *at = state.generation[i];
                 // A failed return still owes its caller an error unless OFF wins.
                 if resume.is_some() {
                     state.talk_owner = returning;
@@ -1658,7 +1807,7 @@ impl Core {
             drop(state);
             return Err(fail_start(super::microphone::IN_USE.as_str()));
         }
-        let recorded = endpoint.name.clone();
+        let recorded = endpoint.clone();
         let hint = given_hint(&options);
         let boundary = if source == Source::Mic { self.transcription().mic_boundary.clone() } else { Arc::default() };
         let weak = Arc::downgrade(self);
@@ -1687,6 +1836,29 @@ impl Core {
         };
         let plan = (source == Source::Mic && self.services().transcription.caption_plan).then(caption_plan::Shared::default);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint, plan.clone());
+        let session = if let Some((_, Profile::Asr, run)) = state.server_runs[i]
+            && source == Source::Mic && !external && resume.as_ref().is_none_or(|r| r.captions)
+        {
+            let weak = Arc::downgrade(self);
+            session.with_preview(&delivery, move |live| {
+                let Some(core) = weak.upgrade() else { return Err("preview_owner_gone") };
+                let child = core.speech_servers().hub().start_preview(run).map_err(|code| code.as_str())?;
+                drop(core);
+                while live() {
+                    let health = child.health();
+                    if let Some(url) = health.base_url {
+                        return Ok((url, Box::new(child)));
+                    }
+                    if health.state != astarot_speech_server::State::Preparing {
+                        return Err(health.error_code.map_or("preview_not_ready", |code| code.as_str()));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err("preview_cancelled")
+            })
+        } else {
+            session
+        };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         state.awaiting[i] = None;
@@ -1729,7 +1901,7 @@ impl Core {
         plan: Option<caption_plan::Shared>,
     ) -> Delivery {
         let weak = Arc::downgrade(self);
-        let current = {
+        let current: Current = {
             let weak = weak.clone();
             Arc::new(move || {
                 weak.upgrade().is_some_and(|core| {
@@ -1738,23 +1910,48 @@ impl Core {
                 })
             })
         };
+        let guard = {
+            let (weak, session) = (weak.clone(), session.clone());
+            Arc::new(move |namespace: &str| -> Current {
+                let Some(core) = weak.upgrade() else { return Arc::new(|| false) };
+                let guard = core.transcription().publication_guard(source);
+                let (weak, session, namespace) = (weak.clone(), session.clone(), namespace.to_owned());
+                Arc::new(move || guard() && session.is_current(&namespace)
+                    && !(source == Source::Mic && weak.upgrade().is_some_and(|c| c.mic_held_back())))
+            })
+        };
+        let display = {
+            let (weak, session, current, guard, plan, language) =
+                (weak.clone(), session.clone(), current.clone(), guard.clone(), plan.clone(), language.clone());
+            Arc::new(move |row: Display| {
+                let Some(core) = weak.upgrade() else { return };
+                let admitted = guard(row.namespace());
+                let view = CaptionView::capture(&core, source, language.clone());
+                let caption = plan.as_ref().map(|p| p.lock().unwrap_or_else(|e| e.into_inner()).ticket(caption_plan::Node::Captions));
+                // An explicit stop revokes the route. Drawing preferences do not.
+                if !row.streaming() && matches!(row, Display::Preview(_)) && source == Source::Mic && !session.uses_caption_child()
+                    && core.caption_current(&view, &caption, &current, &admitted)
+                {
+                    core.proxy_user_spoke();
+                }
+                let streaming = row.streaming();
+                if streaming || !session.preview_active() || matches!(row, Display::Discard(_)) {
+                    let mut payload = row.payload();
+                    if streaming { payload["streaming"] = json!(true); }
+                    core.publish_caption(source, generation, payload, current.clone(), admitted, &session, &view, caption);
+                }
+                #[cfg(test)]
+                if !streaming { core.received_by("display_done"); }
+            })
+        };
         let admit = {
             let plan = plan.clone();
             let (weak, current, session) = (weak.clone(), current.clone(), session.clone());
-            Arc::new(move |update: &Update| -> Admission {
+            Arc::new(move |update: &FinalTranscript| -> Admission {
                 let core = weak.upgrade();
-                let admitted: Arc<dyn Fn() -> bool + Send + Sync> = match &core {
-                    Some(core) => {
-                        let guard = core.transcription().publication_guard(source);
-                        let held = Arc::downgrade(core);
-                        let connection = session.clone();
-                        let namespace = update.namespace.clone();
-                        Arc::new(move || guard() && connection.is_current(&namespace) && !(source == Source::Mic && held.upgrade().is_some_and(|c| c.mic_held_back())))
-                    }
-                    None => Arc::new(|| false),
-                };
-                let spoken = if detect && !update.language.is_empty() {
-                    Self::realtime_language(&update.language).or_else(|| language.clone())
+                let admitted = guard(update.namespace());
+                let spoken = if detect && !update.language().is_empty() {
+                    Self::realtime_language(update.language()).or_else(|| language.clone())
                 } else {
                     language.clone()
                 };
@@ -1762,9 +1959,7 @@ impl Core {
                 // a final's place in the chatbox order: its caption rows, its translation and its
                 // outputs all use them, whatever changes while it waits (decision 80).
                 let arrival = core.as_ref().map(|core| {
-                    let mut arrival = core.admit_message(spec(source), spoken.as_deref(), update.is_final && !session.uses_caption_child());
-                    arrival.interval = update.interval;
-                    arrival
+                    core.admit_realtime(update, spec(source), spoken.as_deref(), session.uses_caption_child())
                 });
                 // Both sinks must belong to the same admission. Take the lock only once.
                 let (caption, ticket) = plan.as_ref().map_or((None, None), |p| {
@@ -1776,7 +1971,15 @@ impl Core {
                         (weak.clone(), current.clone(), admitted.clone(), session.clone(), arrival.clone());
                     Arc::new(move |payload: Value| -> bool {
                         let (Some(core), Some(arrival)) = (weak.upgrade(), arrival.as_ref()) else { return false };
-                        core.publish_caption(source, generation, payload, current.clone(), admitted.clone(), &session, &arrival.snapshot, caption.clone())
+                        #[cfg(test)]
+                        let outcome = payload["state"] == "outcome";
+                        let shown = core.publish_caption(
+                            source, generation, payload, current.clone(), admitted.clone(), &session,
+                            &CaptionView::from(&arrival.snapshot), caption.clone(),
+                        );
+                        #[cfg(test)]
+                        if outcome { core.received_by("settled"); }
+                        shown
                     })
                 };
                 if session.uses_caption_child() {
@@ -1791,11 +1994,10 @@ impl Core {
                 // threshold is noise, as the energy listener drops such a phrase (#1516): it is
                 // shown and not sent. A final the server did not place has no levels to tell.
                 let quiet = source == Source::Mic
-                    && update.is_final
-                    && !update.levels.is_empty()
+                    && !update.levels().is_empty()
                     && core.as_ref().is_some_and(|core| {
                         let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
+                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
                     });
                 // While the user checks each line before it is sent (#1622), a microphone's final
                 // waits in the message box, from which it is sent as typed text: it is shown and
@@ -1803,8 +2005,8 @@ impl Core {
                 // filtered as before. Both are decided here, once, as the recorder's line is: the
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
-                let check = if source == Source::Mic && update.is_final && !quiet {
-                    core.as_ref().and_then(|core| core.mic_line_check(&update.text))
+                let check = if source == Source::Mic && !quiet {
+                    core.as_ref().and_then(|core| core.mic_line_check(update.text()))
                 } else {
                     None
                 };
@@ -1813,27 +2015,27 @@ impl Core {
                 // A listening final's sound, for proxy conversation (#1561): how long it lasted as
                 // loud as the listening threshold, counted as a microphone final's is (#1516). The
                 // proxy does not take one with too little voice; the captions are not judged by it.
-                let voiced_ms = if source == Source::Speaker && update.is_final && !update.levels.is_empty() {
+                let voiced_ms = if source == Source::Speaker && !update.levels().is_empty() {
                     core.as_ref().map(|core| {
                         let threshold = u32::try_from(core.config().read(keys::SPEAKER_THRESHOLD)).unwrap_or(0);
-                        u64::from(astarot_transcription::realtime::session::sound_ms(&update.levels, threshold))
+                        u64::from(astarot_transcription::realtime::session::sound_ms(update.levels(), threshold))
                     })
                 } else {
                     None
                 };
                 // And the vocabulary hint the session gave its model, which the proxy screens the
                 // final against (#1508, #1561).
-                let hint = if source == Source::Speaker && update.is_final { hint.clone() } else { String::new() };
+                let hint = if source == Source::Speaker { hint.clone() } else { String::new() };
                 let process = {
                     let (weak, current, admitted) = (weak.clone(), current.clone(), admitted.clone());
                     let voice_snapshot = std::sync::Mutex::new(voice_snapshot);
-                    Arc::new(move |update: &Update, valid: astarot_transcription::realtime::delivery::Current, output: astarot_transcription::realtime::delivery::Output| -> Result<Option<Value>, ()> {
+                    Arc::new(move |update: &FinalTranscript, valid: astarot_transcription::realtime::delivery::Current, output: astarot_transcription::realtime::delivery::Output| -> Result<Option<Value>, ()> {
                         let (Some(core), Some(arrival)) = (weak.upgrade(), arrival.clone()) else { return Ok(None) };
                         if ticket.as_ref().is_some_and(|t| t.strong_count() == 0) || !(current() && valid() && admitted()) {
                             return Ok(None);
                         }
                         if filtered {
-                            core.word_filter_took(&update.text);
+                            core.word_filter_took(update.text());
                             return Ok(None);
                         }
                         let (current, admitted) = (current.clone(), admitted.clone());
@@ -1841,13 +2043,13 @@ impl Core {
                         let guard: super::messages::Guard = Arc::new(move || {
                             ticket.as_ref().is_none_or(|t| t.strong_count() != 0) && current() && admitted()
                         });
-                        let id = format!("{}:{}", update.namespace, update.item_id);
+                        let id = format!("{}:{}", update.namespace(), update.item_id());
                         let arrived = speech_update(update);
                         let received_ns = arrived.received_ns;
                         let mic_voice = voice_snapshot.lock().unwrap().take().map(|snapshot| super::messages::MicVoice { snapshot, update: arrived });
-                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone(), voiced_ms, hint: hint.clone() };
+                        let voices = super::messages::Voices { session: update.namespace().to_owned(), speakers: update.speakers().to_vec(), voiced_ms, hint: hint.clone() };
                         let delivery = super::messages::RealtimeOutput { send: &*output, valid };
-                        Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, delivery))
+                        Ok(core.process_realtime(spec(source), update, id, guard, arrival, mic_voice, received_ns, voices, delivery))
                     })
                 };
                 Admission { publish, process, admitted, quiet, held }
@@ -1875,10 +2077,15 @@ impl Core {
                 if let Some(plan) = plan {
                     plan.lock().unwrap_or_else(|e| e.into_inner()).ended();
                 }
+                // Delivery can finish before the session has reaped its child.
+                // Wait here, outside the controller and plan locks.
+                while session.caption_worker_stopping() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 core.realtime_ended(source, generation);
             })
         };
-        let delivery = Delivery::new(session.clone(), admit, on_error, on_stopped);
+        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped);
         let Some(plan) = plan else { return delivery };
         delivery.with_hidden_held(move |update| {
             let Some(core) = weak.upgrade() else { return };
@@ -1886,13 +2093,18 @@ impl Core {
             if current() && ticket.strong_count() > 0 {
                 // Without a caption row there is no outcome to attach. Use the
                 // same message-box notification as a held recorder line.
-                let id = format!("{}:{}", update.namespace, update.item_id);
-                core.notify("transcription_mic", super::messages::held_line(&update.text, Some(&id)));
+                let id = format!("{}:{}", update.namespace(), update.item_id());
+                core.notify("transcription_mic", super::messages::held_line(update.text(), Some(&id)));
             }
         })
     }
 
-    fn caption_allowed(&self, source: Source, state: &str, snapshot: &Snapshot) -> bool {
+    fn caption_current(&self, view: &CaptionView, ticket: &Option<std::sync::Weak<()>>, current: &Current, admitted: &Current) -> bool {
+        view.delivery_epoch == self.delivery_epoch()
+            && ticket.as_ref().is_none_or(|ticket| ticket.strong_count() > 0) && current() && admitted()
+    }
+
+    fn caption_allowed(&self, source: Source, state: &str, snapshot: &CaptionView) -> bool {
         state != "partial" || (snapshot.partial_log_epoch == Some(self.partial_log_epoch())
             && self.output_route(spec(source).caption_route()).on)
     }
@@ -1909,7 +2121,7 @@ impl Core {
         current: Arc<dyn Fn() -> bool + Send + Sync>,
         admitted: Arc<dyn Fn() -> bool + Send + Sync>,
         session: &Session,
-        snapshot: &Snapshot,
+        snapshot: &CaptionView,
         caption: Option<std::sync::Weak<()>>,
     ) -> bool {
         let mut shown_payload = payload.clone();
@@ -1920,12 +2132,9 @@ impl Core {
             return true;
         }
         let epoch = snapshot.delivery_epoch;
-        let valid = || epoch == self.delivery_epoch() && caption.as_ref().is_none_or(|ticket| ticket.strong_count() > 0) && current() && admitted();
+        let valid = || self.caption_current(snapshot, &caption, &current, &admitted);
         if !valid() {
             return false;
-        }
-        if source == Source::Mic && !session.uses_caption_child() && payload["state"] == "partial" {
-            self.proxy_user_spoke();
         }
         // Switching the route off clears pending partials separately (#1077). Skipping a
         // final here must leave its translation eligible if the route comes back on.
@@ -1934,7 +2143,8 @@ impl Core {
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
         if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
-            let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
+            let connection = payload["namespace"].as_str().unwrap_or("").to_string();
+            let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -1961,14 +2171,14 @@ impl Core {
                             && (state == "discarded" || (epoch == core.delivery_epoch()
                                 && (state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
                                 && core.output_route(route).on
-                                && current() && admitted() && session.is_current(&namespace)
+                                && current() && admitted() && session.is_current(&connection)
                                 && astarot_transcription::realtime::delivery::monotonic_ns(Instant::now()) < expires))
                     };
                     let message = caption_message(source, &payload, &snapshot, live.translate);
                     let shown = core.show_overlay_caption(source.as_str(), &namespace, &item, state, revision, &message, &still);
                     // A failed caption is told like a failed output of a message (`_runMessageSink`
                     // "overlay_large"); the caption still reaches the UI and the final goes on.
-                    if shown.is_err() {
+                    if shown.is_err() && payload["streaming"] != true {
                         let id = format!("{namespace}:{item}");
                         core.output_failed("overlay_large", spec(source), Some(&id), &still, &mut Vec::new());
                     }
@@ -1989,14 +2199,14 @@ impl Core {
             self.refuse_resume_after_asr_stop(profile);
         }
         let Some(run) = run else { return };
-        let affected: Vec<Source> = {
+        let affected = {
             let mut state = self.realtime().state();
             let mut affected = Vec::new();
             for source in [Source::Mic, Source::Speaker] {
                 let i = index(source);
                 if state.requested[i] && state.server_runs[i] == Some((state.generation[i], profile, run)) {
-                    affected.push(source);
                     self.invalidate_locked(&mut state, source);
+                    affected.push((source, state.generation[i]));
                 }
             }
             affected
@@ -2007,8 +2217,8 @@ impl Core {
         let row = self.speech_servers().state()[profile.name()].clone();
         let reason = (row["state"] == "failed")
             .then(|| row["error_code"].as_str().unwrap_or(UiErrorCode::SpeechServerStartFailed.as_str()).to_string());
-        for source in affected {
-            self.publish_realtime_toggle(source, reason.clone());
+        for (source, generation) in affected {
+            self.publish_realtime_toggle(source, reason.clone().map(|code| (generation, code)));
         }
     }
 }
@@ -2103,11 +2313,54 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/run/stop_realtime_asr", OPEN, |core, source| core.stop_realtime(source));
 }
 
+/// Only the settings used to draw a row. A preview never captures a
+/// message plan, translation engine, voice settings or chatbox order.
+#[derive(Clone)]
+struct CaptionView {
+    delivery_epoch: u64,
+    partial_log_epoch: Option<u64>,
+    source_language: Option<String>,
+    target_languages: Vec<String>,
+    translation_enabled: bool,
+    overlay_only_translated: bool,
+}
+
+impl CaptionView {
+    fn capture(core: &Core, source: Source, language: Option<String>) -> Self {
+        let epoch = core.partial_log_epoch();
+        let _guard = core.language_lock.lock().unwrap();
+        let inputs = core.delivery_inputs();
+        let spec = spec(source);
+        let (from, to) = if spec.multi_target { (&inputs.your, &inputs.target) } else { (&inputs.target, &inputs.your) };
+        let config = core.config();
+        let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);
+        Self {
+            delivery_epoch: inputs.epoch,
+            partial_log_epoch: on.then_some(epoch),
+            source_language: language.or_else(|| from.first().map(|first| first.language.clone())),
+            target_languages: to.enabled().map(|(_, choice)| choice.language.clone()).collect(),
+            translation_enabled: inputs.available && config.read(keys::ENABLE_TRANSLATION),
+            overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
+        }
+    }
+
+    fn from(snapshot: &Snapshot) -> Self {
+        Self {
+            delivery_epoch: snapshot.delivery_epoch,
+            partial_log_epoch: snapshot.partial_log_epoch,
+            source_language: snapshot.source_language.clone(),
+            target_languages: snapshot.target_languages(),
+            translation_enabled: snapshot.translation_enabled,
+            overlay_only_translated: snapshot.overlay_only_translated,
+        }
+    }
+}
+
 /// The VR large log's view of a caption (`publishRealtimeCaptionOverlay`): the original's
 /// language, the names of the translations and "only the translations" come from the snapshot
 /// the caption's update arrived with, not from the settings when it is drawn (decision 80).
 /// The destinations are the targets for the microphone and the own languages for the speaker.
-fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, translate: bool) -> super::overlay::OverlayMessage {
+fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::overlay::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let translated = !snapshot.translation_enabled || translate;
     let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
@@ -2123,10 +2376,14 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, transla
         redraw_until,
         received: source == Source::Speaker,
         small_log: false,
-        message: original["message"].as_str().unwrap_or("").to_string(),
+        message: if payload["streaming"] == true && payload["state"] == "partial" {
+            format!("… {}", original["message"].as_str().unwrap_or(""))
+        } else {
+            original["message"].as_str().unwrap_or("").to_string()
+        },
         source_language: snapshot.source_language.clone(),
         translations: rows.iter().map(|row| row["message"].as_str().unwrap_or("").to_string()).collect(),
-        target_languages: snapshot.target_languages(),
+        target_languages: snapshot.target_languages.clone(),
         transliteration_message: original["transliteration"].clone(),
         transliteration_translation: Value::Array(rows.iter().map(|row| row["transliteration"].clone()).collect()),
         // The labels of a final and of its translation (#447); a partial has none.
@@ -2140,17 +2397,17 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, transla
 }
 
 /// A realtime final as speech sees it (`TranscriptUpdate`), on speech's clock.
-fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate {
+fn speech_update(update: &FinalTranscript) -> astarot_tts::message_hook::TranscriptUpdate {
     let now = astarot_tts::clock::monotonic_ns();
-    let age = update.received.map_or(0, |at| i64::try_from(at.elapsed().as_nanos()).unwrap_or(i64::MAX));
+    let age = i64::try_from(update.received().elapsed().as_nanos()).unwrap_or(i64::MAX);
     astarot_tts::message_hook::TranscriptUpdate {
-        source: update.source.to_string(),
-        is_final: update.is_final,
-        state: update.state.to_string(),
-        namespace: update.namespace.clone(),
-        item_id: update.item_id.clone(),
-        text: update.text.clone(),
-        revision: i64::try_from(update.revision).unwrap_or(i64::MAX),
+        source: update.source().to_string(),
+        is_final: true,
+        state: "final".into(),
+        namespace: update.namespace().to_owned(),
+        item_id: update.item_id().to_owned(),
+        text: update.text().to_owned(),
+        revision: i64::try_from(update.revision()).unwrap_or(i64::MAX),
         received_ns: now.saturating_sub(age),
     }
 }
@@ -2169,6 +2426,9 @@ fn given_hint(options: &Options) -> String {
         String::new()
     }
 }
+
+#[cfg(test)]
+mod receivers;
 
 #[cfg(test)]
 mod tests {
@@ -2447,6 +2707,41 @@ mod tests {
     }
 
     #[test]
+    fn a_same_name_microphone_must_have_the_selected_identity() {
+        let mut device = Device {
+            name: "Headset".into(), node_name: Some("usb".into()), object_serial: Some(11),
+            endpoint_id: Some("7:11:usb".into()), ..Device::default()
+        };
+        let listed = |cookie, serial, name: &str| [(Endpoint {
+            cookie, serial, name: name.into(), media_class: "Audio/Source".into()
+        }, "Headset".into())];
+        assert!(endpoint_of_device(&listed(7, 11, "usb"), &device).is_some());
+        assert_eq!(endpoint_of_device(&listed(7, 12, "usb"), &device), None);
+        assert_eq!(endpoint_of_device(&listed(8, 11, "usb"), &device), None);
+        // Duplicate node.name entries are ambiguous and must not bind.
+        let dup = [listed(7, 11, "usb")[0].clone(), listed(7, 12, "usb")[0].clone()];
+        assert_eq!(endpoint_of_device(&dup, &device), None);
+        device.node_name = None;
+        device.is_loopback = Some(false);
+        device.endpoint_id = Some("{a}".into());
+        let windows = |id| listed(1, 0, &astarot_audio_routing::naming::microphone_identity(id, "Headset"));
+        assert!(endpoint_of_device(&windows("{a}"), &device).is_some());
+        assert_eq!(endpoint_of_device(&windows("{b}"), &device), None);
+    }
+
+    #[test]
+    fn a_same_name_sink_on_another_server_or_with_a_new_serial_is_not_the_chosen_monitor() {
+        let device = Device {
+            node_name: Some("alsa:usb".into()), object_serial: Some(11), is_loopback: Some(true),
+            endpoint_id: Some("7:11:alsa:usb".into()), ..Device::default()
+        };
+        let listed = |cookie, serial| [(Endpoint { cookie, serial, name: "alsa:usb".into(), media_class: "Audio/Sink".into() }, "USB".into())];
+        assert_eq!(endpoint_of_device(&listed(7, 11), &device), Some(listed(7, 11)[0].0.clone()));
+        assert_eq!(endpoint_of_device(&listed(7, 12), &device), None);
+        assert_eq!(endpoint_of_device(&listed(8, 11), &device), None);
+    }
+
+    #[test]
     fn a_device_page_row_finds_its_endpoint_by_node_on_linux_and_by_name_on_windows() {
         // #1510: the captions open the device the Device page chose. A Linux row names its PipeWire
         // node; a Windows row is listed under the endpoint's name, a speaker's with " [Loopback]".
@@ -2503,15 +2798,15 @@ mod tests {
         core.config().write(keys::OVERLAY_LARGE_LOG, true).unwrap();
         let route = |on: bool| core.config().set("ROUTE_SWITCHES", json!({"speaker_caption": {"on": on}})).unwrap();
         route(false);
-        let arrival = core.admit_message(&REALTIME_SPEAKER, None, false);
+        let arrival = CaptionView::capture(&core, Source::Speaker, None);
         route(true);
-        assert!(!core.caption_allowed(Source::Speaker, "partial", &arrival.snapshot));
-        assert!(core.caption_allowed(Source::Speaker, "final", &arrival.snapshot));
-        assert!(core.caption_allowed(Source::Speaker, "translated", &arrival.snapshot));
-        let next = core.admit_message(&REALTIME_SPEAKER, None, false);
-        assert!(core.caption_allowed(Source::Speaker, "partial", &next.snapshot));
+        assert!(!core.caption_allowed(Source::Speaker, "partial", &arrival));
+        assert!(core.caption_allowed(Source::Speaker, "final", &arrival));
+        assert!(core.caption_allowed(Source::Speaker, "translated", &arrival));
+        let next = CaptionView::capture(&core, Source::Speaker, None);
+        assert!(core.caption_allowed(Source::Speaker, "partial", &next));
         route(false);
-        assert!(!core.caption_allowed(Source::Speaker, "partial", &next.snapshot));
+        assert!(!core.caption_allowed(Source::Speaker, "partial", &next));
     }
 
     #[test]
@@ -2521,7 +2816,7 @@ mod tests {
         let expires = astarot_transcription::realtime::delivery::monotonic_ns(deadline);
         for state in ["partial", "final", "translated"] {
             let payload = json!({ "state": state, "expires_ns": expires, "text": "hello" });
-            let message = caption_message(Source::Speaker, &payload, &snapshot, true);
+            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot), true);
             assert_eq!(message.redraw_until, (state == "partial").then_some(deadline));
         }
     }
@@ -2536,20 +2831,20 @@ mod tests {
             "translations": [{ "message": "Hello", "transliteration": [] }, { "message": "Hallo", "transliteration": [] }],
             "speakers": [],
         });
-        let mic = caption_message(Source::Mic, &translated, &arrived_with(true, false), true);
+        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false)), true);
         assert_eq!(mic.target_languages, ["English", "German"]);
         assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.received), (Some("Japanese"), false, false));
         assert_eq!(mic.translations, ["Hello", "Hallo"]);
 
         // The speaker's destinations are the own languages; "only the translations" is the one
         // the utterance arrived with.
-        let speaker = caption_message(Source::Speaker, &translated, &arrived_with(false, true), true);
+        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true)), true);
         assert_eq!(speaker.target_languages, ["Japanese", "French"]);
         assert!(speaker.only_translated && speaker.received);
 
         // A final shown before its translation has the recognised text only.
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
-        let shown = caption_message(Source::Mic, &final_, &arrived_with(true, false), true);
+        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false)), true);
         assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
     }
 
@@ -2587,6 +2882,135 @@ mod tests {
         core.device_follow_failed(Source::Mic);
         assert!(!core.realtime_session_on(Source::Mic));
         assert_eq!(core.realtime().state().errors[0].as_deref(), Some(Code::RealtimeStartFailed.as_str()));
+    }
+
+    #[test]
+    fn endpoint_loss_stop_reports_reason_before_ended_callback_can_clear_toggle() {
+        check_endpoint_loss(LossOrder::Immediate);
+    }
+
+    #[test]
+    fn endpoint_loss_survives_a_concurrent_stop_holding_the_empty_worker_slot() {
+        check_endpoint_loss(LossOrder::Ended);
+    }
+
+    #[test]
+    fn a_later_manual_stop_discards_the_deferred_endpoint_loss() {
+        check_endpoint_loss(LossOrder::ManualStop);
+    }
+
+    #[test]
+    fn a_restart_without_an_owner_reports_the_deferred_endpoint_loss_once() {
+        check_endpoint_loss(LossOrder::Restart);
+    }
+
+    #[test]
+    fn manual_stop_before_deferral_supersedes_endpoint_loss() {
+        check_endpoint_loss(LossOrder::BeforeDeferral);
+    }
+
+    enum LossOrder {
+        BeforeDeferral,
+        Immediate,
+        Ended,
+        Restart,
+        ManualStop,
+    }
+
+    fn check_endpoint_loss(order: LossOrder) {
+        struct Record(Mutex<Vec<(u16, Option<String>, Value)>>);
+        impl crate::dispatch::Output for Record {
+            fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
+                self.0.lock().unwrap().push((status, endpoint.map(str::to_owned), result.clone()));
+            }
+            fn received(&self, _: &str, _: &Value) {}
+            fn note(&self, _: &str) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = Arc::new(Record(Mutex::new(Vec::new())));
+        let env = crate::config::Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().join("app"),
+            data_dir: dir.path().join("data"),
+            platform: crate::config::Platform::Linux,
+            compute_devices: vec![crate::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = crate::config::Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let core = Core::new(config, Arc::new(crate::log::Log::disabled()), out.clone(), super::super::Services::default());
+        let session = place_session(&core, Source::Mic);
+        assert!(!session.uses_caption_child());
+        let old_gen = core.realtime().state().generation[0];
+        core.realtime().toggle().shown[0] = true;
+
+        let lose = || core.stop_realtime_for_endpoint_loss(Source::Mic, 0, UiErrorCode::RealtimeDeviceMissing.as_str());
+        if matches!(order, LossOrder::Immediate) {
+            lose();
+        } else {
+            // Delivery can call request_stop again as it wakes. Freeze that thread
+            // inside Worker::stop, before the follow thread checks pending().
+            session.hold_worker_slot(|| {
+                std::thread::scope(|scope| {
+                    if matches!(order, LossOrder::BeforeDeferral) {
+                        // Loss holds toggle but has released state. OFF can invalidate
+                        // immediately, then has to wait for toggle to publish.
+                        let (ready, start) = std::sync::mpsc::channel();
+                        let observed = core.clone();
+                        core.realtime().toggle().before_notice = Some(Box::new(move || {
+                            let lost = observed.realtime().state().generation[0];
+                            ready.send(()).unwrap();
+                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                            while observed.realtime().state().generation[0] == lost {
+                                assert!(std::time::Instant::now() < deadline, "manual OFF blocked at generation {lost}");
+                                std::thread::yield_now();
+                            }
+                            assert!(!observed.realtime_session_on(Source::Mic));
+                        }));
+                        scope.spawn(lose);
+                        start.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                        core.disable_realtime_toggle(Source::Mic);
+                    } else {
+                        scope.spawn(lose);
+                    }
+                });
+                assert!(!core.realtime_session_on(Source::Mic));
+                assert!(core.realtime().toggle().shown[0]);
+                assert!(out.0.lock().unwrap().is_empty());
+                if matches!(order, LossOrder::ManualStop) {
+                    core.disable_realtime_toggle(Source::Mic);
+                }
+            });
+        }
+        if matches!(order, LossOrder::Restart) {
+            let ticket = core.microphone.recognition(Source::Mic).unwrap();
+            core.restart_realtime(Source::Mic, &ticket);
+            assert!(!core.realtime().toggle().shown[0]);
+        }
+        core.realtime_ended(Source::Mic, old_gen);
+        // A second publisher must not repeat the notice.
+        core.publish_realtime_toggle(Source::Mic, None);
+
+        let lines = out.0.lock().unwrap();
+        if matches!(order, LossOrder::ManualStop | LossOrder::BeforeDeferral) {
+            assert_eq!(&*lines, &[(200, Some("/set/disable/transcription_send".into()), json!(false))]);
+            return;
+        }
+        assert_eq!(
+            lines.iter().filter(|(status, ep, val)| {
+                *status == 400
+                    && ep.as_deref() == Some("/set/enable/transcription_send")
+                    && val["details"]["reason"] == UiErrorCode::RealtimeDeviceMissing.as_str()
+            }).count(),
+            1,
+            "expected one 400 realtime_device_missing notice, got: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|(status, ep, _)| *status == 200 && ep.as_deref() == Some("/set/disable/transcription_send")),
+            "reasonless 200 disable must not be emitted on endpoint loss: {lines:?}"
+        );
     }
 
     #[test]
@@ -2767,9 +3191,9 @@ mod tests {
         };
         let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
-        let session = Session::new(source, options, endpoint, platform);
+        let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
+        let owner = Owner { starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint };
         state.owners[i] = Some(owner);
         session
     }

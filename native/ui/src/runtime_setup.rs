@@ -181,6 +181,8 @@ pub struct RuntimeSetup {
     review: Option<Review>,
     /// What the core refused of the last start or stop: its code, and the runtime's words.
     refusal: Option<(String, String)>,
+    /// Row container responses recorded during the current pass's `show`.
+    scroll_anchors: Vec<(cpui::Response, bool)>,
 }
 
 impl RuntimeSetup {
@@ -191,6 +193,12 @@ impl RuntimeSetup {
     /// The catalog's runtimes, in its order.
     pub fn runtimes(&self) -> &[Runtime] {
         &self.runtimes
+    }
+
+    /// Whether the catalog offers a runtime with `id` (for example `"voicevox"`, offered only
+    /// when the package ships `astarot-voicevox-worker`).
+    pub fn has(&self, id: &str) -> bool {
+        self.runtimes.iter().any(|runtime| runtime.id == id)
     }
 
     pub fn job(&self, id: &str) -> Option<&Job> {
@@ -205,6 +213,22 @@ impl RuntimeSetup {
     /// Whether a start or a stop waits for its answer, or a setup runs.
     pub fn is_busy(&self) -> bool {
         self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
+    }
+
+    /// Whether a runtime setup is in progress and should keep being polled while the user views
+    /// another page.
+    pub fn has_workflow(&self) -> bool {
+        self.is_busy() || self.fetch.awaiting_late_reply()
+    }
+
+    /// Resets cached catalog and state when the core link changes readiness.
+    pub fn reset_for_link(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Reads the runtime state again at the next look, as a screen shown again must.
+    pub fn read_state_again(&mut self) {
+        self.fetch.read_state_again();
     }
 
     /// Whether a runtime fetched during this run waits for ASTAROT to start again before it can
@@ -326,6 +350,13 @@ impl RuntimeSetup {
         }
     }
 
+    /// Hands the runtime row containers drawn in this pass to a settings page's scroll anchor.
+    pub fn register_scroll_anchors(&mut self, page: &mut crate::settings_frame::PageUi<'_>) {
+        for (row, active) in self.scroll_anchors.drain(..) {
+            page.scroll_anchor(&row, active);
+        }
+    }
+
     /// Draws the list of runtimes: each with its license and size, what its setup is doing, and
     /// the button that opens its review or stops its setup. Draws the review while one is open.
     /// `link` carries a press to the core; without one the list only shows.
@@ -340,6 +371,36 @@ impl RuntimeSetup {
         now: Instant,
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
+        self.show_matching(ui, theme, link, urls, now, stops, None);
+    }
+
+    /// Draws only the single runtime `only_id` (for example `"voicevox"` on the TTS page), with
+    /// its review dialog when open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_only(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        only_id: &str,
+    ) {
+        self.show_matching(ui, theme, link, urls, now, stops, Some(only_id));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_matching(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        only_id: Option<&str>,
+    ) {
         if self.runtimes.is_empty() {
             self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING_LIST, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
@@ -350,55 +411,65 @@ impl RuntimeSetup {
         let busy = self.is_busy();
         let mut review = None;
         let mut cancel = None;
-        for runtime in &self.runtimes {
+        let mut row_anchors: Vec<(cpui::Response, bool)> = Vec::new();
+        for runtime in self.runtimes.iter().filter(|runtime| only_id.is_none_or(|id| runtime.id == id)) {
             let job = self.jobs.get(&runtime.id);
+            let active = job.is_some_and(Job::is_active) || self.asked_of.as_deref() == Some(runtime.id.as_str());
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             let name = tr!(text::TITLE, name = &runtime.name).to_string();
-            ui.container(style).children(|ui| {
-                ui.text(&name).font_weight(FontWeight::SEMIBOLD);
-                let facts = [runtime.license.clone(), runtime.size_words()].join(" · ");
-                ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                if let Some(job) = job {
-                    status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
-                    if job.is_active() && job.phase != "cancelling" {
-                        progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+            let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
+                ui.container(style).children_with_response(|ui| {
+                    ui.text(&name).font_weight(FontWeight::SEMIBOLD);
+                    let facts = [runtime.license.clone(), runtime.size_words()].join(" · ");
+                    ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    if let Some(job) = job {
+                        status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
+                        if job.is_active() && job.phase != "cancelling" {
+                            progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+                        }
+                        if let Some(code) = &job.error_code {
+                            status_readout(ui, theme, ReadoutTone::Failed, &error_words(code, &runtime.notice));
+                        }
+                        if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
+                            status_readout(ui, theme, ReadoutTone::Warning, &warning.to_string());
+                        }
+                    } else if self.installed.contains(&runtime.id) {
+                        status_readout(ui, theme, ReadoutTone::Active, &tr!(text::INSTALLED).to_string());
                     }
-                    if let Some(code) = &job.error_code {
-                        status_readout(ui, theme, ReadoutTone::Failed, &error_words(code, &runtime.notice));
+                    if job.is_some_and(Job::is_active) {
+                        let cancelling = job.is_some_and(|job| job.phase == "cancelling");
+                        let off = link.is_none() || cancelling;
+                        let stop = ui.key("runtime-cancel", |ui| {
+                            ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label([text::CANCEL.to_string(), name.clone()].join(" · ")).response()
+                        });
+                        if !off {
+                            stops(&stop);
+                        }
+                        if stop.clicked() {
+                            cancel = Some(runtime.id.clone());
+                        }
+                    } else if job.is_some_and(|job| job.phase == "restart_required") {
+                        // Fetched, and waiting for the next start to take the place of the libraries in
+                        // use: fetching again in this run would change nothing.
+                    } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
+                        // Opens the review only: nothing is fetched before its Start.
+                        let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
+                        let open = ui.key("runtime-review", |ui| {
+                            ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response()
+                        });
+                        if !busy {
+                            stops(&open);
+                        }
+                        if open.clicked() {
+                            review = Some(runtime.id.clone());
+                        }
                     }
-                    if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
-                        status_readout(ui, theme, ReadoutTone::Warning, &warning.to_string());
-                    }
-                } else if self.installed.contains(&runtime.id) {
-                    status_readout(ui, theme, ReadoutTone::Active, &tr!(text::INSTALLED).to_string());
-                }
-                if job.is_some_and(Job::is_active) {
-                    let cancelling = job.is_some_and(|job| job.phase == "cancelling");
-                    let off = link.is_none() || cancelling;
-                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label([text::CANCEL.to_string(), name.clone()].join(" · ")).response();
-                    if !off {
-                        stops(&stop);
-                    }
-                    if stop.clicked() {
-                        cancel = Some(runtime.id.clone());
-                    }
-                } else if job.is_some_and(|job| job.phase == "restart_required") {
-                    // Fetched, and waiting for the next start to take the place of the libraries in
-                    // use: fetching again in this run would change nothing.
-                } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
-                    // Opens the review only: nothing is fetched before its Start.
-                    let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
-                    let open = ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response();
-                    if !busy {
-                        stops(&open);
-                    }
-                    if open.clicked() {
-                        review = Some(runtime.id.clone());
-                    }
-                }
+                })
             });
+            row_anchors.push((row_resp, active));
             separator(ui, theme);
         }
+        self.scroll_anchors = row_anchors;
         fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
     }
 

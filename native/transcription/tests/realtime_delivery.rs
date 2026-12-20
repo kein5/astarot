@@ -13,10 +13,15 @@ use std::time::{Duration, Instant};
 use astarot_test_fakes::asr::{FakeAsr, RealtimeFault};
 use astarot_test_fakes::transcription_capture::{FakeCapture, speech};
 use astarot_transcription::capture::Source;
-use astarot_transcription::realtime::delivery::{Admission, Current, Delivery, Output, Process, Publish, monotonic_ns};
-use astarot_transcription::realtime::{Code, Session, Update};
+use astarot_transcription::realtime::delivery::{Admission, Current, Delivery, Display, FinalTranscript, Output, Process, Publish, monotonic_ns};
+use astarot_transcription::realtime::{Code, Session};
 use common::{diagnostics, endpoint, eventually_or, eventually_within, session_options};
 use serde_json::{Value, json};
+
+fn display(log: &Arc<Mutex<Vec<Value>>>) -> Arc<dyn Fn(Display) + Send + Sync> {
+    let log = log.clone();
+    Arc::new(move |row| log.lock().unwrap().push(row.payload()))
+}
 
 fn start_session(asr: &FakeAsr, capture: &FakeCapture, diag: Option<astarot_transcription::diagnostics::Diagnostics>) -> Session {
     let mut options = session_options(&asr.base());
@@ -74,7 +79,7 @@ fn delivers_partial_final_translated_and_outcome_with_diagnostics_and_on_stopped
     });
     let process: Process = Arc::new(move |update, current, output| {
         assert!(current());
-        if update.item_id == "item_1" {
+        if update.item_id() == "item_1" {
             // Wait until item_2's final is queued, then hold 35 ms so both `realtime_queue_ms`
             // (for item_2) and `realtime_total_ms` (for item_1) are deterministically >= 20 ms.
             let _ = item2_queued_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
@@ -82,7 +87,7 @@ fn delivers_partial_final_translated_and_outcome_with_diagnostics_and_on_stopped
         }
         assert!(output(&mut || true));
         Ok(Some(json!({
-            "original": update.text,
+            "original": update.text(),
             "translations": ["こんにちは世界"],
         })))
     });
@@ -94,6 +99,7 @@ fn delivers_partial_final_translated_and_outcome_with_diagnostics_and_on_stopped
 
     let delivery = Delivery::new(
         session,
+        display(&published),
         Arc::new(move |_| Admission {
             publish: Arc::clone(&publish),
             process: Arc::clone(&process),
@@ -190,7 +196,8 @@ fn settles_empty_quiet_held_and_revoked_finals_without_invoking_process() {
 
     let delivery = Delivery::new(
         session,
-        Arc::new(move |update: &Update| {
+        display(&published),
+        Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let publish: Publish = Arc::new(move |value| {
                 log.lock().unwrap().push(value);
@@ -201,11 +208,7 @@ fn settles_empty_quiet_held_and_revoked_finals_without_invoking_process() {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
             });
-            let mode = if update.is_final && !update.text.trim().is_empty() {
-                idx.fetch_add(1, Ordering::SeqCst)
-            } else {
-                99
-            };
+            let mode = idx.fetch_add(1, Ordering::SeqCst);
             Admission {
                 publish,
                 process,
@@ -227,6 +230,8 @@ fn settles_empty_quiet_held_and_revoked_finals_without_invoking_process() {
         || published.lock().unwrap().iter().any(|p| p["state"] == "discarded" && p["text"] == ""),
         || format!("published={:?}", *published.lock().unwrap()),
     );
+
+    assert_eq!(final_index.load(Ordering::SeqCst), 0, "an empty final reached admission");
 
     // 2. quiet, 3. held, 4. immediately revoked.
     *asr.behaviour.text.lock().unwrap() = "spoken".into();
@@ -272,6 +277,7 @@ fn handles_process_outcomes_filtered_vrchat_off_not_delivered_failed_and_err() {
 
     let delivery = Delivery::new(
         session,
+        display(&published),
         Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let publish: Publish = Arc::new(move |value| {
@@ -284,24 +290,24 @@ fn handles_process_outcomes_filtered_vrchat_off_not_delivered_failed_and_err() {
                 1 => Ok(Some(json!({
                     "delivery_outcome": "delivered",
                     "delivery_reason": "vrchat_off",
-                    "original": update.text,
+                    "original": update.text(),
                     "translations": ["t1"],
                 }))),
                 2 => Ok(Some(json!({
                     "delivery_outcome": "not_delivered",
                     "delivery_reason": "blocked",
-                    "original": update.text,
+                    "original": update.text(),
                     "translations": ["t2"],
                 }))),
                 3 => Ok(Some(json!({
                     "delivery_outcome": "failed",
                     "delivery_reason": "send_failed",
-                    "original": update.text,
+                    "original": update.text(),
                     "translations": ["t3"],
                 }))),
                 4 => Err(()),
                 _ => Ok(Some(json!({
-                    "original": update.text,
+                    "original": update.text(),
                     "translations": ["t5"],
                 }))),
             });
@@ -383,6 +389,7 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
 
     let delivery = Delivery::new(
         session,
+        display(&published),
         Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let publish: Publish = Arc::new(move |value| {
@@ -411,7 +418,7 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
                         Ok(Some(json!({
                             "delivery_outcome": "delivered",
                             "delivery_reason": "vrchat_off",
-                            "original": update.text,
+                            "original": update.text(),
                             "translations": ["x"],
                         })))
                     }
@@ -517,8 +524,9 @@ fn shown_flag_and_revocation_during_translated_publish_control_outcome() {
 
     let delivery = Delivery::new(
         session,
-        Arc::new(move |update| {
-            let case = if update.is_final { seq.fetch_add(1, Ordering::SeqCst) } else { 99 };
+        display(&published),
+        Arc::new(move |_| {
+            let case = seq.fetch_add(1, Ordering::SeqCst);
             let still_admitted = Arc::new(AtomicBool::new(true));
             let adm_for_pub = Arc::clone(&still_admitted);
             let adm_for_check = Arc::clone(&still_admitted);
@@ -547,10 +555,10 @@ fn shown_flag_and_revocation_during_translated_publish_control_outcome() {
                     2 => Ok(Some(json!({
                         "delivery_outcome": "delivered",
                         "delivery_reason": "vrchat_off",
-                        "original": u.text,
+                        "original": u.text(),
                         "translations": ["ok"],
                     }))),
-                    _ => Ok(Some(json!({ "original": u.text, "translations": ["ok"] }))),
+                    _ => Ok(Some(json!({ "original": u.text(), "translations": ["ok"] }))),
                 };
                 done_proc.fetch_add(1, Ordering::SeqCst);
                 res
@@ -616,6 +624,7 @@ fn final_queue_full_fails_stops_delivery_and_close_times_out_while_blocked() {
 
     let delivery = Delivery::new(
         session,
+        display(&published),
         Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let tx = entered_tx.clone();
@@ -674,23 +683,32 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
     let session = start_session(&asr, &capture, None);
 
     let published = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let hold_first_admit = Arc::new(AtomicBool::new(true));
+    let hold_first_display = Arc::new(AtomicBool::new(true));
     let (proc_entered_tx, proc_entered_rx) = channel();
     let (proc_release_tx, proc_release_rx) = channel();
     let proc_release_rx = Arc::new(Mutex::new(proc_release_rx));
     let (proc_cur_tx, proc_cur_rx) = channel();
 
     let pub_log = Arc::clone(&published);
-    let hold_flag = Arc::clone(&hold_first_admit);
+    let hold_flag = Arc::clone(&hold_first_display);
+    let admissions = Arc::new(AtomicUsize::new(0));
+    let calls = admissions.clone();
 
     let delivery = Delivery::new(
         session,
-        Arc::new(move |update: &Update| {
-            // Delay the very first partial's `admit` by 2.15s so the immediately following final
-            // sits in the session mailbox past FINAL_WINDOW (2s) and is discarded at `read`.
-            if !update.is_final && hold_flag.swap(false, Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(2150));
-            }
+        {
+            let show = display(&published);
+            Arc::new(move |row| {
+                // Delay the very first partial's display by 2.15s so the immediately following final
+                // sits in the session mailbox past FINAL_WINDOW (2s) and is discarded at `read`.
+                if matches!(row, Display::Preview(_)) && hold_flag.swap(false, Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2150));
+                }
+                show(row);
+            })
+        },
+        Arc::new(move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
             let log = Arc::clone(&pub_log);
             let tx = proc_entered_tx.clone();
             let rx = Arc::clone(&proc_release_rx);
@@ -716,7 +734,7 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
     );
     delivery.start().unwrap();
 
-    // Utterance 1: partial holds `admit` for 2.15s -> final is already expired when `read` pops it.
+    // Utterance 1: partial holds display for 2.15s -> final is already expired when `read` pops it.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
     eventually_within(
         "expired final discarded at read",
@@ -724,6 +742,9 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
         || published.lock().unwrap().iter().any(|p| p["item_id"] == "item_1" && p["state"] == "discarded"),
         || format!("published={:?}", *published.lock().unwrap()),
     );
+
+    assert_eq!(admissions.load(Ordering::SeqCst), 0, "an expired final reached admission");
+    assert!(!published.lock().unwrap().iter().any(|p| p["item_id"] == "item_1" && p["state"] == "outcome"));
 
     // Utterance 2: enters `process`, waits past 2s deadline -> `settle_invalid` settles as expired.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
@@ -758,6 +779,7 @@ fn session_failure_stops_delivery_and_calls_on_stopped() {
     let stopped_flag = Arc::clone(&stopped);
     let delivery = Delivery::new(
         session.clone(),
+        Arc::new(|_| {}),
         Arc::new(|_| Admission {
             publish: Arc::new(|_| true),
             process: Arc::new(|_, _, _| Ok(None)),
@@ -794,6 +816,7 @@ fn session_failure_stops_delivery_and_calls_on_stopped() {
     let stopped2_flag = Arc::clone(&stopped2);
     let delivery2 = Delivery::new(
         session2,
+        Arc::new(|_| {}),
         Arc::new(|_| Admission {
             publish: Arc::new(|_| true),
             process: Arc::new(|_, _, _| Ok(None)),
@@ -837,14 +860,15 @@ fn queued_revoked_final_skips_process() {
 
     let delivery = Delivery::new(
         session,
-        Arc::new(move |update: &Update| {
+        display(&published),
+        Arc::new(move |update: &FinalTranscript| {
             let log = Arc::clone(&pub_log);
             let proc_items = Arc::clone(&proc_log);
             let tx = first_entered_tx.clone();
             let rx = Arc::clone(&release_first_rx);
             let read_tx = read_blocked_tx.clone();
             let read_rx = Arc::clone(&release_read_rx);
-            let is_second = update.item_id == "item_2";
+            let is_second = update.item_id() == "item_2";
             let adm_flag = Arc::clone(&second_adm);
             Admission {
                 publish: Arc::new(move |value| {
@@ -859,12 +883,12 @@ fn queued_revoked_final_skips_process() {
                     true
                 }),
                 process: Arc::new(move |u, _, _| {
-                    proc_items.lock().unwrap().push(u.item_id.clone());
-                    if u.item_id == "item_1" {
+                    proc_items.lock().unwrap().push(u.item_id().to_owned());
+                    if u.item_id() == "item_1" {
                         let _ = tx.send(());
                         let _ = rx.lock().unwrap().recv();
                     }
-                    Ok(Some(json!({ "original": u.text, "translations": ["ok"] })))
+                    Ok(Some(json!({ "original": u.text(), "translations": ["ok"] })))
                 }),
                 admitted: Arc::new(move || !is_second || adm_flag.load(Ordering::SeqCst)),
                 quiet: false,
@@ -944,6 +968,7 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
 
     let delivery = Delivery::new(
         session,
+        display(&published),
         Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let tx = entered_tx.clone();
@@ -964,7 +989,7 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
                         true
                     });
                     assert!(!went_out, "output must return false after delivery stop");
-                    Ok(Some(json!({ "original": u.text, "translations": ["t"] })))
+                    Ok(Some(json!({ "original": u.text(), "translations": ["t"] })))
                 }),
                 admitted: Arc::new(|| true),
                 quiet: false,
@@ -1050,6 +1075,7 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
     let proc2 = Arc::clone(&processed2);
     let delivery2 = Delivery::new(
         session2,
+        display(&published2),
         Arc::new(move |_| {
             let log = Arc::clone(&pub2);
             let procs = Arc::clone(&proc2);
@@ -1059,8 +1085,8 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
                     true
                 }),
                 process: Arc::new(move |u, _, _| {
-                    procs.lock().unwrap().push(u.item_id.clone());
-                    Ok(Some(json!({ "original": u.text, "translations": [] })))
+                    procs.lock().unwrap().push(u.item_id().to_owned());
+                    Ok(Some(json!({ "original": u.text(), "translations": [] })))
                 }),
                 admitted: Arc::new(|| true),
                 quiet: false,
@@ -1182,13 +1208,19 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
 
     let delivery = Delivery::new(
         session,
-        Arc::new(move |update: &Update| {
-            // Pause `Delivery::read` on `blocker_1` until the test confirms `exp_1` is in
-            // `Session`'s mailbox and has aged past FINAL_WINDOW (2s).
-            if update.item_id == "blocker_1" && hold_flag.swap(false, Ordering::SeqCst) {
-                let _ = read_blocked_tx.send(());
-                let _ = release_read_rx.lock().unwrap().recv();
-            }
+        {
+            let show = display(&published);
+            Arc::new(move |row| {
+                // Pause `Delivery::read` on `blocker_1` until the test confirms `exp_1` is in
+                // `Session`'s mailbox and has aged past FINAL_WINDOW (2s).
+                if row.payload()["item_id"] == "blocker_1" && hold_flag.swap(false, Ordering::SeqCst) {
+                    let _ = read_blocked_tx.send(());
+                    let _ = release_read_rx.lock().unwrap().recv();
+                }
+                show(row);
+            })
+        },
+        Arc::new(move |_| {
             let log = Arc::clone(&pub_log);
             let procs = Arc::clone(&proc_log);
             Admission {
@@ -1197,8 +1229,8 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
                     true
                 }),
                 process: Arc::new(move |u, _, _| {
-                    procs.lock().unwrap().push(u.item_id.clone());
-                    Ok(Some(json!({ "original": u.text, "translations": ["ok"] })))
+                    procs.lock().unwrap().push(u.item_id().to_owned());
+                    Ok(Some(json!({ "original": u.text(), "translations": ["ok"] })))
                 }),
                 admitted: Arc::new(|| true),
                 quiet: false,
@@ -1256,6 +1288,7 @@ fn placed_delivery(stopped: &Arc<AtomicBool>) -> (Session, Delivery) {
     let flag = Arc::clone(stopped);
     let delivery = Delivery::new(
         session.clone(),
+        Arc::new(|_| {}),
         Arc::new(|_| Admission {
             publish: Arc::new(|_| true),
             process: Arc::new(|_, _, _| Ok(None)),

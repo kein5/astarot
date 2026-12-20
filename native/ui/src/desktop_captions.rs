@@ -116,6 +116,7 @@ impl DesktopCaptions {
                     theme,
                     page,
                     ChoiceRow {
+                        blocked: None,
                         id: "vr.desktop_overlay_position",
                         label: text::desktop_overlay_position::LABEL,
                         description: Some(own_text::POSITION_DESC),
@@ -137,6 +138,7 @@ impl DesktopCaptions {
                     page,
                     sliders,
                     SliderRow {
+                        blocked: None,
                         id: "vr.desktop_overlay_font_size",
                         label: text::desktop_overlay_font_size::LABEL,
                         description: None,
@@ -160,6 +162,7 @@ impl DesktopCaptions {
                     page,
                     sliders,
                     SliderRow {
+                        blocked: None,
                         id: "vr.desktop_overlay_display_duration",
                         label: text::desktop_overlay_display_duration::LABEL,
                         description: Some(own_text::DISPLAY_DESC),
@@ -184,6 +187,7 @@ impl DesktopCaptions {
                     page,
                     sliders,
                     SliderRow {
+                        blocked: None,
                         id: "vr.desktop_overlay_opacity",
                         label: text::desktop_overlay_opacity::LABEL,
                         description: Some(text::desktop_overlay_opacity::DESC),

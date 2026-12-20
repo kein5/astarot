@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use astarot_adapters::osc::{OscArg, decode_packet};
 use astarot_app::start_realtime_controller;
-use astarot_ui::io_flow::ProjectAction;
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartResult};
 use astarot_audio_routing::graph::{Endpoint, OutputOption, Source as RouteSource};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch};
@@ -177,6 +177,7 @@ fn quiet(ms: u64) -> Sound {
 
 #[derive(Clone, Default)]
 struct FakeCapture {
+    refuse_open: bool,
     script: Arc<Mutex<VecDeque<Sound>>>,
     opened: Arc<Mutex<Vec<(CaptureSource, String)>>>,
     endpoints: Arc<Mutex<Vec<(Endpoint, String)>>>,
@@ -239,6 +240,10 @@ impl CapturePlatform for FakeCapture {
             CaptureTarget::Endpoint(ep) => ep.name.clone(),
         };
         self.opened.lock().unwrap().push((source, id));
+        if self.refuse_open {
+            // WASAPI returns this code on initialize_failed.
+            return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::AsrCaptureStreamCreateFailed).into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let script = Arc::clone(&self.script);
@@ -761,13 +766,29 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     let core = realtime.backend().core();
     let mut plans = astarot_ui::io_flow::IoFlow::new();
     let mut draft = core.default_project().duplicate("Conversation".into());
+    // This pipeline exercises delivery after the user has approved Chatbox.
+    draft.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+        .confirm_consent();
+    draft.graph.set_node_enabled("out.chatbox", true).unwrap();
+    draft.sync_runtime_from_graph();
     draft.routes.get_mut("ocr_caption").unwrap().on = false;
     let saved = plans.save(&realtime, draft).unwrap();
     assert_eq!(core.active_project(), None);
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     assert!(realtime.link().start_talk_ai(Consent::Audio { provider: "openai", destination: "test" }));
     assert_eq!(realtime.link().talk_ai().phase, Phase::Starting);
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(saved.clone())));
+    let apply = |plans: &mut astarot_ui::io_flow::IoFlow, project: astarot_core::controller::messages::plan::Project| {
+        match plans.start_workflow(&realtime, project.clone(), None).unwrap() {
+            StartResult::Confirm(q) => {
+                assert!(!q.dirty);
+                assert!(q.stopping.is_some());
+                assert!(matches!(plans.start_workflow(&realtime, project, Some((&q, StartChoice::UseSaved))), Ok(StartResult::Ready(_))));
+            }
+            StartResult::Ready(_) => (),
+            StartResult::Cancelled => panic!(),
+        }
+    };
+    apply(&mut plans, saved.clone());
     assert_eq!(realtime.link().talk_ai().phase, Phase::Idle);
     wait_until(Duration::from_secs(12), "apply stopped copy", || !plans.finish_switch(&realtime));
     assert_eq!(core.active_project(), Some(saved.clone()));
@@ -1075,7 +1096,11 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     assert!(menu_has_transcription(&mut ctx), "speech recognition stays in the menu while running");
 
     // 10. Returning to the default must stop the same pipeline and keep the copy.
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(core.default_project())));
+    let default = core.default_project();
+    let StartResult::Confirm(q) = plans.start_workflow(&realtime, default.clone(), None).unwrap() else { panic!() };
+    assert_eq!(q.stopping.as_ref(), Some(&saved));
+    assert!(realtime.snapshot().mic_active);
+    assert!(matches!(plans.start_workflow(&realtime, default, Some((&q, StartChoice::UseSaved))), Ok(StartResult::Ready(_))));
     wait_until(Duration::from_secs(12), "return to default", || !plans.finish_switch(&realtime));
     assert_eq!(core.active_project(), None);
     assert_eq!(core.saved_projects().len(), 1);
@@ -1102,7 +1127,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
 
     // A newer delivery epoch invalidates the switch even if its stops already replied.
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(saved)));
+    apply(&mut plans, saved);
     core.revoke_delivery();
     assert!(!plans.finish_switch(&realtime));
     assert_eq!(plans.stop_notice(), Some(astarot_i18n::keys::io_flow::STOP_FAILED));
@@ -1176,14 +1201,19 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     });
     let err_snap = realtime.snapshot();
     assert!(!err_snap.mic_active);
-    assert!(
-        err_snap
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("TRANSCRIPTION_ENGINE_NOT_SELECTED")),
-        "expected TRANSCRIPTION_ENGINE_NOT_SELECTED error, got: {:?}",
+    assert_eq!(
+        err_snap.last_error_code.as_deref(),
+        Some("TRANSCRIPTION_ENGINE_NOT_SELECTED"),
+        "expected TRANSCRIPTION_ENGINE_NOT_SELECTED error code, got: {:?}",
+        err_snap.last_error_code
+    );
+    assert_eq!(
+        err_snap.last_error.as_deref(),
+        Some(astarot_i18n::keys::backend_errors::TRANSCRIPTION_ENGINE_NOT_SELECTED.to_string().as_str()),
+        "expected localized error message, got: {:?}",
         err_snap.last_error
     );
+    assert_eq!(err_snap.last_error_page, Some(astarot_ui::PageId::Transcription));
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,
     // in the language of the UI. A control is named by its item alone: the row's description is
@@ -1235,13 +1265,33 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
             .expect("offscreen");
         let mut ctx = Context::new(theme.to_cpui_theme());
-        assert!(ctx.frame(&mut target, &mut app).drawn);
-        let _ = ctx.frame(&mut target, &mut app);
-        let nodes = ctx.accessibility().nodes;
+        let mut start_disabled = false;
+        let expected_block = astarot_i18n::keys::main_page::switch_blocked::ASR_ENGINE.to_string();
+        let mut nodes = Vec::new();
+        wait_until(Duration::from_secs(5), "start blocked by core feature_readiness", || {
+            let _ = ctx.frame(&mut target, &mut app);
+            nodes = ctx.accessibility().nodes;
+            if let Some((_, start)) = nodes
+                .iter()
+                .find(|(_, node)| node.role() == cpui::accesskit::Role::Button && node.label() == Some(expected[5]))
+            {
+                start_disabled = start.is_disabled();
+                start_disabled && start.description() == Some(expected_block.as_str())
+            } else {
+                false
+            }
+        });
+        assert!(start_disabled, "{language}: an unset engine must block start");
         let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
+        assert!(texts.iter().any(|text| text.contains("Silero VAD")), "{language}: setup banner still names Silero VAD");
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
         }
+        let localized_err = astarot_i18n::keys::backend_errors::TRANSCRIPTION_ENGINE_NOT_SELECTED.to_string();
+        assert!(
+            texts.iter().any(|text| text.contains(&localized_err)),
+            "{language}: expected localized error {localized_err:?} in {texts:?}"
+        );
     }
 
     realtime.shutdown();
@@ -1674,7 +1724,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
         "AUTO_MIC_SELECT": false,
         "SELECTED_MIC_HOST": WASAPI,
         "SELECTED_MIC_DEVICE": "Mic C",
-        "SELECTED_MIC_DEVICE_ID": format!("win:{WASAPI}:{{c}}"),
+        "SELECTED_MIC_DEVICE_ID": format!("mic:{WASAPI}:{{c}}"),
         "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
         "REALTIME_ASR_SETTINGS": {
             "server": "external",
@@ -1962,15 +2012,29 @@ mod talk_page;
 // transport together. Only the microphone, speaker and peer are stand-ins.
 #[test]
 fn talk_ai_waits_for_each_band_before_connecting_and_recording() {
-    check_talk_bands(false);
+    check_talk_bands(false, false);
 }
 
 #[test]
 fn talk_ai_reviews_the_screen_separately_and_waits_for_the_source_band() {
-    check_talk_bands(true);
+    check_talk_bands(true, false);
 }
 
-fn check_talk_bands(share: bool) {
+#[test]
+fn talk_ai_reports_the_microphone_when_the_server_answered_but_capture_cannot_open() {
+    check_talk_bands(false, true);
+}
+
+#[test]
+fn capture_failure_without_an_avatar_still_names_the_microphone() {
+    check_talk_with_avatar(false, true, false);
+}
+
+fn check_talk_bands(share: bool, refuse_open: bool) {
+    check_talk_with_avatar(share, refuse_open, true);
+}
+
+fn check_talk_with_avatar(share: bool, refuse_open: bool, avatar: bool) {
     use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     use cpui::accesskit::Role;
@@ -1991,10 +2055,11 @@ fn check_talk_bands(share: bool) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
-    let capture = FakeCapture::default();
-    let run = Run::start_with(|settings, services| {
+    let capture = FakeCapture { refuse_open, ..Default::default() };
+    let platform = if share { CorePlatform::Linux } else { CorePlatform::Windows };
+    let run = Run::start_on(platform, |settings, services| {
         settings["EXPERIMENTAL_FEATURES"] = json!({"talk_ai_conversation": true});
-        settings["TALK_AI_AVATAR_OVERLAY"] = true.into();
+        settings["TALK_AI_AVATAR_OVERLAY"] = avatar.into();
         settings["TALK_AI_AVATAR_MODEL"] = json!(broken);
         settings["TALK_AI_LOCAL_VISION"] = share.into();
         services.talk_ai.screen = Arc::new(|source, _| {
@@ -2039,6 +2104,12 @@ fn check_talk_bands(share: bool) {
     let stream = client.unwrap().0;
     stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(support::TIMEOUT)).unwrap();
+    if refuse_open {
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("connecting", |s| s.says("Connecting to vLLM-Omni"));
+        assert!(page.find(Role::Button, "Start conversation").is_none());
+        assert!(!page.node(Role::Button, "End conversation").is_disabled());
+    }
     let mut socket = tungstenite::accept(stream).unwrap();
     socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
     let read = |message: Message| serde_json::from_str::<serde_json::Value>(message.to_text().unwrap()).unwrap();
@@ -2049,7 +2120,25 @@ fn check_talk_bands(share: bool) {
     assert!(capture.opened().is_empty());
     stage.frames(1);
     assert!(stage.says("vLLM-Omni"));
+    let sync_start = Instant::now();
     stage.app.sync_talk_band(true);
+    if refuse_open {
+        let sync_time = sync_start.elapsed();
+        eventually("failed microphone", || {
+            let view = link.talk_ai();
+            assert!(!matches!(view.phase, Phase::Stopping | Phase::Idle),
+                "stopped before reporting the microphone failure: avatar={avatar}, sync={sync_time:?}, opened={:?}, phase={:?}",
+                capture.opened(), view.phase);
+            view.phase == Phase::Failed
+        });
+        assert_eq!(link.talk_ai().error.as_deref(), Some("talk_microphone_failed"));
+        assert_eq!(capture.opened().len(), 1);
+        let mut page = talk_page::mount(&run, 720.);
+        page.frames_until("microphone advice", |s| s.says("Your voice could not be captured"));
+        assert!(!page.says("Check that vLLM-Omni is running"));
+        assert!(!page.says("Check the service, key and audio devices"));
+        return;
+    }
     assert_eq!(read(socket.read().unwrap())["type"], "input_audio_buffer.append");
     eventually("sending", || link.talk_ai().sending_audio);
     let error = astarot_i18n::keys::talk_ai::avatar::problem::AVATAR_MODEL_NOT_VRM.to_string();
@@ -2098,4 +2187,144 @@ fn check_talk_bands(share: bool) {
     }
     assert_eq!(capture.opened().len(), 1);
     assert_eq!(run.received().iter().filter(|name| *name == "/set/enable/talk_ai_audio").count(), 1);
+}
+
+#[test]
+fn tray_and_hotkey_surface_localized_recognition_guidance_on_block_and_runtime_refusal() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let gone = format!("http://127.0.0.1:{}", listener.local_addr().expect("addr").port());
+    drop(listener);
+
+    let fake_capture = FakeCapture::default();
+    fake_capture.set_endpoints(vec![(
+        Endpoint {
+            cookie: 1,
+            serial: 1,
+            name: "bluez_input.test".to_string(),
+            media_class: "Audio/Source".to_string(),
+        },
+        "Test Mic".to_string(),
+    )]);
+    let capture_for_service = fake_capture.clone();
+
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "OSC_QUERY": false,
+            "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+            "REALTIME_ASR_SETTINGS": {
+                "version": 1,
+                "server": "external",
+                "base_url": gone,
+                "model": "",
+                "mic": {
+                    "language": "ja",
+                    "endpoint": {
+                        "cookie": "1",
+                        "serial": "1",
+                        "name": "bluez_input.test",
+                        "media_class": "Audio/Source"
+                    },
+                    "follow_default": false,
+                    "follow_devices": false
+                },
+                "speaker": { "language": "ja", "endpoint": null, "follow_default": true }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        ..Services::default()
+    };
+    services.transcription.capture = Arc::new(move |_| {
+        Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
+    });
+
+    let env = Environment {
+        version: "0.10.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Linux,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    };
+
+    let realtime = start_realtime_controller(
+        env,
+        true,
+        Some(services),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    assert!(realtime.wait_ready(Duration::from_secs(30)));
+    let link = Arc::clone(realtime.link());
+    wait_until(Duration::from_secs(10), "core ready", || link.is_ready());
+
+    let platform = Platform::noop("0.10.0-cpui-test", true);
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+    // 1. Static block: external server without a model name -> tray opens Control Panel.
+    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    wait_until(Duration::from_secs(10), "tray opens control panel for static block", || {
+        app.sync_voice();
+        opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened
+    });
+    assert!(!realtime.snapshot().mic_active);
+    assert_eq!(realtime.snapshot().last_error, None, "blocked before sending enable");
+
+    // Hotkey on the same blocked switch asks for no window (never steals focus).
+    let hotkey = astarot_platform::AppCommand::Hotkey(astarot_platform::HotkeyId("toggle_transcription_send".to_owned()));
+    assert_eq!(app.apply_command(hotkey), astarot_ui::settings::CommandEffect::None);
+    assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // 2. Runtime refusal: configure a model name on the unreachable external server so static
+    // readiness becomes ready:true, then trigger from the tray. When the core returns 400
+    // realtime_models_unavailable, the app opens the Control Panel and localizes the error with
+    // a direct link to Settings -> Speech recognition (ASR).
+    let mut set_slot = astarot_ui::RequestSlot::new();
+    set_slot.send(
+        &link,
+        "/set/data/realtime_asr_settings",
+        Some(&json!({ "server": "external", "base_url": gone, "model": "haas-ja" })),
+    );
+    wait_until(Duration::from_secs(10), "settings updated", || set_slot.poll(&link).is_some());
+    wait_until(Duration::from_secs(10), "readiness unblocked", || {
+        realtime.backend().core().feature_readiness()["transcription_send"]["ready"] == true
+    });
+
+    // Advance past feature_switches POLL_EVERY so ToggleMicInput refreshes readiness to unblocked.
+    std::thread::sleep(astarot_ui::feature_switches::POLL_EVERY + Duration::from_millis(50));
+    let mut started = false;
+    let mut opened_on_error = false;
+    wait_until(Duration::from_secs(10), "tray runtime refusal opens control panel", || {
+        app.sync_voice();
+        if !started {
+            let effect = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+            if effect == astarot_ui::settings::CommandEffect::None {
+                started = true;
+            }
+        }
+        opened_on_error |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened_on_error && realtime.snapshot().phase == RealtimePhase::Error
+    });
+    let snap = realtime.snapshot();
+    assert_eq!(snap.last_error_code.as_deref(), Some("realtime_models_unavailable"));
+    assert_eq!(
+        snap.last_error.as_deref(),
+        Some(astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string().as_str())
+    );
+    assert_eq!(snap.last_error_page, Some(astarot_ui::PageId::Transcription));
+    realtime.shutdown();
 }

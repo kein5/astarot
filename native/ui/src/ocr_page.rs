@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
-    ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, slider_field, slider_row, switch_row, text_row,
+    ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, example_placeholder, land, said_under, slider_field, slider_row, switch_row, text_row,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -332,7 +332,7 @@ impl OcrPage {
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, writes: self.writes.disconnected(), ..Self::default() };
         }
         if !ready {
             return None;
@@ -451,6 +451,7 @@ impl OcrPage {
                             }
                             ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                             pressed.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(ids)));
+                            self.downloads.register_scroll_anchors(page);
                         }
                     }
                 });
@@ -499,10 +500,13 @@ impl OcrPage {
                         page,
                         &mut self.texts,
                         TextRow {
+                            blocked: None,
+                            range: None,
                             id: rows::WINDOW_TITLE,
                             label: text::window_title::LABEL,
                             description: Some(text::window_title::DESC),
                             saved: &saved,
+                            placeholder: Some(example_placeholder("VRChat")),
                             width: 240.0,
                             disabled: !ready,
                             pending,
@@ -564,6 +568,7 @@ impl OcrPage {
             theme,
             page,
             ChoiceRow {
+                blocked: None,
                 id: rows::SOURCE_LANGUAGE,
                 label: text::source_language::LABEL,
                 description: Some(text::source_language::DESC),
@@ -615,7 +620,9 @@ impl OcrPage {
         ui.text(tr!(text::detector::MODELS_TITLE)).font_weight(cpui::FontWeight::SEMIBOLD);
         ui.text(tr!(text::detector::OPTIONAL)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
         ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
-        Some(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model])))
+        let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model]));
+        self.downloads.register_scroll_anchors(page);
+        Some(pressed)
     }
 
     /// A reading area: of the window, or of the headset's view.
@@ -652,6 +659,7 @@ impl OcrPage {
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         ui.text(&edge_label).text_size(theme.typography.description);
                         let spec = SliderSpec {
+                            blocked: None,
                             id: slider_id,
                             name: &said_name,
                             description: Some(&description),
@@ -707,7 +715,7 @@ impl OcrPage {
                 theme,
                 page,
                 &mut self.sliders,
-                SliderRow { id, label, description: Some(description), value, min, max, step, said, disabled: !ready || self.writes.is_pending(id), refusal: refusal.as_deref() },
+                SliderRow { blocked: None, id, label, description: Some(description), value, min, max, step, said, disabled: !ready || self.writes.is_pending(id), refusal: refusal.as_deref() },
             );
             let (Some(saved), Some(link)) = (saved, link) else { continue };
             let (name, data) = match id {

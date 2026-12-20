@@ -83,6 +83,8 @@ From catalog version `2026-12-11.1` (speech.cpp 0.16.0), Irodori-TTS v5 Small MF
 
 Catalog version `2026-12-18.1` adds PDD4 and PDD2 in Q8_0 for Japanese speech. Each GGUF contains the original decoder and both distilled decoders. Switching decoders needs no download and counts as one model in safe mode. The default model and recommendation order stay the same.
 
+Catalog version `2026-12-20.1` adds Haas-ja v1.5 for Japanese recognition. Each of the five files includes the vocabulary. The server keeps fillers (`verbatim`). In a Linux test of repeated utterances, Q8_0 was faster than Q4_K on Vulkan and Q4_K was faster on CPU. The existing v1.0 IDs stay the same.
+
 Catalog `2026-12-14.1` offers Kanaria v1.0 for Japanese recognition in five formats after consent. Q8_0 is its default file. The initial model and recommendations stay the same. The memory estimates for Kanaria and ReazonSpeech v2 are peak process memory on Apple M5 (Metal) from speech.cpp 0.18.0, converted from GiB to bytes. KLab-ASR appears only in the upstream snapshot.
 
 - For the revision, files, sizes, SHA-256, supported languages and default file, speech.cpp's catalog (`speech models --json`) is the source of truth. `tools/speechcpp_models.py` copies the output of the bundled version into `native/ops/data/speechcpp_models.json`. Do not copy it by hand. When the speech.cpp version goes up, run this tool again with the bundled version and raise `CATALOG_VERSION` too. A name whose repository and files (types, file names, sizes and SHA-256) are unchanged keeps the revision already pinned: a download is kept in `<root>/<id>/<revision>/`, so a new revision would make a model already on the PC look missing, and the license review rests on the pinned revision's model card. speech.cpp 0.11.4 moved six of the seven recognizers to revisions that change only their model cards, and the app kept the reviewed ones (#556). speech.cpp 0.15.0 and 0.16.0 name the same revisions as 0.11.4 for them.
@@ -367,7 +369,7 @@ An RVC voice model and index alone do not run. A separate runtime is needed (fro
 
 ## Guidance by GPU and free VRAM
 
-Opening the TTS settings runs the bundled, integrity-checked speech.cpp (currently 0.19.0; 0.9.0 when this section was tested) with `devices --json`. No model is loaded. It shows the GPU name and its total and free memory, with the time of the check, and a button to check again was added. The run is asynchronous in the backend with a 3-second timeout; at exit, only the child processes it owns are terminated, and any that do not respond are killed and reaped. After receiving the output of the pinned executable, it checks that the output is within 64 KiB and validates the JSON types and value ranges. No arbitrary executable or URL can be given.
+Opening the TTS settings runs the bundled, integrity-checked speech.cpp (currently 0.20.0; 0.9.0 when this section was tested) with `devices --json`. No model is loaded. It shows the GPU name and its total and free memory, with the time of the check, and a button to check again was added. The run is asynchronous in the backend with a 3-second timeout; at exit, only the child processes it owns are terminated, and any that do not respond are killed and reaped. After receiving the output of the pinned executable, it checks that the output is within 64 KiB and validates the JSON types and value ranges. No arbitrary executable or URL can be given.
 
 Because the same GGUF is used on every supported backend, models are not split by GPU vendor; a standard candidate and a light candidate are suggested according to free memory. However, hardware testing is limited to Linux / RTX 4080 SUPER / Vulkan. The display does not claim that runs on AMD, Intel, Metal or CPU have been confirmed.
 
@@ -505,6 +507,8 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 カタログ版 `2026-12-11.1`（speech.cpp 0.16.0）から、読み上げでIrodori-TTS v5 Small MFのQ8_0（`irodori-v5-mf-q8`。ほかの声と同じく手で固定する項目）も取得できる。v5 SmallをMeanFlowで蒸留し、4ステップで読むようにしたモデルである。文に書いたタグは読むが、声の説明（`voice_caption`）はない。GPUに収まるときは、画面はv4.1 Small MFの代わりにこれを勧める（2026-12-11の決定、PR #2135。下の「より正確なモデル」）。審査の記録は[licensing.md](licensing.md#irodori-tts-v5-small-mf2026-12-11)にある。`memory_bytes`は、speech.cpp 0.16.0のモデルの文書がApple M5でGiB単位で測った値である。このファイルにはspeech.cpp 0.16.0が要る。0.15.0は"has layout 5 of irodori-tts, which speech.cpp 0.16.0 and later read"で断り、#2006を含む版のアプリはこれを`speech_server_model_too_new`として伝える。
 
 カタログ版`2026-12-18.1`で日本語の読み上げにPDD4とPDD2のQ8_0を追加した。各GGUFに元のデコーダーと蒸留版2種類が入っている。切り替えても追加の取得はなく、安全モードでは選んだモデル1つ分を数える。既定のモデルと推薦順は変えない。
+
+カタログ版`2026-12-20.1`で日本語の認識にHaas-ja v1.5を追加した。5種類とも語彙を含む。サーバーは「ええと」などを残す（`verbatim`）。Linuxで発話を繰り返し認識した試験ではVulkanでQ8_0がQ4_Kより速く、CPUではQ4_Kが速かった。v1.0のIDは変わらない。
 
 カタログ版`2026-12-14.1`から、同意すると日本語の音声認識用にKanaria v1.0を5形式から選んで取得できる。既定の形式はQ8_0で、初期設定のモデルと推薦順は変わらない。KanariaとReazonSpeech v2のメモリの目安には、speech.cpp 0.18.0でApple M5（Metal）を使って測ったプロセスの最大使用量をGiBからバイトに換算した値を使う。KLab-ASRは上流カタログの写しにだけ含める。
 
@@ -788,7 +792,7 @@ RVC音声モデル/indexだけでは動作しない。別途runtime（2026-11-15
 
 ## GPU・空きVRAMによる案内
 
-TTS設定を開くと、整合性確認済みの同梱speech.cpp（現在は0.19.0。この節の試験時は0.9.0）を `devices --json` で実行する。モデルはロードしない。GPU名、総容量・空き容量、確認時刻を表示し、再確認ボタンも設けた。実行はバックエンドの非同期処理で3秒timeout、終了時は所有する子プロセスだけをterminateし、応答しなければkillして回収する。固定実行ファイルの出力を受け取った後、64 KiB以内かとJSONの型・値域を検証する。任意の実行ファイルやURLは指定できない。
+TTS設定を開くと、整合性確認済みの同梱speech.cpp（現在は0.20.0。この節の試験時は0.9.0）を `devices --json` で実行する。モデルはロードしない。GPU名、総容量・空き容量、確認時刻を表示し、再確認ボタンも設けた。実行はバックエンドの非同期処理で3秒timeout、終了時は所有する子プロセスだけをterminateし、応答しなければkillして回収する。固定実行ファイルの出力を受け取った後、64 KiB以内かとJSONの型・値域を検証する。任意の実行ファイルやURLは指定できない。
 
 同じGGUFを各対応バックエンドで利用するため、GPUメーカー別にモデルを分けず、空き容量に応じて標準候補と軽量候補を案内する。ただし、実機検証はLinux / RTX 4080 SUPER / Vulkanに限る。AMD・Intel・Metal・CPUの実行成功を確認した表示にはしない。
 

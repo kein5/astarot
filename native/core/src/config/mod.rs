@@ -25,7 +25,7 @@ mod typed;
 pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, PersistenceStatus, RETIRED_KEYS,
     SaveFailed, SaveOutcome, SaveRecovered, SecretFailed, SecretStored, UnreadableBackupNotice,
-    to_python_json, version_newer,
+    infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
     AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
@@ -37,7 +37,7 @@ pub use translation::{
     ComputeDevice, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines, TabLanguages, TabSlots,
     TargetLanguages, Targets, YourLanguages,
 };
-pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, repair_caption_permission, write_config, write_project, write_project_checked};
+pub(crate) use persistence::{delete_project, random_suffix, remove_leftover_temporaries, repair_caption_permission, write_config, write_project, write_project_checked};
 pub use typed::{
     AdapterConfig, AppConfig, AppearanceConfig, AudioConfig, ExperimentalConfig, FixedValues, GROUPS, HotkeyConfig, Kind, LiveSwitches,
     MessageConfig, OcrConfig, OfferedChoices, OverlayConfig, Setting, SettingValue, SpeechServerConfig, TalkAiConfig, TranscriptionConfig,
@@ -178,13 +178,35 @@ impl Config {
 
     /// [`Config::open`] with the keys in `store`.
     pub fn open_with(env: Environment, store: Arc<dyn secrets::SecretStore>) -> Arc<Config> {
-        Self::open_for_host(env, store, None)
+        Self::open_for_host_with_locale(env, store, None, None)
+    }
+
+    /// [`Config::open_with`] with explicit Linux locale values (`LC_MESSAGES`, `LANG`) instead of
+    /// reading the process environment. Used by tests to verify first-run OS language inference
+    /// deterministically.
+    pub fn open_with_linux_locale(
+        env: Environment,
+        store: Arc<dyn secrets::SecretStore>,
+        lc_messages: Option<&str>,
+        lang: Option<&str>,
+    ) -> Arc<Config> {
+        let inferred = persistence::infer_linux_ui_language(lc_messages, lang);
+        Self::open_for_host_with_locale(env, store, None, Some(inferred))
     }
 
     pub(crate) fn open_for_host(
         env: Environment,
         store: Arc<dyn secrets::SecretStore>,
         quick_chat_default: Option<fn(&Value) -> Option<Value>>,
+    ) -> Arc<Config> {
+        Self::open_for_host_with_locale(env, store, quick_chat_default, None)
+    }
+
+    fn open_for_host_with_locale(
+        env: Environment,
+        store: Arc<dyn secrets::SecretStore>,
+        quick_chat_default: Option<fn(&Value) -> Option<Value>>,
+        linux_locale_language: Option<&'static str>,
     ) -> Arc<Config> {
         let keys = schema::keys();
         let values = schema::defaults(&env);
@@ -200,7 +222,7 @@ impl Config {
             store_lock: Mutex::new(()),
         });
         let _ = fs::create_dir_all(config.env.state_dir.join("logs"));
-        config.load(quick_chat_default);
+        config.load(quick_chat_default, linux_locale_language);
         let saver = Arc::downgrade(&config);
         std::thread::Builder::new()
             .name("config_saver".into())
