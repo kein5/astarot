@@ -193,6 +193,7 @@ pub fn run_endpoint(name: &str) -> &'static str {
 
 /// What the endpoints share.
 pub struct Core {
+    pub(crate) plugins: crate::plugin::Host,
     delivery: messages::plan::Delivery,
     config: Arc<Config>,
     log: Arc<Log>,
@@ -277,6 +278,7 @@ impl Core {
         astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
         Arc::new(Self {
+            plugins: Default::default(),
             delivery: Default::default(),
             config,
             log,
@@ -397,6 +399,7 @@ impl Core {
     pub(crate) fn request_shutdown(&self) {
         let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.stop_plugins();
         self.stop_files();
     }
 

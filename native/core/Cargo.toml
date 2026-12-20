@@ -20,6 +20,7 @@ pipewire = ["astarot-audio-routing/pipewire", "astarot-transcription/pipewire"]
 onnx-translation = ["dep:astarot-translate-onnx"]
 
 [dependencies]
+sha2 = { workspace = true }
 astarot-platform = { path = "../platform" }
 astarot-talk-ai = { path = "../talk-ai" }
 image = { workspace = true, features = ["jpeg"] }

@@ -1,0 +1,415 @@
+use super::*;
+use crate::{
+    controller::{Services, test_support::core},
+    plugin::{Entry, Fault},
+};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn wired(core: &Core, entry: &Entry) -> (Project, String, String) {
+    let mut p = core.default_project().duplicate("Plugin".into());
+    let id = p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let out = p.graph.add_node("core.file.srt", [400, 200]).unwrap();
+    p.graph
+        .connect_ports("in.chat", "text", &id, "text")
+        .unwrap();
+    p.graph.connect_ports(&id, "text", &out, "text").unwrap();
+    entry.bind(&mut p, &id).unwrap();
+    assert!(!p.graph.node_is_enabled_in_graph(&id));
+    assert!(p.graph.set_node_enabled(&id, true).is_err());
+    assert!(core.plugin_proposal(&p, &id).is_err());
+    let p = core.save_project(p).unwrap();
+    (p, id, out)
+}
+fn approved(core: &Core, entry: &Entry) -> (Project, String, String) {
+    let (mut p, id, out) = wired(core, entry);
+    let grant = core.plugin_proposal(&p, &id).unwrap();
+    core.approve_plugin(&mut p, &grant).unwrap();
+    assert!(p.graph.node_is_enabled_in_graph(&id));
+    assert_eq!(p.files[1], files::SRT);
+    let p = core.save_project(p).unwrap();
+    assert_eq!(core.saved_projects(), [p.clone()]);
+    (p, id, out)
+}
+#[test]
+fn plugin_wiring_duplicates_and_stale_confirmation_never_supply_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (mut p, id, out) = approved(&c, &entry);
+    let shown = c.plugin_proposal(&p, &id).unwrap();
+    let duplicate = p.duplicate("Other".into());
+    assert!(!duplicate.graph.node_is_enabled_in_graph(&id));
+    let copy = p.graph.duplicate_node(&id, [12, 12]).unwrap();
+    assert!(!p.graph.node_is_enabled_in_graph(&copy));
+    p.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+    p.graph.connect_ports(&id, "text", &copy, "text").unwrap();
+    assert!(!p.graph.node_is_enabled_in_graph(&id));
+    assert!(c.approve_plugin(&mut p, &shown).is_err());
+    p.graph
+        .connect_ports("in.ocr", "text", &id, "text")
+        .unwrap();
+    assert!(
+        p.graph
+            .connect_ports(&id, "text", "out.chatbox", "text")
+            .is_err()
+    );
+}
+#[test]
+fn plugin_saved_file_and_cli_cannot_forge_local_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (p, id, _) = wired(&c, &entry);
+    let mut raw = p.encode();
+    let n = raw["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|n| n["id"] == id)
+        .unwrap();
+    n["settings"]["enabled"] = json!(true);
+    n["settings"]["consentConfirmed"] = json!(true);
+    fs::write(c.project_path(p.id), raw.to_string()).unwrap();
+    assert!(!c.saved_projects()[0].graph.node_is_enabled_in_graph(&id));
+    let library = graph::Library {
+        directory: dir.path(),
+    };
+    assert!(
+        library
+            .execute(
+                graph::Request::MutateGraph {
+                    id: p.id,
+                    ops: vec![graph::Edit::Set {
+                        key: format!("{id}.enabled"),
+                        value: "true".into()
+                    }]
+                },
+                Some(p.revision),
+                false
+            )
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(c.project_path(p.id)).unwrap(),
+        raw.to_string()
+    );
+}
+#[test]
+// CT-35 (docs/spec/contracts.md): binding and copy checks fail closed.
+fn plugin_tamper_corrupt_consent_and_reinstall_stop_the_branch() {
+    for mode in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, id, _) = approved(&c, &entry);
+        let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        match mode {
+            0 => fs::write(
+                c.plugin_root().join(&entry.installation).join("plugin.exe"),
+                "bad",
+            )
+            .unwrap(),
+            1 => fs::write(c.plugin_root().join("consent.json"), "{").unwrap(),
+            _ => {
+                c.install_plugin(None, Some(&entry)).unwrap();
+            }
+        }
+        assert!(!c.can_select_project(&p));
+        assert!(branch.run("test").is_err());
+        assert!(!c.saved_projects()[0].graph.node_is_enabled_in_graph(&id));
+    }
+}
+#[test]
+fn plugin_sample_transforms_only_the_selected_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (mut p, _, _) = approved(&c, &entry);
+    p.set_file_output_enabled(1, files::TXT, true).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    c.start_files(&p, dir.path(), c.delivery_epoch()).unwrap();
+    c.file_text("chat", Instant::now(), None, Some("試験 \"A\""), false);
+    c.stop_files();
+    c.finish_files();
+    let read = |suffix: &str| {
+        let path = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.to_string_lossy().ends_with(suffix))
+            .unwrap();
+        fs::read_to_string(path).unwrap()
+    };
+    assert!(read("chat.srt").contains("[ASTAROT] 試験 \"A\""));
+    assert_eq!(read("chat.txt").trim(), "試験 \"A\"");
+}
+#[cfg(unix)]
+fn script(c: &Core, dir: &Path, body: &str) -> Entry {
+    let manifest = json!({"id":"fixture","version":"1","license":"MIT","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"program":"child","protocol":1,"kind":"text.final"});
+    fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("child"),
+        format!("#!/bin/sh\necho $$ >> started\n/bin/cat >/dev/null\n{body}\n"),
+    )
+    .unwrap();
+    let entry = c.install_plugin(Some(dir), None).unwrap();
+    fs::remove_file(dir.join("child")).unwrap();
+    assert!(
+        !c.plugin_root()
+            .join(&entry.installation)
+            .join("work")
+            .exists()
+    );
+    entry
+}
+#[cfg(unix)]
+#[test]
+fn plugin_faults_are_latched_and_never_retry() {
+    for (body, fault) in [
+        ("exit 9", Fault::Exit),
+        ("echo invalid", Fault::Output),
+        (r#"echo '["text"]'"#, Fault::Output),
+        ("echo '{\"text\":\"a\",\"text\":\"b\"}'", Fault::Output),
+        ("/usr/bin/head -c 65537 /dev/zero", Fault::Size),
+        ("exec /bin/sleep 60", Fault::Timeout),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = script(&c, dir.path(), body);
+        let (p, id, _) = approved(&c, &entry);
+        let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        for _ in 0..2 {
+            assert_eq!(branch.run("synthetic"), Err(fault), "{body}")
+        }
+        assert_eq!(c.plugin_fault(p.id, &id), Some(fault));
+        assert_eq!(
+            fs::read_to_string(
+                c.plugin_root()
+                    .join(&entry.installation)
+                    .join("work/started")
+            )
+            .unwrap()
+            .lines()
+            .count(),
+            1
+        );
+    }
+}
+#[cfg(unix)]
+#[test]
+// CT-35 (docs/spec/contracts.md): emergency stop reaps the child.
+fn plugin_emergency_stop_reaps_child_and_blocks_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = script(&c, dir.path(), "exec /bin/sleep 60");
+    let (p, _, _) = approved(&c, &entry);
+    let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    let child = std::thread::spawn(move || branch.run("synthetic"));
+    let file = c
+        .plugin_root()
+        .join(&entry.installation)
+        .join("work/started");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&file)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    c.revoke_delivery();
+    assert_eq!(child.join().unwrap(), Err(Fault::Stopped));
+    // A stale selection cannot undo the concurrent stop.
+    assert!(!c.plugins.reset_if(false, || false));
+    // SAFETY: signal zero checks existence only.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt")
+            .unwrap()
+            .run("late"),
+        Err(Fault::Stopped)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_failure_does_not_stop_the_other_file_or_leak_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = script(&c, dir.path(), "echo invalid");
+    let (mut p, id, _) = approved(&c, &entry);
+    p.set_file_output_enabled(1, files::TXT, true).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    c.start_files(&p, dir.path(), c.delivery_epoch()).unwrap();
+    for line in ["first", "second"] {
+        c.file_text("chat", Instant::now(), None, Some(line), false);
+    }
+    c.stop_files();
+    c.finish_files();
+    assert_eq!(c.plugin_fault(p.id, &id), Some(Fault::Output));
+    let outputs: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert!(
+        !outputs
+            .iter()
+            .any(|p| p.to_string_lossy().ends_with("chat.srt"))
+    );
+    let txt = outputs
+        .iter()
+        .find(|p| p.to_string_lossy().ends_with("chat.txt"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(txt).unwrap(), "first\nsecond\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_registration_rejects_sibling_paths_and_links_and_does_not_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = script(&c, dir.path(), "echo invalid");
+    let mut manifest = entry.manifest.clone();
+    for name in ["../child", "/bin/true", "child"] {
+        manifest.program = name.into();
+        fs::write(
+            dir.path().join("plugin.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        if name == "child" {
+            std::os::unix::fs::symlink("/bin/true", dir.path().join("child")).unwrap();
+        }
+        assert!(c.install_plugin(Some(dir.path()), Some(&entry)).is_err());
+    }
+    assert_eq!(c.plugins().unwrap(), [entry.clone()]);
+    let (p, _, _) = approved(&c, &entry);
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt")
+            .unwrap()
+            .run(&"a".repeat(65536)),
+        Err(Fault::Size)
+    );
+    assert!(
+        !c.plugin_root()
+            .join(&entry.installation)
+            .join("work")
+            .exists()
+    );
+    c.remove_plugin(&entry).unwrap();
+    assert!(!c.plugin_root().join(&entry.installation).exists());
+}
+
+#[test]
+fn plugin_saved_disconnect_revokes_even_if_the_old_document_is_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (mut p, id, out) = approved(&c, &entry);
+    let path = c.project_path(p.id);
+    let before = fs::read(&path).unwrap();
+    p.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+    p.sync_runtime_from_graph();
+    c.save_project(p).unwrap();
+    fs::write(path, before).unwrap();
+    assert!(!c.saved_projects()[0].graph.node_is_enabled_in_graph(&id));
+}
+
+#[test]
+fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop() {
+    let dir = tempfile::Builder::new()
+        .prefix("plugin 試験 ")
+        .tempdir()
+        .unwrap();
+    let c = core(dir.path(), Services::default());
+    let source = dir.path().join("fixture.rs");
+    fs::write(
+        &source,
+        r#"
+        fn main() {
+            let input = std::io::read_to_string(std::io::stdin()).unwrap();
+            assert!(std::env::vars_os().all(|(k, _)|
+                cfg!(windows) && k.to_string_lossy().eq_ignore_ascii_case("SystemRoot")));
+            let file = std::fs::File::create("lock").unwrap();
+            file.lock().unwrap();
+            std::fs::write("started", std::process::id().to_string()).unwrap();
+            if input.contains("hold") {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            println!("invalid");
+        }
+    "#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .current_dir(dir.path())
+            .args([
+                "--edition=2024",
+                "-C",
+                "strip=symbols",
+                "fixture.rs",
+                "-o",
+                "fixture.exe"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let manifest = json!({"id":"fixture","version":"1","license":"MIT","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"program":"fixture.exe","protocol":1,"kind":"text.final"});
+    fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let entry = c.install_plugin(Some(dir.path()), None).unwrap();
+    fs::remove_file(dir.path().join("fixture.exe")).unwrap();
+    let work = c.plugin_root().join(&entry.installation).join("work");
+    assert!(!work.exists());
+    let (mut p, id, _) = approved(&c, &entry);
+    p.set_file_output_enabled(1, files::TXT, true).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    c.start_files(&p, dir.path(), c.delivery_epoch()).unwrap();
+    c.file_text("chat", Instant::now(), None, Some("first"), false);
+    c.stop_files();
+    c.finish_files();
+    assert_eq!(c.plugin_fault(p.id, &id), Some(Fault::Output));
+    assert!(fs::read_dir(dir.path()).unwrap().flatten().any(|e| {
+        e.path().to_string_lossy().ends_with("chat.txt")
+            && fs::read_to_string(e.path()).unwrap().trim() == "first"
+    }));
+    fs::remove_file(work.join("started")).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    let child = std::thread::spawn(move || branch.run("hold"));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !work.join("started").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(work.join("lock"))
+        .unwrap();
+    assert!(matches!(
+        lock.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    c.revoke_delivery();
+    assert_eq!(child.join().unwrap(), Err(Fault::Stopped));
+    lock.try_lock().unwrap();
+    assert_eq!(
+        c.plugin_branch(&p, "chat", "core.file.srt")
+            .unwrap()
+            .run("late"),
+        Err(Fault::Stopped)
+    );
+}

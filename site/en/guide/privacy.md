@@ -2,6 +2,14 @@
 
 The stable release is 0.9.0 (CPUI). The notes about WebView2, Talk AI and Wayland window sharing apply to 0.8.x only.
 
+## Final text plugins (preview)
+
+Only run programs you trust. A plugin receives final text and runs with your permissions. It can read files and use the network. Registration copies the executable without running it.
+
+To try the example, add a Plugin node to a saved workflow. Connect typed chat to it and connect its output to a new SRT node. In the plugin panel, register the prefix example. Turn on the node, check the destination and permissions, then confirm. Save and apply the workflow. Start file recording in an empty folder and type a test line with VRChat sending off. Stop recording and look for `[ASTAROT]` in the SRT file.
+
+To use your own program, choose the folder containing `plugin.json`. Updating the copy or changing its destination requires permission again. Stop all ends the running plugin.
+
 ## Usage data
 
 ASTAROT sends its developers two kinds of events, to fix problems and to learn which features run well on which PCs. Turn them off under Settings → "Advanced" → "Send usage data".

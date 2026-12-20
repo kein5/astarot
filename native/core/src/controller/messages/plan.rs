@@ -7,6 +7,8 @@ pub mod conversation;
 pub mod files;
 pub mod free_graph;
 pub mod graph;
+#[cfg(test)]
+mod plugin_tests;
 mod share;
 pub mod view_state;
 
@@ -590,9 +592,10 @@ impl Project {
     pub fn duplicate(&self, name: String) -> Self {
         let mut copy = Self { id: 0, revision: 0, name, ..self.clone() };
         let mut changed = false;
+        copy.graph.grants.clear();
         for node in &mut copy.graph.nodes {
             if free_graph::requires_consent_kind(&node.kind)
-                && node.settings.remove("consentConfirmed").is_some()
+                && (node.settings.remove("consentConfirmed").is_some() || node.kind == "core.plugin")
             {
                 node.settings.insert("enabled".into(), json!(false));
                 changed = true;
@@ -693,6 +696,10 @@ impl Project {
     }
 
     fn decode(data: &Value) -> Option<Self> {
+        Self::decode_local(data, None)
+    }
+
+    fn decode_local(data: &Value, root: Option<&std::path::Path>) -> Option<Self> {
         let schema = data["schema"].as_u64();
         let collect_node_kinds = || {
             let mut kinds = data["nodes"]
@@ -787,6 +794,9 @@ impl Project {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
+            let disabled = root.is_some_and(|root| {
+                parsed_graph.restore_plugins(data["projectId"].as_u64().unwrap_or(0), root)
+            });
             match parsed_graph.validate() {
                 Ok(()) => {}
                 Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
@@ -828,7 +838,9 @@ impl Project {
             let legacy_diverged =
                 g_routes != routes || g_files != files || g_tab.as_deref().is_some_and(|gt| gt != tab);
             let mut lossy_reconcile = false;
-            let project_graph = if legacy_diverged {
+            let project_graph = if disabled {
+                parsed_graph
+            } else if legacy_diverged {
                 if canonical_structure_matches {
                     let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
                     reconciled.requires = parsed_graph.requires;
@@ -882,6 +894,17 @@ impl Project {
                 || !project.valid_name()
             {
                 project.unresolved.push(free_graph::FREE_GRAPH_SCHEMA.to_string());
+            }
+            if disabled {
+                // Missing permission can only subtract outputs. Never resolve an
+                // unrelated legacy conflict by silently enabling a route.
+                let before = project.routes.clone();
+                project.sync_runtime_from_graph();
+                if Self::ROUTE_IDS.iter().any(|id| project.routes.get(id).on && !before.get(id).on)
+                    || project.files.iter().zip(files).any(|(now, old)| now & !old != 0)
+                {
+                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                }
             }
             return Some(project);
         }
@@ -955,6 +978,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.stop_plugins();
         self.stop_files();
         epoch
     }
@@ -969,7 +993,7 @@ impl Core {
 
     fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
-        let item = Project::decode(&data).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
+        let item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
         Some((item, data))
     }
 
@@ -1021,6 +1045,7 @@ impl Core {
         if !draft.valid_files() || !draft.valid_name() || !draft.unresolved.is_empty() || !TABS.contains(&draft.tab.as_str()) {
             return Err(ErrorKind::InvalidInput.into());
         }
+        let mut previous = None;
         let expected = if draft.revision == 0 {
             draft.id = self.saved_projects().last().map_or(0, |p| p.id).checked_add(1).ok_or(ErrorKind::InvalidData)?;
             while self.project_path(draft.id).try_exists()? {
@@ -1032,9 +1057,16 @@ impl Core {
             if saved.revision != draft.revision || !saved.unresolved.is_empty() {
                 return Err(ErrorKind::AlreadyExists.into());
             }
+            previous = Some(saved);
             Some(saved_raw)
         };
         draft.sync_graph();
+        for grant in draft.graph.grants.values() {
+            if grant.plan() != draft.id {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            grant.check(&self.plugin_root())?;
+        }
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
         }
@@ -1042,6 +1074,11 @@ impl Core {
         let data = draft.encode();
         if crate::config::to_python_json(&data).len() as u64 > crate::config::project_file::LIMIT {
             return Err(ErrorKind::FileTooLarge.into());
+        }
+        // Revoke first. A concurrent save may leave the old plan off, but
+        // restoring a wire or a deleted node must not revive its permission.
+        if let Some(saved) = previous {
+            crate::plugin::Grant::revoke_removed(&self.plugin_root(), &saved, &draft)?;
         }
         crate::config::write_project(&self.project_path(draft.id), expected.as_ref(), &data)?;
         Ok(draft)
@@ -1089,6 +1126,9 @@ impl Core {
             return false;
         }
         self.stop_files();
+        if !self.plugins.reset_if(false, || self.delivery_epoch() == epoch.wrapping_add(1)) {
+            return false;
+        }
         *selected = (candidate.id != 0).then_some(candidate);
         true
     }

@@ -688,6 +688,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 /// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
+    pub plugin: Option<astarot_core::plugin::Grant>,
     /// Inspector route to enable atomically with approval, if requested.
     pub route: Option<&'static str>,
     pub node_id: String,
@@ -705,9 +706,6 @@ pub enum ConsentAction {
 }
 
 /// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」").
-///
-/// For `core.plugin`, Proposal A's plugin registry and consent store do not exist yet, so this
-/// dialog honestly reports that limitation and keeps the node off without inventing fake consent.
 pub fn show_consent_dialog(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -715,6 +713,7 @@ pub fn show_consent_dialog(
 ) -> Option<ConsentAction> {
     let mut action = None;
     let is_plugin = pending.node_kind == "core.plugin";
+    if is_plugin && pending.plugin.is_none() { return Some(ConsentAction::Cancelled); }
     let meta_line = tr!(
         ng::stage2::CONSENT_TARGET_META,
         node = pending.node_name.as_str(),
@@ -747,25 +746,22 @@ pub fn show_consent_dialog(
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
 
-                    if is_plugin {
-                        status_readout(
-                            ui,
-                            theme,
-                            ReadoutTone::Warning,
-                            &ng::stage2::CONSENT_PLUGIN_NOTE.to_string(),
-                        );
-                        ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                            let close = ui
-                                .button(tr!(ng::INSPECTOR_CLOSE))
-                                .small()
-                                .outline()
-                                .response();
-                            if close.clicked() {
-                                action = Some(ConsentAction::Cancelled);
+                    {
+                        let (items, note) = if is_plugin {
+                            let grant = pending.plugin.as_ref().unwrap();
+                            let entry = grant.entry();
+                            let info = &entry.manifest;
+                            for line in [
+                                format!("{} {} · {}", info.id, info.version, info.license),
+                                format!("{} → {} → {}", grant.source(), info.program, grant.destination()),
+                                format!("SHA-256   {}", &entry.sha256[..32]),
+                                entry.sha256[32..].to_owned(),
+                            ] {
+                                ui.text(&line).w_fill().text_size(theme.typography.description);
                             }
-                        });
-                    } else {
-                        let (items, note) = if pending.node_kind == "core.talk_ai" {
+                            ([ng::stage2::PLUGIN_DATA.to_string(), ng::stage2::PLUGIN_RIGHTS.to_string(),
+                              ng::stage2::PLUGIN_RECHECK.to_string()], ng::stage2::PLUGIN_TRUST.to_string())
+                        } else if pending.node_kind == "core.talk_ai" {
                             (
                                 [
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),
@@ -795,7 +791,11 @@ pub fn show_consent_dialog(
                             .children(|ui| {
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
-                                        ui.checkbox(&mut pending.checks[i], label);
+                                        if is_plugin {
+                                            crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false);
+                                        } else {
+                                            ui.checkbox(&mut pending.checks[i], label);
+                                        }
                                     });
                                 }
                             });

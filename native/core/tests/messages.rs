@@ -1364,3 +1364,35 @@ fn queued_small_log_uses_the_translation_switch_at_draw_time() {
     }
     run.ui.stop();
 }
+
+#[test]
+fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
+    let run = start(json!({}), None);
+    let core = run.ui.backend.core();
+    let mut p = core.default_project().duplicate("Final text".into());
+    p.graph = Default::default();
+    let input = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let plugin = p.graph.add_node("core.plugin", [300, 0]).unwrap();
+    let sink = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    p.graph.connect_ports(&input, "text", &plugin, "text").unwrap();
+    p.graph.connect_ports(&plugin, "text", &sink, "text").unwrap();
+    core.install_plugin(None, None).unwrap().bind(&mut p, &plugin).unwrap();
+    let mut p = core.save_project(p).unwrap();
+    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
+    target.settings.insert("consentConfirmed".into(), json!(true));
+    p.graph.set_node_enabled(&sink, true).unwrap();
+    let shown = core.plugin_proposal(&p, &plugin).unwrap();
+    core.approve_plugin(&mut p, &shown).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p, core.revoke_delivery()));
+    run.chat("one", "first");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("[ASTAROT] first"));
+    core.config().set("MIC_WORD_FILTER", json!(["ASTAROT"])).unwrap();
+    run.chat("two", "second");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    core.config().set("MIC_WORD_FILTER", json!([])).unwrap();
+    core.revoke_delivery();
+    run.chat("three", "third");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+}

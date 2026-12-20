@@ -1078,6 +1078,16 @@ impl Core {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
                 } else if current() {
+                    // Only the final text for this sink goes to the child. Run
+                    // outside the order and OSC locks, then recheck live gates.
+                    let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
+                    let transformed = plugin.map(|branch| {
+                        if !current() { return None; }
+                        let translated = snapshot.translation_enabled && route.translate;
+                        let original = if snapshot.send_only_translated && translated { "" } else { message };
+                        let sent: &[String] = if translated { &translations } else { &[] };
+                        branch.run(&format_message(&snapshot.format_parts, sent, original)).ok()
+                    });
                     let switched_off = std::cell::Cell::new(false);
                     let live_route = || {
                         if !current() {
@@ -1097,6 +1107,14 @@ impl Core {
                         // Translation may have been switched off while waiting for the OSC lock.
                         self.chatbox_send(&|| {
                             let live = live_route()?;
+                            if let Some(result) = &transformed {
+                                let text = result.as_ref()?;
+                                if route.translate != live.translate || text.trim().is_empty()
+                                    || word_filtered(&self.config().read_json(keys::MIC_WORD_FILTER), text) {
+                                    return None;
+                                }
+                                return Some(text.clone());
+                            }
                             let translated = snapshot.translation_enabled && live.translate;
                             let original = if snapshot.send_only_translated && translated { "" } else { message };
                             let sent: &[String] = if translated { &translations } else { &[] };

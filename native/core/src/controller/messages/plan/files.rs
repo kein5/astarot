@@ -337,6 +337,12 @@ impl Core {
                 let progress = Arc::new(Progress::new());
                 batch.results.push((name, progress.missing.clone()));
                 let worker = progress.clone();
+                let branch = match kind {
+                    SRT => self.plugin_branch(project, source, "core.file.srt"),
+                    TXT => self.plugin_branch(project, source, "core.file.txt"),
+                    TRANSLATED => self.plugin_branch(project, source, "core.file.translated_srt"),
+                    _ => None,
+                };
                 match std::thread::Builder::new().name("plan-file".into()).spawn(move || {
                     let mut at = 0;
                     if !matches!(
@@ -347,7 +353,8 @@ impl Core {
                             rx,
                             &worker,
                             &mut at,
-                            create_part
+                            create_part,
+                            branch,
                         ))),
                         Ok(Ok(()))
                     ) {
@@ -490,6 +497,7 @@ fn publish(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_stream(
     folder: &destination::Folder,
     path: PathBuf,
@@ -498,6 +506,7 @@ fn write_stream(
     progress: &Progress,
     at: &mut u64,
     open: fn(&Path) -> io::Result<File>,
+    branch: Option<crate::plugin::Branch>,
 ) -> io::Result<()> {
     let mut segment = 0;
     let mut packets = rx.into_iter().peekable();
@@ -529,6 +538,13 @@ fn write_stream(
             count += 1;
             match &packet.data {
                 Data::Text(text) => {
+                    let transformed;
+                    let text = if let Some(branch) = &branch {
+                        transformed = branch.run(text).map_err(|_| io::ErrorKind::InvalidData)?.replace(['\r', '\n'], " ");
+                        &transformed
+                    } else {
+                        text
+                    };
                     if kind == TXT {
                         writeln!(file, "{text}")?
                     } else {
@@ -777,6 +793,7 @@ mod tests {
             &progress,
             &mut at,
             full,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::StorageFull);

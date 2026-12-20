@@ -6,6 +6,18 @@
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
+## Final text plugins
+
+In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB). For example, a manifest for Linux on x86-64 reads as follows.
+
+```json
+{"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
+```
+
+Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each installation has its own working directory. The child inherits no environment variables except SystemRoot on Windows.
+
+The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
+
 ## OSC to VRChat
 
 In a direct Gemini Live conversation, CPUI can request reviewed replies when the user shares the VRChat window. The screen request binds the source, destination, model, node, protocol and app version to the session. Silent scene changes need a separate opt-in. The first frame waits for speech. The core compares a 160-pixel-wide grayscale image with the last successful write. During silence, two consecutive samples must each differ by more than 24 levels in at least 15% of pixels. The minimum interval is the configured interval or one second, whichever is longer, and at least three seconds during silence. JPEGs keep their aspect ratio and have a maximum long side of 768 pixels.
@@ -527,6 +539,18 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 > **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
+
+## 確定文のプラグイン
+
+スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読みます。次はLinuxのx86-64向けの例です。
+
+```json
+{"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
+```
+
+OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。登録ごとに作業フォルダーを分けます。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+
+確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
 
 ## VRChatへのOSC
 
