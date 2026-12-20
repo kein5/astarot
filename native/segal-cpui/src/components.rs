@@ -1303,11 +1303,13 @@ mod tests {
 
         const WITH_DESCRIPTION: &str = "再送信ボタンを表示";
         const PLAIN: &str = "常に手前に表示";
-        const PLAIN_LONG: &str = "送信後にメッセージ欄をクリア（とても長い項目名でも切れずに折り返して全部が読めること）";
+        // Include Latin words so the label also exceeds the column without Japanese OS fonts.
+        const PLAIN_LONG: &str = "送信後にメッセージ欄をクリア（とても長い項目名でも切れずに折り返して全部が読めること） Clear the message box after sending";
 
         struct RowsHarness {
             theme: SegalTheme,
             values: [bool; 3],
+            natural_width: f32,
             row_available: f32,
             row_rects: [Rect; 3],
         }
@@ -1317,6 +1319,8 @@ mod tests {
                 ui.column().fill().p(12.0).gap(6.0).children(|ui| {
                     setting_group(ui, &self.theme, "表示", |ui| {
                         self.row_available = ui.available_width();
+                        let font = Font::ui(self.theme.typography.body).weight(FontWeight::MEDIUM);
+                        self.natural_width = ui.font_system().measure(font, PLAIN_LONG);
                         let rows = [(WITH_DESCRIPTION, Some("説明")), (PLAIN, None), (PLAIN_LONG, None)];
                         for (index, (label, description)) in rows.into_iter().enumerate() {
                             let value = &mut self.values[index];
@@ -1342,6 +1346,7 @@ mod tests {
                 let mut app = RowsHarness {
                     theme,
                     values: [false, true, true],
+                    natural_width: 0.0,
                     row_available: 0.0,
                     row_rects: [Rect::default(); 3],
                 };
@@ -1404,7 +1409,8 @@ mod tests {
                     );
                 }
                 // The long name wraps inside its column: it is not cut at the column's edge.
-                if label_width.is_some() {
+                if let Some(column) = label_width {
+                    assert!(app.natural_width > column, "wrap fixture fits on one line at {at}");
                     let long = bounds_of(&mut ctx, PLAIN_LONG);
                     assert!(
                         long.y1 - long.y0 > f64::from(theme.typography.body) * 1.6,
@@ -1428,6 +1434,7 @@ mod tests {
             description: &'static str,
             row_rect: Rect,
             control_rect: Rect,
+            natural_width: f32,
             row_available: f32,
         }
 
@@ -1436,6 +1443,8 @@ mod tests {
                 ui.column().fill().p(12.0).gap(6.0).children(|ui| {
                     setting_group(ui, &self.theme, "翻訳・日本語入力（IME・演算デバイス）", |ui| {
                         self.row_available = ui.available_width();
+                        let font = Font::ui(self.theme.typography.body).weight(FontWeight::MEDIUM);
+                        self.natural_width = ui.font_system().measure(font, self.label);
                         let (_, r) = ui.column().w_fill().children_with_response(|ui| {
                             setting_row(
                                 ui,
@@ -1494,6 +1503,7 @@ mod tests {
                         description: desc,
                         row_rect: Rect::default(),
                         control_rect: Rect::default(),
+                        natural_width: 0.0,
                         row_available: 0.0,
                     };
                     // Two frames so `available_width()` and responses reflect laid-out bounds.
@@ -1532,6 +1542,7 @@ mod tests {
                                 label_bounds.x1
                             );
                             if expect_wrap_in_two_col {
+                                assert!(app.natural_width > label_w, "device label fits at {width} scale={scale}");
                                 assert!(
                                     (label_bounds.y1 - label_bounds.y0) > f64::from(theme.typography.body) * 1.6,
                                     "long label should wrap onto multiple lines instead of clipping horizontally at width={width} scale={scale}: height={}",
