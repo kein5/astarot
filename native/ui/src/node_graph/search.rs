@@ -363,40 +363,47 @@ impl SearchPanel {
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
                 };
-                let mut input = |ui: &mut Ui<'_>| {
-                    let field = ui.text_input(&mut self.query)
-                        .w_fill()
-                        .placeholder(if stacked || inline {
-                            ng::SEARCH_PLACEHOLDER_SHORT.to_string()
-                        } else {
-                            ng::SEARCH_PLACEHOLDER.to_string()
-                        })
-                        .aria_label(tr!(ng::SEARCH_LIST));
-                    if inline { field.small() } else { field }.response()
-                };
-                // Share one row in shallow bottom panels. In narrow right panels
-                // the count can use the space below the title beside Close.
-                let field = ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                    if stacked {
-                        ui.column().w_fill().children(|ui| {
-                            title(ui);
-                            count(ui);
-                        });
-                    } else if !condensed {
-                        title(ui);
-                    }
-                    let field = inline.then(|| input(ui));
-                    if !stacked && !condensed {
-                        if !inline {
-                            ui.column().w_fill().children(|_| {});
-                        }
-                        count(ui);
-                    }
+                let close = |ui: &mut Ui<'_>, action: &mut Option<SearchAction>| {
                     if ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response().clicked() {
-                        action = Some(SearchAction::Close);
+                        *action = Some(SearchAction::Close);
                     }
-                    field
-                }).unwrap_or_else(|| input(ui));
+                };
+                if !inline {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        if stacked {
+                            ui.column().w_fill().children(|ui| {
+                                title(ui);
+                                count(ui);
+                            });
+                        } else {
+                            title(ui);
+                            ui.column().w_fill().children(|_| {});
+                            count(ui);
+                        }
+                        close(ui, &mut action);
+                    });
+                }
+                // CPUI stores Undo by widget ID. Keep the same keyed row and input
+                // even when the title and controls move onto the input row.
+                let field = ui.key("search-row", |ui| {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        if inline && !condensed { title(ui); }
+                        let field = ui.key("query", |ui| {
+                            let field = ui.text_input(&mut self.query)
+                                .w_fill()
+                                .placeholder(if stacked || inline {
+                                    ng::SEARCH_PLACEHOLDER_SHORT.to_string()
+                                } else {
+                                    ng::SEARCH_PLACEHOLDER.to_string()
+                                })
+                                .aria_label(tr!(ng::SEARCH_LIST));
+                            if inline { field.small() } else { field }.response()
+                        });
+                        if inline && !condensed { count(ui); }
+                        if inline { close(ui, &mut action); }
+                        field
+                    })
+                });
                 if !inline && !stacked {
                     ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
                 }
@@ -760,6 +767,16 @@ mod tests {
         host.height = 320.;
         for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
         ctx.input.text = "Y".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdYe");
+        host.height = 128.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdXe");
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.push_key(Key::Redo);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.panel.query, "abcdYe");
     }

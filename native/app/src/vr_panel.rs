@@ -108,6 +108,15 @@ fn file_notices(files: &FileStatus) -> (Option<String>, Option<String>) {
     (progress, warning)
 }
 
+fn plan_heading(name: &str, count: usize, manual_chat_live: bool) -> String {
+    use astarot_i18n::keys::io_flow as words;
+    match (count, manual_chat_live) {
+        (0, true) => words::PROCESSING_CHAT.to_string(),
+        (0, false) => astarot_i18n::tr!(words::IDLE_PLAN, name = name).to_string(),
+        _ => astarot_i18n::tr!(words::RUNNING_PLAN, name = name, count = count).to_string(),
+    }
+}
+
 fn tick(
     controller: &RealtimeController,
     page: &Arc<PageHandoff>,
@@ -162,6 +171,8 @@ fn tick(
         host.app_mut().active_count = Some(switches + usize::from(core.talk_ai_active()));
         let project = core.active_project().unwrap_or_else(|| core.default_project());
         let summary = astarot_ui::node_graph::LiveAudienceSummary::read(controller, &project, files.active);
+        // Match the output summary even if the send finishes between samples.
+        host.app_mut().manual_chat_live = summary.manual_chat_live || core.manual_chat_active();
         let audience = if controller.snapshot().backend_exit_code.is_some() {
             astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string()
         } else if stops.stop_notice().is_some() && !summary.any_live() {
@@ -185,8 +196,7 @@ fn tick(
     } else if core.recording_phrase() {
         words::RECORDING_NOW.to_string()
     } else if let Some(count) = host.app().active_count {
-        if count == 0 { astarot_i18n::tr!(words::IDLE_PLAN, name = name).to_string() }
-        else { astarot_i18n::tr!(words::RUNNING_PLAN, name = name, count = count).to_string() }
+        plan_heading(&name, count, host.app().manual_chat_live)
     } else { astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string() };
     host.pump_then_update(|page| {
         let changed = page.update(layout, caption, language);
@@ -232,6 +242,14 @@ mod tests {
             assert!(Instant::now() < until, "{what}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_stopped_plan_does_not_imply_that_typed_chat_has_finished() {
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(plan_heading("A", 0, true), "Processing typed chat");
+        assert_eq!(plan_heading("A", 0, false), "A · stopped");
+        assert_eq!(plan_heading("A", 1, true), "A · 1 active");
     }
 
     #[test]
