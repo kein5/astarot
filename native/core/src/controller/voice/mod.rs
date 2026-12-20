@@ -2267,6 +2267,8 @@ impl Core {
     /// (#556): the speech of `mic` (the microphone's translated voice) or of a typed or
     /// recognised message, in the language of the speech's target slot among `destinations`.
     pub(crate) fn warm_speech(&self, mic: bool, destinations: &TabSlots) {
+        #[cfg(test)]
+        self.received_by("warm");
         let Some(voice) = self.voice() else { return };
         let settings = voice.bus.settings();
         let Some(target) = destinations.get(&settings.target_slot) else { return };
@@ -2289,6 +2291,8 @@ impl Core {
         provenance: &[&str],
         current: &dyn Fn() -> bool,
     ) -> bool {
+        #[cfg(test)]
+        self.received_by(if snapshot.speaks_original() { "mic_original" } else { "mic_translated" });
         let Some(voice) = self.voice() else { return false };
         let _settings = voice.settings_lock.lock().unwrap();
         let config = self.config();
@@ -2389,6 +2393,8 @@ impl Core {
         received_ns: Option<i64>,
     ) -> Option<Arc<IoTrace>> {
         let voice = self.voice()?;
+        #[cfg(test)]
+        self.received_by("trace");
         let trace_id = id.map(str::to_owned).unwrap_or_else(uuid_text);
         match kind {
             "chat" => Some(voice.traces.begin(&trace_id, "chat", message, "send", started_ns)),

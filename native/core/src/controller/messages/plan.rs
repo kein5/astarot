@@ -7,6 +7,8 @@ pub mod conversation;
 pub mod files;
 pub mod free_graph;
 pub mod graph;
+#[cfg(test)]
+mod plugin_tests;
 mod share;
 pub mod view_state;
 pub mod workflow;
@@ -598,8 +600,19 @@ impl Project {
     /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
     fn enforce_consent(&mut self, reset: bool) {
         let mut changed = false;
+        if reset {
+            self.graph.pending_plugins.clear();
+            self.graph.grants.clear();
+        } else {
+            self.graph.drop_stale_grants();
+        }
         for node in &mut self.graph.nodes {
-            if free_graph::requires_consent_kind(&node.kind) && (reset || !node.consent_confirmed()) {
+            let confirmed = if node.kind == "core.plugin" {
+                self.graph.grants.get(&node.id).is_some_and(|grant| grant.plan() == self.id)
+            } else {
+                node.consent_confirmed()
+            };
+            if free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");
                 node.settings.insert("enabled".into(), json!(false));
@@ -700,6 +713,10 @@ impl Project {
     }
 
     fn decode(data: &Value) -> Option<Self> {
+        Self::decode_local(data, None)
+    }
+
+    fn decode_local(data: &Value, root: Option<&std::path::Path>) -> Option<Self> {
         let schema = data["schema"].as_u64();
         let collect_node_kinds = || {
             let mut kinds = data["nodes"]
@@ -795,6 +812,9 @@ impl Project {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
+            let disabled = root.is_some_and(|root| {
+                parsed_graph.restore_plugins(data["projectId"].as_u64().unwrap_or(0), root)
+            });
             match parsed_graph.validate() {
                 Ok(()) => {}
                 Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
@@ -836,7 +856,9 @@ impl Project {
             let legacy_diverged =
                 g_routes != routes || g_files != files || g_tab.as_deref().is_some_and(|gt| gt != tab);
             let mut lossy_reconcile = false;
-            let project_graph = if legacy_diverged {
+            let project_graph = if disabled {
+                parsed_graph
+            } else if legacy_diverged {
                 if canonical_structure_matches {
                     let mut reconciled = free_graph::FreeGraph::canonical(&routes, &tab, files, &saved_xy);
                     reconciled.requires = parsed_graph.requires;
@@ -890,6 +912,17 @@ impl Project {
                 || !project.valid_name()
             {
                 project.unresolved.push(free_graph::FREE_GRAPH_SCHEMA.to_string());
+            }
+            if disabled {
+                // Missing permission can only subtract outputs. Never resolve an
+                // unrelated legacy conflict by silently enabling a route.
+                let before = project.routes.clone();
+                project.sync_runtime_from_graph();
+                if Self::ROUTE_IDS.iter().any(|id| project.routes.get(id).on && !before.get(id).on)
+                    || project.files.iter().zip(files).any(|(now, old)| now & !old != 0)
+                {
+                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                }
             }
             project.enforce_consent(false);
             return Some(project);
@@ -966,6 +999,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.stop_plugins();
         self.stop_files();
         epoch
     }
@@ -980,7 +1014,7 @@ impl Core {
 
     fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
-        let item = Project::decode(&data).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
+        let item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
         Some((item, data))
     }
 
@@ -1042,6 +1076,7 @@ impl Core {
         if !draft.valid_files() || !draft.valid_name() || !draft.unresolved.is_empty() || !TABS.contains(&draft.tab.as_str()) {
             return Err(ErrorKind::InvalidInput.into());
         }
+        let mut previous = None;
         let expected = if draft.revision == 0 {
             draft.id = self.saved_projects().iter().map(|p| p.id).max().unwrap_or(0).max(workflow::reserved(self)?).checked_add(1).ok_or(ErrorKind::InvalidData)?;
             while self.project_path(draft.id).try_exists()? {
@@ -1053,9 +1088,22 @@ impl Core {
             if saved.revision != draft.revision || !saved.unresolved.is_empty() {
                 return Err(ErrorKind::AlreadyExists.into());
             }
+            previous = Some(saved);
             Some(saved_raw)
         };
         draft.sync_graph();
+        for (id, grant) in &draft.graph.grants {
+            if grant.plan() != draft.id {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            if draft.graph.pending_plugins.contains(id) {
+                if self.plugin_proposal(&draft, id)? != *grant {
+                    return Err(ErrorKind::PermissionDenied.into());
+                }
+            } else {
+                grant.check(&self.plugin_root())?;
+            }
+        }
         draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
@@ -1065,7 +1113,15 @@ impl Core {
         if crate::config::to_python_json(&data).len() as u64 > crate::config::project_file::LIMIT {
             return Err(ErrorKind::FileTooLarge.into());
         }
-        crate::config::write_project(&self.project_path(draft.id), expected.as_ref(), &data)?;
+        let path = self.project_path(draft.id);
+        if let Some(saved) = previous.filter(|p| !p.graph.grants.is_empty() || !draft.graph.pending_plugins.is_empty()) {
+            self.plugins.save_permissions(&self.plugin_root(), &saved, &draft, || {
+                crate::config::write_project(&path, expected.as_ref(), &data)
+            })?;
+            draft.graph.pending_plugins.clear();
+        } else {
+            crate::config::write_project(&path, expected.as_ref(), &data)?;
+        }
         Ok(draft)
     }
 
@@ -1129,6 +1185,9 @@ impl Core {
                 return false;
             }
             self.stop_files();
+            if !self.plugins.reset_if(false, || self.delivery.current(epoch.wrapping_add(1))) {
+                return false;
+            }
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
             true
@@ -1175,6 +1234,10 @@ impl Core {
 mod tests {
     use super::*;
     use crate::controller::{Services, test_support::core};
+
+    fn legacy_plan(core: &Core, name: &str) -> Project {
+        Project { name: name.into(), ..core.default_project() }
+    }
 
     // These cases exercise live routes after the user approves Chatbox.
     fn approved(core: &Core, name: &str) -> Project {
@@ -1681,10 +1744,134 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_legacy_chatbox_stays_off() {
+        check_new_chatbox_plan(false);
+    }
+
+    #[test]
+    fn import_preset_chatbox_stays_off() {
+        check_new_chatbox_plan(true);
+    }
+
+    fn check_new_chatbox_plan(import: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut legacy = core.default_project();
+        legacy.id = 1;
+        legacy.revision = 1;
+        legacy.name = "Legacy".into();
+        legacy.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        for id in ["mic_chatbox", "chat_chatbox"] {
+            legacy.routes.get_mut(id).unwrap().on = true;
+        }
+        legacy.sync_graph();
+        let original = legacy.encode_legacy().to_string();
+        std::fs::write(core.project_path(1), &original).unwrap();
+        let reopened = core.saved_projects().pop().unwrap();
+        assert!(reopened.unresolved.is_empty());
+        assert!(!reopened.graph.node_is_enabled_in_graph("out.chatbox"));
+        assert!(!reopened.routes.get("chat_chatbox").on && !reopened.routes.get("mic_chatbox").on);
+        assert_eq!(reopened.graph.edges, legacy.graph.edges);
+
+        // Exercise each boundary with the original ON bits, before loading can clear them.
+        let source = legacy;
+        assert!(!source.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
+        assert!(source.graph.node_is_enabled_in_graph("out.chatbox"));
+        assert!(source.routes.get("chat_chatbox").on && source.routes.get("mic_chatbox").on);
+        let saved = if import {
+            let path = dir.path().join("preset.json");
+            let preset = core.shared_plan(&source).unwrap();
+            let decoded = share::decode_preset(
+                &serde_json::from_str(&preset).unwrap(), "Preview".into(),
+                &core.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST"),
+            ).unwrap();
+            assert!(!decoded.routes.get("mic_chatbox").on && !decoded.routes.get("chat_chatbox").on);
+            std::fs::write(&path, preset).unwrap();
+            core.import_plan(&path, "Imported".into()).unwrap()
+        } else {
+            let copy = source.duplicate("Copy".into());
+            assert!(!copy.routes.get("mic_chatbox").on);
+            core.save_project(copy).unwrap()
+        };
+        let loaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();
+        for plan in [&saved, &loaded] {
+            let node = plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+            assert_eq!(node.explicit_enabled(), Some(false));
+            assert!(!node.consent_confirmed());
+            assert_eq!(node.settings["guard"], "confirm_and_filter");
+            assert_eq!(plan.graph.edges, source.graph.edges);
+            assert!(!plan.routes.get("mic_chatbox").translate);
+            assert!(plan.is_runtime_in_sync_with_graph());
+            assert!(core.select_project(plan.clone(), core.delivery_epoch()));
+            for id in ["mic_chatbox", "chat_chatbox"] {
+                assert!(!plan.routes.get(id).on);
+                assert!(!core.output_route(Some(id)).on);
+            }
+        }
+
+        assert_eq!(std::fs::read_to_string(core.project_path(1)).unwrap(), original);
+        let mut approved = loaded;
+        assert!(approved.graph.set_node_enabled("out.chatbox", true).is_err());
+        approved.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+            .confirm_consent();
+        approved.graph.set_node_enabled("out.chatbox", true).unwrap();
+        approved.sync_runtime_from_graph();
+        let approved = core.save_project(approved).unwrap();
+        assert!(core.select_project(approved, core.delivery_epoch()));
+        assert!(core.output_route(Some("mic_chatbox")).on);
+        assert!(core.output_route(Some("chat_chatbox")).on);
+    }
+
+    #[test]
+    fn copying_and_sharing_preserve_only_the_source_chatbox_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = legacy_plan(&core, "Approved");
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.routes.get_mut("chat_chatbox").unwrap().translate = true;
+        plan.sync_graph();
+        plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+            .confirm_consent();
+        plan.graph.set_node_enabled("out.chatbox", true).unwrap();
+        let source = core.save_project(plan).unwrap();
+        assert!(core.select_project(source.clone(), core.delivery_epoch()));
+        let original = std::fs::read(core.project_path(source.id)).unwrap();
+
+        let copy = source.duplicate("Copy".into());
+        let saved = core.save_project(copy.clone()).unwrap();
+        let path = dir.path().join("approved.json");
+        let preset = core.shared_plan(&source).unwrap();
+        assert!(!preset.contains("consentConfirmed"));
+        assert!(!preset.contains("consentVersion"));
+        std::fs::write(&path, preset).unwrap();
+        let imported = core.import_plan(&path, "Imported".into()).unwrap();
+        for new_plan in [&copy, &saved, &imported] {
+            let node = new_plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+            assert!(!node.settings.contains_key("consentConfirmed"));
+            assert!(!node.settings.contains_key("consentVersion"));
+            assert_eq!(node.explicit_enabled(), Some(false));
+            assert_eq!(node.settings["guard"], "confirm_and_filter");
+            assert_eq!(new_plan.graph.edges, source.graph.edges);
+            for id in ["mic_chatbox", "chat_chatbox"] {
+                assert!(!new_plan.routes.get(id).on);
+                assert_eq!(new_plan.routes.get(id).translate, source.routes.get(id).translate);
+            }
+        }
+
+        let restored = core.saved_projects().into_iter().find(|p| p.id == source.id).unwrap();
+        assert_eq!(std::fs::read(core.project_path(source.id)).unwrap(), original);
+        assert_eq!(restored, source);
+        assert!(restored.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
+        assert_eq!(core.active_project(), Some(source));
+        assert!(core.output_route(Some("mic_chatbox")).on);
+        assert!(core.output_route(Some("chat_chatbox")).on);
+    }
+
+    #[test]
     fn offline_edits_cannot_enable_unconfirmed_chatbox() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let mut plan = core.default_project().duplicate("Offline".into());
+        let mut plan = legacy_plan(&core, "Offline");
         plan.routes.get_mut("chat_chatbox").unwrap().on = false;
         let saved = core.save_project(plan).unwrap();
         let before = std::fs::read(core.project_path(saved.id)).unwrap();
@@ -1711,19 +1898,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         for direct in [true, false] {
-            let mut plan = core.default_project().duplicate(format!("Consent {direct}"));
+            let mut plan = legacy_plan(&core, &format!("Consent {direct}"));
             for id in ["chat_chatbox", "mic_chatbox"] {
                 plan.routes.get_mut(id).unwrap().on = false;
             }
             plan.sync_graph();
             let cb = plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
             assert!(!cb.settings.contains_key("consentConfirmed"));
+            assert_eq!(cb.explicit_enabled(), None);
             if direct {
                 plan.graph.connect_ports("in.chat", "text", "out.chatbox", "text").unwrap();
             } else {
                 plan.graph.connect_ports("tx.chat", "text", "out.chatbox", "text").unwrap();
                 plan.graph.connect_ports("in.chat", "text", "tx.chat", "text").unwrap();
             }
+            assert_eq!(plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().explicit_enabled(), Some(false));
             plan.sync_runtime_from_graph();
             let saved = core.save_project(plan).unwrap();
             let mut loaded = core.saved_projects().into_iter().find(|p| p.id == saved.id).unwrap();

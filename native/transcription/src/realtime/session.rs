@@ -293,6 +293,8 @@ impl MuteBoundary {
 }
 
 struct Inner {
+    preview_ready: AtomicBool,
+    preview_stopped: AtomicBool,
     source: Source,
     options: Options,
     endpoint: Endpoint,
@@ -322,6 +324,7 @@ pub type CaptionWorker = fn() -> std::io::Result<std::process::Command>;
 /// A single-use session. Clone it to share.
 #[derive(Clone)]
 pub struct Session {
+    preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
     inner: Arc<Inner>,
     start_guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
@@ -393,6 +396,7 @@ fn percent(text: &str) -> String {
 }
 
 mod wire;
+mod stream;
 pub use wire::{CHILD_ARG, caption_address, child};
 use wire::Link;
 pub(crate) type Socket = WebSocket<astarot_net_transport::Socket>;
@@ -434,9 +438,12 @@ impl Session {
     /// Odd values send silence. A new capture also starts with an empty frame builder.
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
+            preview: None,
             caption_worker: None,
             start_guard: None,
             inner: Arc::new(Inner {
+                preview_ready: AtomicBool::new(false),
+                preview_stopped: AtomicBool::new(false),
                 boundary,
                 replaced: Box::new(replaced),
                 source,
@@ -467,6 +474,12 @@ impl Session {
 
     pub fn uses_caption_child(&self) -> bool {
         self.caption_worker.is_some()
+    }
+
+    /// Run a test while another stop would find the worker slot busy.
+    #[cfg(feature = "test-worker-slot")]
+    pub fn hold_worker_slot(&self, f: impl FnOnce()) {
+        self.inner.worker.hold_slot(f);
     }
 
     /// A stop request alone cannot confirm the child has closed its socket.
@@ -829,6 +842,7 @@ impl Session {
     fn connection(&self, options: &serde_json::Map<String, Value>, diarization: bool, boundary: u64) -> Result<(), Failure> {
         let namespace = namespace();
         let mut events = Events::new(self.inner.source.as_str(), namespace.clone());
+        events.connection_revision = boundary;
         let previous = {
             let mut status = self.status();
             status.boundary = boundary;
@@ -922,6 +936,7 @@ impl Session {
                 }
                 status.state = "ready";
             }
+            let relay = stream::Relay::start(self, events);
             // After unmute discard the tail of an utterance that is still audible.
             // Wait for a quiet block before letting a fresh utterance through.
             let mut awaiting_silence = self.inner.boundary.awaiting_silence(boundary);
@@ -981,7 +996,11 @@ impl Session {
                             gated(block)
                         };
                         self.heard(sent.push(&block, heard));
-                        socket.audio(&pcm::bytes(&block)).map_err(|_| Failure::session("send_failed"))?;
+                        let bytes = pcm::bytes(&block);
+                        socket.audio(&bytes).map_err(|_| Failure::session("send_failed"))?;
+                        if let Some(relay) = &relay && self.preview_active() {
+                            relay.offer(bytes, heard);
+                        }
                     }
                 }
                 let limits = self.inner.options.limits;

@@ -738,7 +738,7 @@ fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
     let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
         "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
     assert_eq!(changed["status"], 200, "{changed}");
-    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
+    let tts = || common::readiness::request_readiness(&run.ui)["tts"].clone();
     let in_use = || {
         let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
         (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
