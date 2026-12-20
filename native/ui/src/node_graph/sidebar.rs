@@ -594,6 +594,7 @@ impl NodeGraphViewState {
 
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
+            && self.missing_draft_ids(cx.projects).is_empty()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let add = ui
