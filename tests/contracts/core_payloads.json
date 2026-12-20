@@ -10141,6 +10141,7 @@
       "tooltip_epoch": 0
     },
     "/get/data/hotkeys": {
+      "stop_all": null,
       "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,
@@ -10164,6 +10165,7 @@
       "saved_phrase_8": null
     },
     "/set/data/hotkeys": {
+      "stop_all": null,
       "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,

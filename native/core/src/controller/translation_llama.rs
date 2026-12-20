@@ -235,6 +235,7 @@ pub struct LlamaTranslation {
     env: Environment,
     models: Mutex<Vec<LlamaModel>>,
     loaded: Mutex<Option<Loaded>>,
+    retiring: Mutex<Option<LlamaServer>>,
     transport: Transport,
     speech_rows: SpeechRows,
     start_timeout: Duration,
@@ -251,6 +252,7 @@ impl LlamaTranslation {
             env: env.clone(),
             models: Mutex::new(registered(env).0),
             loaded: Mutex::new(None),
+            retiring: Mutex::new(None),
             transport: astarot_translation::http::direct(),
             speech_rows,
             start_timeout: llama::START_TIMEOUT,
@@ -262,10 +264,24 @@ impl LlamaTranslation {
     }
 
     /// Stops the server of the loaded model, if one runs.
-    fn stop(&self) {
-        if let Some(loaded) = self.loaded.lock().unwrap().take() {
-            loaded.server.close(CLOSE_TIMEOUT);
+    fn stop(&self) -> bool {
+        let mut loaded = self.loaded.lock().unwrap();
+        self.end_server(loaded.take().map(|old| old.server))
+    }
+
+    // A failed close is not a release. No replacement starts until the same
+    // owner confirms its child has exited, including after a failed start.
+    fn end_server(&self, server: Option<LlamaServer>) -> bool {
+        let mut retiring = self.retiring.lock().unwrap();
+        if let Some(server) = server {
+            debug_assert!(retiring.is_none());
+            *retiring = Some(server);
         }
+        if retiring.as_ref().is_some_and(|owner| !owner.close(CLOSE_TIMEOUT)) {
+            return false;
+        }
+        *retiring = None;
+        true
     }
 
     /// Starts a server for `model` and waits until it answers.
@@ -286,7 +302,7 @@ impl LlamaTranslation {
         let base = match server.wait_ready(self.start_timeout + Duration::from_secs(5)) {
             Ok(base) => base,
             Err(code) => {
-                server.close(CLOSE_TIMEOUT);
+                self.end_server(Some(server));
                 return Err(if code == llama::Code::LlamaServerOutOfMemory { LocalError::OutOfMemory(OUT_OF_MEMORY.into()) } else { LocalError::LoadFailed });
             }
         };
@@ -312,8 +328,8 @@ impl LlamaTranslation {
                     return Err(LocalError::Failed);
                 }
                 let (setup, model) = (loaded.setup.clone(), loaded.model.clone());
-                if let Some(old) = slot.take() {
-                    old.server.close(CLOSE_TIMEOUT);
+                if !self.end_server(slot.take().map(|old| old.server)) {
+                    return Err(LocalError::Failed);
                 }
                 *slot = Some(self.start(&setup, &model).map_err(|_| LocalError::Failed)?);
                 continue;
@@ -345,7 +361,7 @@ impl LocalTranslationBackend for LlamaTranslation {
 impl LocalTranslation for LlamaTranslation {
     fn load(&self, setup: &LocalSetup) -> Result<(), LocalError> {
         // The old server goes first, even if the new one fails.
-        self.stop();
+        if !self.stop() { return Err(LocalError::LoadFailed); }
         let model = self.model(&setup.weight).ok_or(LocalError::Missing)?;
         let loaded = self.start(setup, &model)?;
         *self.loaded.lock().unwrap() = Some(loaded);
@@ -379,6 +395,10 @@ impl LocalTranslation for LlamaTranslation {
 
     fn unload(&self) {
         self.stop();
+    }
+
+    fn unload_confirmed(&self) -> bool {
+        self.stop()
     }
 }
 

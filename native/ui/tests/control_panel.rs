@@ -1415,8 +1415,15 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.ctx.input.preedit.clear();
     stage.ctx.input.text.push_str("日本語の長い会話用の計画");
     stage.frames(3);
+    use astarot_i18n::keys::node_graph::stage2 as consent;
     stage.tab_to(Role::Switch, &words::MIC_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::MIC_EDGE.to_string()).toggled(), Some(Toggled::False));
     stage.key(Key::Space);
+    assert!(stage.node(Role::Button, &consent::CONSENT_CONFIRM.to_string()).is_disabled());
+    stage.key(Key::Escape);
+    assert!(stage.take_asked().is_empty());
+    stage.tab_to(Role::Switch, &words::MIC_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::MIC_EDGE.to_string()).toggled(), Some(Toggled::False));
     let label = astarot_i18n::tr!(words::FILE_LABEL, source = words::FILE_MIC.to_string(), format = words::FILE_TXT.to_string())
         .to_string();
     stage.tab_to(Role::Switch, &label);
@@ -1461,6 +1468,42 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.tab_to(Role::Button, &words::FILE_ACK.to_string());
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Acknowledge(vec![1, 3]))]);
+}
+
+#[test]
+fn copied_plan_enables_only_the_requested_chatbox_route_after_keyboard_consent() {
+    use astarot_i18n::keys::{io_flow as words, node_graph::stage2 as consent};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = plan_stage(300., 560.);
+    stage.tab_to(Role::Button, &words::OPEN.to_string());
+    stage.key(Key::Space);
+    stage.tab_to(Role::Button, &words::DUPLICATE.to_string());
+    stage.key(Key::Space);
+    stage.tab_to(Role::TextInput, &words::PLAN_NAME.to_string());
+    stage.tab_to(Role::Switch, &words::CHAT_EDGE.to_string());
+    stage.key(Key::Space);
+    for label in [consent::CONSENT_CHATBOX_C1, consent::CONSENT_CHATBOX_C2, consent::CONSENT_CHATBOX_C3] {
+        let rect = stage.rect(Role::CheckBox, &label.to_string());
+        assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");
+        stage.tab_to(Role::CheckBox, &label.to_string());
+        stage.key(Key::Space);
+    }
+    assert!(stage.find(Role::Button, &words::STOP_ALL.to_string()).is_some());
+    stage.tab_to(Role::Button, &consent::CONSENT_CONFIRM.to_string());
+    let rect = stage.rect(Role::Button, &consent::CONSENT_CONFIRM.to_string());
+    assert!(rect.x >= 0. && rect.x + rect.w <= 300. && rect.y >= 0. && rect.y + rect.h <= 560., "{rect:?}");
+    stage.key(Key::Space);
+    stage.tab_to(Role::Switch, &words::CHAT_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::CHAT_EDGE.to_string()).toggled(), Some(Toggled::True));
+    stage.tab_to(Role::Switch, &words::OCR_EDGE.to_string());
+    stage.tab_to(Role::Button, &words::SAVE_PLAN.to_string());
+    stage.key(Key::Space);
+    let asked = stage.take_asked();
+    let [PanelAction::SaveProject(copy)] = asked.as_slice() else { panic!("{asked:?}") };
+    assert!(copy.routes.get("chat_chatbox").on);
+    assert!(!copy.routes.get("mic_chatbox").on);
+    assert!(copy.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
+    assert!(copy.is_runtime_in_sync_with_graph());
 }
 
 #[test]

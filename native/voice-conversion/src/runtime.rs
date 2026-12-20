@@ -883,6 +883,7 @@ struct Inner {
 struct Shared {
     options: SetupOptions,
     inner: Mutex<Inner>,
+    generation: std::sync::atomic::AtomicU64,
     closing: AtomicBool,
     entries: OnceLock<Vec<Runtime>>,
 }
@@ -924,6 +925,7 @@ impl RuntimeSetup {
             shared: Arc::new(Shared {
                 options,
                 inner: Mutex::new(Inner { closed: false, jobs: Vec::new(), thread: None, cancel: None, aborter: None, child: None }),
+                generation: Default::default(),
                 closing: AtomicBool::new(false),
                 entries: OnceLock::new(),
             }),
@@ -975,6 +977,8 @@ impl RuntimeSetup {
             "warning_code": null, "received_bytes": 0, "total_bytes": 0, "error_code": null, "path": null,
         });
         let Value::Object(job) = job else { unreachable!() };
+        // A concurrent stop must see the new generation before the worker can run.
+        shared.generation.fetch_add(1, Ordering::Release);
         inner.jobs.retain(|(id, _)| id != runtime.id);
         inner.jobs.push((runtime.id.to_owned(), job));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1010,6 +1014,39 @@ impl RuntimeSetup {
             }
         }
         Ok(shared.state())
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::Acquire)
+    }
+
+    pub fn idle(&self) -> Option<bool> {
+        self.shared.inner.try_lock().ok().map(|inner| inner.thread.as_ref().is_none_or(|t| t.is_finished())
+            && inner.jobs.iter().all(|(_, job)| !ACTIVE.contains(&job["phase"].as_str().unwrap_or(""))))
+    }
+
+    /// Never take the handle out of the slot: a later start must still join this worker.
+    pub fn cancel_active(&self, generation: u64, current: impl Fn() -> bool) -> bool {
+        let mut inner = locked(&self.shared.inner);
+        if self.generation() != generation || !current() { return false; }
+        if let Some(cancel) = &inner.cancel {
+            cancel.store(true, Ordering::SeqCst);
+            Shared::interrupt(&inner);
+        }
+        for (_, job) in &mut inner.jobs {
+            if ACTIVE.contains(&job["phase"].as_str().unwrap_or("")) {
+                job.insert("phase".into(), json!("cancelling"));
+            }
+        }
+        drop(inner);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while self.idle() != Some(true) {
+            if self.generation() != generation || !current() || std::time::Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Signal cancellation without waiting.
@@ -1988,6 +2025,30 @@ mod tests {
         assert!(matches!(result, Err(StepError::Cancelled)));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(locked(&setup.shared.inner).child.is_none(), "the ended check is still held");
+    }
+
+    #[test]
+    fn workflow_cancel_waits_without_holding_the_workers_lock_and_ignores_late_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = setup_in(dir.path(), Target::Linux, false);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker = setup.shared.clone();
+        let signal = cancel.clone();
+        {
+            let mut inner = locked(&setup.shared.inner);
+            inner.cancel = Some(cancel.clone());
+            inner.thread = Some(thread::spawn(move || {
+                while !signal.load(Ordering::SeqCst) { thread::yield_now(); }
+                locked(&worker.inner).cancel = None;
+            }));
+        }
+        assert!(!setup.cancel_active(1, || true));
+        assert!(!setup.cancel_active(0, || false));
+        assert!(!cancel.load(Ordering::SeqCst));
+        assert_eq!(setup.idle(), Some(false));
+        assert!(setup.cancel_active(0, || true));
+        assert_eq!(setup.idle(), Some(true));
+        assert!(locked(&setup.shared.inner).cancel.is_none());
     }
 
     fn setup_in(root: &Path, target: Target, gpu: bool) -> RuntimeSetup {
