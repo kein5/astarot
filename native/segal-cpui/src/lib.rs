@@ -23,6 +23,7 @@ mod color;
 mod rules;
 pub mod components;
 pub mod fonts;
+pub mod node_card;
 pub mod themes;
 pub mod title_bar;
 pub mod tokens;
