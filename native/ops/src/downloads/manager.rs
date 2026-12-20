@@ -554,6 +554,24 @@ impl Downloads {
         thread::Builder::new().name("model-download".into()).spawn(work)
     }
 
+    /// Request cancellation without closing the manager to future user requests.
+    pub fn cancel_active(&self) -> bool {
+        self.inner.signal_cancel();
+        let mut state = self.inner.state.lock().unwrap();
+        if state.busy() {
+            self.inner.signal_cancel();
+            for (_,job) in &mut state.jobs {
+                if ACTIVE.contains(&job.phase) { job.phase = "cancelling"; }
+            }
+            if let Some(response) = &state.response { response.abort(); }
+        }
+        let worker = state.worker.as_ref().map(|w| w.done.clone());
+        let apply = state.apply_done.clone();
+        drop(state);
+        worker.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && apply.is_none_or(|done| done.wait(Duration::from_secs(2)))
+    }
+
     /// Cancels the job if it is still active. A job id that is not the entry's current one:
     /// `stale_job`.
     pub fn cancel(&self, id: &str, job_id: &str) -> Result<Json, Error> {

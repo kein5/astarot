@@ -328,7 +328,7 @@ pub fn show_inspector(
                                     status_readout(
                                         ui,
                                         theme,
-                                        ReadoutTone::Failed,
+                                        ReadoutTone::Info,
                                         &ng::EMERGENCY_STOPPED_INSPECTOR.to_string(),
                                     );
                                 } else {

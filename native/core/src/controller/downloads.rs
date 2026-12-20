@@ -131,6 +131,10 @@ impl Core {
         self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))
     }
 
+    pub(crate) fn cancel_workflow_downloads(&self) -> bool {
+        self.ops.get().is_none_or(|ops| ops.downloads.cancel_active())
+    }
+
     /// Stops the downloads and the probe at shutdown: every owner is told first, then each is
     /// waited for (`Controller.shutdown`).
     pub(crate) fn close_model_downloads(&self) {

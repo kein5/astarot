@@ -218,10 +218,19 @@ impl SpeechServers {
 
     /// Stop every server and refuse new starts. True when every child is known to be gone.
     pub fn close(&self, timeout: Duration) -> bool {
+        self.end_owners(timeout, true)
+    }
+
+    /// Wait for owned children without closing admission to a later explicit start.
+    pub fn stop_all(&self, timeout: Duration) -> bool {
+        self.end_owners(timeout, false)
+    }
+
+    fn end_owners(&self, timeout: Duration, permanent: bool) -> bool {
         let deadline = Instant::now() + timeout;
         let owners: Vec<Arc<SpeechServer>> = {
             let mut shared = self.inner.shared.lock().unwrap();
-            shared.closed = true;
+            shared.closed |= permanent;
             for slot in &mut shared.slots {
                 slot.generation += 1;
             }

@@ -1373,6 +1373,17 @@ impl Voice {
         }
     }
 
+    pub(crate) fn workflow_voice_idle(&self) -> bool {
+        !self.speech_active() && self.direct_idle() && self.audition.status()["state"] == "idle"
+            && !self.recorder.busy()
+    }
+
+    pub(crate) fn stop_workflow_voice(&self, core: &Core) -> bool {
+        self.stop_voice(core);
+        self.recorder.stop();
+        self.runtimes.cancel_active()
+    }
+
     fn stop_voice(&self, core: &Core) -> Reply {
         self.bus.cancel();
         self.audition.stop();

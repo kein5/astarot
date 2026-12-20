@@ -361,6 +361,36 @@ impl Adapters {
         ]
     }
 
+    /// A stopped handler cannot be reused. Opening the destination again needs
+    /// a new explicit request, and must not turn off mute sync.
+    pub(super) fn stop_workflow_osc(&self) -> bool {
+        let _control = self.osc_control.lock().unwrap();
+        self.with_mute(|state| {
+            state.admitted = false;
+            self.invalidate(state);
+        });
+        let Some(osc) = self.osc() else { return true };
+        osc.request_stop();
+        if osc.stop().is_err() { return false; }
+        self.osc.lock().unwrap().take();
+        true
+    }
+
+    pub(crate) fn reopen_workflow_osc(self: &Arc<Self>) -> bool {
+        {
+            let _control = self.osc_control.lock().unwrap();
+            if self.osc().is_some() { return true; }
+            let ip = self.config.read(keys::OSC_IP_ADDRESS);
+            if self.change_destination(|_| Ok(()), &ip, None).is_err() { return false; }
+        }
+        if self.config.read(keys::OSC_QUERY) {
+            let adapters = Arc::clone(self);
+            return std::thread::Builder::new().name("osc_resume".into())
+                .spawn(move || adapters.init_osc_receive()).is_ok();
+        }
+        true
+    }
+
     /// Closes admission and tells OSC to refuse everything, without waiting (`requestOSCShutdown`).
     pub(super) fn request_osc_stop(&self) {
         self.osc_shutdown.store(true, std::sync::atomic::Ordering::SeqCst);

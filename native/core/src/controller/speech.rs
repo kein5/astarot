@@ -342,6 +342,13 @@ impl SpeechServers {
         (builds, self.environment.clone())
     }
 
+    pub(crate) fn stop_owned(&self) -> bool {
+        for profile in Profile::ALL {
+            self.stop(profile);
+        }
+        self.hub.stop_all(CLOSE_TIMEOUT) && Profile::ALL.into_iter().all(|p| !self.is_running(p))
+    }
+
     fn stop(&self, profile: Profile) {
         // Not joined: the answer goes out at once, and the end is told to the listeners now,
         // with the run this Stop ended.

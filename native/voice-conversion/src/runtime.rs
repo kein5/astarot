@@ -1012,6 +1012,21 @@ impl RuntimeSetup {
         Ok(shared.state())
     }
 
+    /// Interrupt a download without permanently closing setup.
+    pub fn cancel_active(&self) -> bool {
+        let mut inner = locked(&self.shared.inner);
+        if let Some(cancel) = &inner.cancel {
+            cancel.store(true, Ordering::SeqCst);
+            Shared::interrupt(&inner);
+        }
+        for (_, job) in &mut inner.jobs {
+            if ACTIVE.contains(&job["phase"].as_str().unwrap_or("")) {
+                job.insert("phase".into(), json!("cancelling"));
+            }
+        }
+        inner.thread.as_ref().is_none_or(|t| t.is_finished())
+    }
+
     /// Signal cancellation without waiting.
     pub fn request_close(&self) {
         self.shared.closing.store(true, Ordering::SeqCst);

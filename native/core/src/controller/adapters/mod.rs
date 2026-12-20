@@ -358,6 +358,14 @@ impl Core {
         }
     }
 
+    pub(crate) fn disconnect_workflow_clients(&self) -> bool {
+        let Some(adapters) = self.adapters() else { return true };
+        let osc = adapters.stop_workflow_osc();
+        adapters.stop_websocket();
+        adapters.stop_obs();
+        osc && adapters.websocket.lock().unwrap().is_none() && adapters.obs.lock().unwrap().is_none()
+    }
+
     /// Stops OSC, then the OBS page, then the WebSocket server (`Controller.shutdown`). Each stop
     /// may take a few seconds at most; one that hangs is left behind. Neither server starts again
     /// afterwards: a switch that comes after the stop is refused.

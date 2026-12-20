@@ -1,0 +1,674 @@
+//! Workflow operations shared by the graph, library and keyboard.
+use super::{Core, Project};
+use crate::config::{self, keys, project_file};
+use serde_json::{Value, json};
+use std::{
+    io::{self, ErrorKind},
+    path::Path,
+};
+
+const ORDER: &str = "workflow-order.json";
+
+fn order(dir: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
+    let data = match project_file::read(&dir.join(ORDER)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((None, vec![])),
+        other => other?,
+    };
+    if data["schema"] != 1 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let ids: Vec<u64> = serde_json::from_value(data["ids"].clone())?;
+    Ok((Some(data), ids))
+}
+
+pub(super) fn highest(dir: &Path) -> io::Result<u64> {
+    Ok(order(dir)?.1.into_iter().max().unwrap_or(0))
+}
+
+pub(super) fn reserved(core: &Core) -> io::Result<u64> {
+    highest(&core.config().environment().state_dir)
+}
+
+pub(super) fn sort(core: &Core, projects: &mut [Project]) {
+    let (_, ids) = order(&core.config().environment().state_dir).unwrap_or_default();
+    let rank: std::collections::HashMap<_, _> =
+        ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+    projects.sort_by_key(|p| (rank.get(&p.id).copied().unwrap_or(usize::MAX), p.id));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarChange {
+    Manual(bool),
+    Automatic,
+}
+
+impl Core {
+    pub fn set_sidebar_collapsed(&self, change: SidebarChange) -> Result<(), config::Invalid> {
+        if let SidebarChange::Manual(value) = change {
+            self.config()
+                .write(keys::WORKFLOW_SIDEBAR_COLLAPSED, value)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_setup_card_dismissed(&self, dismissed: bool) -> Result<(), config::Invalid> {
+        self.config()
+            .write(keys::WORKFLOW_CARD_DISMISSED, dismissed)?;
+        Ok(())
+    }
+
+    /// The default is pinned. Keep the undo slot even when other rows move.
+    pub fn reorder_workflows(&self, ids: &[u64]) -> io::Result<()> {
+        let deleted = self.delivery.deleted.lock().unwrap();
+        self.store_order(ids, deleted.as_ref().map(|v| v.0))
+    }
+
+    fn store_order(&self, ids: &[u64], deleted: Option<u64>) -> io::Result<()> {
+        let dir = &self.config().environment().state_dir;
+        let (before, old) = order(dir)?;
+        let mut expected: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
+        let mut sorted = ids.to_vec();
+        sorted.sort_unstable();
+        expected.sort_unstable();
+        if sorted != expected {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let mut next = ids.to_vec();
+        if let Some(id) = deleted
+            && let Some(pos) = old.iter().position(|x| *x == id)
+        {
+            next.insert(pos.min(next.len()), id);
+        }
+        let value = json!({"schema":1, "ids":next});
+        if config::to_python_json(&value).len() as u64 > project_file::LIMIT {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        config::write_project(&dir.join(ORDER), before.as_ref(), &value)
+    }
+
+    /// Keep one original document in memory. The retained order entry also reserves its id.
+    pub fn delete_workflow(&self, project: &Project) -> io::Result<()> {
+        let mut deleted = self.delivery.deleted.lock().unwrap();
+        if project.id == 0 || self.active_project().is_some_and(|p| p.id == project.id) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let (current, data) = self
+            .read_project_raw(project.id)
+            .ok_or(ErrorKind::NotFound)?;
+        if current != *project || !current.unresolved.is_empty() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
+        self.store_order(&ids, deleted.as_ref().map(|v| v.0))?;
+        config::delete_project(&self.project_path(project.id), &data)?;
+        *deleted = Some((project.id, data));
+        Ok(())
+    }
+
+    pub fn undo_delete_workflow(&self) -> io::Result<Project> {
+        let mut deleted = self.delivery.deleted.lock().unwrap();
+        let (id, data) = deleted.as_ref().ok_or(ErrorKind::NotFound)?;
+        let project = Project::decode(data).ok_or(ErrorKind::InvalidData)?;
+        config::write_project(&self.project_path(*id), None, data)?;
+        *deleted = None;
+        Ok(project)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartChoice {
+    SaveAndStart,
+    UseSaved,
+    Cancel,
+}
+
+/// Keep the exact projects the user saw, so a late confirmation cannot switch another row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartPrompt {
+    pub stopping: Option<Project>,
+    pub starting: Project,
+    pub saved: Option<Project>,
+    pub dirty: bool,
+    epoch: u64,
+}
+
+#[derive(Debug)]
+pub enum StartResult {
+    Confirm(Box<StartPrompt>),
+    Ready(Box<Project>),
+    Cancelled,
+}
+
+impl Core {
+    /// The applied plan remains available for recovery after a stop.
+    pub fn running_workflow(&self) -> Option<Project> {
+        let selected = self.delivery.selected.read().unwrap().clone();
+        let running = self.delivery.lifecycle.lock().unwrap().running;
+        let live = running
+            || self.active_features().contains(&true)
+            || self.talk_ai_active()
+            || self.saving_files()
+            || self.recording_phrase();
+        live.then(|| selected.unwrap_or_else(|| self.default_project()))
+    }
+
+    pub fn workflow_differs(&self, editor: &Project) -> bool {
+        self.running_workflow().is_some_and(|p| p != *editor)
+    }
+
+    pub fn start_workflow(
+        &self,
+        draft: Project,
+        answer: Option<(&StartPrompt, StartChoice)>,
+    ) -> io::Result<StartResult> {
+        if matches!(answer, Some((_, StartChoice::Cancel))) {
+            return Ok(StartResult::Cancelled);
+        }
+        let epoch = self.delivery_epoch();
+        let saved = if draft.revision != 0 {
+            Some(
+                self.read_project(draft.id)
+                    .filter(|p| p.revision == draft.revision)
+                    .ok_or(ErrorKind::AlreadyExists)?,
+            )
+        } else if draft.id == 0 && draft.name.is_empty() {
+            Some(self.default_project())
+        } else {
+            None
+        };
+        let dirty = saved.as_ref() != Some(&draft);
+        let stopping = self.running_workflow();
+        let prompt = StartPrompt {
+            stopping,
+            starting: draft,
+            saved,
+            dirty,
+            epoch,
+        };
+        if let Some((before, _)) = answer
+            && before != &prompt
+        {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        if answer.is_none()
+            && (dirty
+                || prompt
+                    .stopping
+                    .as_ref()
+                    .is_some_and(|p| p != &prompt.starting))
+        {
+            return Ok(StartResult::Confirm(Box::new(prompt)));
+        }
+        let candidate = if dirty && matches!(answer, Some((_, StartChoice::SaveAndStart))) {
+            self.save_project(prompt.starting)?
+        } else {
+            prompt.saved.ok_or(ErrorKind::InvalidInput)?
+        };
+        if self.delivery_epoch() != epoch || !self.can_select_project(&candidate) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(StartResult::Ready(Box::new(candidate)))
+    }
+
+    pub fn finish_workflow_stop(&self, epoch: u64) -> bool {
+        if self.active_features().contains(&true)
+            || self.talk_ai_active()
+            || self.saving_files()
+            || self.voice().is_some_and(|v| !v.workflow_voice_idle())
+            || !self.file_status().finalizing.is_empty()
+        {
+            return false;
+        }
+        let mut state = self.delivery.lifecycle.lock().unwrap();
+        if state.starting != 0 || !self.delivery.current(epoch) {
+            return false;
+        }
+        state.running = false;
+        true
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StopState {
+    Stopped,
+    StillRunning,
+    #[default]
+    Unconfirmed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StopReport {
+    pub routes: StopState,
+    pub downloads: StopState,
+    pub speech_servers: StopState,
+    pub translation: StopState,
+    pub connections: StopState,
+}
+
+impl StopReport {
+    pub fn complete(self) -> bool {
+        [
+            self.routes,
+            self.downloads,
+            self.speech_servers,
+            self.translation,
+            self.connections,
+        ]
+        .into_iter()
+        .all(|s| s == StopState::Stopped)
+    }
+}
+
+impl Core {
+    /// Runs off the UI thread. External providers are never sent a server shutdown.
+    pub fn stop_workflow_resources(&self) -> StopReport {
+        use StopState::*;
+        let runtime = self
+            .voice()
+            .is_none_or(|voice| voice.stop_workflow_voice(self));
+        let speech = self.speech_servers().stop_owned();
+        self.stop_talk_proxy();
+        self.stop_avatar_link();
+        let downloads = self.cancel_workflow_downloads();
+        let connections = self.disconnect_workflow_clients();
+        let translation = self.unload_workflow_translation();
+        StopReport {
+            routes: Unconfirmed,
+            downloads: if downloads && runtime {
+                Stopped
+            } else {
+                Unconfirmed
+            },
+            translation: if translation { Stopped } else { StillRunning },
+            speech_servers: if speech { Stopped } else { Unconfirmed },
+            connections: if connections { Stopped } else { Unconfirmed },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{free_graph::WorkflowTemplate, graph};
+    use super::*;
+    use crate::controller::{Services, test_support::core};
+    use std::fs;
+
+    fn save(c: &Core, name: &str) -> Project {
+        c.save_project(c.default_project().duplicate(name.into()))
+            .unwrap()
+    }
+
+    fn prompt(c: &Core, p: &Project) -> Box<StartPrompt> {
+        let StartResult::Confirm(q) = c.start_workflow(p.clone(), None).unwrap() else {
+            panic!()
+        };
+        q
+    }
+
+    #[test]
+    fn switch_requires_the_current_pair_and_retains_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let a = save(&c, "A");
+        let b = save(&c, "B");
+        let StartResult::Ready(first) = c.start_workflow(a.clone(), None).unwrap() else {
+            panic!()
+        };
+        assert!(c.select_project(*first, c.revoke_delivery()));
+        let q = prompt(&c, &b);
+        assert_eq!(q.stopping, Some(a.clone()));
+        assert_eq!(q.starting, b);
+        assert!(!q.dirty);
+        assert!(matches!(
+            c.start_workflow(b.clone(), Some((&q, StartChoice::Cancel))),
+            Ok(StartResult::Cancelled)
+        ));
+        assert_eq!(c.running_workflow(), Some(a));
+        let mut draft = b.clone();
+        draft.name = "Edited".into();
+        assert!(
+            c.start_workflow(draft.clone(), Some((&q, StartChoice::UseSaved)))
+                .is_err()
+        );
+        let q = prompt(&c, &draft);
+        assert!(q.dirty);
+        let StartResult::Ready(plan) = c
+            .start_workflow(draft.clone(), Some((&q, StartChoice::UseSaved)))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(*plan, b);
+        assert!(c.select_project(*plan, c.revoke_delivery()));
+        assert!(c.workflow_differs(&draft));
+        assert!(!c.workflow_differs(&b));
+        assert!(
+            c.start_workflow(draft.clone(), Some((&q, StartChoice::SaveAndStart)))
+                .is_err()
+        );
+        let q = prompt(&c, &draft);
+        let StartResult::Ready(plan) = c
+            .start_workflow(draft, Some((&q, StartChoice::SaveAndStart)))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(plan.revision, b.revision + 1);
+        assert_eq!(plan.name, "Edited");
+        assert!(c.select_project(*plan.clone(), c.revoke_delivery()));
+        assert!(!c.workflow_differs(&plan));
+        let draft = b.duplicate("New".into());
+        let q = prompt(&c, &draft);
+        assert!(q.saved.is_none());
+        assert!(
+            c.start_workflow(draft, Some((&q, StartChoice::UseSaved)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn order_survives_rename_copy_delete_create_and_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let a = save(&c, "A");
+        let mut b = save(&c, "B");
+        let copy = c.save_project(a.duplicate("Copy".into())).unwrap();
+        let ids = || c.saved_projects().iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(), [1, 2, 3]);
+        assert!(c.reorder_workflows(&[1, 2, 2]).is_err());
+        c.reorder_workflows(&[3, 1, 2]).unwrap();
+        b.name = "Renamed".into();
+        c.save_project(b).unwrap();
+        assert_eq!(ids(), [3, 1, 2]);
+        c.delete_workflow(&copy).unwrap();
+        assert_eq!(save(&c, "New").id, 4);
+        assert_eq!(ids(), [1, 2, 4]);
+        assert_eq!(c.undo_delete_workflow().unwrap(), copy);
+        assert_eq!(ids(), [3, 1, 2, 4]);
+        assert!(c.undo_delete_workflow().is_err());
+        c.delete_workflow(&a).unwrap();
+        let other = core(dir.path(), Services::default());
+        assert!(other.undo_delete_workflow().is_err());
+        assert_eq!(
+            other
+                .saved_projects()
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            [3, 2, 4]
+        );
+        fs::write(c.project_path(1), b"{}").unwrap();
+        assert!(c.undo_delete_workflow().is_err());
+        assert_eq!(fs::read(c.project_path(1)).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn old_settings_hide_the_card_and_only_manual_collapse_persists() {
+        for old in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            if old {
+                fs::write(dir.path().join("config.json"), r#"{"UI_LANGUAGE":"ja"}"#).unwrap();
+            }
+            let c = core(dir.path(), Services::default());
+            assert_eq!(c.config().read(keys::WORKFLOW_CARD_DISMISSED), old);
+            assert_eq!(
+                c.config().read(keys::HOTKEYS).get("stop_all"),
+                Some(&Value::Null)
+            );
+            c.set_setup_card_dismissed(false).unwrap();
+            c.config()
+                .write(keys::FIRST_RUN_SETUP_PENDING, false)
+                .unwrap();
+            assert!(!c.config().read(keys::WORKFLOW_CARD_DISMISSED));
+            c.set_setup_card_dismissed(true).unwrap();
+            c.set_sidebar_collapsed(SidebarChange::Manual(true))
+                .unwrap();
+            c.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
+            c.config().save_now();
+            let new = core(dir.path(), Services::default());
+            assert!(new.config().read(keys::WORKFLOW_CARD_DISMISSED));
+            assert!(new.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+            new.set_sidebar_collapsed(SidebarChange::Manual(false))
+                .unwrap();
+            new.set_sidebar_collapsed(SidebarChange::Automatic).unwrap();
+            assert!(!new.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+            new.set_setup_card_dismissed(false).unwrap();
+            new.config().save_now();
+            assert!(
+                !core(dir.path(), Services::default())
+                    .config()
+                    .read(keys::WORKFLOW_CARD_DISMISSED)
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_and_edited_files_cli_and_switch_require_current_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut original = c.default_project();
+        original.name = "Legacy".into();
+        original.id = 1;
+        original.revision = 1;
+        let path = c.project_path(1);
+        let cli = graph::Library {
+            directory: dir.path(),
+        };
+        for legacy in [false, true] {
+            original.files[0] = if legacy { super::super::files::SRT } else { 0 };
+            let doc = original.encode_legacy();
+            fs::write(&path, doc.to_string()).unwrap();
+            let p = c.read_project(1).unwrap();
+            assert!(p.unresolved.is_empty());
+            assert!(!p.routes.get("mic_chatbox").on);
+            assert_eq!(p.files, original.files);
+            assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
+        }
+        original.files = [0; 4];
+        for (record, version, allowed) in [
+            (json!(true), json!(1), true),
+            (json!(true), json!(2), false),
+            (json!("true"), json!(1), false),
+            (json!(true), Value::Null, false),
+            (Value::Null, json!(1), false),
+        ] {
+            let mut doc = original.encode();
+            let cb = doc["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["kind"] == "core.chatbox")
+                .unwrap();
+            cb["settings"]["enabled"] = json!(true);
+            cb["settings"]["consentConfirmed"] = record;
+            cb["settings"]["consentVersion"] = version;
+            fs::write(&path, doc.to_string()).unwrap();
+            let p = c.read_project(1).unwrap();
+            assert_eq!(p.routes.get("chat_chatbox").on, allowed);
+            let op = graph::Edit::Set {
+                key: "route.chat_chatbox.on".into(),
+                value: "true".into(),
+            };
+            let result = cli.execute(
+                graph::Request::MutateGraph {
+                    id: 1,
+                    ops: vec![op],
+                },
+                Some(1),
+                true,
+            );
+            assert_eq!(result.is_ok(), allowed, "{result:?}");
+            let result = match c.start_workflow(p.clone(), None).unwrap() {
+                StartResult::Confirm(q) => c
+                    .start_workflow(p, Some((&q, StartChoice::UseSaved)))
+                    .unwrap(),
+                result => result,
+            };
+            let StartResult::Ready(plan) = result else {
+                panic!()
+            };
+            assert!(c.activate_workflow(*plan, c.revoke_delivery()));
+            assert_eq!(c.output_route(Some("chat_chatbox")).on, allowed);
+            assert!(c.finish_workflow_stop(c.revoke_delivery()));
+            assert!(c.running_workflow().is_none());
+            // A session restore resumes switches against the retained plan.
+            assert_eq!(c.output_route(Some("chat_chatbox")).on, allowed);
+            let StartResult::Ready(resume) =
+                c.start_workflow(c.active_project().unwrap(), None).unwrap()
+            else {
+                panic!()
+            };
+            assert!(c.activate_workflow(*resume, c.revoke_delivery()));
+            assert_eq!(c.output_route(Some("chat_chatbox")).on, allowed);
+        }
+    }
+
+    #[test]
+    fn edited_talk_and_plugin_bits_cannot_grant_permission() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut p = c.default_project().duplicate("Conversation".into());
+        p.graph = WorkflowTemplate::TalkAi.build_graph("1");
+        let plugin = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+        let talk = p
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == "core.talk_ai")
+            .unwrap()
+            .id
+            .clone();
+        p.sync_runtime_from_graph();
+        let saved = c.save_project(p).unwrap();
+        for allowed in [false, true] {
+            let mut doc = saved.encode();
+            for n in doc["nodes"].as_array_mut().unwrap() {
+                if n["id"] == talk {
+                    n["settings"]["enabled"] = json!(true);
+                    n["settings"]["consentConfirmed"] = json!(true);
+                    n["settings"]["consentVersion"] = json!(if allowed { 1 } else { 99 });
+                }
+            }
+            fs::write(c.project_path(saved.id), doc.to_string()).unwrap();
+            let loaded = c.read_project(saved.id).unwrap();
+            assert!(loaded.unresolved.is_empty());
+            assert_eq!(loaded.graph.node_is_enabled_in_graph(&talk), allowed);
+            assert!(!loaded.graph.node_is_enabled_in_graph(&plugin));
+            assert!(c.activate_workflow(loaded, c.revoke_delivery()));
+            assert!(!c.talk_ai_active());
+        }
+        let mut doc = saved.encode();
+        let node = doc["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["id"] == plugin)
+            .unwrap();
+        node["settings"]["enabled"] = json!(true);
+        node["settings"]["consentConfirmed"] = json!(true);
+        node["settings"]["consentVersion"] = json!(1);
+        fs::write(c.project_path(saved.id), doc.to_string()).unwrap();
+        let blocked = c.read_project(saved.id).unwrap();
+        assert!(!blocked.unresolved.is_empty());
+        assert!(!c.can_select_project(&blocked));
+        assert!(!c.activate_workflow(blocked, c.revoke_delivery()));
+    }
+
+    #[test]
+    fn duplication_and_templates_never_transfer_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        for template in [None, Some(WorkflowTemplate::TalkAi)] {
+            let mut p = c.default_project();
+            if let Some(t) = template {
+                p.graph = t.build_graph("1");
+            }
+            let id = p
+                .graph
+                .nodes
+                .iter()
+                .find(|n| super::super::free_graph::requires_consent_kind(&n.kind))
+                .unwrap()
+                .id
+                .clone();
+            assert!(p.graph.set_node_enabled(&id, true).is_err());
+            p.graph
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id)
+                .unwrap()
+                .confirm_consent();
+            p.graph.set_node_enabled(&id, true).unwrap();
+            assert!(p.graph.node_is_enabled_in_graph(&id));
+            let plugin = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+            assert!(p.graph.set_node_enabled(&plugin, true).is_err());
+            let copy = p.duplicate("Copy".into());
+            assert!(!copy.graph.node_is_enabled_in_graph(&id));
+            assert!(!copy.graph.node_is_enabled_in_graph(&plugin));
+            assert!(!copy.graph.nodes.iter().any(|n| n.consent_confirmed()));
+        }
+    }
+
+    #[test]
+    fn import_keeps_the_source_grant_local_to_its_original_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let mut p = c.default_project();
+        p.name = "Approved".into();
+        p.graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "out.chatbox")
+            .unwrap()
+            .confirm_consent();
+        let approved = c.save_project(p).unwrap();
+        assert!(approved.routes.get("chat_chatbox").on);
+        let path = dir.path().join("shared.json");
+        fs::write(&path, c.shared_plan(&approved).unwrap()).unwrap();
+        let imported = c.import_plan(&path, "Imported".into()).unwrap();
+        assert!(!imported.routes.get("chat_chatbox").on);
+        assert!(!imported.routes.get("mic_chatbox").on);
+        assert!(c.activate_workflow(imported, c.revoke_delivery()));
+        assert!(!c.output_route(Some("chat_chatbox")).on);
+        assert!(c.activate_workflow(approved, c.revoke_delivery()));
+        assert!(c.output_route(Some("chat_chatbox")).on);
+    }
+
+    #[test]
+    fn default_workflow_cannot_activate_unconfirmed_chatbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let StartResult::Ready(default) = c.start_workflow(c.default_project(), None).unwrap()
+        else {
+            panic!()
+        };
+        assert!(c.activate_workflow(*default, c.revoke_delivery()));
+        assert!(!c.output_route(Some("mic_chatbox")).on);
+        assert!(!c.output_route(Some("chat_chatbox")).on);
+        assert_eq!(c.running_workflow().unwrap().id, 0);
+        assert!(c.active_project().is_none());
+    }
+
+    // CT-26
+    #[test]
+    fn stop_is_session_only_and_unknown_is_not_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let p = save(&c, "A");
+        assert!(c.select_project(p.clone(), c.revoke_delivery()));
+        let epoch = c.revoke_delivery();
+        assert!(!c.finish_workflow_stop(epoch - 1));
+        let mut report = c.stop_workflow_resources();
+        assert!(!report.complete());
+        assert!(c.finish_workflow_stop(epoch));
+        report.routes = StopState::Stopped;
+        assert!(report.complete());
+        assert!(c.running_workflow().is_none());
+        assert_eq!(c.active_project(), Some(p));
+        assert!(
+            core(dir.path(), Services::default())
+                .active_project()
+                .is_none()
+        );
+    }
+}

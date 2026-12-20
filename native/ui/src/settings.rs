@@ -2321,6 +2321,7 @@ impl App for SettingsApp {
             self.graph_workspace = true;
             ui.request_repaint();
         }
+        let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
                 NodeGraphAction::OpenCommonSettings(page) => {
@@ -2369,6 +2370,9 @@ impl App for SettingsApp {
                     let _ = state.save(&self.config.environment().state_dir);
                 }
             }
+        }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
         if stop_speech_clicked {
             if let Some(link) = self.core_link.clone() {
@@ -2868,7 +2872,7 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 13] = crate::hotkeys_page::SERVED;
+    pub const SERVED_HOTKEYS: [&'static str; 14] = crate::hotkeys_page::SERVED;
 
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
@@ -2908,6 +2912,12 @@ impl SettingsApp {
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
+            "stop_all" => {
+                if let Some(controller) = &self.realtime {
+                    self.io_flow.switch(controller, ProjectAction::StopAll);
+                }
+                CommandEffect::None
+            }
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // The same presses as the control panel's switches, with their rules: a switch that
@@ -3568,6 +3578,7 @@ impl SettingsApp {
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
         self.show_notices(ui);
+        let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
                 PanelAction::Files(action) => {
@@ -3707,6 +3718,9 @@ impl SettingsApp {
                     ui.close_window();
                 }
             }
+        }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
     }
 

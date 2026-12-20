@@ -1386,3 +1386,19 @@ fn the_catalog_sends_each_kind_with_what_the_app_does_with_it() {
     assert_eq!(kinds[7], json!({"id": "translation", "speech": false, "user_files": [], "pathless": true}));
     assert_eq!(kinds[8], json!({"id": "voicevox", "speech": false, "user_files": [], "pathless": true}));
 }
+
+#[test]
+fn stop_all_interrupts_the_body_and_allows_another_download() {
+    let s = setup();
+    let (entered, aborted) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
+    let (e, a) = (entered.clone(), aborted.clone());
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
+    start(&s.manager).unwrap();
+    assert!(entered.wait(STUCK));
+    assert!(s.manager.cancel_active());
+    assert!(aborted.wait(Duration::ZERO));
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+}

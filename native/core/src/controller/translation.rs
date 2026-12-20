@@ -490,6 +490,8 @@ struct Live {
 
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
+    // A removed session is not proof that an HTTP request has returned.
+    requests: std::sync::RwLock<()>,
     transport: Transport,
     endpoints: Endpoints,
     clients: Mutex<HashMap<Provider, Live>>,
@@ -513,6 +515,7 @@ impl Translators {
     /// The translators of a run, from the translation's own port.
     pub(crate) fn new(ports: &super::TranslationPorts, env: &crate::config::Environment) -> Translators {
         Translators {
+            requests: std::sync::RwLock::new(()),
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
@@ -536,16 +539,19 @@ impl Translators {
     /// Checks the key (or that the server answers) and lists the models: `setAuthKey` and the
     /// first `getModelList` of each Python client. The machine translation APIs list nothing.
     fn check(&self, provider: Provider, access: &Access<'_>) -> Result<Vec<String>, providers::Error> {
+        let _request = self.requests.read().unwrap();
         provider.check(&self.transport, access)
     }
 
     /// Whether LM Studio or Ollama answers at an address.
     fn server_answers(&self, provider: Provider, base: &str) -> bool {
+        let _request = self.requests.read().unwrap();
         provider.local() && provider.reach(&self.transport, &Access::at(base)).is_ok()
     }
 
     /// The models of a live session, asked again (`getModelList`); none when they cannot be read.
     fn models(&self, provider: Provider, session: &Session) -> Vec<String> {
+        let _request = self.requests.read().unwrap();
         provider.models(&self.transport, &session.access())
     }
 
@@ -557,6 +563,7 @@ impl Translators {
         session: &Session,
         chat: &providers::Translation<'_>,
     ) -> Result<String, providers::Error> {
+        let _request = self.requests.read().unwrap();
         provider.translate(&self.transport, &session.access(), chat)
     }
 
@@ -1206,6 +1213,27 @@ impl Core {
             device: config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE),
             compute_type: config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE),
         }
+    }
+
+    fn disconnect_translation_clients(&self) {
+        // Invalidate even a probe still in flight. Keep saved destinations for
+        // ensure_translator on a later explicit start.
+        let _guard = self.credential_lock.lock().unwrap();
+        for provider in Provider::ALL {
+            self.translation.forget(provider);
+        }
+        self.translation.lmstudio_connected.store(false, Ordering::SeqCst);
+        self.translation.ollama_connected.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn unload_workflow_translation(&self) -> bool {
+        self.disconnect_translation_clients();
+        let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.translation.local.unload();
+        self.record_local_for_budget();
+        self.translation.local.loaded().is_none()
+            && self.translation.clients.lock().unwrap().is_empty()
+            && self.translation.requests.try_write().is_ok()
     }
 
     fn load_local(&self) -> Result<(), LocalError> {
@@ -2429,6 +2457,26 @@ mod tests {
     /// Whether a request under `prefix` carried the history.
     fn carried(fake: &astarot_translation::fake::FakeProviders, prefix: &str) -> bool {
         fake.seen_under(prefix).iter().any(|seen| seen.body.to_string().contains(EARLIER))
+    }
+
+    #[test]
+    fn stop_all_drops_the_translation_session_and_leaves_the_external_server_running() {
+        let fake = astarot_translation::fake::FakeProviders::start();
+        fake.models("/lmstudio/v1", &["m"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let provider = Provider::LmStudio;
+        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        assert!(core.translation.session(provider).is_some());
+        let inflight = core.translation.requests.read().unwrap();
+        assert_eq!(core.stop_workflow_resources().translation, super::super::messages::plan::workflow::StopState::StillRunning);
+        drop(inflight);
+        let report = core.stop_workflow_resources();
+        assert_eq!(report.translation, super::super::messages::plan::workflow::StopState::Stopped);
+        assert!(core.translation.session(provider).is_none());
+        assert!(!core.translation.connected(provider).load(Ordering::SeqCst));
+        assert_eq!(core.check_local_server(provider).status, 200);
+        assert!(core.translation.session(provider).is_some());
     }
 
     // #2131, AR-01 in `docs/spec/atomicity.md`: a translation reads the conversation history, then

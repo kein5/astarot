@@ -694,6 +694,8 @@ groups! {
         first_run_setup_pending: bool = FIRST_RUN_SETUP_PENDING,
         /// The first-run setup still opens by itself once: a new install, until it has (#1572).
         first_run_setup_auto_open: bool = FIRST_RUN_SETUP_AUTO_OPEN,
+        workflow_card_dismissed: bool = WORKFLOW_CARD_DISMISSED,
+        workflow_sidebar_collapsed: bool = WORKFLOW_SIDEBAR_COLLAPSED,
     }
 
     /// The main switches of this run: they start off at every launch.
