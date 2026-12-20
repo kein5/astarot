@@ -2227,17 +2227,23 @@ impl Core {
 
     /// Voice destinations shown in the workflow editor (virtual microphone, local speakers).
     pub fn voice_output_routes(&self) -> (bool, bool) {
-        let virtual_mic = self.speaks_into_virtual_mic();
-        let monitored = self.voice().is_some_and(|voice| {
-            if voice.muted() || !voice.bus.settings().monitor_choice().is_some_and(|(_, volume)| volume > 0) {
-                return false;
-            }
-            let speech = voice.bus.status();
-            let direct = voice.direct.health();
-            (speech.tts_enabled && !speech.closed && speech.mode != "off" && speech.monitor_error.is_none())
-                || (converts(&direct) && direct.monitor_error.is_none())
-        });
-        (virtual_mic, !virtual_mic || monitored)
+        let Some(voice) = self.voice() else { return (false, false) };
+        let virtual_mic = voice.speaks_into_virtual_mic();
+        // The virtual route stays connected while muted, but neither local path is audible.
+        if voice.muted() {
+            return (virtual_mic, false);
+        }
+        if !virtual_mic {
+            return (false, true);
+        }
+        if !voice.bus.settings().monitor_choice().is_some_and(|(_, volume)| volume > 0) {
+            return (virtual_mic, false);
+        }
+        let speech = voice.bus.status();
+        let direct = voice.direct.health();
+        let monitored = (speech.tts_enabled && !speech.closed && speech.mode != "off" && speech.monitor_error.is_none())
+            || (converts(&direct) && direct.monitor_error.is_none());
+        (virtual_mic, monitored)
     }
 
     /// Translation being turned off only revokes microphone speech of translations.
