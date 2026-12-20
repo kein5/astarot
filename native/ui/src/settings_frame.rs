@@ -86,7 +86,7 @@ use cpui::accesskit::Role;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Ui, Widget};
 use segal_cpui::{
     ReadoutTone, SegalTheme, SidebarEntry, fold, setting_content_max_width, sidebar_action, sidebar_compact_width,
-    sidebar_entry, sidebar_group, sidebar_group_rule, sidebar_width, status_readout,
+    sidebar_entry, sidebar_group_rule, sidebar_width, status_readout,
 };
 
 use crate::core_link::{CoreLink, Watch};
@@ -638,6 +638,8 @@ impl SettingsFrame {
         let shown = usage.menu_pages(self.page, self.more_pages);
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
+        let mut muted = *theme;
+        muted.palette.text = theme.palette.secondary_text;
         let mut open_row: Option<Response> = None;
         let mut current = self.page;
         let mut toggle_more = false;
@@ -658,7 +660,8 @@ impl SettingsFrame {
                         // tooltip and the accessible name.
                         let (label, _) = split_feature_label(&full);
                         let entry = SidebarEntry { label, name: &full, icon: Some(page.icon()), compact };
-                        let row = ui.key(page.id(), |ui| sidebar_entry(ui, theme, &mut current, *page, entry));
+                        let colors = if *page == open { theme } else { &muted };
+                        let row = ui.key(page.id(), |ui| sidebar_entry(ui, colors, &mut current, *page, entry));
                         stops.push(row);
                         if *page == open {
                             open_row = Some(row);
@@ -668,7 +671,15 @@ impl SettingsFrame {
                 if compact {
                     sidebar_group_rule(ui, theme, &heading, &mut entries);
                 } else {
-                    sidebar_group(ui, theme, &heading, &mut entries);
+                    block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::Group, &heading, |ui| {
+                        ui.row().w_fill().min_h((24. * scale(theme)).round()).px(8.).items_center().children(|ui| {
+                            ui.text(&heading)
+                                .text_size((theme.typography.description - scale(theme)).max(12. * scale(theme)))
+                                .text_color(theme.palette.description_text)
+                                .truncate();
+                        });
+                        entries(ui);
+                    });
                 }
             }
             if tucked > 0 {

@@ -23,10 +23,10 @@ use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
-use cpui::{FontWeight, IconName, Rect, Ui};
+use cpui::{IconName, Rect, Ui};
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors};
 use segal_cpui::{
-    ReadoutTone, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, status_readout, theme_preview_card,
+    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, status_readout, theme_preview_card,
 };
 use serde_json::{Value, json};
 
@@ -108,6 +108,7 @@ pub fn caption_language_name(language: &str) -> String {
 /// The rows over a [`CoreLink`].
 #[derive(Default)]
 pub struct AppearancePage {
+    theme_choices_open: bool,
     writes: Writes,
     texts: Texts,
     /// The languages no installed font can show in the captions, as the core names them.
@@ -204,7 +205,7 @@ impl AppearancePage {
         let ready = link.is_some_and(CoreLink::is_ready);
         let restart = false;
         page.section(ui, sections::APPEARANCE_LOOK, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_DISPLAY).to_string(), |ui| {
+            crate::setting_rows::page_rows(ui, theme, |ui| {
                 // The language of the screen switches immediately without restarting.
                 let saved: String = config.read(keys::UI_LANGUAGE);
                 let options: Vec<(String, String)> = LANGUAGES.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
@@ -245,74 +246,70 @@ impl AppearancePage {
 
 
                 ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                    let icon_size = (theme.typography.description + 2.0).max(12.0);
-                    let (_, label_resp) = ui
-                        .row()
-                        .gap(theme.spacing.xsmall + 2.0)
-                        .items_center()
-                        .children_with_response(|ui| {
-                            ui.text(&theme_label)
-                                .text_size(theme.typography.body)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.palette.text);
-                            ui.canvas(icon_size, icon_size).paint(|p| {
-                                p.icon(
-                                    IconName::Info,
-                                    Rect::new(0.0, 0.0, icon_size, icon_size),
-                                    theme.palette.description_text,
-                                );
-                            });
+                    let current = if active_preset == CUSTOM_PRESET {
+                        text::theme::CUSTOM.to_string()
+                    } else {
+                        Key::find(&format!("config_page.appearance.theme.presets.{active_preset}"))
+                            .map_or_else(|| active_preset.clone(), |key| key.to_string())
+                    };
+                    let label = format!("{theme_label}  {current}");
+                    ui.row().gap(theme.spacing.small).items_center().children(|ui| {
+                        let size = theme.typography.body;
+                        ui.canvas(size, size).paint(|p| {
+                            p.rounded(Rect::new(0., 0., size, size), theme.radii.control, theme.palette.primary);
                         });
-                    ui.tooltip(&label_resp, &theme_desc);
+                        let icon = if self.theme_choices_open { IconName::ChevronUp } else { IconName::ChevronDown };
+                        let trigger = ui.toggle(&mut self.theme_choices_open, &label).icon(icon)
+                            .aria_label(&label).row_description(Some(&theme_desc)).response();
+                        ui.tooltip(&trigger, &theme_desc);
+                        land(ui, page, rows::THEME, &trigger, false);
+                    });
+                    if self.theme_choices_open {
+                        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().children(|ui| {
+                            for item in PRESETS {
+                                let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
+                                    .map_or_else(|| item.id.to_owned(), |key| key.to_string());
+                                let selected = active_preset == item.id;
+                                let card = theme_preview_card(
+                                    ui,
+                                    theme,
+                                    ThemePreviewCard {
+                                        name: &name,
+                                        palette: SegalPalette::from_colors(item.colors),
+                                        selected,
+                                        disabled: theme_disabled,
+                                        description: Some(&theme_desc),
+                                    },
+                                );
+                                if !theme_disabled {
+                                    page.tab_stop(&card.button);
+                                }
+                                if card.activated && !selected {
+                                    chosen = Some(item.id.to_owned());
+                                }
+                            }
 
-                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().children(|ui| {
-                        for item in PRESETS {
-                            let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
-                                .map_or_else(|| item.id.to_owned(), |key| key.to_string());
-                            let selected = active_preset == item.id;
-                            let card = theme_preview_card(
+                            let custom_name = text::theme::CUSTOM.to_string();
+                            let custom_selected = active_preset == CUSTOM_PRESET;
+                            let custom_card = theme_preview_card(
                                 ui,
                                 theme,
                                 ThemePreviewCard {
-                                    name: &name,
-                                    palette: SegalPalette::from_colors(item.colors),
-                                    selected,
+                                    name: &custom_name,
+                                    palette: SegalPalette::from_colors(custom_colors),
+                                    selected: custom_selected,
                                     disabled: theme_disabled,
                                     description: Some(&theme_desc),
                                 },
                             );
-                            if selected {
-                                land(ui, page, rows::THEME, &card.button, theme_disabled);
-                            } else if !theme_disabled {
-                                page.tab_stop(&card.button);
+                            if !theme_disabled {
+                                page.tab_stop(&custom_card.button);
                             }
-                            if card.activated && !selected {
-                                chosen = Some(item.id.to_owned());
+                            if custom_card.activated && !custom_selected {
+                                chosen = Some(CUSTOM_PRESET.to_owned());
                             }
-                        }
-
-                        let custom_name = text::theme::CUSTOM.to_string();
-                        let custom_selected = active_preset == CUSTOM_PRESET;
-                        let custom_card = theme_preview_card(
-                            ui,
-                            theme,
-                            ThemePreviewCard {
-                                name: &custom_name,
-                                palette: SegalPalette::from_colors(custom_colors),
-                                selected: custom_selected,
-                                disabled: theme_disabled,
-                                description: Some(&theme_desc),
-                            },
-                        );
-                        if custom_selected {
-                            land(ui, page, rows::THEME, &custom_card.button, theme_disabled);
-                        } else if !theme_disabled {
-                            page.tab_stop(&custom_card.button);
-                        }
-                        if custom_card.activated && !custom_selected {
-                            chosen = Some(CUSTOM_PRESET.to_owned());
-                        }
-                    });
+                        });
+                    }
 
                     said_under(ui, theme, None, refusal.as_deref());
                 });

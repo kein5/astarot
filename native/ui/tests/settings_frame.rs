@@ -1398,7 +1398,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
     config.close();
     drop(_language);
 
-    // Appearance page with Custom theme selected (shows custom preview card + Base/Accent inputs)
+    // Appearance page with Custom theme selected (shows the current theme and Base/Accent inputs)
     // and UI size at 120% (shows live Display preview at scaled typography).
     {
         let _language = astarot_i18n::testing::use_language("ja");

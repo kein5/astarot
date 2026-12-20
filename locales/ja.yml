@@ -1266,6 +1266,7 @@ config_page:
             desc: "OSCが有効なVRChatがお使いのPCにあるかを表示し、見つからない間に送ったメッセージには「VRChatが見つかりません」と表示します。Discordの通話など、VRChatを使わないときはオフにしてください。オフの間もメッセージは送ります。"
         message_format_common:
             example_view:
+                legend: "プレビューの色の意味"
                 title: "プレビュー"
                 more_one: "ほかの例（{{count}}件）"
                 more_other: "ほかの例（{{count}}件）"

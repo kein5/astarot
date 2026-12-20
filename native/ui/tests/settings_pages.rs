@@ -412,6 +412,12 @@ fn a_message_format_shows_its_preview_and_its_texts() {
     // The preview of the default format: the original, then its translation on the next line.
     assert!(stage.says("Original + translation"));
     assert!(stage.says("Hello") && stage.says("こんにちは"));
+    let key = astarot_i18n::keys::config_page::others::message_format_common::example_view::AFFIXES.to_string();
+    assert!(!stage.says(&key));
+    stage.click(Role::Button, "Preview color key");
+    assert!(stage.says(&key));
+    stage.click(Role::Button, "Preview color key");
+    assert!(!stage.says(&key));
     // The examples kept for later are behind their own fold, for the format that is sent:
     // not shown until it is opened.
     assert!(!stage.says("Translation only (multi-language)"));
@@ -1459,6 +1465,8 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
 fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
+    assert!(stage.find(Role::Button, "Midnight").is_none());
+    stage.click(Role::Button, "Theme  Dark Plum");
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
     assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));

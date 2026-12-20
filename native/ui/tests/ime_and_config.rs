@@ -838,6 +838,16 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "使用フォント"]);
+    let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Dark Plum")).expect("current theme").0;
+    assert!(!named(&nodes, Role::Button).iter().any(|name| name == "Midnight"));
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Click,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: trigger,
+        data: None,
+    }));
+    for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
+    let nodes = ctx.accessibility().nodes;
     let buttons = named(&nodes, Role::Button);
     for preset in ["Dark Plum", "Midnight", "Lagoon", "Forest", "Rose", "Graphite", "Custom"] {
         assert!(buttons.iter().any(|name| name == preset), "{preset}: {buttons:?}");

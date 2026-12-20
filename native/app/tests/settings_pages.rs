@@ -1600,6 +1600,8 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
+    stage.tab_to(Role::Button, "Theme  Dark Plum");
+    stage.key(Key::Space);
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Dark Plum").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
