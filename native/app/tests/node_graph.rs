@@ -78,6 +78,10 @@ struct TestRealtime {
 
 impl TestRealtime {
     fn start() -> Self {
+        Self::with_options(|_| {})
+    }
+
+    fn with_options(setup: impl FnOnce(&mut CoreOptions)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Seed safe headless test config: no first-run modal, no OSC/update traffic.
         let seed = json!({
@@ -104,6 +108,9 @@ impl TestRealtime {
         options.services.ops.telemetry_forced_off = Arc::new(|| true);
         options.services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
         options.services.vr.steamvr_install = None;
+        options.services.gpu_memory = Arc::new(|| Ok(Vec::new()));
+        options.services.machine_memory = Arc::new(Default::default);
+        setup(&mut options);
         let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
         assert!(realtime.wait_ready(TIMEOUT), "realtime controller ready");
         Self { _dir: dir, realtime }
@@ -634,7 +641,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
 }
 
 #[test]
-fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mode_state() {
+fn idle_emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mode_state() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut app = run.build_app();
@@ -658,7 +665,7 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
         "when no runtime feature is live before StopAll, snapshot must stay empty instead of falling back to idle enabled nodes"
     );
 
-    // Decision set 422: unwired restore control and promise MUST NOT appear while stopped.
+    // An idle stop has no switches to restore.
     let tree = ctx.accessibility();
     assert!(
         tree.nodes
@@ -671,7 +678,7 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
             n.label()
                 .is_some_and(|l| l.contains("止める前に戻す") || l.contains("Restore before stop"))
         }),
-        "unwired restore button/promise must not be exposed in #2465"
+        "an idle snapshot must not offer a restart"
     );
     assert!(
         !tree.nodes.iter().any(|(_, n)| {
@@ -685,6 +692,7 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
 
     // Manually toggling a node ON during Emergency Stop must NOT discard `pre_stop_snapshot`!
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
     let mic_switch = ctx
         .accessibility()
         .nodes
@@ -704,7 +712,7 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
     );
     assert!(
         app.node_graph().has_pre_stop_snapshot(),
-        "manual toggle during emergency stop must preserve pre_stop_snapshot for follow-up restore"
+        "manual toggle during emergency stop must preserve pre_stop_snapshot"
     );
     assert_eq!(
         app.node_graph().pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
@@ -726,16 +734,140 @@ fn emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_safe_mo
     run.shutdown();
 }
 
-/// Follow-up specification (decision set 422, deferred to post-merge `settings.rs` / `panel.rs` wiring PR):
-/// Once host-wired Emergency Stop restore is implemented, this test verifies all 3 required cases:
-/// 1. Only non-consent routes that were active before Stop All are restarted through existing readiness checks.
-/// 2. Consent-gated routes (such as Talk AI) stay stopped and display a clear reason on card + notice.
-/// 3. Routes held back by real Safe Mode or failing to restart announce the real host result and retain
-///    `pre_stop_snapshot` so the user can retry.
+fn wait_for_graph(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, key: astarot_i18n::Key) {
+    let end = Instant::now() + TIMEOUT;
+    loop {
+        step_frames(ctx, target, app, 1);
+        let labels: Vec<_> = ctx.accessibility().nodes.iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned)).collect();
+        if labels.iter().any(|l| l.contains(&key.to_string())) { break; }
+        assert!(Instant::now() < end, "missing {key}: {labels:?}");
+    }
+}
+
 #[test]
-#[ignore = "deferred to follow-up PR (decision set 422): host-wired restore in settings.rs with real Safe Mode and consent-gated route holds"]
-fn emergency_stop_restore_follow_up_spec_restarts_non_consent_routes_and_keeps_snapshot_on_failure() {
-    unimplemented!("Implement in the post-merge integration follow-up PR alongside settings.rs host restore wiring");
+fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop() {
+    use astarot_core::config::keys;
+    use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
+
+    struct Translator {
+        available: AtomicBool,
+        resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl LocalTranslation for Translator {
+        fn load(&self, _: &LocalSetup) -> Result<(), LocalError> {
+            if !self.available.load(Ordering::SeqCst) { return Err(LocalError::Missing); }
+            self.resume.lock().unwrap().recv_timeout(TIMEOUT).expect("release translation after minimizing");
+            Ok(())
+        }
+        fn loaded(&self) -> Option<LocalSetup> { None }
+        fn translate(&self, _: &str, _: &str, _: &str) -> Result<String, LocalError> {
+            panic!("no text may leave the test")
+        }
+    }
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let (release, wait) = std::sync::mpsc::channel();
+    let translator = Arc::new(Translator {
+        available: AtomicBool::new(false),
+        resume: std::sync::Mutex::new(wait),
+    });
+    let run = TestRealtime::with_options(|options| {
+        options.services.machine_memory = Arc::new(|| astarot_core::controller::resource_budget::Machine {
+            gpu: None, ram: Some(256 * 1024 * 1024),
+        });
+        let local = translator.clone();
+        options.services.translation.local = Arc::new(move |_| local.clone());
+        options.services.translation.weight_available = Arc::new(|_| true);
+    });
+    let config = run.realtime.config();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    // Set runtime flags only. No microphone or network service starts.
+    config.write(keys::SAFE_MODE, false).unwrap();
+    config.write(keys::ENABLE_TRANSLATION, true).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_FAILED);
+    assert!(app.node_graph().has_pre_stop_snapshot() && app.node_graph().has_stop_receipt());
+    save_offscreen_png(&target, "failed.png");
+    if ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("OK")) {
+        click_access_node(&mut ctx, &mut target, &mut app, "OK");
+    }
+    translator.available.store(true, Ordering::SeqCst);
+    config.write(keys::SAFE_MODE, true).unwrap();
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_BUDGET);
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    assert!(app.node_graph().has_pre_stop_snapshot());
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::stage2::STATUS_PREFIX_SAFE_MODE.to_string()))));
+    save_offscreen_png(&target, "budget.png");
+    app.node_graph_mut().drawer = DetailDrawer::Node("tx.chat".into());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::stage2::INSPECTOR_STATUS_SAFE_MODE);
+    save_offscreen_png(&target, "budget-inspector.png");
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    config.write(keys::SAFE_MODE, false).unwrap();
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    let next = app.poll_project_switch();
+    release.send(()).unwrap();
+    assert!(next.is_some(), "a pending recovery must schedule a background wake");
+    // All windows minimized after release. Only the background timer can advance the queue.
+    let end = Instant::now() + TIMEOUT;
+    while let Some(wait) = app.poll_project_switch() {
+        assert!(Instant::now() < end, "background recovery stalled");
+        std::thread::sleep(wait);
+    }
+    assert!(config.read(keys::ENABLE_TRANSLATION), "translation must resume before another frame");
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_DONE);
+    assert!(config.read(keys::ENABLE_TRANSLATION));
+    assert!(!app.node_graph().has_stop_receipt());
+    save_offscreen_png(&target, "resumed.png");
+
+    // The panel must see the restored switch and stop it with the same snapshot semantics.
+    let panel = astarot_ui::settings::control_panel_window();
+    let windows = [cpui::Window::MAIN, panel];
+    ctx.set_windows(panel, &windows);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    ctx.set_windows(cpui::Window::MAIN, &windows);
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    config.write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_CHANGED);
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
+    run.shutdown();
+}
+
+#[test]
+fn emergency_stop_restore_keeps_the_external_mic_route_off_and_explains_why() {
+    use astarot_core::config::keys;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    config.write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
+    config.write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_CONSENT);
+    assert!(ng::RESTORE_CONSENT.to_string().contains("同意待ちの経路"));
+    assert!(!config.read(keys::ENABLE_TRANSCRIPTION_SEND));
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::RESTORE_CARD.to_string()))));
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "held.png");
+    run.shutdown();
 }
 
 #[test]
@@ -992,9 +1124,9 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
     ] {
         let theme = SegalTheme::dark_studio();
         let mut view = NodeGraphView::new();
-        view.canvas.animate_active_edges = animate;
         let mut vs = GraphViewState::default();
         vs.last_plan_id = 99;
+        vs.animate_edges = animate;
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
         view.restore_view_state(vs, &projects);
         let mut host = LargeGraphHost {
@@ -1356,5 +1488,27 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     assert!(core.running_workflow().is_none());
     assert_eq!(core.active_project(), Some(saved));
     assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
+
+#[test]
+fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation() {
+    use astarot_core::config::keys;
+    use astarot_platform::{AppCommand, HotkeyId};
+
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    config.write(keys::ENABLE_TRANSLATION, true).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
+    assert!(app.node_graph().has_stop_receipt());
+    assert!(app.node_graph().has_pre_stop_snapshot());
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
     run.shutdown();
 }
