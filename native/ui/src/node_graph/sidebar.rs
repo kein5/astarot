@@ -298,7 +298,10 @@ impl NodeGraphViewState {
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
                     } else if !cx.audience.any_live() {
-                        Some((ng::LIVE_STRIP_IDLE, ng::LIVE_STRIP_IDLE))
+                        // Keep the idle state in the accessibility tree without painting a label.
+                        ui.canvas(1., 1.).aria_role(Role::Status)
+                            .aria_label(ng::LIVE_STRIP_IDLE.to_string()).paint(|_| {});
+                        None
                     } else {
                         None
                     };
