@@ -162,6 +162,8 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 #[derive(Default)]
 struct Toggle {
     shown: [bool; 2],
+    /// An OFF notice waiting for the worker slot. A new generation supersedes it.
+    deferred_reason: [Option<(u64, String)>; 2],
     /// A session that starts again on the Device page's new choice (#1510): the switch shows on
     /// until the new one has started or failed, so the end of the old one changes nothing. The
     /// restart lifts it under the same lock as it tells the switch its outcome.
@@ -885,14 +887,21 @@ impl Core {
             return false;
         }
         let dir = direction(source);
-        let active = {
+        let (active, reason) = {
             let state = self.realtime().state();
-            // Keep the previous indication until the OS confirms exit.
-            // This does not authorize any further delivery.
+            let generation = state.generation[i];
+            let deferred = toggle.deferred_reason[i].take().filter(|(at, _)| *at == generation);
+            let reason = reason.or_else(|| deferred.map(|(_, code)| code));
+            // Even a second stop on an empty worker slot can briefly hold its lock.
+            // Keep the indication until exit is confirmed, without authorizing delivery.
+            // The ended callback may no longer know why this generation stopped.
             if state.owners[i].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping()) {
+                if toggle.shown[i] {
+                    toggle.deferred_reason[i] = reason.map(|code| (generation, code));
+                }
                 return false;
             }
-            Self::realtime_active(&state, source)
+            (Self::realtime_active(&state, source), reason)
         };
         if active != toggle.shown[i] {
             toggle.shown[i] = active;
@@ -2825,6 +2834,32 @@ mod tests {
 
     #[test]
     fn endpoint_loss_stop_reports_reason_before_ended_callback_can_clear_toggle() {
+        check_endpoint_loss(LossOrder::Immediate);
+    }
+
+    #[test]
+    fn endpoint_loss_survives_a_concurrent_stop_holding_the_empty_worker_slot() {
+        check_endpoint_loss(LossOrder::Ended);
+    }
+
+    #[test]
+    fn a_later_manual_stop_discards_the_deferred_endpoint_loss() {
+        check_endpoint_loss(LossOrder::ManualStop);
+    }
+
+    #[test]
+    fn a_restart_without_an_owner_reports_the_deferred_endpoint_loss_once() {
+        check_endpoint_loss(LossOrder::Restart);
+    }
+
+    enum LossOrder {
+        Immediate,
+        Ended,
+        Restart,
+        ManualStop,
+    }
+
+    fn check_endpoint_loss(order: LossOrder) {
         struct Record(Mutex<Vec<(u16, Option<String>, Value)>>);
         impl crate::dispatch::Output for Record {
             fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
@@ -2848,21 +2883,49 @@ mod tests {
         };
         let config = crate::config::Config::open_with(env, crate::config::secrets::MemoryStore::new());
         let core = Core::new(config, Arc::new(crate::log::Log::disabled()), out.clone(), super::super::Services::default());
-        let _session = place_session(&core, Source::Mic);
+        let session = place_session(&core, Source::Mic);
+        assert!(!session.uses_caption_child());
         let old_gen = core.realtime().state().generation[0];
         core.realtime().toggle().shown[0] = true;
 
-        core.stop_realtime_for_endpoint_loss(Source::Mic, 0, UiErrorCode::RealtimeDeviceMissing.as_str());
+        let lose = || core.stop_realtime_for_endpoint_loss(Source::Mic, 0, UiErrorCode::RealtimeDeviceMissing.as_str());
+        if matches!(order, LossOrder::Immediate) {
+            lose();
+        } else {
+            // Delivery can call request_stop again as it wakes. Freeze that thread
+            // inside Worker::stop, before the follow thread checks pending().
+            session.hold_worker_slot(|| {
+                std::thread::scope(|scope| scope.spawn(lose).join().unwrap());
+                assert!(!core.realtime_session_on(Source::Mic));
+                assert!(core.realtime().toggle().shown[0]);
+                assert!(out.0.lock().unwrap().is_empty());
+                if matches!(order, LossOrder::ManualStop) {
+                    core.disable_realtime_toggle(Source::Mic);
+                }
+            });
+        }
+        if matches!(order, LossOrder::Restart) {
+            let ticket = core.microphone.recognition(Source::Mic).unwrap();
+            core.restart_realtime(Source::Mic, &ticket);
+            assert!(!core.realtime().toggle().shown[0]);
+        }
         core.realtime_ended(Source::Mic, old_gen);
+        // A second publisher must not repeat the notice.
+        core.publish_realtime_toggle(Source::Mic, None);
 
         let lines = out.0.lock().unwrap();
-        assert!(
-            lines.iter().any(|(status, ep, val)| {
+        if matches!(order, LossOrder::ManualStop) {
+            assert_eq!(&*lines, &[(200, Some("/set/disable/transcription_send".into()), json!(false))]);
+            return;
+        }
+        assert_eq!(
+            lines.iter().filter(|(status, ep, val)| {
                 *status == 400
                     && ep.as_deref() == Some("/set/enable/transcription_send")
                     && val["details"]["reason"] == UiErrorCode::RealtimeDeviceMissing.as_str()
-            }),
-            "expected 400 realtime_device_missing notice, got: {lines:?}"
+            }).count(),
+            1,
+            "expected one 400 realtime_device_missing notice, got: {lines:?}"
         );
         assert!(
             !lines.iter().any(|(status, ep, _)| *status == 200 && ep.as_deref() == Some("/set/disable/transcription_send")),
