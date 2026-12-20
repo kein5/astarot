@@ -1373,6 +1373,29 @@ impl Voice {
         }
     }
 
+    pub(crate) fn workflow_voice_idle(&self) -> bool {
+        !self.speech_active() && self.direct_idle() && self.audition.status()["state"] == "idle"
+            && !self.recorder.busy() && self.voicevox.placement().is_none() && self.voicevox.left_running().is_empty()
+    }
+
+    pub(crate) fn runtime_generation(&self) -> u64 {
+        self.runtimes.generation()
+    }
+
+    pub(crate) fn runtime_idle(&self) -> Option<bool> {
+        self.runtimes.idle()
+    }
+
+    pub(crate) fn stop_workflow_voice(&self, core: &Core, generation: u64, current: impl Fn() -> bool) -> bool {
+        if !current() { return false; }
+        self.stop_voice(core);
+        if !current() { return false; }
+        self.recorder.stop();
+        if !current() { return false; }
+        self.voicevox.stop();
+        self.runtimes.cancel_active(generation, current)
+    }
+
     fn stop_voice(&self, core: &Core) -> Reply {
         self.bus.cancel();
         self.audition.stop();
@@ -2195,6 +2218,13 @@ impl Core {
         self.voice().is_some_and(|voice| voice.speaks_into_virtual_mic())
     }
 
+    /// Only the switches that are on, without reservations for model preparation.
+    pub(super) fn running_voice_switches(&self) -> (bool, bool) {
+        self.voice().map_or((false, false), |voice| {
+            (voice.bus.tts_enabled(), voice.direct.converting_options().is_some())
+        })
+    }
+
     /// Voice destinations shown in the workflow editor (virtual microphone, local speakers).
     pub fn voice_output_routes(&self) -> (bool, bool) {
         let virtual_mic = self.speaks_into_virtual_mic();
@@ -2735,11 +2765,14 @@ mod tests {
 
         let attempt = Arc::new(AtomicBool::new(false));
         voice.owner.lock().unwrap().attempts.push(Arc::clone(&attempt));
+        assert!(core.running_features()[4], "an already enabled bus remains on");
         let starting = core.voice_budget();
         assert_eq!((starting.tts_on, starting.tts_roles), (true, roles.clone()), "a start under way reads its roles in");
 
         assert!(voice.bus.set_enabled(false, None));
         assert_eq!(core.voice_budget().tts_on, true, "off with a start under way: it counts until the start ends");
+        assert!(core.active_features()[4]);
+        assert!(!core.running_features()[4], "preparing speech alone must not request a restart");
         voice.owner.lock().unwrap().attempts.clear();
         assert_eq!(core.voice_budget().tts_on, false);
     }

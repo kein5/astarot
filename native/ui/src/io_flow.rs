@@ -458,6 +458,8 @@ pub enum FileAction {
     Recover(String),
 }
 
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartPrompt, StartResult, StopReport, StopState, StopTargets};
+
 pub enum ProjectAction {
     Apply(Box<Project>),
     StopAll,
@@ -467,6 +469,8 @@ struct Switching {
     _hold: astarot_core::controller::messages::plan::files::FileStartHold,
     action: ProjectAction,
     stop: ProjectStop,
+    targets: Option<StopTargets>,
+    resources: Option<std::sync::mpsc::Receiver<StopReport>>,
     deadline: Instant,
 }
 
@@ -537,6 +541,8 @@ pub struct IoFlow {
     estimates: Vec<String>,
     pub(crate) graph_memory: Option<(u64, Option<u64>)>,
     switching: Option<Switching>,
+    prompt: Option<Box<StartPrompt>>,
+    pub stop_report: Option<StopReport>,
     notice: Option<astarot_i18n::Key>,
     flow: Option<Value>,
     flow_read: RequestSlot,
@@ -686,7 +692,57 @@ impl IoFlow {
         result.ok()
     }
 
+    /// All start surfaces use the same confirmation and stop-before-commit sequence.
+    pub fn start_workflow(&mut self, controller: &RealtimeController, draft: Project,
+        answer: Option<(&StartPrompt, StartChoice)>) -> std::io::Result<StartResult> {
+        if self.switching.is_some() { return Err(std::io::ErrorKind::WouldBlock.into()); }
+        let result = controller.backend().core().start_workflow(draft, answer)?;
+        if let StartResult::Ready(candidate) = &result {
+            self.library = None;
+            self.begin_switch(controller, ProjectAction::Apply(candidate.clone()));
+        }
+        Ok(result)
+    }
+
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
+        if let ProjectAction::Apply(project) = action {
+            match self.start_workflow(controller, *project, None) {
+                Ok(StartResult::Confirm(prompt)) if !prompt.dirty => self.prompt = Some(prompt),
+                Ok(StartResult::Ready(_)) => (),
+                _ => {
+                    self.notice = Some(text::INVALID_PROJECT);
+                    self.library = None;
+                }
+            }
+        } else {
+            self.prompt = None;
+            if !self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll)) {
+                self.begin_switch(controller, action);
+            }
+        }
+    }
+
+    pub(crate) fn confirm_switch(&mut self, ui: &mut cpui::Ui<'_>, theme: &segal_cpui::SegalTheme,
+        controller: &RealtimeController, requested: bool) {
+        const KEY: &str = "workflow-switch";
+        if requested && self.prompt.is_some() { ui.open_dialog(KEY); }
+        if !ui.is_dialog_open(KEY) { return; }
+        let Some(prompt) = self.prompt.take() else { ui.close_dialog(KEY); return };
+        let name = |p: &Project| if p.id == 0 { text::PROJECT_DEFAULT.to_string() } else { p.name.clone() };
+        let Some(before) = &prompt.stopping else { ui.close_dialog(KEY); return };
+        let detail = tr!(text::SWITCH_WORKFLOW, before = name(before), after = name(&prompt.starting)).to_string();
+        if crate::confirm::ask(ui, theme, KEY, &text::APPLY_PLAN.to_string(), Some(&detail), &text::APPLY_PLAN.to_string()) {
+            if self.start_workflow(controller, prompt.starting.clone(), Some((&prompt, StartChoice::UseSaved))).is_err() {
+                self.notice = Some(text::INVALID_PROJECT);
+                self.library = None;
+            }
+            ui.waker().wake();
+        } else if ui.is_dialog_open(KEY) {
+            self.prompt = Some(prompt);
+        }
+    }
+
+    fn begin_switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
         self.file_notice = None;
         if let ProjectAction::Apply(project) = &action
             && !controller.backend().core().can_select_project(project)
@@ -697,8 +753,20 @@ impl IoFlow {
         }
         let hold = controller.backend().core().hold_file_starts();
         let stop = controller.stop_project();
+        let deadline = Instant::now() + ProjectStop::TIMEOUT;
+        let targets = matches!(action, ProjectAction::StopAll)
+            .then(|| controller.backend().core().workflow_stop_targets(Some(deadline)));
+        let resources = targets.map(|targets| {
+            self.stop_report = None;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let core = controller.backend().core().clone();
+            let _ = std::thread::Builder::new().name("workflow-stop".into()).spawn(move || {
+                let _ = tx.send(core.stop_workflow_targets(targets));
+            });
+            rx
+        });
         self.switching =
-            Some(Switching { _hold: hold, action, stop, deadline: Instant::now() + ProjectStop::TIMEOUT });
+            Some(Switching { _hold: hold, action, stop, targets, resources, deadline });
         self.notice = Some(text::STOPPING);
     }
 
@@ -707,11 +775,27 @@ impl IoFlow {
         self.notice.filter(|key| *key == text::STOPPING || *key == text::STOP_FAILED)
     }
 
+    pub(crate) fn last_stop(&self) -> Option<(u64, bool)> {
+        self.last_stop
+    }
+
     pub fn finish_switch(&mut self, controller: &RealtimeController) -> bool {
         let Some(mut change) = self.switching.take() else { return false };
         let core = controller.backend().core();
         use crate::core_link::talk_ai::Phase;
         let talk = controller.link().talk_ai();
+        if let Some(rx) = change.resources.as_ref() {
+            use std::sync::mpsc::TryRecvError;
+            self.stop_report = Some(match rx.try_recv() {
+                Ok(report) => report,
+                Err(TryRecvError::Empty) if Instant::now() < change.deadline => {
+                    self.switching = Some(change);
+                    return true;
+                }
+                Err(_) => StopReport::default(),
+            });
+            change.resources = None;
+        }
         let progress = change.stop.poll(controller.link(), change.deadline, &talk);
         self.notice = Some(match progress {
             StopProgress::Waiting => {
@@ -719,6 +803,11 @@ impl IoFlow {
                 return true;
             }
             StopProgress::Failed => {
+                if matches!(change.action, ProjectAction::StopAll)
+                    && (core.active_features().contains(&true) || core.talk_ai_active() || core.saving_files() || core.recording_phrase())
+                {
+                    self.stop_report.get_or_insert_default().routes = StopState::StillRunning;
+                }
                 self.stop_seq = self.stop_seq.wrapping_add(1);
                 self.last_stop = Some((self.stop_seq, false));
                 text::STOP_FAILED
@@ -730,12 +819,20 @@ impl IoFlow {
             StopProgress::Confirmed(epoch) => {
                 let stopped = matches!(talk.phase, Phase::Idle | Phase::Failed)
                     && !core.active_features().contains(&true) && !core.recording_phrase() && !core.talk_ai_active() && !core.saving_files();
-                if !stopped {
+                let complete = if let Some(targets) = change.targets {
+                    let report = self.stop_report.get_or_insert_default();
+                    report.routes = if !stopped { StopState::StillRunning }
+                        else if core.finish_workflow_stop(epoch) { StopState::Stopped }
+                        else { StopState::Unconfirmed };
+                    core.recheck_workflow_stop(targets, report);
+                    report.complete()
+                } else { stopped };
+                if !complete {
                     self.stop_seq = self.stop_seq.wrapping_add(1);
                     self.last_stop = Some((self.stop_seq, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
-                    if core.select_project(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
+                    if core.activate_workflow(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
                     self.stop_seq = self.stop_seq.wrapping_add(1);
                     self.last_stop = Some((self.stop_seq, true));

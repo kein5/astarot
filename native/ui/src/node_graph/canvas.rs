@@ -788,7 +788,7 @@ impl GraphCanvas {
                                 (lx, ly),
                                 camera.zoom,
                                 title,
-                                glyph,
+                                |p, center, color| super::card_frame::draw_kind_icon(p, glyph, center, color),
                                 color,
                                 in_c,
                                 out_c,
@@ -1654,6 +1654,7 @@ fn render_node_widget(
         .collect();
 
     let title = meta.title.clone();
+    let level = meta.level;
     let status_line = meta.status_line.clone();
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
@@ -1702,7 +1703,6 @@ fn render_node_widget(
 
                 let spec = CardFrameSpec {
                     title: &title,
-                    icon_glyph,
                     icon_color,
                     needs_confirm_badge: needs_confirm,
                     toggle_on,
@@ -1714,12 +1714,11 @@ fn render_node_widget(
                     show_detail,
                     status_tone: card_state.tone(),
                     status_text: &status_line,
-                    // Never fabricate mock audio meter values; stays None until real RMS stream is wired.
-                    level_meter: None,
+                    level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                 };
-                paint_card_frame(p, &theme_copy, &spec);
+                paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
             });
             result = Some(resp);
         });

@@ -3,7 +3,7 @@
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
-    ADDABLE_NODE_KINDS, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
+    ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
     category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
 };
 use astarot_i18n::keys::node_graph as ng;
@@ -23,6 +23,7 @@ use super::search::normalize_search;
 pub enum NodeCardState {
     Running,
     StoppedBySafeMode,
+    ConsentRequired,
     InputDisconnected,
     StoppedByWorkflow,
     EmergencyStopped,
@@ -33,7 +34,7 @@ impl NodeCardState {
     pub fn tone(self) -> CardStatusTone {
         match self {
             Self::Running => CardStatusTone::Active,
-            Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
             Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
         }
     }
@@ -195,6 +196,16 @@ fn format_compute_device(raw: &str) -> String {
     }
 }
 
+pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
+    node
+        .settings
+        .get("route")
+        .and_then(serde_json::Value::as_str)
+        .map(|rid| project.routes.get(rid).translate)
+        .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
 /// Builds the real configuration summary (1 line, no fabricated values) for one node.
 pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
     match node.kind.as_str() {
@@ -237,14 +248,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             }
         }
         "core.translate" => {
-            let translate_on = node
-                .settings
-                .get("route")
-                .and_then(serde_json::Value::as_str)
-                .map(|rid| project.routes.get(rid).translate)
-                .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
-                .unwrap_or(true);
-            if !translate_on {
+            if !translation_enabled(node, project) {
                 return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
             }
             let langs = project.languages();
@@ -380,6 +384,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
         }
@@ -697,6 +702,19 @@ pub struct PendingConsent {
     pub checks: [bool; 3],
 }
 
+impl PendingConsent {
+    /// Apply approval to a candidate so a failed edit cannot grant permission.
+    pub(crate) fn approve(&self, candidate: &mut Project) -> Result<bool, GraphEditError> {
+        let node = candidate.graph.nodes.iter_mut().find(|n| n.id == self.node_id)
+            .ok_or_else(|| GraphEditError::MissingNode(self.node_id.clone()))?;
+        node.confirm_consent();
+        match self.route {
+            Some(route) => candidate.set_route_enabled(route, true),
+            None => candidate.graph.set_node_enabled(&self.node_id, true),
+        }
+    }
+}
+
 /// Outcome of rendering the first-time confirmation dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConsentAction {
@@ -722,10 +740,7 @@ pub fn show_consent_dialog(
     )
     .to_string();
 
-    ui.column()
-        .absolute()
-        .left(0.0)
-        .top(0.0)
+    ui.scroll()
         .fill()
         .bg(theme.palette.canvas.alpha(0.68))
         .items_center()
@@ -743,7 +758,7 @@ pub fn show_consent_dialog(
                     ui.text(tr!(ng::stage2::CONSENT_TITLE))
                         .text_size(theme.typography.subheading)
                         .font_weight(FontWeight::SEMIBOLD);
-                    ui.text(&meta_line)
+                    ui.text(&meta_line).w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
 
@@ -795,7 +810,7 @@ pub fn show_consent_dialog(
                             .children(|ui| {
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
-                                        ui.checkbox(&mut pending.checks[i], label);
+                                        crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false);
                                     });
                                 }
                             });
@@ -803,7 +818,8 @@ pub fn show_consent_dialog(
                         status_readout(ui, theme, ReadoutTone::Info, &note);
 
                         let all_checked = pending.checks.iter().all(|c| *c);
-                        ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                        let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
+                        buttons.w_fill().gap(theme.spacing.small).children(|ui| {
                             let cancel = ui
                                 .button(tr!(ng::stage2::CONSENT_CANCEL))
                                 .small()

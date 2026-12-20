@@ -86,6 +86,11 @@ class KeepRevisions(unittest.TestCase):
         for offer in offered:
             self.assertEqual(pinned[offer["name"]], ledger.get(offer["name"]), offer["name"])
 
+    def test_a_refresh_keeps_haas_1_0_and_omits_1_5_pending_review(self):
+        data = snapshot(model("haas-ja-v1.0", OLD), model("haas-ja-v1.5", NEW))
+        result = speechcpp_models.normalize(data, data["version"])
+        self.assertEqual([row["name"] for row in result["models"]], ["haas-ja-v1.0"])
+
     def test_the_written_snapshot_is_what_the_check_accepts(self):
         current = speechcpp_models.current()
         normalized = speechcpp_models.normalize(copy.deepcopy(current), current["version"])

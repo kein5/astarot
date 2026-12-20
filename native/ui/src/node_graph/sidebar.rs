@@ -521,7 +521,7 @@ impl NodeGraphViewState {
             Some(flow_text::STOPPING)
         } else if failed {
             Some(words::UNCONFIRMED)
-        } else if self.emergency_stopped {
+        } else if self.has_stop_receipt() {
             Some(ng::EMERGENCY_STOPPED_BANNER)
         } else if a.recording_phrase {
             Some(flow_text::RECORDING_NOW)
@@ -748,21 +748,27 @@ impl LiveAudienceSummary {
         };
         let core = controller.backend().core();
         summary.recording_phrase = core.recording_phrase();
-        // Active feature order from `Core::active_features`:
+        // Running feature order from `Core::running_features`:
         // [translation, mic_input, listening, chat_reading, tts, rvc]
-        let active = core.active_features();
+        let active = core.running_features();
         let mic_on = active[1];
         let listening_on = active[2];
         let ocr_on = active[3];
         let tts_on = active[4];
         let rvc_on = active[5];
         let send_to_chatbox = core.config().read(keys::SEND_MESSAGE_TO_VRC);
-        let mic_chatbox_route_on = project.routes.get("mic_chatbox").on;
+        let default = core.default_project();
+        let enabled = |id: &str| default.routes.get(id).on && project.routes.get(id).on;
+        let mic_chatbox_route_on = enabled("mic_chatbox");
+        summary.mic_live = mic_on;
+        summary.translation_live = active[0];
+        summary.talk_live = core.talk_ai_active();
+        summary.manual_chat_live = core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
         summary.mic_chatbox_live = mic_chatbox_live;
         summary.tts_live = tts_on;
         summary.rvc_live = rvc_on;
-        if mic_chatbox_live {
+        if mic_chatbox_live || summary.manual_chat_live {
             summary.active_routes.push(words::CHAT.to_string());
             summary.has_external_audience = true;
         }
@@ -780,7 +786,7 @@ impl LiveAudienceSummary {
         }
         // A live processor with no confirmed output is not evidence of privacy.
         if ((tts_on || rvc_on) && !summary.local_speaker_live && !summary.virtual_mic_live)
-            || core.talk_ai_active()
+            || summary.talk_live
             || (mic_on && !mic_chatbox_live)
         {
             summary.active_routes.push(words::UNCERTAIN.to_string());

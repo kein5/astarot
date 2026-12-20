@@ -379,6 +379,7 @@ pub struct FeatureSwitches {
     captions: Value,
     captions_read: RequestSlot,
     recorder_level: Option<f64>,
+    speaker_level: Option<f64>,
     recorder_read: RequestSlot,
     asked: Option<Instant>,
     level_asked: Option<Instant>,
@@ -387,6 +388,7 @@ pub struct FeatureSwitches {
     /// Whether the core has answered what the switches miss, and the voice changer's state:
     /// before both, a press that turns a switch on waits.
     readiness_known: bool,
+    readiness_revision: u64,
     /// The switches a press asked to turn on before the core's answers were in, in the order
     /// they were pressed.
     queued: Vec<Feature>,
@@ -418,6 +420,17 @@ impl FeatureSwitches {
         ready
     }
 
+    /// Discard a read started before the previous switch changed the resource budget.
+    pub(crate) fn refresh_for_restore(&mut self, link: &CoreLink) -> u64 {
+        self.readiness.cancel();
+        self.readiness.send(link, &endpoint::get_data("feature_readiness"), None);
+        self.readiness_revision
+    }
+
+    pub(crate) fn refreshed_since(&self, revision: u64) -> bool {
+        self.is_known() && self.readiness_revision != revision
+    }
+
     /// Once a frame: takes the answers that came and reads the state again when it is due.
     /// Sends nothing before the core is ready.
     pub fn poll(&mut self, link: &CoreLink, now: Instant, inputs: &SwitchInputs<'_>) {
@@ -427,6 +440,7 @@ impl FeatureSwitches {
         {
             self.blocks = answer.iter().filter_map(|(id, value)| Some((id.clone(), Block::parse(value)?))).collect();
             self.readiness_known = true;
+            self.readiness_revision = self.readiness_revision.wrapping_add(1);
         }
         if let Some(reply) = self.direct_read.poll(link)
             && let Ok(state) = reply.outcome
@@ -459,6 +473,7 @@ impl FeatureSwitches {
         if let Some(reply) = self.recorder_read.poll(link)
             && let Ok(levels) = reply.outcome
         {
+            self.speaker_level = levels.get("speaker").and_then(Value::as_f64).filter(|level| *level >= 0.0);
             self.recorder_level = levels.get("mic").and_then(Value::as_f64).filter(|level| *level >= 0.0);
         }
         for (feature, switch) in [(Feature::Listening, &mut self.listening), (Feature::ChatReading, &mut self.chat_reading)] {
@@ -520,14 +535,17 @@ impl FeatureSwitches {
         if !mic_runs {
             self.recorder_level = None;
         }
-        let every = if mic_runs { LEVEL_EVERY } else { POLL_EVERY };
+        if !self.listening.on {
+            self.speaker_level = None;
+        }
+        let every = if mic_runs || self.listening.on { LEVEL_EVERY } else { POLL_EVERY };
         self.level_every = every;
         if self.level_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every) {
             self.level_asked = Some(now);
             if !self.captions_read.is_pending() {
                 self.captions_read.send(link, &endpoint::get_data("realtime_asr_state"), None);
             }
-            if mic_runs && !self.recorder_read.is_pending() {
+            if (mic_runs || self.listening.on) && !self.recorder_read.is_pending() {
                 self.recorder_read.send(link, &endpoint::get_data("recorder_level"), None);
             }
         }
@@ -644,6 +662,16 @@ impl FeatureSwitches {
     /// Every switch, in order.
     pub fn views(&self, inputs: &SwitchInputs<'_>, now: Instant) -> Vec<SwitchView> {
         Feature::ALL.iter().map(|feature| self.view(*feature, inputs, now)).collect()
+    }
+
+    pub(crate) fn speaker_meter(&self) -> Option<f32> {
+        if !self.listening.on { return None; }
+        self.captions.get("speaker")
+            .filter(|s| s["state"] == "ready")
+            .and_then(|s| s["level"].as_f64())
+            .or(self.speaker_level)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .map(|v| (v / LEVEL_MAX).clamp(0.0, 1.0) as f32)
     }
 
     /// Mic input's words under its name and its level: from the captions while they run, and
@@ -929,6 +957,19 @@ mod tests {
             names,
             ["Translation", "Mic input", "Listening", "Chat reading (OCR)", "Text to speech (TTS)", "Voice changer (RVC)"]
         );
+    }
+
+    #[test]
+    fn speaker_meter_needs_a_live_source_and_a_real_sample() {
+        let mut switches = FeatureSwitches::new();
+        switches.listening.on = true;
+        assert_eq!(switches.speaker_meter(), None);
+        switches.speaker_level = Some(500.0);
+        assert_eq!(switches.speaker_meter(), Some(0.25));
+        switches.captions = serde_json::json!({"speaker":{"state":"ready", "level":1000}});
+        assert_eq!(switches.speaker_meter(), Some(0.5));
+        switches.listening.on = false;
+        assert_eq!(switches.speaker_meter(), None);
     }
 
     #[test]

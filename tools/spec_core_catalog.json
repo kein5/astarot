@@ -4690,6 +4690,7 @@
       "key": "HOTKEYS",
       "kind": "immediate",
       "default": {
+        "stop_all": null,
         "open_quick_chat": null,
         "toggle_vrct_visibility": null,
         "toggle_translation": null,
@@ -5625,6 +5626,16 @@
       "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "WORKFLOW_CARD_DISMISSED",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "WORKFLOW_SIDEBAR_COLLAPSED",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SELECTED_PLAMO_MODEL",
