@@ -3541,6 +3541,7 @@ io_flow:
     edge_off: "Off"
     with_translation: "Include translation"
     running_plan: "{{name}} · {{count}} active"
+    processing_chat: "Processing typed chat"
     idle_plan: "{{name}} · stopped"
     file_options: "Save copies to files"
     file_mic: "Microphone"
