@@ -750,11 +750,17 @@ fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
 }
 
 fn haas_pair(folder: &Folder, free: u64, mode: &str) -> SpeechServers {
+    haas_with_launch(folder, free, mode, |_| {})
+}
+
+fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOnce(&mut Launch)) -> SpeechServers {
     let binary = folder.0.join(format!("speech{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(FAKE, &binary).unwrap();
     let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
     std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
-    let servers = SpeechServers::new(Launch::fixed(binary), None);
+    let mut launch = Launch::fixed(binary);
+    configure(&mut launch);
+    let servers = SpeechServers::new(launch, None);
     servers.start(Profile::Asr, options(folder, mode, Profile::Asr, Some("diarization")), 0).unwrap();
     wait_for(|| servers.binding(Profile::Asr).is_ok());
     servers
@@ -853,5 +859,51 @@ fn a_crashed_preview_cannot_end_or_replace_either_recognizer() {
     wait_for(|| next.health().state == State::Stopped);
     assert!(next.close(SECOND));
     assert_eq!(servers.binding(listening).unwrap(), separate);
+    assert!(servers.close(SECOND));
+}
+
+#[test]
+fn a_timed_out_preview_is_rechecked_before_stop_all_or_restart_can_succeed() {
+    check_preview_recovery(true);
+}
+
+#[test]
+fn restarting_asr_rechecks_a_timed_out_preview_without_another_stop() {
+    check_preview_recovery(false);
+}
+
+fn check_preview_recovery(retry_stop: bool) {
+    let folder = Folder::new();
+    let held = held_process();
+    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+        launch.slow_preview_end = Some(held.clone());
+        launch.end_check_limit = Duration::ZERO;
+    });
+    let profile = Profile::Asr;
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    let pid = preview.pid().unwrap();
+    preview.stop();
+    wait_for(|| preview.health().error_code == Some(Code::SpeechServerCleanupUnconfirmed));
+    assert!(!preview.close(SECOND));
+    assert_eq!(servers.start_preview(1).err(), Some(Code::SpeechServerBusy));
+    let limit = servers.next_owner();
+    let stop_all = || servers.stop_before(limit, SECOND, || true, |_, _| {});
+    let opts = options(&folder, "haas", profile, None);
+    let restart = || servers.start(profile, opts.clone(), servers.profile_state(profile).generation);
+    assert!(!stop_all());
+    assert_eq!(servers.profile_state(profile).health.state, State::Stopped);
+    assert!(!stop_all());
+    assert_eq!(restart().err(), Some(Code::SpeechServerBusy));
+    drop(preview);
+    held.store(false, Ordering::SeqCst);
+    if retry_stop {
+        assert!(stop_all(), "the parent must be able to confirm the same preview is gone");
+    }
+    restart().unwrap();
+    assert!(gone(pid));
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(stop_all(), "the old stop must not reach the replacement");
+    assert!(servers.binding(profile).is_ok());
     assert!(servers.close(SECOND));
 }

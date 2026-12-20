@@ -59,10 +59,14 @@ impl SpeechServer {
             device: device.clone(),
             ..StartOptions::default()
         };
+        let mut launch = self.inner.launch.clone();
+        if let Some(held) = launch.slow_preview_end.take() {
+            launch.slow_end = Some(held);
+        }
         let child = Arc::new(Self::with_preview_device(
             Profile::Asr,
             options,
-            self.inner.launch.clone(),
+            launch,
             Hooks::default(),
             Some(device.clone()),
         ));

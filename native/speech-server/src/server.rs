@@ -145,6 +145,8 @@ pub struct Launch {
     /// ended it, as a process that is slow to end on a loaded PC (#1786). The process itself ends
     /// as any other. None in the app.
     pub slow_end: Option<Arc<AtomicBool>>,
+    /// Like slow_end, but only for the private preview while the ordinary server ends normally.
+    pub slow_preview_end: Option<Arc<AtomicBool>>,
 }
 
 impl Launch {
@@ -169,6 +171,7 @@ impl Launch {
             pins: pinned(),
             end_check_limit: END_CHECK_LIMIT,
             slow_end: None,
+            slow_preview_end: None,
         }
     }
 
@@ -263,6 +266,8 @@ struct Shared {
     standby: Option<Arc<LowLatencyStandby>>,
     warm_token: Option<Arc<Cancel>>,
     cleanup_ok: bool,
+    // Only a preview whose standby closed and whose final process check failed.
+    unconfirmed_preview: Option<Ending>,
 }
 
 impl Shared {
@@ -310,6 +315,7 @@ impl SpeechServer {
             standby: None,
             warm_token: None,
             cleanup_ok: true,
+            unconfirmed_preview: None,
         };
         SpeechServer {
             inner: Arc::new(Inner {
@@ -436,7 +442,13 @@ impl SpeechServer {
                 let _ = thread.join();
             }
         }
-        let shared = self.inner.shared.lock().unwrap();
+        let mut shared = self.inner.shared.lock().unwrap();
+        // A failed preview stays failed. A later close can still establish that its
+        // exact process was reaped, including when a replacement asks with zero time.
+        if finished && shared.unconfirmed_preview.as_ref().is_some_and(Ending::gone) {
+            shared.unconfirmed_preview = None;
+            shared.cleanup_ok = true;
+        }
         let preview = shared.preview.clone();
         let clean = finished && shared.cleanup_ok;
         drop(shared);
@@ -924,9 +936,8 @@ impl Inner {
             causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
         self.done.finish();
-        // The child goes before the causes are written, so that a thread a `close` leaves to end
-        // by itself does not keep it. Its drop kills one that could not be ended, after the lock is
-        // let go: a `close` waits for that lock.
+        // Release the run's handle outside the lock before writing diagnostics. An
+        // unconfirmed preview retains its own handle for a later close.
         let child = self.shared.lock().unwrap().child.take();
         drop(child);
         // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
@@ -944,30 +955,31 @@ impl Inner {
     fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) -> Option<Failure> {
         let inner = self.clone();
         let name = format!("astarot-speech-end-{}", self.profile.name());
+        let checking_end = ending.clone();
         let checking = std::thread::Builder::new().name(name).spawn(move || {
-            let unconfirmed = inner.settle_end(ending.gone_by(limit));
-            // The child goes before the cause is written, as at the end of a run; the thread's
-            // last step is the write, once the end was told.
-            drop(ending);
+            let unconfirmed = inner.settle_end(checking_end.gone_by(limit), checking_end);
             if let Some(failure) = unconfirmed {
                 failure.report();
             }
         });
         match checking {
             Ok(_) => None,
-            Err(_) => self.settle_end(false),
+            Err(_) => self.settle_end(false, ending),
         }
     }
 
     /// The end of a child looked for after the stop's waits: a stop that found it `gone` has
     /// stopped, and a failure stays as it said. A child still there at the limit fails the server
-    /// as an end that cannot be confirmed, until the app restarts; why is returned for the
-    /// diagnostic log.
-    fn settle_end(&self, gone: bool) -> Option<Failure> {
+    /// as an end that cannot be confirmed. Only a private preview can be checked again
+    /// by its owner after that failure.
+    fn settle_end(&self, gone: bool, ending: Ending) -> Option<Failure> {
         {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = gone;
             if !gone {
+                if self.streaming.is_some() {
+                    shared.unconfirmed_preview = Some(ending);
+                }
                 shared.health.state = State::Failed;
                 shared.health.error_code = Some(Code::SpeechServerCleanupUnconfirmed);
             } else if shared.health.state == State::Stopping {
@@ -983,6 +995,7 @@ impl Inner {
 }
 
 /// The child of a server at the end of its run (#1786).
+#[derive(Clone)]
 struct Ending {
     child: Arc<OwnedChild>,
     /// [`Launch::slow_end`]: while it is true, the child is reported there.
