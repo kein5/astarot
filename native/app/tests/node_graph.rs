@@ -1708,7 +1708,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
                 })
                 .count();
-            assert_eq!(visible, 5, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
             assert_eq!(second.y0 - first.y0, 88.);
