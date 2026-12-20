@@ -116,8 +116,8 @@ pub(super) struct Recovery {
 
 impl Recovery {
     fn capture(saved: &mut Option<Box<Self>>, projects: &Projects, config: &Config, audience: &LiveAudienceSummary) {
-        if audience.chat_only() && let Some(saved) = saved.as_mut() {
-            saved.chat = true;
+        if audience.only_chat_or_phrase() && let Some(saved) = saved.as_mut() {
+            saved.chat |= audience.manual_chat_live;
         } else if audience.any_live() {
             *saved = Some(Box::new(Recovery {
                 routes: RouteState::current(projects, config),
@@ -391,6 +391,20 @@ impl SettingsApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phrase_only_stop_keeps_routes_without_adding_chat() {
+        let (_dir, app) = super::super::tests::settings_for_test();
+        let projects = crate::node_graph::tests::sample_projects();
+        let mut saved = None;
+        let live = LiveAudienceSummary { listening_live: true, ..Default::default() };
+        Recovery::capture(&mut saved, &projects, &app.config, &live);
+        let phrase = LiveAudienceSummary { recording_phrase: true, ..Default::default() };
+        Recovery::capture(&mut saved, &projects, &app.config, &phrase);
+        let original = saved.unwrap();
+        assert_eq!(original.active, live.running_switches());
+        assert!(!original.chat);
+    }
 
     #[test]
     fn unfinished_chat_does_not_replace_switches_routes_or_epoch() {
