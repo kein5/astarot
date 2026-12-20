@@ -1,7 +1,7 @@
 //! A microphone preview is a dependent of one ready ASR run, never a public profile.
 //! It has no slot that Listening, recording VAD or a later run could acquire.
 use super::*;
-use crate::devices::not_a_compute_gpu;
+use crate::devices::{not_a_compute_gpu, read_device_rows, start_devices};
 use crate::settings::is_named_gpu;
 
 // After loading the ordinary model allow space for its working buffers as well as the
@@ -73,6 +73,19 @@ impl SpeechServer {
         child.start()?;
         shared.preview = Some(child.clone());
         Ok(PreviewServer(child))
+    }
+}
+
+impl Inner {
+    pub(super) fn preview_devices(&self, binary: &std::path::Path) -> Option<Vec<Value>> {
+        let query = start_devices(binary, &self.launch.environment, true)?;
+        // The query owns the child slot before serve starts. Running::wait asks
+        // the child to exit on cancellation but does not promise it was reaped.
+        // On any error leave its handle for the same cleanup as a failed serve.
+        self.shared.lock().unwrap().child = Some(query.child().clone());
+        let rows = read_device_rows(query, &|| self.stopping())?;
+        self.shared.lock().unwrap().child = None;
+        Some(rows)
     }
 }
 

@@ -173,6 +173,12 @@ fn main() {
     // JSON or as the text lines speech.cpp prints. Any other copy refuses it.
     if args.get(1).map(String::as_str) == Some("devices") {
         without_loader();
+        if let Some(hold) = beside("hold-devices") {
+            std::fs::write(hold.with_file_name("devices.pid"), std::process::id().to_string()).unwrap();
+            while hold.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let Some(rows) = beside("devices.json").and_then(|path| std::fs::read_to_string(path).ok()) else {
             std::process::exit(2);
         };

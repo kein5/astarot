@@ -907,3 +907,63 @@ fn check_preview_recovery(retry_stop: bool) {
     assert!(servers.binding(profile).is_ok());
     assert!(servers.close(SECOND));
 }
+
+fn blocked_preview_query(folder: &Folder, servers: &SpeechServers) -> (astarot_speech_server::server::PreviewServer, u32) {
+    let hold = folder.0.join("hold-devices");
+    std::fs::write(&hold, "").unwrap();
+    let preview = servers.start_preview(1).unwrap();
+    let query_pid = || std::fs::read_to_string(folder.0.join("devices.pid")).ok()?.parse::<u32>().ok();
+    wait_for(|| query_pid().is_some());
+    let pid = query_pid().unwrap();
+    assert!(preview.pid().is_none());
+    (preview, pid)
+}
+
+#[test]
+fn stop_all_cancels_a_blocked_preview_device_query_before_restarting_asr() {
+    let folder = Folder::new();
+    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let (preview, pid) = blocked_preview_query(&folder, &servers);
+    let stopped = servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {});
+    let reaped = gone(pid);
+    let profile = Profile::Asr;
+    let restarted = servers.start(profile, options(&folder, "haas", profile, None), servers.profile_state(profile).generation);
+    std::fs::remove_file(folder.0.join("hold-devices")).unwrap();
+    assert!(stopped, "the held devices command blocked stop all, restart error: {:?}", restarted.err());
+    assert!(reaped, "stop all returned before reaping the devices command");
+    assert!(preview.close(Duration::ZERO));
+    assert!(preview.pid().is_none());
+    assert!(!folder.0.join("preview.args").exists());
+    restarted.unwrap();
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(servers.close(SECOND));
+}
+
+#[test]
+fn a_cancelled_query_still_needs_confirmed_cleanup_even_without_a_serve_pid() {
+    let folder = Folder::new();
+    let held = held_process();
+    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+        launch.slow_preview_end = Some(held.clone());
+        launch.end_check_limit = Duration::ZERO;
+    });
+    let (preview, pid) = blocked_preview_query(&folder, &servers);
+    let limit = servers.next_owner();
+    let stop_all = || servers.stop_before(limit, SECOND, || true, |_, _| {});
+    assert!(!stop_all());
+    wait_for(|| preview.health().error_code == Some(Code::SpeechServerCleanupUnconfirmed));
+    assert!(preview.pid().is_none());
+    drop(preview);
+    let profile = Profile::Asr;
+    let opts = options(&folder, "haas", profile, None);
+    let restart = || servers.start(profile, opts.clone(), servers.profile_state(profile).generation);
+    assert_eq!(restart().err(), Some(Code::SpeechServerBusy));
+    assert!(!stop_all());
+    held.store(false, Ordering::SeqCst);
+    assert!(stop_all());
+    assert!(gone(pid));
+    assert!(!folder.0.join("preview.args").exists());
+    restart().unwrap();
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(servers.close(SECOND));
+}
