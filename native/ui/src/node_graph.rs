@@ -457,12 +457,10 @@ impl NodeGraphViewState {
     /// the plan library. Never deletes unsaved graph duplicates or overwrites dirty graph drafts.
     pub fn on_external_project_saved(&mut self, saved: Project) {
         let saved_id = saved.id;
-        if let Some(existing) = self.drafts.get_mut(&saved_id) {
-            if existing.is_dirty() {
-                existing.base = Some(saved);
-            } else {
-                *existing = PlanDraft::new_saved(saved);
-            }
+        if let Some(existing) = self.drafts.get_mut(&saved_id)
+            && !existing.is_dirty()
+        {
+            *existing = PlanDraft::new_saved(saved);
         }
     }
 
@@ -556,7 +554,8 @@ impl NodeGraphViewState {
         self.confirmed_stop = None;
     }
 
-    pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, any_live: bool) {
+    pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
+        let any_live = audience.any_live();
         if self.stop_pending {
             if !stopping
                 && let Some((seq, ok)) = result
@@ -601,6 +600,20 @@ impl NodeGraphViewState {
     }
 
     fn ensure_draft(&mut self, projects: &Projects) {
+        // Refresh every open, unedited copy, including those behind another tab.
+        // Never advance the revision on which a local edit was based.
+        let mut reset = false;
+        for saved in &projects.saved {
+            if let Some(draft) = self.drafts.get_mut(&saved.id)
+                && !draft.is_dirty() && draft.project != *saved
+            {
+                *draft = PlanDraft::new_saved(saved.clone());
+                reset |= saved.id == self.current_plan_id;
+            }
+        }
+        if reset {
+            self.reset_transient_workspace_state();
+        }
         if self.current_plan_id == 0 {
             let fresh = projects.default.clone();
             self.drafts.insert(0, PlanDraft::new_saved(fresh));
@@ -614,8 +627,13 @@ impl NodeGraphViewState {
             return;
         }
         if !self.drafts.contains_key(&self.current_plan_id) {
-            let base = Self::base_project(self.current_plan_id, projects);
-            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
+            if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
+                self.drafts.insert(base.id, PlanDraft::new_saved(base.clone()));
+            } else {
+                // No saved file or cached draft. Never alias the default under a saved ID.
+                self.current_plan_id = 0;
+                self.drafts.insert(0, PlanDraft::new_saved(projects.default.clone()));
+            }
         }
     }
 
@@ -629,8 +647,7 @@ impl NodeGraphViewState {
         let Some(draft) = self.drafts.get(&self.current_plan_id) else {
             return false;
         };
-        let base = Self::base_project(self.current_plan_id, projects);
-        draft.project != base
+        !self.has_base(projects) || draft.is_dirty()
     }
 
     fn current_viewport(&self) -> SavedViewport {
@@ -724,6 +741,14 @@ impl NodeGraphViewState {
         }
     }
 
+    fn missing_draft_ids(&self, projects: &Projects) -> Vec<u64> {
+        let mut ids: Vec<_> = self.drafts.keys().copied().filter(|&id| {
+            id != 0 && !is_unsaved_plan_id(id) && !projects.saved.iter().any(|p| p.id == id)
+        }).collect();
+        ids.sort_unstable();
+        ids
+    }
+
     // A retry can remove the selected file while the confirmation dialog is open.
     fn has_base(&self, projects: &Projects) -> bool {
         self.current_plan_id == 0
@@ -779,7 +804,7 @@ impl NodeGraphViewState {
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
         let any_live = cx.audience.any_live();
-        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, any_live);
+        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
@@ -2761,6 +2786,81 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unreadable_draft_can_be_reopened_from_the_list_without_overwriting_its_file() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let actions = self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                });
+                assert!(!actions.iter().any(|a| matches!(a,
+                    NodeGraphAction::SaveProject { .. } | NodeGraphAction::ApplyProject(_))));
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), sample_projects());
+        host.0.switch_plan(1, &host.1);
+        host.0.rename_current_plan("Local edit".into());
+        host.1.saved.remove(0);
+        host.0.switch_plan(2, &host.1);
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        let row = tree.nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            (n.role() == Role::Button && label.contains("Local edit")
+                && label.contains(&ng::STATE_DRAFT.to_string())
+                && label.contains(&ng::sidebar::MISSING_SOURCE.to_string())).then(|| n.bounds()).flatten()
+        }).expect("recoverable draft row");
+        ctx.input.pointer = Some(((row.x0 + 12.) as f32, ((row.y0 + row.y1) / 2.) as f32));
+        for (pressed, down, released) in [(false,false,false), (true,true,false), (false,false,true), (false,false,false)] {
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (pressed, down, released);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert_eq!(host.0.current_plan_id(), 1);
+        assert_eq!(host.0.current_project(&host.1).name, "Local edit");
+        assert!(!host.0.has_base(&host.1));
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
+            && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
+    }
+
+    #[test]
+    fn library_refresh_updates_clean_drafts_but_preserves_local_edits_and_missing_sources() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        projects.saved[0].revision += 1;
+        projects.saved[0].name = "External".into();
+        view.ensure_draft(&projects);
+        assert_eq!(view.current_project(&projects), projects.saved[0]);
+        assert!(!view.is_dirty(&projects));
+        view.switch_plan(2, &projects);
+        view.rename_current_plan("Local".into());
+        let edited = view.current_project(&projects);
+        projects.saved[0].revision += 1;
+        projects.saved[1].revision += 1;
+        view.ensure_draft(&projects);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+        assert_eq!(view.current_project(&projects), edited);
+        let removed = projects.saved.pop().unwrap();
+        view.switch_plan(1, &projects);
+        assert_eq!(view.missing_draft_ids(&projects), [2]);
+        view.switch_plan(2, &projects);
+        assert!(view.is_dirty(&projects));
+        assert!(!view.has_base(&projects));
+        assert_eq!(view.current_project(&projects), edited);
+        projects.saved.push(removed);
+        view.ensure_draft(&projects);
+        assert!(view.missing_draft_ids(&projects).is_empty());
+        assert_eq!(view.current_project(&projects), edited);
+        assert!(view.is_dirty(&projects));
+    }
+
+    #[test]
     fn external_save_and_multiple_unsaved_duplicates_never_drop_drafts_or_overwrite_default_camera() {
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
@@ -2804,6 +2904,7 @@ pub(crate) mod tests {
         let mut ext_a = projects.saved[0].clone();
         ext_a.name = "Panel Saved Plan A".into();
         view.on_external_project_saved(ext_a);
+        assert_eq!(view.drafts[&1].base.as_ref(), Some(&projects.saved[0]));
         assert_eq!(view.drafts[&1].project.name, "Graph Dirty Plan A");
 
         // Duplicate Plan A -> Draft B: Draft A MUST remain intact with its own ID, history, and camera!
@@ -3298,6 +3399,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn stop_acknowledgement_checks_remaining_chat_and_keeps_failures_on_redraw() {
+        let projects = sample_projects();
+        for (ok, chat, unconfirmed) in [(true, true, true), (false, false, true), (true, false, false)] {
+            let mut graph = NodeGraphView::new();
+            let audience = LiveAudienceSummary { manual_chat_live: chat, ..Default::default() };
+            graph.begin_stop(&projects, &audience);
+            let result = Some((1, ok));
+            graph.observe_stop(false, result, &audience);
+            assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
+            assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+            assert!(!graph.stop_pending);
+            graph.observe_stop(false, result, &LiveAudienceSummary::default());
+            assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
+            assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+        }
+    }
+
+    #[test]
     fn a_second_stop_during_manual_chat_keeps_the_original_switches() {
         let projects = sample_projects();
         let mut graph = NodeGraphView::new();
@@ -3305,11 +3424,11 @@ pub(crate) mod tests {
             manual_chat_live: true, listening_live: true, ..Default::default()
         };
         graph.begin_stop(&projects, &audience);
-        graph.observe_stop(false, Some((1, true)), true);
+        graph.observe_stop(false, Some((1, true)), &audience);
         assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
         audience.listening_live = false;
         graph.begin_stop(&projects, &audience);
-        graph.observe_stop(false, Some((2, true)), false);
+        graph.observe_stop(false, Some((2, true)), &LiveAudienceSummary::default());
         assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
     }
 
