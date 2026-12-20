@@ -1145,6 +1145,8 @@ impl Core {
                         let translated = snapshot.translation_enabled && route.translate;
                         let original = if snapshot.send_only_translated && translated { "" } else { message };
                         let sent: &[String] = if translated { &translations } else { &[] };
+                        #[cfg(test)]
+                        self.received_by("plugin");
                         branch.run(&format_message(&snapshot.format_parts, sent, original))
                     });
                     let rejected = std::cell::Cell::new(false);

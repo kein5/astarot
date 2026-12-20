@@ -3,11 +3,12 @@
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Case { Send, Confirm, Quiet, Filter, TranslationFailure, CaptionsOnly, Listening, Unfinished, RouteStopped }
+pub enum Case { Send, Confirm, Quiet, Filter, TranslationFailure, CaptionsOnly, Listening, Unfinished, RouteStopped, PluginApproved, PluginUnapproved }
 
 pub const CASES: &[Case] = &[
     Case::Send, Case::Confirm, Case::Quiet, Case::Filter, Case::TranslationFailure,
     Case::CaptionsOnly, Case::Listening, Case::Unfinished, Case::RouteStopped,
+    Case::PluginApproved, Case::PluginUnapproved,
 ];
 
 pub const FINAL: &str = "こんにちは";
@@ -41,7 +42,7 @@ impl Case {
         }
         let mut outcome = self.row("outcome", "");
         outcome.as_object_mut().unwrap().remove("text");
-        outcome["reason"] = json!(reason);
+        outcome["reason"] = if self == Self::PluginUnapproved { json!("vrchat_off") } else { json!(reason) };
         outcome["outcome"] = json!(if reason.is_some() { "not_delivered" } else { "delivered" });
         rows.push(outcome);
         rows
