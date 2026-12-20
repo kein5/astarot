@@ -243,8 +243,6 @@ impl AppearancePage {
 
                 let mut chosen: Option<String> = None;
 
-                // Hairline divider separating UI language from the full-width Theme preview grid.
-                ui.row().w_fill().h(1.0).bg(theme.palette.border.alpha(0.6)).children(|_| {});
 
                 ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
                     let icon_size = (theme.typography.description + 2.0).max(12.0);
