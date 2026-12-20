@@ -799,6 +799,7 @@ impl NodeGraphViewState {
             self.sidebar.notifications_open = false;
             self.sidebar.focus_bell = true;
         }
+        self.canvas.input_blocked |= self.sidebar.notifications_open;
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
@@ -811,7 +812,7 @@ impl NodeGraphViewState {
                 } else if self.add_dialog.is_open() {
                     self.add_dialog.close();
                 }
-            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0 {
+            } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.current_plan_id != 0 {
                 if ui.take_key(Key::Undo) {
                     self.undo_current();
                 } else if ui.take_key(Key::Redo) {
@@ -882,7 +883,7 @@ impl NodeGraphViewState {
         let full = cx;
         let workspace = NodeGraphContext { height: (cx.height - sidebar::BAR_HEIGHT).max(1.), ..*cx };
         let cx = &workspace;
-        ui.column().fill().children(|ui| {
+        ui.column().fill().bg(theme.palette.rail).children(|ui| {
         ui.stack().fill().children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
                 self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
@@ -892,7 +893,7 @@ impl NodeGraphViewState {
                 ui.column()
                 .fill()
                 .gap(theme.spacing.xsmall)
-                .bg(theme.palette.canvas)
+                .bg(theme.palette.canvas).rounded(10.)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and draft.
@@ -991,7 +992,7 @@ impl NodeGraphViewState {
                                 .w(rect.w)
                                 .h(rect.h)
                                 .rounded(theme.radii.control)
-                                .border(1.0, theme.palette.border)
+                                .bg(theme.palette.surface_elevated)
                                 .overflow_hidden()
                                 .children(|ui| match &self.drawer {
                                     DetailDrawer::Closed => {}
@@ -1545,6 +1546,12 @@ impl NodeGraphViewState {
         let project = self.current_project(cx.projects);
         let active_ref = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
         let is_applied = active_ref == &project;
+        // The active row already identifies the applied default. Keep every
+        // draft action, warning and named workflow editor in the workspace.
+        if self.current_plan_id == 0 && is_applied && !dirty && project.unresolved.is_empty()
+            && project.provider_matches(&cx.projects.default) && cx.projects.notice.is_none() && !self.sidebar.compact {
+            return;
+        }
         let state_label = if !project.unresolved.is_empty() {
             ng::STATE_READ_ONLY
         } else if dirty {

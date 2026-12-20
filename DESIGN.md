@@ -211,6 +211,8 @@ The route window (#1077) is the VR panel's place to turn where each input goes. 
 
 ## Layout
 
+Separate the sidebar and graph with space over a darker background. Reserve outlines for interaction states. Keep the notification history in memory. Record failures before a recovery replaces a live notice. Show the age of each entry and allow filtering without moving Stop.
+
 Keep the graph commands in groups on one line when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. Keep the stop square at the far right of the status bar. Zoom and notifications share the bar. The notification panel overlays the graph and leaves Stop available. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
 
 Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
@@ -474,6 +476,8 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 経路のウィンドウ（#1077）は、入力の行き先をVRの中で切り替える場所です。「全部止める」を左上の先頭に置き、ウィンドウでいちばん広い部品にします。見た目は上部バーの停止と同じ（赤い文字と縁、止めるものがない間は半分の濃さ）で、ロックしません。同じ段にプリセットが続き、今の経路と同じものを押した形で描きます。名前は切り替える経路から付けます（「翻訳の経路」など）。ボタンの名前だけで経路を切り替えることが分かるので、見出しは置かず、ウィンドウが収まる高さを保ちます。スクリーンリーダーには、まとまりを「経路をまとめて切り替え」と伝えます（#1077、2026-12-04の決定）。用途別プリセット（#554）とIDは同じですが、あちらは表示を選ぶだけで機能を切り替えません。その下は、左が送るもの、右が受け取るものです。それぞれの見出しは言語の組み合わせで、押すと言語のウィンドウを開きます。左右の中では、経路を入力ごとにまとめ、入力の名前を小さな見出しとアイコンで示します。経路は1行です。先に翻訳の小さなスイッチ（翻訳のアイコンの四角。経路が翻訳を受け取る間はライラック、経路がオフの間は薄く描く）、次に矢印、最後に出力のアイコンと名前と経路のスイッチを置きます。この出力の部分全体が経路を切り替えます。こうして、経路を左から右へ流れる順に読めます。オンにできない経路は、名前の下の1行で理由を伝えます。準備が足りなければ「未準備」（何が足りないかはPCの設定が伝える）、この版にない出力なら「未対応」です。受け取る側の下端の1行には、出力の音量を置きます（#1837）。読み上げとボイスチェンジャーの音量を横に並べ、それぞれ出力の印（経路の行と同じ）と「小」「中」「大」で示し、使っている段をライラックにします。名前は印で示し、スクリーンリーダーにはまとまりの名前（「読み上げの音量」など）で伝えます。1行にまとめるのは、設定中の1行が出てもウィンドウが収まるようにするためです。音量は何も始めないので、ロックしません。行の高さは56pxで、ウィンドウはポップアップの場所にスクロールなしで収めます（tests/integration/vrRoutesWindow.spec.tsで測ります）。
 
 ## レイアウト
+
+暗い下地に余白を設けて一覧とグラフを分けます。輪郭は操作中の状態を示すときに使います。復旧の通知で失敗の表示を置き換える前に、失敗をメモリ上の履歴に残します。届いてからの時間を表示し、検索中も停止の位置を保ちます。
 
 幅が足りるときはグラフの操作を用途ごとにまとめて横に並べます。選択中は地に色を付けます。マウスが乗ると薄い色が付きます。キーボードのフォーカスには輪郭を付けます。下部バーにはズームと通知を置きます。右端の停止は通知を開いても押せます。同意の確認や失敗の説明と期限付きの取り消しは操作した場所に残します。
 

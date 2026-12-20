@@ -9,7 +9,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Color, Font, FontWeight, Key, Response, Sizing, Ui};
+use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
@@ -559,35 +559,18 @@ impl AddNodeDialog {
                     .w_fill()
                     .max_w(600.0)
                     .h(480.0)
-                    .bg(theme.palette.rail)
+                    .bg(theme.palette.surface_elevated)
                     .rounded(theme.radii.control + 4.0)
-                    .border(1.0, theme.palette.border)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .children(|ui| {
-                        // Header row.
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.text(&heading)
-                                .text_size(theme.typography.subheading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill();
-                            let close = ui
-                                .button(tr!(ng::INSPECTOR_CLOSE))
-                                .small()
-                                .outline()
-                                .response();
-                            if close.clicked() {
-                                action = Some(AddDialogAction::Close);
-                            }
-                        });
-
-                        // Search box.
-                        let field: Response = ui
-                            .text_input(&mut self.query)
-                            .w_fill()
-                            .placeholder(tr!(ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER))
-                            .aria_label(&heading)
-                            .response();
+                        let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
+                            &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        if close.clicked() {
+                            action = Some(AddDialogAction::Close);
+                        }
+                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
+                            &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
                         if std::mem::take(&mut self.focus_search) {
                             ui.focus(&field);
                         }
@@ -939,32 +922,18 @@ impl TemplateDialog {
                     .w_fill()
                     .max_w(560.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
                     .h_fill().max_h(540.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
-                    .bg(theme.palette.rail)
+                    .bg(theme.palette.surface_elevated)
                     .rounded(theme.radii.control + 4.0)
-                    .border(1.0, theme.palette.border)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .children(|ui| {
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.text(tr!(ng::stage2::TEMPLATE_DIALOG_TITLE))
-                                .text_size(theme.typography.subheading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill();
-                            let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                            if close.clicked() {
-                                action = Some(TemplateDialogAction::Close);
-                            }
-                        });
-
-                        ui.text(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                        let field = ui
-                            .text_input(&mut self.name)
-                            .w_fill()
-                            .placeholder(tr!(ng::stage2::TEMPLATE_NAME_PLACEHOLDER))
-                            .aria_label(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
-                            .response();
+                        let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
+                            &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        if close.clicked() {
+                            action = Some(TemplateDialogAction::Close);
+                        }
+                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
+                            &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
                         if std::mem::take(&mut self.focus_name) {
                             ui.focus(&field);
                         }

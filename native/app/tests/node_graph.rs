@@ -1970,7 +1970,7 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
         ctx.accessibility()
             .nodes
             .iter()
-            .any(|(_, n)| n.label().or(n.value()).is_some_and(|text| text.contains(label)))
+            .any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(label)))
     };
     step_frames(&mut ctx, &mut target, &mut app, 4);
     assert!(has(&ctx, &ng::sidebar::EMPTY.to_string()));
@@ -2813,6 +2813,18 @@ fn stop_report_lists_all_five_results() {
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
         assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
     }
+    ctx.input.text = "xyz-no-match".into();
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    assert_eq!(app.node_graph().canvas.camera.zoom, previous);
+    save_offscreen_png(&target, "history-filter.png");
+    let empty = ng::NO_NOTICE_MATCH.to_string();
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&empty)));
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::NOTIFICATIONS.to_string());
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())));
     run.shutdown();
 }
 

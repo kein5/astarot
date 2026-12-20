@@ -339,7 +339,7 @@ impl SearchPanel {
             .px(theme.spacing.small)
             .py(gap)
             .gap(gap)
-            .bg(theme.palette.rail)
+            .bg(theme.palette.surface_elevated)
             .children(|ui| {
                 let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
@@ -364,7 +364,13 @@ impl SearchPanel {
                 };
                 // Share one row in shallow bottom panels. In narrow right panels
                 // the count can use the space below the title beside Close.
-                let field = ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                let field = if !stacked && !inline && !condensed {
+                    let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::SEARCH_LIST.to_string(),
+                        &tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                    if close.clicked() { action = Some(SearchAction::Close); }
+                    segal_cpui::compact_controls::list_input(ui, &mut self.query,
+                        &ng::SEARCH_LIST.to_string(), &ng::SEARCH_PLACEHOLDER.to_string())
+                } else { ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                     if stacked {
                         ui.column().w_fill().children(|ui| {
                             title(ui);
@@ -380,11 +386,11 @@ impl SearchPanel {
                         }
                         count(ui);
                     }
-                    if ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response().clicked() {
+                    if ui.button(tr!(ng::INSPECTOR_CLOSE)).small().ghost().response().clicked() {
                         action = Some(SearchAction::Close);
                     }
                     field
-                }).unwrap_or_else(|| input(ui));
+                }).unwrap_or_else(|| input(ui)) };
                 if !inline && !stacked {
                     ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
                 }

@@ -686,9 +686,8 @@ impl GraphCanvas {
             .stack()
             .fill()
             .overflow_hidden()
-            .bg(palette.rail)
+            .bg(palette.canvas)
             .rounded(theme.radii.control)
-            .border(1.0, palette.border)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
                 const CANVAS_KEYS: [Key; 9] = [
@@ -715,7 +714,6 @@ impl GraphCanvas {
                 }
                 let bg_resp = bg_canvas.paint(|p| {
                         let (vw, vh) = p.size();
-                        p.rect(Rect::new(0.0, 0.0, vw, vh), palette.rail);
                         if camera.zoom >= LOD_DETAIL_THRESHOLD {
                             paint_dot_grid(p, vw, vh, camera, palette.border.alpha(0.32));
                         }
@@ -943,9 +941,8 @@ impl GraphCanvas {
             .scroll()
             .fill()
             .p(theme.spacing.small)
-            .bg(theme.palette.rail)
+            .bg(theme.palette.canvas)
             .rounded(theme.radii.control)
-            .border(1.0, theme.palette.border)
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     for (lane, heading_key) in lanes {

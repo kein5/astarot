@@ -111,6 +111,21 @@ pub fn notification_button(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, unr
     })
 }
 
+/// Title, result count and dismiss command shared by floating lists.
+/// The caller supplies localized text and owns focus restoration.
+pub fn list_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, count: &str, close: &str) -> Response {
+    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+        ui.text(title).w_fill().text_size(theme.typography.body);
+        ui.text(count).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+        ui.button("").small().ghost().icon(IconName::Close).icon_only().aria_label(close).tooltip(close).response()
+    })
+}
+
+/// A list can filter an existing collection or name a new item.
+pub fn list_input(ui: &mut Ui<'_>, value: &mut String, label: &str, hint: &str) -> Response {
+    ui.text_input(value).w_fill().placeholder(hint).aria_label(label).response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

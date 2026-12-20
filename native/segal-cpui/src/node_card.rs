@@ -246,15 +246,28 @@ pub fn paint_card_frame(
     } else {
         palette.border
     };
-    let border_w = if spec.selected || spec.focused || spec.multi_selected { 2.0 } else { 1.0 };
+    let border_w = if spec.selected || spec.focused || spec.multi_selected {
+        2.0
+    } else if spec.hovered {
+        1.0
+    } else {
+        0.0
+    };
     let fill = if spec.selected || spec.hovered { palette.surface_elevated } else { palette.surface };
-    p.rounded(card_rect, CARD_RADIUS, border_color);
+    if border_w > 0.0 {
+        p.rounded(card_rect, CARD_RADIUS, border_color);
+    }
     let inner = Rect::new(ox + border_w, border_w, (width - border_w * 2.0).max(0.0), (h - border_w * 2.0).max(0.0));
     p.rounded(inner, (CARD_RADIUS - border_w).max(0.0), fill);
 
-    // Tier 1: Icon tile (38×38, radius 11) + Title (14.5 px semibold) + Toggle (42×24).
-    let tile_rect = Rect::new(ox + ICON_TILE_X, ICON_TILE_Y, ICON_TILE_SIZE, ICON_TILE_SIZE);
-    p.rounded(tile_rect, ICON_TILE_RADIUS, spec.icon_color.alpha(0.16 * content_alpha));
+    // Tier 1: keep a small type mark when the full icon no longer fits.
+    if !spec.show_detail {
+        p.rounded(
+            Rect::new(ox + ICON_TILE_X + 11., ICON_TILE_Y + 11., 16., 16.),
+            5.,
+            spec.icon_color.alpha(content_alpha),
+        );
+    }
     if spec.show_detail {
         draw_icon(
             p,
@@ -286,8 +299,8 @@ pub fn paint_card_frame(
         }
     }
 
-    // Title (theme subheading semibold, 1-line truncated, follows UI scaling).
-    let title_font = Font::ui(theme.typography.subheading).weight(FontWeight::SEMIBOLD);
+    // Title (theme subheading, 1-line truncated, follows UI scaling).
+    let title_font = Font::ui(theme.typography.subheading);
     let fitted_title = fit_identifier(p, title_font, spec.title, toggle_x - TITLE_X - 8.);
     let title_y = ((CARD_HEADER_HEIGHT - theme.typography.subheading) * 0.5).max(6.0);
     p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha));
@@ -318,7 +331,18 @@ pub fn paint_card_frame(
     };
     let dot_cx = ox + 15.5;
     let dot_cy = 67.5;
-    p.rounded(Rect::new(dot_cx - 3.5, dot_cy - 3.5, 7.0, 7.0), 3.5, dot_color);
+    // Shape distinguishes running, idle and warning even without hue.
+    match spec.status_tone {
+        CardStatusTone::Active => p.rect(Rect::new(dot_cx - 3.5, dot_cy - 3.5, 7., 7.), dot_color),
+        CardStatusTone::Inactive => {
+            p.rounded(Rect::new(dot_cx - 3.5, dot_cy - 3.5, 7., 7.), 3.5, dot_color);
+            p.rounded(Rect::new(dot_cx - 2., dot_cy - 2., 4., 4.), 2., fill);
+        }
+        CardStatusTone::Warning => {
+            p.rect(Rect::new(dot_cx - 1.5, dot_cy - 5., 3., 6.), dot_color);
+            p.rect(Rect::new(dot_cx - 1.5, dot_cy + 2., 3., 3.), dot_color);
+        }
+    }
 
     if spec.show_detail {
         let meter_reserve = if spec.level_meter.is_some() { 34.0 } else { 0.0 };
@@ -348,9 +372,6 @@ pub fn paint_card_frame(
     if spec.hovered || spec.focused || spec.selected {
         p.rounded(Rect::new(ox + width - 5., 48., 3., 26.), 1.5, palette.focus);
     }
-
-    // Subtle hairline divider between Tier 2 and Tier 3.
-    p.rect(Rect::new(ox + 1.0, CARD_PORTS_DIVIDER_Y, width - 2.0, 1.0), palette.border.alpha(0.55));
 
     // Tier 3: Port rows (26 px each; input on left edge, output on right edge; 15 px circles).
     let port_font = Font::ui(theme.typography.description);

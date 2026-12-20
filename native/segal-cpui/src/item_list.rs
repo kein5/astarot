@@ -2,7 +2,7 @@
 //! as siblings in a bounded column. Only the list consumes spare height.
 //! See `cargo run --example items` for the confirmation and persistence boundary.
 use crate::{SegalTheme, SwitchOptions, danger_theme, scaled_switch};
-use cpui::{Color, Font, FontWeight, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
+use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
 use std::hash::Hash;
 
 // The text floor and fixed switch track also apply below 100%.
@@ -626,7 +626,7 @@ fn paint_name<Id, Action>(
             } else if picked || p.response().focused() {
                 c.surface_elevated
             } else if active {
-                c.selected
+                c.selected.alpha(0.55)
             } else {
                 c.surface
             },
@@ -638,7 +638,7 @@ fn paint_name<Id, Action>(
     }
     p.rounded(Rect::new(9.5 * s, 21.5 * s, 9. * s, 9. * s), 4.5 * s, dot);
     let small = Font::ui(12. * s);
-    let title = Font::ui(14. * s).weight(FontWeight::SEMIBOLD);
+    let title = Font::ui(14. * s);
     let number = if picked { format!("#{}", i + 1) } else { format!("{:02}", i + 1) };
     let x = w - p.measure(small, &number) - 6. * s;
     p.text(small, (x, 7. * s), number, c.secondary_text);

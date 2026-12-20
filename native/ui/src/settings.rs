@@ -2137,7 +2137,7 @@ impl App for SettingsApp {
                 .fill()
                 .p(12.0)
                 .gap(6.0)
-                .bg(backdrop)
+                .bg(theme.palette.rail)
                 .children(|ui| {
                     self.talk_frame(ui, false);
                     let ng_cx = NodeGraphContext {
@@ -2706,7 +2706,6 @@ impl App for SettingsApp {
                             let tone = if notice.tone == NoticeTone::Failed { ToastTone::Failed } else { ToastTone::Warning };
                             toast(ui, tone, &notice.text).key(&notice.key).duration(NOTICE_STAYS);
                         }
-                        self.node_graph.notify(notice);
                         ui.request_repaint();
                     }
                 },
@@ -3268,6 +3267,9 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
+        for notice in self.notices.take_history() {
+            self.node_graph.notify(notice);
+        }
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech

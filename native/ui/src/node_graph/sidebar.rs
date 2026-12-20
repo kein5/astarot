@@ -57,13 +57,17 @@ pub(super) struct Sidebar {
     message: Option<astarot_i18n::Key>,
     undo: bool,
     refocus: bool,
-    compact: bool,
+    pub(super) compact: bool,
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
     setup: Option<crate::setup_progress::SetupProgress>,
     report: Option<StopReport>,
-    notices: Vec<crate::notices::Notice>,
+    notices: Vec<(std::time::Instant, crate::notices::Notice)>,
+    notice_query: String,
+    focus_filter: bool,
+    report_at: Option<std::time::Instant>,
+    fallback_at: Option<std::time::Instant>,
     unread: bool,
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
@@ -136,7 +140,7 @@ impl NodeGraphViewState {
         ui.column()
             .w(width)
             .h(cx.height)
-            .bg(t.palette.rail)
+            .bg(t.palette.canvas).rounded(10.)
             // Two 32 px controls and a 4 px gap fit in the 70 px rail.
             .px(if compact { 1. } else { 10. })
             .py(if short {
@@ -149,13 +153,6 @@ impl NodeGraphViewState {
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 let navigation = |ui: &mut Ui<'_>| {
-                    if !short && !tight {
-                        // i18n-exempt: ASTAROT brand and its initial on the compact rail.
-                        ui.text(if compact { "A" } else { "ASTAROT" })
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(17.)
-                            .text_color(t.palette.primary);
-                    }
                     if compact {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
@@ -190,7 +187,7 @@ impl NodeGraphViewState {
                                 heading.text_size(t.typography.description.max(12.))
                             })
                             .w_fill()
-                            .font_weight(FontWeight::SEMIBOLD);
+                            .text_color(t.palette.secondary_text);
                             let fold = ui
                                 .button("")
                                 .ghost().icon(IconName::ChevronsLeft)
@@ -261,8 +258,11 @@ impl NodeGraphViewState {
     }
 
     pub(crate) fn notify(&mut self, notice: crate::notices::Notice) {
-        self.sidebar.notices.retain(|old| old.key != notice.key && Some(&old.key) != notice.replaces.as_ref());
-        self.sidebar.notices.insert(0, notice);
+        let now = std::time::Instant::now();
+        if notice.key == "/run/translation_compute_device_fallback" {
+            self.sidebar.fallback_at = Some(now);
+        }
+        self.sidebar.notices.insert(0, (now, notice));
         self.sidebar.notices.truncate(32);
         self.sidebar.unread = true;
     }
@@ -339,6 +339,10 @@ impl NodeGraphViewState {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
+                    } else if let Some(left) = self.sidebar.fallback_at
+                        .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
+                        ui.request_repaint_after(left);
+                        Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
                     } else if !cx.audience.any_live() {
                         Some((ng::LIVE_STRIP_IDLE, ng::LIVE_STRIP_IDLE))
                     } else {
@@ -407,31 +411,50 @@ impl NodeGraphViewState {
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
                     if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
-                    if bell.clicked() && !blocked { self.sidebar.zoom_open = false; self.sidebar.notifications_open = !self.sidebar.notifications_open; }
+                    if bell.clicked() && !blocked { self.sidebar.zoom_open = false; self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
                     if self.sidebar.notifications_open && !blocked {
                         self.sidebar.unread = false;
                         let r = bell.rect();
-                        let w = (cx.width - 32.).clamp(180., 380.);
-                        let h = (r.y - 16.).clamp(72., 300.);
+                        let w = (cx.width - 32.).clamp(180., 460.);
+                        let empty = report.is_none() && !failed && self.sidebar.notices.is_empty();
+                        let desired = if empty { 168. * (t.ui_scaling_percent as f32 / 100.).max(1.) } else { 388. };
+                        let h = (r.y - 16.).clamp(72., desired);
                         let rect = cpui::Rect::new((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.), w, h);
                         self.sidebar.notice_rect = Some(rect);
                         ui.overlay(cpui::Place::At(rect.x, rect.y))
                             .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
                             ui.column().fill().p(10.).gap(6.).children(|ui| {
-                                ui.row().w_fill().items_center().children(|ui| {
-                                    ui.text(tr!(ng::NOTIFICATIONS)).w_fill();
-                                    let close = ui.button("").small().ghost().icon(IconName::ChevronDown).icon_only()
-                                        .aria_label(tr!(ng::CLOSE_NOTIFICATIONS)).tooltip(tr!(ng::CLOSE_NOTIFICATIONS)).response();
-                                    if bell.clicked() { ui.focus(&close); }
-                                    if close.clicked() || (ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
-                                        self.sidebar.notifications_open = false;
-                                        self.sidebar.focus_bell = true;
-                                    }
-                                });
+                                let query = self.sidebar.notice_query.trim().to_lowercase();
+                                let matches = |text: &str| text.to_lowercase().contains(&query);
+                                let show_report = (report.is_some() || (failed && !pending))
+                                    && matches(&report_text(report));
+                                let count = self.sidebar.notices.iter().filter(|(_, n)| matches(&n.text)).count()
+                                    + usize::from(show_report);
+                                let close = segal_cpui::compact_controls::list_header(ui, t, &ng::NOTIFICATIONS.to_string(),
+                                    &tr!(ng::LIST_COUNT, count = count).to_string(), &ng::CLOSE_NOTIFICATIONS.to_string());
+                                let hint = ng::FILTER_NOTICES.to_string();
+                                let field = segal_cpui::compact_controls::list_input(ui, &mut self.sidebar.notice_query, &hint, &hint);
+                                if bell.clicked() {
+                                    // Focus after the unread bell changes its accessible name.
+                                    self.sidebar.focus_filter = true;
+                                    ui.request_repaint();
+                                } else if std::mem::take(&mut self.sidebar.focus_filter) {
+                                    ui.focus(&field);
+                                }
+                                if field.changed() { ui.request_repaint(); }
+                                if close.clicked() || (ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
+                                    self.sidebar.notifications_open = false;
+                                    self.sidebar.focus_bell = true;
+                                }
+                                ui.request_repaint_after(std::time::Duration::from_secs(60));
                                 ui.scroll().fill().children(|ui| {
                                     ui.column().w_fill().gap(8.).children(|ui| {
-                                        if report.is_none() && !failed && self.sidebar.notices.is_empty() { ui.text(tr!(ng::NO_NOTIFICATIONS)); }
-                                        if report.is_some() || (failed && !pending) {
+                                        if count == 0 {
+                                            let reason = if query.is_empty() { ng::NO_NOTIFICATIONS } else { ng::NO_NOTICE_MATCH };
+                                            ui.text(reason.to_string());
+                                        }
+                                        if show_report {
+                                            if let Some(at) = self.sidebar.report_at { timestamp(ui, t, at); }
                                             ui.text(tr!(words::REPORT)).aria_description(report_caption(report).1);
                                             if let Some(result) = report {
                                                 for (key,state) in report_items(result) {
@@ -442,7 +465,9 @@ impl NodeGraphViewState {
                                                 ui.text(tr!(flow_text::STOP_FAILED)).w_fill().text_color(t.palette.state_warning);
                                             }
                                         }
-                                        for notice in &self.sidebar.notices {
+                                        for (at, notice) in &self.sidebar.notices {
+                                            if !matches(&notice.text) { continue; }
+                                            timestamp(ui, t, *at);
                                             let color = match notice.tone {
                                                 crate::notices::NoticeTone::Failed => t.palette.state_failed,
                                                 crate::notices::NoticeTone::Warning => t.palette.state_warning,
@@ -450,7 +475,7 @@ impl NodeGraphViewState {
                                             };
                                             ui.text(&notice.text).text_color(color).w_fill();
                                         }
-                                        if !self.sidebar.notices.is_empty() && ui.button(tr!(ng::CLEAR_NOTIFICATIONS)).ghost().clicked() {
+                                        if query.is_empty() && !self.sidebar.notices.is_empty() && ui.button(tr!(ng::CLEAR_NOTIFICATIONS)).ghost().clicked() {
                                             self.sidebar.notices.clear();
                                         }
                                     });
@@ -568,6 +593,9 @@ impl NodeGraphViewState {
     }
 
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
+        let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
+            && !self.sidebar.offline && cx.projects.problems.is_empty();
+        let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let add = ui
             .button("")
             .icon(IconName::FilePlus)
@@ -575,7 +603,8 @@ impl NodeGraphViewState {
             .small()
             .ghost()
             .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
-            .tooltip(tr!(ng::stage2::NEW_WORKFLOW))
+            .aria_description(&hint)
+            .tooltip(&hint)
             .disabled(cx.projects.busy)
             .response();
         if self.sidebar.return_plus && !blocked {
@@ -727,7 +756,6 @@ impl NodeGraphViewState {
                 moving: &words::MOVING.to_string(),
             },
         );
-        let single = rows.len() == 1;
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
@@ -740,12 +768,6 @@ impl NodeGraphViewState {
         }
         if self.sidebar.undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
             actions.push(NodeGraphAction::UndoDelete);
-        }
-        if single && !self.sidebar.offline && projects.problems.is_empty() {
-            ui.text(tr!(words::EMPTY))
-                .w_fill()
-                .text_size(13.)
-                .text_color(t.palette.secondary_text);
         }
         for problem in &projects.problems {
             status_readout(ui, t, ReadoutTone::Warning, problem);
@@ -1318,6 +1340,29 @@ impl NodeGraphViewState {
 
 /// Keep the first unresolved target visible even on the compact rail.
 /// The description and the result page retain every affected target.
+fn timestamp(ui: &mut Ui<'_>, theme: &SegalTheme, at: std::time::Instant) {
+    let minutes = at.elapsed().as_secs() / 60;
+    let age = match minutes {
+        0 => ng::NOTICE_NOW.to_string(),
+        1..60 => tr!(ng::NOTICE_MINUTES, count = minutes).to_string(),
+        _ => tr!(ng::NOTICE_HOURS, count = minutes / 60).to_string(),
+    };
+    ui.text(age).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
+}
+
+fn report_text(report: Option<StopReport>) -> String {
+    let mut text = words::REPORT.to_string();
+    if let Some(result) = report {
+        for (key, state) in report_items(result) {
+            text.push_str(&format!("
+{}　{}", key, state_label(state)));
+        }
+    } else {
+        text.push_str(&flow_text::STOP_FAILED.to_string());
+    }
+    text
+}
+
 fn report_caption(report: Option<StopReport>) -> (String, String) {
     let targets: Vec<_> = report
         .into_iter()
@@ -1363,7 +1408,20 @@ impl NodeGraphViewState {
         report: Option<StopReport>,
     ) {
         self.sidebar.setup = setup;
-        if report.is_some() && self.sidebar.report != report { self.sidebar.unread = true; }
+        if self.sidebar.report != report {
+            if let (Some(previous), Some(at)) = (self.sidebar.report, self.sidebar.report_at) {
+                use crate::notices::{Notice, NoticeTone};
+                let archived = Notice {
+                    tone: if previous.complete() { NoticeTone::Success } else { NoticeTone::Warning },
+                    text: report_text(Some(previous)), key: String::new(), sticky: false, replaces: None,
+                };
+                let index = self.sidebar.notices.partition_point(|(time, _)| *time > at);
+                self.sidebar.notices.insert(index, (at, archived));
+                self.sidebar.notices.truncate(32);
+            }
+            self.sidebar.report_at = report.map(|_| std::time::Instant::now());
+            self.sidebar.unread |= report.is_some();
+        }
         self.sidebar.report = report;
     }
 
