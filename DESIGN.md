@@ -217,6 +217,8 @@ Keep the graph commands in groups on one line when they fit. Use a tinted surfac
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
 
+Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
 
 An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
@@ -488,6 +490,8 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 幅が足りるときはグラフの操作を用途ごとにまとめて横に並べます。選択中は地に色を付けます。マウスが乗ると薄い色が付きます。キーボードのフォーカスには輪郭を付けます。下部バーにはズームと通知を置きます。出力がないときは表示欄を空け、読み上げには状態を残します。出力先や警告が現れても操作の位置は変えません。右端の停止は通知を開いても押せます。同意の確認や失敗の説明と期限付きの取り消しは操作した場所に残します。
 
 GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
+
+100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
 
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 

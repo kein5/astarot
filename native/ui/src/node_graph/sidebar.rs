@@ -558,7 +558,7 @@ impl NodeGraphViewState {
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let add = ui
             .button("")
-            .icon(IconName::FilePlus)
+            .icon(IconName::Plus)
             .icon_only()
             .small()
             .ghost()
@@ -623,20 +623,24 @@ impl NodeGraphViewState {
                     .as_ref()
                     .is_some_and(|current| current.id == id && current != item);
                 let count = item.graph.nodes.len();
-                let detail = if missing.binary_search(&id).is_ok() {
-                    words::MISSING_SOURCE.to_string()
+                let exception = if missing.binary_search(&id).is_ok() {
+                    Some(words::MISSING_SOURCE.to_string())
                 } else if differs {
-                    words::DIFFERENT.to_string()
+                    Some(words::DIFFERENT.to_string())
                 } else if !item.unresolved.is_empty() {
-                    ng::STATE_READ_ONLY.to_string()
+                    Some(ng::STATE_READ_ONLY.to_string())
                 } else if self.sidebar.offline
                     || (applied
                         && !running
                         && (self.sidebar.unconfirmed
                             || projects.last_stop.is_some_and(|(_, ok)| !ok)))
                 {
-                    words::UNKNOWN_SHORT.to_string()
-                } else if running {
+                    Some(words::UNKNOWN_SHORT.to_string())
+                } else {
+                    None
+                };
+                let explain = exception.is_some() || draft.is_some();
+                let detail = exception.unwrap_or_else(|| if running {
                     tr!(
                         words::LIVE,
                         live = live.len(),
@@ -645,21 +649,21 @@ impl NodeGraphViewState {
                     .to_string()
                 } else {
                     tr!(words::OFF, count = count).to_string()
-                };
+                });
                 // Keep the source out of the middle-ellipsized title.
                 if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
                     let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
-                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running);
+                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running, explain);
                 }
                 if draft.is_some() && t.ui_scaling_percent >= 150 {
-                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running);
+                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running, explain);
                 }
                 let title = if draft.is_some() {
                     format!("{}  {name}", ng::STATE_DRAFT)
                 } else {
                     name
                 };
-                (title, detail, running)
+                (title, detail, running, explain)
             })
             .collect();
         let rename = words::RENAME.to_string();
@@ -688,7 +692,7 @@ impl NodeGraphViewState {
         let items: Vec<_> = rows
             .iter()
             .zip(&data)
-            .map(|(&(id, p), (name, detail, on))| ItemRow {
+            .map(|(&(id, p), (name, detail, on, _))| ItemRow {
                 id,
                 name,
                 detail,
@@ -713,7 +717,7 @@ impl NodeGraphViewState {
             })
             .collect();
         self.sidebar.rows.0.context_actions();
-        let event = self.sidebar.rows.0.show(
+        let event = self.sidebar.rows.0.show_with_details(
             ui,
             t,
             &items,
@@ -727,6 +731,7 @@ impl NodeGraphViewState {
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
+            |index| data[index].3,
         );
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);

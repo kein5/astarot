@@ -1790,13 +1790,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
                 })
                 .count();
-            assert_eq!(visible, 4, "{shot}");
+            assert_eq!(visible, 5, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
-            assert_eq!(second.y0 - first.y0, 104.);
+            assert_eq!(second.y0 - first.y0, 88.);
             let switch = tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() != Role::Button && n.label()?.ends_with("ワークフロー 1")).then(|| n.bounds()).flatten()
             }).expect("second workflow switch");
@@ -1807,16 +1807,16 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             struct TitleProbe(f32, String, String);
             impl App for TitleProbe {
                 fn ui(&mut self, ui: &mut Ui<'_>) {
-                    ui.canvas(self.0, 104.).paint(|p| {
-                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "02");
+                    ui.canvas(self.0, 88.).paint(|p| {
+                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "");
                     });
                 }
             }
             let mut probe = TitleProbe(second.width() as f32, host.projects.saved[0].name.clone(), String::new());
             let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
-            let mut surface = offscreen_with_jp_fonts(400., 104., 1.);
+            let mut surface = offscreen_with_jp_fonts(400., 88., 1.);
             for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
-            assert_eq!(probe.2.replace('…', "").chars().count(), 4, "{shot}: {:?} {second:?}", probe.2);
+            assert_eq!(probe.2.replace('…', "").chars().count(), 6, "{shot}: {:?} {second:?}", probe.2);
         }
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
@@ -3015,5 +3015,83 @@ fn status_slider_tracks_keys_drag_and_wheel_without_moving_stop() {
     assert_ne!(value,101);
     assert_eq!(slider(&ctx).numeric_value(),Some(value as f64));
     save_offscreen_png(&target,"slider-wheel.png");
+    run.shutdown();
+}
+
+#[test]
+fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    for (width, scale) in [(1280., 100), (1280., 200), (860., 100)] {
+        let mut host = sidebar_host(&run);
+        host.width = width;
+        host.theme = SegalTheme::for_setting("graphite", "#261633", "#a47af5").with_ui_scaling(scale);
+        let live = host.audience.clone();
+        host.audience = LiveAudienceSummary::default();
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+        let mut baseline: Option<Vec<cpui::accesskit::Rect>> = None;
+        for state in ["idle", "live", "exception", "move", "cancel"] {
+            match state {
+                "live" => host.audience = live.clone(),
+                "exception" => {
+                    host.audience = LiveAudienceSummary::default();
+                    host.projects.saved[0].unresolved.push("external".into());
+                }
+                "move" => {
+                    let first = baseline.as_ref().unwrap();
+                    click_graph_control(&mut ctx, &mut target, &mut host, first[0]);
+                    for key in [Key::Space, Key::Down, Key::Down] {
+                        ctx.input.push_key(key);
+                        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+                    }
+                }
+                "cancel" => ctx.input.push_key(Key::Escape),
+                _ => {}
+            }
+            for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+            save_offscreen_png(&target, &format!("rows-{width}-{scale}-{state}.png"));
+            let tree = ctx.accessibility();
+            let mut bounds = Vec::new();
+            for index in 1..=4 {
+                let prefix = format!("{index} / 101  ");
+                let row = tree.nodes.iter().find_map(|(_, n)| {
+                    n.label()?.starts_with(&prefix).then_some(n)
+                }).unwrap();
+                let label = row.label().unwrap();
+                eprintln!("row {width} {scale} {state} {label} {:?} {:?}", row.value(), row.bounds());
+                assert_eq!(row.value(), None);
+                let selected = index == if state == "move" { 3 } else { 1 };
+                assert_eq!(label.contains(&ng::sidebar::SELECTED.to_string()), selected);
+                assert_eq!(label.contains(&ng::sidebar::MOVING.to_string()), selected && state == "move");
+                if selected {
+                    assert!(label.contains(&ng::sidebar::DEFAULT_NAME.to_string()));
+                    assert_eq!(label.contains("オフ"), state != "live");
+                }
+                if index == if state == "move" { 1 } else { 2 } {
+                    assert!(label.contains(&host.projects.saved[0].name));
+                    assert_eq!(label.contains(&ng::STATE_READ_ONLY.to_string()), !host.projects.saved[0].unresolved.is_empty());
+                }
+                bounds.push(row.bounds().unwrap());
+            }
+            if state == "live" {
+                let mut now = std::time::Instant::now();
+                ctx.input.pointer = Some((bounds[0].x0 as f32 + 15., bounds[0].y0 as f32 + 15.));
+                for _ in 0..12 {
+                    now += std::time::Duration::from_millis(60);
+                    ctx.input.time = Some(now);
+                    let _ = ctx.frame(&mut target, &mut host);
+                }
+                let tooltip = ctx.accessibility();
+                assert!(tooltip.nodes.iter().any(|(_, n)| n.value().is_some_and(|v|
+                    v.contains(&ng::sidebar::DEFAULT_NAME.to_string()) && v.contains("ノードが動作中"))));
+                save_offscreen_png(&target, &format!("rows-{width}-{scale}-hint.png"));
+                ctx.input.pointer = None;
+                ctx.input.time = None;
+            }
+            assert_eq!(baseline.get_or_insert(bounds.clone()), &bounds);
+        }
+    }
     run.shutdown();
 }
