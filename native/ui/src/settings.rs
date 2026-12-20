@@ -2138,6 +2138,9 @@ impl App for SettingsApp {
                         height: (win_h - 24.0).max(200.0),
                     };
                     self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+                    if let Some(controller) = &self.realtime {
+                        self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
+                    }
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else if use_unified_scroll {

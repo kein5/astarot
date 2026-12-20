@@ -17,6 +17,8 @@ pub struct Update {
     pub namespace: String,
     pub item_id: String,
     pub revision: u64,
+    pub start_order: u64,
+    pub connection_revision: u64,
     pub text: String,
     pub is_final: bool,
     /// "partial", "final" or "discarded".
@@ -36,6 +38,7 @@ pub struct Update {
 
 #[derive(Default)]
 struct Pending {
+    start_order: u64,
     text: String,
     revision: u64,
 }
@@ -73,6 +76,8 @@ pub struct Events {
     pub namespace: String,
     pub closed: bool,
     pub clearing: bool,
+    pub(super) connection_revision: u64,
+    opened: u64,
     pending: Vec<(String, Pending)>,
     terminal: History,
     events: History,
@@ -141,6 +146,8 @@ impl Events {
             namespace,
             closed: false,
             clearing: false,
+            connection_revision: 0,
+            opened: 0,
             pending: Vec::new(),
             terminal: History::new(256),
             events: History::new(512),
@@ -161,6 +168,8 @@ impl Events {
             namespace: self.namespace.clone(),
             item_id: item.to_string(),
             revision: pending.revision,
+            start_order: pending.start_order,
+            connection_revision: self.connection_revision,
             text,
             is_final: state == "final",
             state,
@@ -259,7 +268,8 @@ impl Events {
                 if self.pending.len() >= 8 {
                     return self.fail("pending_limit");
                 }
-                self.pending.push((item, Pending::default()));
+                self.opened += 1;
+                self.pending.push((item, Pending { start_order: self.opened, ..Pending::default() }));
             }
             return Ok(Vec::new());
         }
@@ -315,6 +325,18 @@ mod tests {
         assert_eq!(pair(256), 1);
         // The protocol requires unique IDs beyond the retained 512 events and 256 items.
         assert_eq!(pair(0), 1);
+    }
+
+    #[test]
+    fn start_order_survives_repeated_open_and_reverse_completion() {
+        let mut events = Events::new("mic", "ns".into());
+        for (id, item) in [(1, "z"), (2, "a"), (3, "z")] {
+            events.accept(&event(id, "input_audio_buffer.speech_started", item, json!({}))).unwrap();
+        }
+        for (id, item, order) in [(4, "a", 2), (5, "z", 1)] {
+            let done = event(id, &format!("{PREFIX}completed"), item, json!({"transcript":"ok","stop":"complete"}));
+            assert_eq!(events.accept(&done).unwrap()[0].start_order, order);
+        }
     }
 
     #[test]

@@ -319,6 +319,8 @@ impl Core {
 
     /// The message pipeline's outputs: the chatbox, the WebSocket clients, mic mute sync.
     pub(crate) fn chatbox_send(&self, message: &dyn Fn() -> Option<String>) -> io::Result<bool> {
+        #[cfg(test)]
+        self.received_by("osc");
         match self.adapters() {
             Some(adapters) => adapters.send_chatbox(None, message),
             None => Ok(false),
@@ -326,6 +328,8 @@ impl Core {
     }
 
     pub(crate) fn websocket_send(&self, message: &str) -> Option<Result<(), astarot_adapters::websocket::SendError>> {
+        #[cfg(test)]
+        self.received_by("websocket");
         self.adapters()?.websocket_send(message)
     }
 

@@ -1847,7 +1847,9 @@ fn check_partial_cleanup(source: Source, during_upload: bool) {
     assert_eq!(run.ui.ok(enable, None), true);
     eventually("capture open", || run.capture.running(source) == 1);
     run.asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
-    run.caption(mark, "partial");
+    let partial = run.caption(mark, "partial");
+    assert_eq!(partial["start_order"], 1);
+    assert!(partial["connection_revision"].is_u64());
     if during_upload {
         // FakeVr records the caption before the slow upload, and the raw
         // picture after it. The discard must follow that picture.
@@ -1858,6 +1860,12 @@ fn check_partial_cleanup(source: Source, during_upload: bool) {
     let core = run.ui.backend.core();
     if source == Source::Mic {
         assert!(core.stop_planned_mic_captions());
+        let stopped = run.ui.wait_from(mark, "caption withdrawal", |line| {
+            line["endpoint"] == "/get/data/realtime_asr_state" && line["result"]["mic"]["captions_active"] == false
+        });
+        for key in ["namespace", "generation", "connection_revision"] {
+            assert_eq!(stopped["result"]["mic"][key], partial[key]);
+        }
     } else {
         run.ui.ok("/set/data/route_switches", Some(json!({"speaker_caption": {"on": false}})));
     }
