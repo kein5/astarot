@@ -1654,6 +1654,7 @@ fn render_node_widget(
         .collect();
 
     let title = meta.title.clone();
+    let level = meta.level;
     let status_line = meta.status_line.clone();
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
@@ -1713,8 +1714,7 @@ fn render_node_widget(
                     show_detail,
                     status_tone: card_state.tone(),
                     status_text: &status_line,
-                    // Never fabricate mock audio meter values; stays None until real RMS stream is wired.
-                    level_meter: None,
+                    level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                 };

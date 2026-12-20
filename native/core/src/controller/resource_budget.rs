@@ -790,6 +790,12 @@ impl Core {
         self.switch_states(self.config().read(keys::ENABLE_TRANSLATION), voice.tts_on, voice.rvc_on)
     }
 
+    /// Confirmed switches only. A pending start must never become a restart request.
+    pub fn running_features(&self) -> [bool; 6] {
+        let active = self.active_features();
+        std::array::from_fn(|i| active[i] && !self.starting(Feature::ALL[i]))
+    }
+
     fn switch_states(&self, translation_on: bool, tts_on: bool, rvc_on: bool) -> [bool; 6] {
         let config = self.config();
         // A switch is on as it shows: its setting, or its realtime session (whose start turns the
@@ -1538,6 +1544,7 @@ mod tests {
         assert_eq!(on(), [false; 6]);
         let first = core.budget_start(Feature::Rvc);
         let second = core.budget_start(Feature::Rvc);
+        assert!(!core.running_features()[5], "a pending start is not eligible for recovery");
         assert_eq!(on()[5], true);
         drop(first);
         assert_eq!(on()[5], true, "one start is still under way");

@@ -23,6 +23,7 @@ use super::search::normalize_search;
 pub enum NodeCardState {
     Running,
     StoppedBySafeMode,
+    ConsentRequired,
     InputDisconnected,
     StoppedByWorkflow,
     EmergencyStopped,
@@ -33,7 +34,7 @@ impl NodeCardState {
     pub fn tone(self) -> CardStatusTone {
         match self {
             Self::Running => CardStatusTone::Active,
-            Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
             Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
         }
     }
@@ -380,6 +381,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
         }

@@ -324,7 +324,7 @@ pub fn show_inspector(
                             .gap(theme.spacing.small)
                             .children(|ui| {
                                 // 2. Status band (Emergency stop / Safe mode / Disconnected / Active) + always-visible safety notices right at top.
-                                if emergency_stopped {
+                                if emergency_stopped && meta.card_state != NodeCardState::ConsentRequired {
                                     status_readout(
                                         ui,
                                         theme,
@@ -333,6 +333,9 @@ pub fn show_inspector(
                                     );
                                 } else {
                                     match meta.card_state {
+                                        NodeCardState::ConsentRequired => {
+                                            status_readout(ui, theme, ReadoutTone::Warning, &ng::RESTORE_CONSENT.to_string());
+                                        }
                                         NodeCardState::InputDisconnected => {
                                             status_readout(
                                                 ui,
