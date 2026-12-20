@@ -868,26 +868,33 @@ impl NodeGraphViewState {
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
+                    // In a shallow window, let the open drawer own the workspace.
+                    // Escape or Close restores the same toolbar and draft.
+                    let focus_drawer = matches!(self.drawer, DetailDrawer::Search) && project_snapshot.unresolved.is_empty()
+                        && cx.height < 270. * (theme.ui_scaling_percent as f32 / 100.);
+                    if !focus_drawer {
+                        self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
 
-                    self.render_recovery(ui, cx, &mut actions);
+                        self.render_recovery(ui, cx, &mut actions);
 
-                    // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
-                    self.render_canvas_toolbar(
-                        ui,
-                        theme,
-                        compact,
-                        &project_snapshot,
-                        &catalog,
-                        unlocked,
-                        &mut actions,
-                    );
+                        // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
+                        self.render_canvas_toolbar(
+                            ui,
+                            theme,
+                            compact,
+                            &project_snapshot,
+                            &catalog,
+                            unlocked,
+                            &mut actions,
+                        );
 
-                    // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
-                    self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                        // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
+                        self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
 
-                    // 4. Central area: canvas always gets 100% of the workspace width/height.
-                    // Detail and Search panels float as overlays and never push the graph by even 1px.
+                        // 4. Central area: canvas always gets 100% of the workspace width/height.
+                        // Detail and Search panels float as overlays and never push the graph by even 1px.
+                    }
+
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
                     let mut canvas_events = Vec::new();
                     let mut inspector_action = None;
@@ -896,7 +903,7 @@ impl NodeGraphViewState {
 
                     // Compute overlay rect from last-frame canvas viewport (updated after layout).
                     let panel_rect = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer)
+                        self.compute_overlay_rect(right_drawer, focus_drawer)
                     } else {
                         None
                     };
@@ -947,7 +954,7 @@ impl NodeGraphViewState {
 
                         // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
                         let active_overlay = if drawer_open {
-                            self.compute_overlay_rect(right_drawer)
+                            self.compute_overlay_rect(right_drawer, focus_drawer)
                         } else {
                             None
                         };
@@ -991,7 +998,7 @@ impl NodeGraphViewState {
                     }
 
                     let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer)
+                        self.compute_overlay_rect(right_drawer, focus_drawer)
                     } else {
                         None
                     };
@@ -1046,7 +1053,9 @@ impl NodeGraphViewState {
                     }
 
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
-                    self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                    if !focus_drawer {
+                        self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                    }
                 });
             });
 
@@ -1694,7 +1703,7 @@ impl NodeGraphViewState {
     /// Computes the approved overlay rectangle anchored inside `self.canvas.viewport`.
     /// >= 960px: right 14, top 14, bottom 14, width = min(398, vp.w - 28).
     /// < 960px: left 12, right 12, bottom 12, height = min(vp.h * 0.52, 460).
-    fn compute_overlay_rect(&self, right_drawer: bool) -> Option<Rect> {
+    fn compute_overlay_rect(&self, right_drawer: bool, focus_drawer: bool) -> Option<Rect> {
         let vp = self.canvas.viewport;
         if vp.w <= 1.0 || vp.h <= 1.0 {
             return None;
@@ -1715,7 +1724,7 @@ impl NodeGraphViewState {
         } else {
             let w = (vp.w - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
             let max_h = (vp.h - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
-            let h = (vp.h * OVERLAY_BOTTOM_HEIGHT_RATIO)
+            let h = (if focus_drawer { max_h } else { vp.h * OVERLAY_BOTTOM_HEIGHT_RATIO })
                 .min(OVERLAY_BOTTOM_MAX_HEIGHT)
                 .min(max_h);
             if w <= 1.0 || h <= 1.0 {
@@ -1733,7 +1742,7 @@ impl NodeGraphViewState {
     /// Returns the viewport-local unobstructed region when the detail panel is open.
     fn unobstructed_local_rect(&self, right_drawer: bool) -> Rect {
         let vp = self.canvas.viewport;
-        let Some(overlay) = self.compute_overlay_rect(right_drawer) else {
+        let Some(overlay) = self.compute_overlay_rect(right_drawer, false) else {
             return Rect::new(0.0, 0.0, vp.w, vp.h);
         };
         if right_drawer {

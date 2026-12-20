@@ -250,6 +250,18 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
 
+    if std::env::var_os("ASTAROT_ZOOM_SWEEP").is_some() {
+        let camera = app.node_graph().canvas.camera;
+        eprintln!("initial {initial_zoom} description {}", app.theme().typography.description);
+        for percent in [45, 46, 54, 55, 75, 100] {
+            app.node_graph_mut().canvas.camera.zoom = percent as f32 / 100.;
+            step_frames(&mut ctx, &mut target, &mut app, 3);
+            save_offscreen_png(&target, &format!("zoom-{percent}.png"));
+        }
+        app.node_graph_mut().canvas.camera = camera;
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+    }
+
     // 2. Selecting a node opens the right overlay drawer at 1280x720 without pushing canvas.
     let canvas_w_before = app.node_graph().metrics.canvas_w;
     click_access_node(&mut ctx, &mut target, &mut app, "03 翻訳");
@@ -1617,6 +1629,16 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 .unwrap()
         };
         if shot == "low-recording" {
+            let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
+            let field = tree.nodes.iter().find_map(|(_, node)| {
+                (node.role() == Role::TextInput && node.label()? == ng::SEARCH_LIST.to_string())
+                    .then(|| node.bounds()).flatten()
+            }).expect("search field at 200%");
+            let first = button("01  ");
+            eprintln!("short search {panel:?} {field:?} {first:?}");
+            assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
+            assert_eq!(first.height(), 68.);
+            assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), 44.);
             assert!(

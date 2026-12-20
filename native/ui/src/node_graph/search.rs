@@ -320,7 +320,7 @@ impl SearchPanel {
         let scale = theme.ui_scaling_percent as f32 / 100.;
         let inline = rect.h < 144. * scale && rect.w >= 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
-        let gap = if inline { 2. } else { theme.spacing.small };
+        let gap = if inline { 2. } else if rect.h < 150. * scale { theme.spacing.xsmall } else { theme.spacing.small };
         let mut action = None;
         let mut matches = filter_catalog(catalog, &self.query);
         if matches.is_empty() {
