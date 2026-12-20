@@ -3606,7 +3606,7 @@ io_flow:
     project_default: "Default"
     active_project: "Selected plan · {{name}}"
     edit_project: "Editing · {{name}}"
-    recovered_draft: "Recovered from {{source}}: {{name}}"
+    recovered_draft: "Recovered from {{source}}"
     recovery_full: "No room for a recovery draft of “{{name}}”. The original draft and redo history are still here."
     copy_name: "Copy of {{name}}"
     duplicate: "Duplicate plan"
