@@ -2305,7 +2305,7 @@ impl App for SettingsApp {
         if let Some(projects) = graph_projects.as_ref() {
             self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
             self.node_graph.guidance(None, self.io_flow.stop_report);
-            self.node_graph.observe_stop(projects.stopping, projects.last_stop, graph_audience.any_live());
+            self.node_graph.observe_stop(projects.stopping, projects.last_stop, &graph_audience);
             let cx = NodeGraphContext {
                 theme: &theme, projects, voice: &voice_state, voice_ready,
                 audience: &graph_audience, width: win_w, height: win_h,
