@@ -488,6 +488,8 @@ impl Drop for ManualChat<'_> {
 /// What the pipeline keeps between messages.
 #[derive(Default)]
 pub(crate) struct Messages {
+    #[cfg(test)]
+    pub(super) receivers: Mutex<Vec<&'static str>>,
     hooks: RwLock<MessageHooks>,
     log: Mutex<ConversationLog>,
     manual_chat: AtomicU64,
@@ -677,6 +679,11 @@ fn language_payload(languages: &TabSlots) -> Value {
 // ------------------------------------------------------------------------- the pipeline
 
 impl Core {
+    #[cfg(test)]
+    pub(super) fn received_by(&self, receiver: &'static str) {
+        self.messages.receivers.lock().unwrap().push(receiver);
+    }
+
     fn messages(&self) -> &Messages {
         &self.messages
     }
@@ -754,19 +761,29 @@ impl Core {
     /// there as typed text, or the word filter takes it, as before. `None` while lines are not
     /// checked.
     pub(crate) fn mic_line_check(&self, text: &str) -> Option<MicLineCheck> {
+        #[cfg(test)]
+        self.received_by("confirm_check");
         let config = self.config();
         if !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
             return None;
         }
-        Some(if word_filtered(&config.read_json(keys::MIC_WORD_FILTER), text) {
+        Some(if self.matches_word_filter(text) {
             MicLineCheck::Filtered
         } else {
             MicLineCheck::Held
         })
     }
 
+    fn matches_word_filter(&self, text: &str) -> bool {
+        #[cfg(test)]
+        self.received_by("filter");
+        word_filtered(&self.config().read_json(keys::MIC_WORD_FILTER), text)
+    }
+
     /// The word filter took a recognized line: the log says so (`/run/word_filter`).
     pub(crate) fn word_filter_took(&self, message: &str) {
+        #[cfg(test)]
+        self.received_by("filtered");
         self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
     }
 
@@ -804,9 +821,22 @@ impl Core {
         Ok(result == Chatbox::Sent)
     }
 
-    /// Takes the settings of a message and its place in the chatbox order. `chatbox` false
-    /// leaves the order alone (a realtime partial, which is only shown).
-    pub(crate) fn admit_message(&self, spec: &Spec, language: Option<&str>, chatbox: bool) -> Admitted {
+    /// Realtime recognition reserves a place only for a classified final.
+    pub(crate) fn admit_realtime(
+        &self,
+        transcript: &astarot_transcription::realtime::delivery::FinalTranscript,
+        spec: &Spec,
+        language: Option<&str>,
+        captions_only: bool,
+    ) -> Admitted {
+        #[cfg(test)]
+        self.received_by("admit");
+        let mut arrival = self.admit_message(spec, language, !captions_only);
+        arrival.interval = transcript.interval();
+        arrival
+    }
+
+    fn admit_message(&self, spec: &Spec, language: Option<&str>, chatbox: bool) -> Admitted {
         let snapshot = Snapshot::capture(self, spec, language);
         let plan = if chatbox && self.services().transcription.caption_plan {
             plan::Plan::resolve(spec, &snapshot)
@@ -816,6 +846,8 @@ impl Core {
         let gate = plan.map_or(spec.chatbox, |p| p.chatbox);
         let sequence = gate.filter(|_| chatbox).map(|_| {
             // Admission never waits for an OSC write. Only sends serialize with each other.
+            #[cfg(test)]
+            self.received_by("reserve");
             self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1
         });
         Admitted { snapshot: Arc::new(snapshot), sequence, plan, admitted_at: Instant::now(), interval: None }
@@ -831,7 +863,7 @@ impl Core {
     pub(crate) fn process_realtime(
         self: &Arc<Self>,
         spec: &Spec,
-        message: &str,
+        transcript: &astarot_transcription::realtime::delivery::FinalTranscript,
         id: String,
         guard: Guard,
         admitted: Admitted,
@@ -842,7 +874,7 @@ impl Core {
     ) -> Option<Value> {
         self.process_message_stamped(
             spec,
-            message,
+            transcript.text(),
             None,
             Some(id),
             None,
@@ -920,7 +952,7 @@ impl Core {
         }
         let mut failures: Vec<Value> = Vec::new();
 
-        if spec.word_filter && word_filtered(&config.read_json(keys::MIC_WORD_FILTER), message) {
+        if spec.word_filter && self.matches_word_filter(message) {
             if current() {
                 self.word_filter_took(message);
             }
@@ -1370,6 +1402,8 @@ impl Core {
     /// more). `pipeline_ms` runs from after the word filter to the last output; the total adds
     /// recognition. `aborted`: the message went no further than its translation.
     fn record_latency(&self, spec: &Spec, asr_ms: Option<u64>, translate_ms: u128, pipeline_ms: u128, aborted: bool) {
+        #[cfg(test)]
+        self.received_by("latency");
         let output_ms = pipeline_ms.saturating_sub(translate_ms);
         let total_ms = pipeline_ms + u128::from(asr_ms.unwrap_or(0));
         let asr = asr_ms.map(|ms| format!("asr={ms}ms ")).unwrap_or_default();
@@ -1443,6 +1477,8 @@ impl Core {
     /// The readings of a text (`convertMessageToTransliteration`). Without the dictionary there
     /// are none: the message goes out without them (Python failed the whole message).
     fn readings(&self, text: &str, snapshot: &Snapshot) -> Value {
+        #[cfg(test)]
+        self.received_by("readings");
         if !snapshot.hiragana && !snapshot.romaji {
             return Value::Array(Vec::new());
         }
@@ -1473,6 +1509,8 @@ impl Core {
         current: &dyn Fn() -> bool,
         failures: &mut Vec<Value>,
     ) {
+        #[cfg(test)]
+        self.received_by(if output == "overlay_large" { "display_error" } else { "output_error" });
         let failure = json!({ "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
         failures.push(failure);
         self.step(&format!("Message output failed: {output}"));
@@ -1658,6 +1696,8 @@ impl Core {
     }
 
     fn write_conversation_log(&self, line: &str) -> std::io::Result<bool> {
+        #[cfg(test)]
+        self.received_by("conversation_log");
         let mut log = self.messages().log.lock().unwrap();
         let custom = !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null();
         if custom && log.file.as_ref().and_then(|(file, _)| file.parent()).is_some_and(|parent| !parent.is_dir()) {
@@ -1850,17 +1890,19 @@ mod tests {
         core.config().write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
         let admitted = core.admit_message(&REALTIME_MIC, None, true);
         let switched = std::cell::Cell::new(false);
-        let result = core.process_realtime(
-            &REALTIME_MIC, "hello", "id".into(), Arc::new(|| true), admitted, None, 0,
-            Voices { session: "session".into(), speakers: vec![], voiced_ms: None, hint: String::new() },
-            RealtimeOutput {
+        let result = core.process_message_stamped(
+            &REALTIME_MIC, "hello", None, Some("id".into()), None, Some(Arc::new(|| true)), None,
+            Some(admitted), None, Some(0),
+            Some(&Voices { session: "session".into(), speakers: vec![], voiced_ms: None, hint: String::new() }),
+            Some(RealtimeOutput {
                 valid: Arc::new(|| true),
                 send: &|send| {
                     switched.set(true);
                     core.config().write(keys::SEND_MESSAGE_TO_VRC, false).unwrap();
                     send()
                 },
-            },
+            }),
+            None,
         ).unwrap();
         assert!(switched.get());
         assert_eq!(result["delivery_reason"], "vrchat_off");

@@ -1011,7 +1011,7 @@ mod tests {
             std::thread::yield_now();
         }
         let spec = &super::super::messages::REALTIME_SPEAKER;
-        let before = core.admit_message(spec, None, false).snapshot.partial_log_epoch;
+        let before = super::super::messages::Snapshot::capture(&core, spec, None).partial_log_epoch;
         assert_eq!(before, Some(core.partial_log_epoch()));
         let large = fake.handle("ASTAROT1").unwrap();
         fake.with(|s| s.slow_pictures = Some(std::time::Duration::from_millis(200)));
@@ -1027,7 +1027,7 @@ mod tests {
             core.disable_log(super::keys::OVERLAY_LARGE_LOG, super::Surface::Large);
         });
         core.enable_log(super::keys::OVERLAY_LARGE_LOG);
-        let after = core.admit_message(spec, None, false).snapshot.partial_log_epoch;
+        let after = super::super::messages::Snapshot::capture(&core, spec, None).partial_log_epoch;
         assert_ne!(before, after);
         assert_eq!(after, Some(core.partial_log_epoch()));
         let vr = core.vr().unwrap();

@@ -29,7 +29,8 @@ use astarot_audio_routing::selection::{self, Saved};
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::{CaptureError, CapturePlatform, Code as CaptureCode};
 use astarot_speech_server::{Code as SpeechCode, Profile};
-use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session, Update};
+use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session};
+use astarot_transcription::realtime::delivery::{Display, FinalTranscript, Current};
 use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
@@ -1849,7 +1850,7 @@ impl Core {
         plan: Option<caption_plan::Shared>,
     ) -> Delivery {
         let weak = Arc::downgrade(self);
-        let current = {
+        let current: Current = {
             let weak = weak.clone();
             Arc::new(move || {
                 weak.upgrade().is_some_and(|core| {
@@ -1858,23 +1859,43 @@ impl Core {
                 })
             })
         };
+        let guard = {
+            let (weak, session) = (weak.clone(), session.clone());
+            Arc::new(move |namespace: &str| -> Current {
+                let Some(core) = weak.upgrade() else { return Arc::new(|| false) };
+                let guard = core.transcription().publication_guard(source);
+                let (weak, session, namespace) = (weak.clone(), session.clone(), namespace.to_owned());
+                Arc::new(move || guard() && session.is_current(&namespace)
+                    && !(source == Source::Mic && weak.upgrade().is_some_and(|c| c.mic_held_back())))
+            })
+        };
+        let display = {
+            let (weak, session, current, guard, plan, language) =
+                (weak.clone(), session.clone(), current.clone(), guard.clone(), plan.clone(), language.clone());
+            Arc::new(move |row: Display| {
+                let Some(core) = weak.upgrade() else { return };
+                let admitted = guard(row.namespace());
+                let view = CaptionView::capture(&core, source, language.clone());
+                let caption = plan.as_ref().map(|p| p.lock().unwrap_or_else(|e| e.into_inner()).ticket(caption_plan::Node::Captions));
+                // An explicit stop revokes the route. Drawing preferences do not.
+                if matches!(row, Display::Preview(_)) && source == Source::Mic && !session.uses_caption_child()
+                    && core.caption_current(&view, &caption, &current, &admitted)
+                {
+                    core.proxy_user_spoke();
+                }
+                core.publish_caption(source, generation, row.payload(), current.clone(), admitted, &session, &view, caption);
+                #[cfg(test)]
+                core.received_by("display_done");
+            })
+        };
         let admit = {
             let plan = plan.clone();
             let (weak, current, session) = (weak.clone(), current.clone(), session.clone());
-            Arc::new(move |update: &Update| -> Admission {
+            Arc::new(move |update: &FinalTranscript| -> Admission {
                 let core = weak.upgrade();
-                let admitted: Arc<dyn Fn() -> bool + Send + Sync> = match &core {
-                    Some(core) => {
-                        let guard = core.transcription().publication_guard(source);
-                        let held = Arc::downgrade(core);
-                        let connection = session.clone();
-                        let namespace = update.namespace.clone();
-                        Arc::new(move || guard() && connection.is_current(&namespace) && !(source == Source::Mic && held.upgrade().is_some_and(|c| c.mic_held_back())))
-                    }
-                    None => Arc::new(|| false),
-                };
-                let spoken = if detect && !update.language.is_empty() {
-                    Self::realtime_language(&update.language).or_else(|| language.clone())
+                let admitted = guard(update.namespace());
+                let spoken = if detect && !update.language().is_empty() {
+                    Self::realtime_language(update.language()).or_else(|| language.clone())
                 } else {
                     language.clone()
                 };
@@ -1882,9 +1903,7 @@ impl Core {
                 // a final's place in the chatbox order: its caption rows, its translation and its
                 // outputs all use them, whatever changes while it waits (decision 80).
                 let arrival = core.as_ref().map(|core| {
-                    let mut arrival = core.admit_message(spec(source), spoken.as_deref(), update.is_final && !session.uses_caption_child());
-                    arrival.interval = update.interval;
-                    arrival
+                    core.admit_realtime(update, spec(source), spoken.as_deref(), session.uses_caption_child())
                 });
                 // Both sinks must belong to the same admission. Take the lock only once.
                 let (caption, ticket) = plan.as_ref().map_or((None, None), |p| {
@@ -1896,7 +1915,15 @@ impl Core {
                         (weak.clone(), current.clone(), admitted.clone(), session.clone(), arrival.clone());
                     Arc::new(move |payload: Value| -> bool {
                         let (Some(core), Some(arrival)) = (weak.upgrade(), arrival.as_ref()) else { return false };
-                        core.publish_caption(source, generation, payload, current.clone(), admitted.clone(), &session, &arrival.snapshot, caption.clone())
+                        #[cfg(test)]
+                        let outcome = payload["state"] == "outcome";
+                        let shown = core.publish_caption(
+                            source, generation, payload, current.clone(), admitted.clone(), &session,
+                            &CaptionView::from(&arrival.snapshot), caption.clone(),
+                        );
+                        #[cfg(test)]
+                        if outcome { core.received_by("settled"); }
+                        shown
                     })
                 };
                 if session.uses_caption_child() {
@@ -1911,11 +1938,10 @@ impl Core {
                 // threshold is noise, as the energy listener drops such a phrase (#1516): it is
                 // shown and not sent. A final the server did not place has no levels to tell.
                 let quiet = source == Source::Mic
-                    && update.is_final
-                    && !update.levels.is_empty()
+                    && !update.levels().is_empty()
                     && core.as_ref().is_some_and(|core| {
                         let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
+                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
                     });
                 // While the user checks each line before it is sent (#1622), a microphone's final
                 // waits in the message box, from which it is sent as typed text: it is shown and
@@ -1923,8 +1949,8 @@ impl Core {
                 // filtered as before. Both are decided here, once, as the recorder's line is: the
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
-                let check = if source == Source::Mic && update.is_final && !quiet {
-                    core.as_ref().and_then(|core| core.mic_line_check(&update.text))
+                let check = if source == Source::Mic && !quiet {
+                    core.as_ref().and_then(|core| core.mic_line_check(update.text()))
                 } else {
                     None
                 };
@@ -1933,27 +1959,27 @@ impl Core {
                 // A listening final's sound, for proxy conversation (#1561): how long it lasted as
                 // loud as the listening threshold, counted as a microphone final's is (#1516). The
                 // proxy does not take one with too little voice; the captions are not judged by it.
-                let voiced_ms = if source == Source::Speaker && update.is_final && !update.levels.is_empty() {
+                let voiced_ms = if source == Source::Speaker && !update.levels().is_empty() {
                     core.as_ref().map(|core| {
                         let threshold = u32::try_from(core.config().read(keys::SPEAKER_THRESHOLD)).unwrap_or(0);
-                        u64::from(astarot_transcription::realtime::session::sound_ms(&update.levels, threshold))
+                        u64::from(astarot_transcription::realtime::session::sound_ms(update.levels(), threshold))
                     })
                 } else {
                     None
                 };
                 // And the vocabulary hint the session gave its model, which the proxy screens the
                 // final against (#1508, #1561).
-                let hint = if source == Source::Speaker && update.is_final { hint.clone() } else { String::new() };
+                let hint = if source == Source::Speaker { hint.clone() } else { String::new() };
                 let process = {
                     let (weak, current, admitted) = (weak.clone(), current.clone(), admitted.clone());
                     let voice_snapshot = std::sync::Mutex::new(voice_snapshot);
-                    Arc::new(move |update: &Update, valid: astarot_transcription::realtime::delivery::Current, output: astarot_transcription::realtime::delivery::Output| -> Result<Option<Value>, ()> {
+                    Arc::new(move |update: &FinalTranscript, valid: astarot_transcription::realtime::delivery::Current, output: astarot_transcription::realtime::delivery::Output| -> Result<Option<Value>, ()> {
                         let (Some(core), Some(arrival)) = (weak.upgrade(), arrival.clone()) else { return Ok(None) };
                         if ticket.as_ref().is_some_and(|t| t.strong_count() == 0) || !(current() && valid() && admitted()) {
                             return Ok(None);
                         }
                         if filtered {
-                            core.word_filter_took(&update.text);
+                            core.word_filter_took(update.text());
                             return Ok(None);
                         }
                         let (current, admitted) = (current.clone(), admitted.clone());
@@ -1961,13 +1987,13 @@ impl Core {
                         let guard: super::messages::Guard = Arc::new(move || {
                             ticket.as_ref().is_none_or(|t| t.strong_count() != 0) && current() && admitted()
                         });
-                        let id = format!("{}:{}", update.namespace, update.item_id);
+                        let id = format!("{}:{}", update.namespace(), update.item_id());
                         let arrived = speech_update(update);
                         let received_ns = arrived.received_ns;
                         let mic_voice = voice_snapshot.lock().unwrap().take().map(|snapshot| super::messages::MicVoice { snapshot, update: arrived });
-                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone(), voiced_ms, hint: hint.clone() };
+                        let voices = super::messages::Voices { session: update.namespace().to_owned(), speakers: update.speakers().to_vec(), voiced_ms, hint: hint.clone() };
                         let delivery = super::messages::RealtimeOutput { send: &*output, valid };
-                        Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, delivery))
+                        Ok(core.process_realtime(spec(source), update, id, guard, arrival, mic_voice, received_ns, voices, delivery))
                     })
                 };
                 Admission { publish, process, admitted, quiet, held }
@@ -2003,7 +2029,7 @@ impl Core {
                 core.realtime_ended(source, generation);
             })
         };
-        let delivery = Delivery::new(session.clone(), admit, on_error, on_stopped);
+        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped);
         let Some(plan) = plan else { return delivery };
         delivery.with_hidden_held(move |update| {
             let Some(core) = weak.upgrade() else { return };
@@ -2011,13 +2037,18 @@ impl Core {
             if current() && ticket.strong_count() > 0 {
                 // Without a caption row there is no outcome to attach. Use the
                 // same message-box notification as a held recorder line.
-                let id = format!("{}:{}", update.namespace, update.item_id);
-                core.notify("transcription_mic", super::messages::held_line(&update.text, Some(&id)));
+                let id = format!("{}:{}", update.namespace(), update.item_id());
+                core.notify("transcription_mic", super::messages::held_line(update.text(), Some(&id)));
             }
         })
     }
 
-    fn caption_allowed(&self, source: Source, state: &str, snapshot: &Snapshot) -> bool {
+    fn caption_current(&self, view: &CaptionView, ticket: &Option<std::sync::Weak<()>>, current: &Current, admitted: &Current) -> bool {
+        view.delivery_epoch == self.delivery_epoch()
+            && ticket.as_ref().is_none_or(|ticket| ticket.strong_count() > 0) && current() && admitted()
+    }
+
+    fn caption_allowed(&self, source: Source, state: &str, snapshot: &CaptionView) -> bool {
         state != "partial" || (snapshot.partial_log_epoch == Some(self.partial_log_epoch())
             && self.output_route(spec(source).caption_route()).on)
     }
@@ -2034,7 +2065,7 @@ impl Core {
         current: Arc<dyn Fn() -> bool + Send + Sync>,
         admitted: Arc<dyn Fn() -> bool + Send + Sync>,
         session: &Session,
-        snapshot: &Snapshot,
+        snapshot: &CaptionView,
         caption: Option<std::sync::Weak<()>>,
     ) -> bool {
         let mut shown_payload = payload.clone();
@@ -2045,12 +2076,9 @@ impl Core {
             return true;
         }
         let epoch = snapshot.delivery_epoch;
-        let valid = || epoch == self.delivery_epoch() && caption.as_ref().is_none_or(|ticket| ticket.strong_count() > 0) && current() && admitted();
+        let valid = || self.caption_current(snapshot, &caption, &current, &admitted);
         if !valid() {
             return false;
-        }
-        if source == Source::Mic && !session.uses_caption_child() && payload["state"] == "partial" {
-            self.proxy_user_spoke();
         }
         // Switching the route off clears pending partials separately (#1077). Skipping a
         // final here must leave its translation eligible if the route comes back on.
@@ -2228,11 +2256,54 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/run/stop_realtime_asr", OPEN, |core, source| core.stop_realtime(source));
 }
 
+/// Only the settings used to draw a row. A preview never captures a
+/// message plan, translation engine, voice settings or chatbox order.
+#[derive(Clone)]
+struct CaptionView {
+    delivery_epoch: u64,
+    partial_log_epoch: Option<u64>,
+    source_language: Option<String>,
+    target_languages: Vec<String>,
+    translation_enabled: bool,
+    overlay_only_translated: bool,
+}
+
+impl CaptionView {
+    fn capture(core: &Core, source: Source, language: Option<String>) -> Self {
+        let epoch = core.partial_log_epoch();
+        let _guard = core.language_lock.lock().unwrap();
+        let inputs = core.delivery_inputs();
+        let spec = spec(source);
+        let (from, to) = if spec.multi_target { (&inputs.your, &inputs.target) } else { (&inputs.target, &inputs.your) };
+        let config = core.config();
+        let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);
+        Self {
+            delivery_epoch: inputs.epoch,
+            partial_log_epoch: on.then_some(epoch),
+            source_language: language.or_else(|| from.first().map(|first| first.language.clone())),
+            target_languages: to.enabled().map(|(_, choice)| choice.language.clone()).collect(),
+            translation_enabled: inputs.available && config.read(keys::ENABLE_TRANSLATION),
+            overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
+        }
+    }
+
+    fn from(snapshot: &Snapshot) -> Self {
+        Self {
+            delivery_epoch: snapshot.delivery_epoch,
+            partial_log_epoch: snapshot.partial_log_epoch,
+            source_language: snapshot.source_language.clone(),
+            target_languages: snapshot.target_languages(),
+            translation_enabled: snapshot.translation_enabled,
+            overlay_only_translated: snapshot.overlay_only_translated,
+        }
+    }
+}
+
 /// The VR large log's view of a caption (`publishRealtimeCaptionOverlay`): the original's
 /// language, the names of the translations and "only the translations" come from the snapshot
 /// the caption's update arrived with, not from the settings when it is drawn (decision 80).
 /// The destinations are the targets for the microphone and the own languages for the speaker.
-fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, translate: bool) -> super::overlay::OverlayMessage {
+fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::overlay::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let translated = !snapshot.translation_enabled || translate;
     let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
@@ -2251,7 +2322,7 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, transla
         message: original["message"].as_str().unwrap_or("").to_string(),
         source_language: snapshot.source_language.clone(),
         translations: rows.iter().map(|row| row["message"].as_str().unwrap_or("").to_string()).collect(),
-        target_languages: snapshot.target_languages(),
+        target_languages: snapshot.target_languages.clone(),
         transliteration_message: original["transliteration"].clone(),
         transliteration_translation: Value::Array(rows.iter().map(|row| row["transliteration"].clone()).collect()),
         // The labels of a final and of its translation (#447); a partial has none.
@@ -2265,17 +2336,17 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot, transla
 }
 
 /// A realtime final as speech sees it (`TranscriptUpdate`), on speech's clock.
-fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate {
+fn speech_update(update: &FinalTranscript) -> astarot_tts::message_hook::TranscriptUpdate {
     let now = astarot_tts::clock::monotonic_ns();
-    let age = update.received.map_or(0, |at| i64::try_from(at.elapsed().as_nanos()).unwrap_or(i64::MAX));
+    let age = i64::try_from(update.received().elapsed().as_nanos()).unwrap_or(i64::MAX);
     astarot_tts::message_hook::TranscriptUpdate {
-        source: update.source.to_string(),
-        is_final: update.is_final,
-        state: update.state.to_string(),
-        namespace: update.namespace.clone(),
-        item_id: update.item_id.clone(),
-        text: update.text.clone(),
-        revision: i64::try_from(update.revision).unwrap_or(i64::MAX),
+        source: update.source().to_string(),
+        is_final: true,
+        state: "final".into(),
+        namespace: update.namespace().to_owned(),
+        item_id: update.item_id().to_owned(),
+        text: update.text().to_owned(),
+        revision: i64::try_from(update.revision()).unwrap_or(i64::MAX),
         received_ns: now.saturating_sub(age),
     }
 }
@@ -2294,6 +2365,9 @@ fn given_hint(options: &Options) -> String {
         String::new()
     }
 }
+
+#[cfg(test)]
+mod receivers;
 
 #[cfg(test)]
 mod tests {
@@ -2663,15 +2737,15 @@ mod tests {
         core.config().write(keys::OVERLAY_LARGE_LOG, true).unwrap();
         let route = |on: bool| core.config().set("ROUTE_SWITCHES", json!({"speaker_caption": {"on": on}})).unwrap();
         route(false);
-        let arrival = core.admit_message(&REALTIME_SPEAKER, None, false);
+        let arrival = CaptionView::capture(&core, Source::Speaker, None);
         route(true);
-        assert!(!core.caption_allowed(Source::Speaker, "partial", &arrival.snapshot));
-        assert!(core.caption_allowed(Source::Speaker, "final", &arrival.snapshot));
-        assert!(core.caption_allowed(Source::Speaker, "translated", &arrival.snapshot));
-        let next = core.admit_message(&REALTIME_SPEAKER, None, false);
-        assert!(core.caption_allowed(Source::Speaker, "partial", &next.snapshot));
+        assert!(!core.caption_allowed(Source::Speaker, "partial", &arrival));
+        assert!(core.caption_allowed(Source::Speaker, "final", &arrival));
+        assert!(core.caption_allowed(Source::Speaker, "translated", &arrival));
+        let next = CaptionView::capture(&core, Source::Speaker, None);
+        assert!(core.caption_allowed(Source::Speaker, "partial", &next));
         route(false);
-        assert!(!core.caption_allowed(Source::Speaker, "partial", &next.snapshot));
+        assert!(!core.caption_allowed(Source::Speaker, "partial", &next));
     }
 
     #[test]
@@ -2681,7 +2755,7 @@ mod tests {
         let expires = astarot_transcription::realtime::delivery::monotonic_ns(deadline);
         for state in ["partial", "final", "translated"] {
             let payload = json!({ "state": state, "expires_ns": expires, "text": "hello" });
-            let message = caption_message(Source::Speaker, &payload, &snapshot, true);
+            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot), true);
             assert_eq!(message.redraw_until, (state == "partial").then_some(deadline));
         }
     }
@@ -2696,20 +2770,20 @@ mod tests {
             "translations": [{ "message": "Hello", "transliteration": [] }, { "message": "Hallo", "transliteration": [] }],
             "speakers": [],
         });
-        let mic = caption_message(Source::Mic, &translated, &arrived_with(true, false), true);
+        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false)), true);
         assert_eq!(mic.target_languages, ["English", "German"]);
         assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.received), (Some("Japanese"), false, false));
         assert_eq!(mic.translations, ["Hello", "Hallo"]);
 
         // The speaker's destinations are the own languages; "only the translations" is the one
         // the utterance arrived with.
-        let speaker = caption_message(Source::Speaker, &translated, &arrived_with(false, true), true);
+        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true)), true);
         assert_eq!(speaker.target_languages, ["Japanese", "French"]);
         assert!(speaker.only_translated && speaker.received);
 
         // A final shown before its translation has the recognised text only.
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
-        let shown = caption_message(Source::Mic, &final_, &arrived_with(true, false), true);
+        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false)), true);
         assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
     }
 

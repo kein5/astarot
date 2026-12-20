@@ -417,6 +417,8 @@ impl Core {
         text: Option<&str>,
         translated: bool,
     ) -> Option<u64> {
+        #[cfg(test)]
+        self.received_by(if translated { "file_translation" } else { "file_original" });
         if !self.delivery.files.enabled.load(Relaxed) {
             return None;
         }
@@ -436,6 +438,8 @@ impl Core {
                 continue;
             }
             if let Some(text) = text.filter(|s| !s.trim().is_empty() && s.len() <= 65536) {
+                #[cfg(test)]
+                self.received_by(match out.kind { TXT => "txt", SRT => "srt", TRANSLATED => "translated_srt", _ => unreachable!() });
                 out.send(Packet { at, end: end.max(at + 1), data: Data::Text(text.replace(['\r', '\n'], " ")) });
             } else {
                 out.progress.fail(at)
