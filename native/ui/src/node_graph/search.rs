@@ -10,7 +10,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
-use cpui::{Font, FontWeight, Key as CpuiKey, Response, Sizing, Ui};
+use cpui::{Font, FontWeight, Key as CpuiKey, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use unicode_normalization::UnicodeNormalization;
 
@@ -303,6 +303,22 @@ impl SearchPanel {
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
     ) -> Option<SearchAction> {
+        let width = ui.available_width();
+        self.show_in_rect(ui, theme, catalog, selected_id, cpui::Rect::new(0., 0., width, f32::INFINITY))
+    }
+
+    pub(super) fn show_in_rect(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+        rect: cpui::Rect,
+    ) -> Option<SearchAction> {
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let inline = rect.h < 144. * scale && rect.w >= 400. * scale;
+        let stacked = !inline && rect.w < 300. * scale;
+        let gap = if inline { 2. } else { theme.spacing.small };
         let mut action = None;
         let mut matches = filter_catalog(catalog, &self.query);
         if matches.is_empty() {
@@ -313,37 +329,57 @@ impl SearchPanel {
 
         ui.column()
             .fill()
-            .p(theme.spacing.small)
-            .gap(theme.spacing.small)
+            .px(theme.spacing.small)
+            .py(gap)
+            .gap(gap)
             .bg(theme.palette.rail)
             .children(|ui| {
-                // Header row with title + count + close button.
-                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
                         .text_size(theme.typography.subheading)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .w_fill()
-                        .truncate();
+                        .font_weight(FontWeight::SEMIBOLD);
+                };
+                let count = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()))
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
-                    let close = ui
-                        .button(tr!(ng::INSPECTOR_CLOSE))
-                        .small()
-                        .outline()
-                        .response();
-                    if close.clicked() {
+                };
+                let mut input = |ui: &mut Ui<'_>| {
+                    let field = ui.text_input(&mut self.query)
+                        .w_fill()
+                        .placeholder(if stacked || inline {
+                            ng::SEARCH_PLACEHOLDER_SHORT.to_string()
+                        } else {
+                            ng::SEARCH_PLACEHOLDER.to_string()
+                        })
+                        .aria_label(tr!(ng::SEARCH_LIST));
+                    if inline { field.small() } else { field }.response()
+                };
+                // Share one row in shallow bottom panels. In narrow right panels
+                // the count can use the space below the title beside Close.
+                let field = ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                    if stacked {
+                        ui.column().w_fill().children(|ui| {
+                            title(ui);
+                            count(ui);
+                        });
+                    } else {
+                        title(ui);
+                    }
+                    let field = inline.then(|| input(ui));
+                    if !stacked {
+                        if !inline {
+                            ui.column().w_fill().children(|_| {});
+                        }
+                        count(ui);
+                    }
+                    if ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response().clicked() {
                         action = Some(SearchAction::Close);
                     }
-                });
-
-                // Search input field.
-                let field: Response = ui
-                    .text_input(&mut self.query)
-                    .w_fill()
-                    .placeholder(tr!(ng::SEARCH_PLACEHOLDER))
-                    .aria_label(tr!(ng::SEARCH_LIST))
-                    .response();
+                    field
+                }).unwrap_or_else(|| input(ui));
+                ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
+                let previous = self.highlight;
                 if std::mem::take(&mut self.focus_input) {
                     ui.focus(&field);
                 }
@@ -372,7 +408,8 @@ impl SearchPanel {
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
-                    ui.scroll().fill().children(|ui| {
+                    let row_height = if inline { 26. } else { 34. } * scale.max(1.);
+                    let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
                             .bg(theme.palette.surface)
@@ -381,7 +418,6 @@ impl SearchPanel {
                             .py(2.0)
                             .gap(0.0)
                             .children(|ui| {
-                                const ROW_HEIGHT: f32 = 34.0;
                                 const ROW_KEYS: [CpuiKey; 2] = [CpuiKey::Enter, CpuiKey::Space];
                                 for (idx, meta) in matches.iter().enumerate() {
                                     if idx > 0 {
@@ -412,7 +448,7 @@ impl SearchPanel {
 
                                     let resp = ui.key(("ng-search-row", meta.id.as_str()), |ui| {
                                         let r = ui
-                                            .canvas(Sizing::FILL, ROW_HEIGHT)
+                                            .canvas(Sizing::FILL, row_height)
                                             .keys(&ROW_KEYS)
                                             .aria_role(Role::Button)
                                             .aria_label(&aria)
@@ -434,7 +470,7 @@ impl SearchPanel {
 
                                                 let state_w = p.measure(state_font, &state_word).ceil();
                                                 let pill_w = state_w + 14.0;
-                                                let pill_h = 20.0;
+                                                let pill_h = 20.0 * scale.max(1.);
                                                 let pill_x = (w - 10.0 - pill_w).max(80.0);
                                                 let pill_y = (h - pill_h) * 0.5;
                                                 let pill_bg = if enabled {
@@ -454,7 +490,7 @@ impl SearchPanel {
                                                 );
                                                 p.text(
                                                     state_font,
-                                                    (pill_x + 7.0, pill_y + 3.0),
+                                                    (pill_x + 7.0, pill_y + (pill_h - desc_sz) * 0.5 - 1.0),
                                                     &state_word,
                                                     pill_fg,
                                                 );
@@ -462,7 +498,7 @@ impl SearchPanel {
                                                 let num_y = (h - desc_sz) * 0.5 - 1.0;
                                                 p.text(num_font, (10.0, num_y), &number_str, palette.secondary_text);
 
-                                                let title_x = 34.0;
+                                                let title_x = 18.0 + p.measure(num_font, &number_str).ceil();
                                                 let max_title_w = (pill_x - title_x - 8.0).max(24.0);
                                                 let fitted = fit_single_line(p, title_font, &display_title, max_title_w);
                                                 let title_y = (h - body_sz) * 0.5 - 1.0;
@@ -475,6 +511,7 @@ impl SearchPanel {
                                             });
                                         r
                                     });
+                                    ui.tooltip(&resp, &aria);
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
@@ -485,6 +522,10 @@ impl SearchPanel {
                                 }
                             });
                     });
+                    if field.changed() || (field.focused() && self.highlight != previous) {
+                        // Each result is followed by a one-pixel divider.
+                        ui.set_scroll_offset(&area, (row_height + 1.) * self.highlight as f32);
+                    }
                 }
             });
 

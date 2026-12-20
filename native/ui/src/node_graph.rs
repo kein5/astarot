@@ -912,11 +912,12 @@ impl NodeGraphViewState {
                                         }
                                     }
                                     DetailDrawer::Search => {
-                                        search_action = self.search.show(
+                                        search_action = self.search.show_in_rect(
                                             ui,
                                             theme,
                                             &catalog,
                                             selected_id_owned.as_deref(),
+                                            rect,
                                         );
                                     }
                                 });

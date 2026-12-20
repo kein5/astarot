@@ -5134,6 +5134,7 @@ node_graph:
     duplicate_plan: "複製"
     search_list: "検索・一覧"
     search_placeholder: "ノード名・設定・出力先を検索（/）"
+    search_placeholder_short: "ノードを検索"
     search_empty: "一致するノードはありません。"
     search_results_count: "{{count}}件のノード"
     center_selection: "選択へ"

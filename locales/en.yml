@@ -5149,6 +5149,7 @@ node_graph:
     duplicate_plan: "Duplicate"
     search_list: "Search & list"
     search_placeholder: "Search nodes, settings or outputs (/)"
+    search_placeholder_short: "Search nodes"
     search_empty: "No matching nodes."
     search_results_count: "{{count}} nodes"
     center_selection: "To selection"

@@ -1321,6 +1321,24 @@ fn vertical_mode_first_frame_opens_overlay_and_chatbox_off_hides_public_audience
     run.shutdown();
 }
 
+fn click_graph_control(
+    ctx: &mut Context,
+    target: &mut Offscreen,
+    host: &mut LargeGraphHost,
+    bounds: cpui::accesskit::Rect,
+) {
+    let x = ((bounds.x0 + bounds.x1) * 0.5) as f32;
+    let y = ((bounds.y0 + bounds.y1) * 0.5) as f32;
+    ctx.input.pointer = Some((x, y));
+    let _ = ctx.frame(target, host);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(target, host);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    let _ = ctx.frame(target, host);
+    ctx.input.released = false;
+    ctx.input.pointer = None;
+}
+
 #[test]
 fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -1371,20 +1389,24 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             ..Default::default()
         },
     };
+    let two_routes = host.audience.clone();
     for (w, h, scale, failed, shot) in [
         (1280., 720., 100, false, "sidebar-live"),
         (860., 640., 100, true, "sidebar-failed"),
         (640., 560., 100, false, "sidebar-rail"),
         (1280., 720., 200, false, "sidebar-scale200"),
+        (1280., 720., 200, false, "search-scale200"),
         (860., 320., 100, false, "low-panel"),
         (640., 320., 100, false, "low-rail"),
         (1280., 720., 200, false, "four-scale200"),
         (860., 300., 200, true, "low-recording"),
     ] {
         // Start each viewport with its own selection and scroll state. Keep the
-        // editable workflow's footer in the short-window cases.
+        // editable workflow's footer in the short-window and saved search cases.
+        host.audience = two_routes.clone();
+        host.stops = 0;
         host.view = NodeGraphView::new();
-        if h <= 320. {
+        if h <= 320. || shot == "search-scale200" {
             host.view.restore_view_state(
                 GraphViewState { last_plan_id: 100, ..Default::default() },
                 &host.projects,
@@ -1402,6 +1424,9 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             host.audience.recording_files = failed.then_some(7);
             host.audience.local_speaker_live = true;
             host.audience.listening_live = true;
+        }
+        let search = h <= 320. || matches!(shot, "four-scale200" | "search-scale200");
+        if search {
             host.view.drawer = DetailDrawer::Search;
         }
         host.width = w;
@@ -1445,15 +1470,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     .iter()
                     .any(|(_, n)| n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()))
             );
-            ctx.input.pointer = Some((((stop.x0 + stop.x1) * 0.5) as f32, ((stop.y0 + stop.y1) * 0.5) as f32));
-            let _ = ctx.frame(&mut target, &mut host);
-            (ctx.input.pressed, ctx.input.down) = (true, true);
-            let _ = ctx.frame(&mut target, &mut host);
-            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
-            let _ = ctx.frame(&mut target, &mut host);
+            click_graph_control(&mut ctx, &mut target, &mut host, stop);
             assert_eq!(host.stops, 1);
-            ctx.input.released = false;
-            ctx.input.pointer = None;
             host.projects.last_stop = Some((2, false));
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut host);
@@ -1477,7 +1495,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         let settings = button(&ng::COMMON_SETTINGS.to_string());
         assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1));
         assert!(resources.width() >= 24. && resources.height() >= 24.);
-        if scale == 200 {
+        if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
                 .nodes
@@ -1491,7 +1509,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 .count();
             assert_eq!(visible, if shot == "four-scale200" { 1 } else { 2 }, "{shot}");
         }
-        if h <= 320. || shot == "four-scale200" {
+        if search {
             assert!(host.view.metrics.drawer_open);
             let panel = host.view.metrics.panel_rect.unwrap();
             assert!(button(&flow_text::STOP_ALL.to_string()).x1 <= f64::from(panel.x));
@@ -1500,6 +1518,36 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     |(_, n)| n.label() == Some(route) && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= h as f64)
                 ));
             }
+            let field = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::TextInput && n.label()? == ng::SEARCH_LIST.to_string())
+                    .then(|| n.bounds()).flatten()
+            }).expect("search field");
+            assert!(field.x0 >= panel.x as f64 && field.x1 <= (panel.x + panel.w) as f64);
+            assert!(field.width() >= 24. && field.height() >= 24.);
+            let first = button("01  ");
+            assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0, "{shot} {field:?}");
+            assert!(first.y1 <= (panel.y + panel.h) as f64, "{shot} {first:?}");
+            assert_eq!(first.height(), if scale == 200 { 68. } else { 26. }, "{shot}");
+            click_graph_control(&mut ctx, &mut target, &mut host, field);
+            assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
+            ctx.input.push_key(Key::Down);
+            let _ = ctx.frame(&mut target, &mut host);
+            let _ = ctx.frame(&mut target, &mut host);
+            let second = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label()?.starts_with("02  ")).then(|| n.bounds()).flatten()
+            }).unwrap();
+            assert!(second.y0 >= field.y1 && second.y1 <= (panel.y + panel.h) as f64, "{shot} {second:?}");
+            ctx.input.text = "翻訳".into();
+            let _ = ctx.frame(&mut target, &mut host);
+            ctx.input.text.clear();
+            let _ = ctx.frame(&mut target, &mut host);
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+                n.role() == Role::TextInput && n.value() == Some("翻訳")
+            }));
+            save_offscreen_png(&target, &format!("{shot}-typed.png"));
+            ctx.input.push_key(Key::Escape);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.view.drawer, DetailDrawer::Closed);
         }
         if shot == "sidebar-live" {
             for _ in 0..5 {
