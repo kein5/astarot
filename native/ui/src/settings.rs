@@ -2135,6 +2135,9 @@ impl App for SettingsApp {
                         width: (win_w - 24.0).max(200.0),
                         height: (win_h - 24.0).max(200.0),
                     };
+                    if let Some(controller) = &self.realtime {
+                        self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
+                    }
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else if use_unified_scroll {

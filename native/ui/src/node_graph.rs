@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
+mod plugin;
 pub mod search;
 
 use std::collections::{BTreeSet, HashMap};
@@ -302,6 +303,7 @@ pub(crate) struct RecoveryDisplay {
 /// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
 pub struct NodeGraphViewState {
+    plugins: plugin::Panel,
     /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
     current_plan_id: u64,
     /// Next synthetic ID to assign to a newly created unsaved duplicate (decrements from `u64::MAX`).
@@ -350,6 +352,7 @@ pub struct NodeGraphViewState {
 impl Default for NodeGraphViewState {
     fn default() -> Self {
         Self {
+            plugins: Default::default(),
             current_plan_id: 0,
             next_unsaved_id: u64::MAX,
             unsaved_order: Vec::new(),
@@ -814,6 +817,7 @@ impl NodeGraphViewState {
             &holds,
             &live_nodes,
         );
+        self.plugins.decorate(&project_snapshot, &mut catalog);
         for card in &mut catalog {
             if displayed_is_active && !live_nodes.contains(&card.id)
                 && self.recovery.plan == active_plan_id && self.recovery.held.contains(&card.id) {
@@ -958,6 +962,7 @@ impl NodeGraphViewState {
                                                 compact,
                                                 self.has_stop_receipt() && displayed_is_active,
                                                 &mut self.focus_inspector_next,
+                                                &mut self.plugins,
                                             );
                                         }
                                     }
@@ -2084,6 +2089,16 @@ impl NodeGraphViewState {
             // Approve against the copy so a first edit cannot restore other default routes.
             self.ensure_editable_draft(projects);
             let mut candidate = self.current_project(projects);
+            if pending.node_kind == "core.plugin" {
+                if let (Some(core), Some(grant)) = (self.plugins.core.upgrade(), pending.plugin)
+                    && core.approve_plugin(&mut candidate, &grant).is_ok()
+                {
+                    self.commit_candidate_edit(candidate, projects);
+                } else {
+                    self.plugin_warning(ng::stage2::PLUGIN_CHANGED.to_string());
+                }
+                return;
+            }
             match pending.approve(&mut candidate) {
                 Ok(_) => {
                     self.commit_candidate_edit(candidate, projects);
@@ -2229,7 +2244,23 @@ impl NodeGraphViewState {
                 } else {
                     snap.name.clone()
                 };
+                let plugin = if node.kind == "core.plugin" {
+                    let Some(core) = self.plugins.core.upgrade() else { return };
+                    match core.plugin_proposal(&snap, node_id) {
+                        Ok(grant) => Some(grant),
+                        Err(error) => {
+                            let label = match error.kind() {
+                                std::io::ErrorKind::InvalidData => ng::stage2::PLUGIN_CHANGED,
+                                std::io::ErrorKind::NotFound => ng::stage2::PLUGIN_UNAVAILABLE,
+                                _ => ng::stage2::PLUGIN_WIRE,
+                            };
+                            self.plugin_warning(label.to_string());
+                            return;
+                        }
+                    }
+                } else { None };
                 self.pending_consent = Some(PendingConsent {
+                    plugin,
                     node_id: node.id,
                     route: None,
                     node_kind: node.kind,
@@ -2410,7 +2441,7 @@ impl NodeGraphViewState {
                 (ReadoutTone::Warning, ng::stage2::TOAST_PRIVATE_TO_PUBLIC.to_string())
             }
             GraphEditError::SafetyGuardBypass(ref code) if code == "plugin_consent_required" => {
-                (ReadoutTone::Warning, ng::stage2::TOAST_PLUGIN_UNAVAILABLE.to_string())
+                (ReadoutTone::Warning, ng::stage2::PLUGIN_MISSING.to_string())
             }
             GraphEditError::SafetyGuardBypass(_) | GraphEditError::AutoFallbackForbidden => {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
@@ -3448,6 +3479,50 @@ pub(crate) mod tests {
         project.sync_graph();
         let snap = NodeGraphViewState::capture_stop_snapshot_for_audience(&project, &audience);
         assert_eq!(snap.active_node_ids, ["out.file.mic.srt"]);
+    }
+
+    #[test]
+    fn adding_a_plugin_as_the_first_edit_does_not_copy_chatbox_permission() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        assert!(projects.default.routes.get("chat_chatbox").on);
+        view.place_and_connect_link_release("core.plugin", &catalog::LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: astarot_core::controller::messages::plan::free_graph::PortKind::Text,
+            drop_graph_xy: [120, 400],
+        }, &projects);
+        let draft = view.current_project(&projects);
+        assert!(!draft.graph.node_is_enabled_in_graph(view.selected_node_id().unwrap()));
+        assert!(!draft.routes.get("chat_chatbox").on);
+        assert!(!draft.graph.node_is_enabled_in_graph("out.chatbox"));
+    }
+
+    #[test]
+    fn plugin_link_release_and_inspector_cannot_enable_an_unregistered_node() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.promote_default_to_draft(&projects);
+        let filter = catalog::LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: astarot_core::controller::messages::plan::free_graph::PortKind::Text,
+            drop_graph_xy: [120, 400],
+        };
+        view.place_and_connect_link_release("core.plugin", &filter, &projects);
+        let id = view.selected_node_id().unwrap().to_owned();
+        let graph = view.current_project(&projects).graph;
+        assert!(graph.edges.iter().any(|e| e.from[0] == "in.chat" && e.to[0] == id));
+        assert!(!graph.node_is_enabled_in_graph(&id));
+        view.apply_inspector_action(
+            InspectorAction::ToggleNodeEnabled { id: id.clone(), on: true },
+            &projects,
+            &mut Vec::new(),
+        );
+        assert!(view.pending_consent.is_none());
+        assert!(!view.current_project(&projects).graph.node_is_enabled_in_graph(&id));
     }
 
     #[test]

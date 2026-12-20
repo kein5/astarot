@@ -268,7 +268,7 @@ fn home_forms(home: &str, short: Option<String>) -> Vec<String> {
 
 /// The 8.3 short form of `path`, when it differs.
 #[cfg(windows)]
-fn short_name(path: &str) -> Option<String> {
+pub(crate) fn short_name(path: &str) -> Option<String> {
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     let length = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
