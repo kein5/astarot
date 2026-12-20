@@ -120,6 +120,13 @@ pub fn child() -> Result<()> {
 pub(super) struct Worker(Arc<Mutex<Option<OwnedChild>>>);
 
 impl Worker {
+    #[cfg(feature = "test-worker-slot")]
+    pub(super) fn hold_slot(&self, f: impl FnOnce()) {
+        let _slot = self.0.lock().unwrap();
+        f();
+    }
+
+
     // Creating a process can itself block on Windows. A busy slot is an
     // unconfirmed stop, never proof that no child exists.
     fn try_slot(&self) -> Option<MutexGuard<'_, Option<OwnedChild>>> {
