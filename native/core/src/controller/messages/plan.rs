@@ -592,9 +592,16 @@ impl Project {
     }
 
     pub fn duplicate(&self, name: String) -> Self {
-        let mut copy = Self { id: 0, revision: 0, name, ..self.clone() };
-        copy.enforce_consent(true);
+        let mut copy = Self { name, ..self.clone() };
+        copy.reset_as_unsaved_copy();
         copy
+    }
+
+    /// Transfer a history snapshot to a new draft without cloning its graph or its grants.
+    pub fn reset_as_unsaved_copy(&mut self) {
+        self.id = 0;
+        self.revision = 0;
+        self.enforce_consent(true);
     }
 
     /// Run after legacy reconciliation. Wires and co-written route bits are not grants.

@@ -475,30 +475,44 @@ impl NodeGraphViewState {
         if old.is_dirty() || old.project == *saved || is_unsaved_plan_id(saved.id) {
             return false;
         }
-        if let Some(latest) = old.redo.first() {
-            // Every reachable snapshot must lose grants, including undo back to the old base.
-            let copy = |p: &Project| p.duplicate(p.name.clone());
-            let mut recovered = PlanDraft::new_unsaved(copy(latest));
-            recovered.recovered_from = Some((saved.id, old.project.name.clone()));
-            recovered.undo = old.undo.iter().chain([&old.project]).chain(old.redo[1..].iter().rev()).map(copy).collect();
-            let duplicate = self.unsaved_order.iter().filter_map(|id| self.drafts.get(id)).any(|d| {
-                d.recovered_from == recovered.recovered_from && d.project == recovered.project
-                    && d.undo == recovered.undo && d.redo.is_empty()
-            });
-            if !duplicate {
-                let id = self.next_unsaved_id;
-                if !is_unsaved_plan_id(id) || self.drafts.contains_key(&id)
-                    || self.unsaved_order.try_reserve(1).is_err() || self.drafts.try_reserve(1).is_err()
-                {
-                    self.drafts.get_mut(&saved.id).unwrap().recovery_full = true;
-                    return false;
-                }
-                self.drafts.insert(id, recovered);
-                self.unsaved_order.push(id);
-                self.next_unsaved_id -= 1;
-            }
+        if old.undo.is_empty() && old.redo.is_empty() {
+            self.drafts.insert(saved.id, PlanDraft::new_saved(saved.clone()));
+            return true;
         }
-        self.drafts.insert(saved.id, PlanDraft::new_saved(saved.clone()));
+
+        // Reserve before changing any snapshot. The old timeline already owns the graphs.
+        let id = self.next_unsaved_id;
+        let old = self.drafts.get_mut(&saved.id).unwrap();
+        if !is_unsaved_plan_id(id) || old.undo.try_reserve(old.redo.len()).is_err()
+            || self.unsaved_order.try_reserve(1).is_err() || self.drafts.try_reserve(1).is_err()
+            || self.drafts.contains_key(&id)
+        {
+            self.drafts.get_mut(&saved.id).unwrap().recovery_full = true;
+            return false;
+        }
+        let fresh = PlanDraft::new_saved(saved.clone());
+        let old = std::mem::replace(self.drafts.get_mut(&saved.id).unwrap(), fresh);
+        let mut undo = old.undo;
+        let mut project = old.project;
+        for next in old.redo.into_iter().rev() {
+            undo.push(project);
+            project = next;
+        }
+        for snapshot in undo.iter_mut().chain([&mut project]) {
+            snapshot.reset_as_unsaved_copy();
+        }
+        let mut recovered = PlanDraft::new_unsaved(project);
+        recovered.recovered_from = old.base.map(|base| (saved.id, base.name));
+        recovered.undo = undo;
+        let duplicate = self.unsaved_order.iter().filter_map(|id| self.drafts.get(id)).any(|d| {
+            d.recovered_from == recovered.recovered_from && d.project == recovered.project
+                && d.undo == recovered.undo && d.redo.is_empty()
+        });
+        if !duplicate {
+            self.drafts.insert(id, recovered);
+            self.unsaved_order.push(id);
+            self.next_unsaved_id -= 1;
+        }
         true
     }
 
@@ -2917,6 +2931,26 @@ pub(crate) mod tests {
         }
         assert!(view.redo_current() && view.redo_current());
         assert_eq!(view.current_project(&projects).name, "Last");
+    }
+
+    #[test]
+    fn external_refresh_moves_undo_only_edits_without_cloning_the_graph() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Intermediate".into());
+        view.rename_current_plan("Plan A".into());
+        let old = &view.drafts[&1];
+        assert!(!old.is_dirty() && old.redo.is_empty());
+        let nodes = old.undo.last().unwrap().graph.nodes.as_ptr();
+        projects.saved[0].revision += 1;
+        view.ensure_draft(&projects);
+        let id = view.unsaved_order[0];
+        let copy = view.drafts.get_mut(&id).unwrap();
+        assert!(copy.undo());
+        assert_eq!(copy.project.name, "Intermediate");
+        assert_eq!(copy.project.graph.nodes.as_ptr(), nodes);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
     }
 
     #[test]
