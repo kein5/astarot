@@ -1,0 +1,594 @@
+//! Node metadata, localized labels, and coordinate-independent Search & List drawer
+//! for the C-plan node graph canvas.
+
+use std::collections::BTreeSet;
+
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::{
+    GraphNode, NodeConfigSummary, PortKind, ports_for_kind, requires_consent_kind,
+};
+use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::{Key, tr};
+use cpui::accesskit::Role;
+use cpui::{Font, FontWeight, Key as CpuiKey, Response, Sizing, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::settings_frame::PageId;
+
+use super::catalog::{
+    NodeCardState, display_kind_name, format_card_status_line, real_status_summary,
+};
+
+/// Logical lane grouping used by the narrow vertical layout and Search & List display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeLane {
+    Outgoing,
+    Incoming,
+    Files,
+}
+
+/// Resolved presentation info for one node on the graph.
+#[derive(Debug, Clone)]
+pub struct NodeMeta {
+    pub id: String,
+    pub kind: String,
+    pub number: usize,
+    pub title: String,
+    pub kind_name: String,
+    pub destination: String,
+    pub summary: String,
+    pub status_line: String,
+    pub level: Option<f32>,
+    pub card_state: NodeCardState,
+    pub needs_confirm: bool,
+    pub lane: NodeLane,
+    pub primary_port: PortKind,
+    pub enabled: bool,
+    pub route_id: Option<&'static str>,
+    pub settings_page: Option<PageId>,
+    pub search_blob: String,
+}
+
+/// Normalizes text using NFKC and lowercase folding (matching `settings_frame/search.rs`).
+pub fn normalize_search(text: &str) -> String {
+    text.nfkc().collect::<String>().to_lowercase()
+}
+
+/// Localized display name for a built-in node `kind`.
+pub fn kind_title(kind: &str) -> String {
+    display_kind_name(kind)
+}
+
+/// Localized display name for a [`PortKind`].
+pub fn port_label(kind: PortKind) -> Key {
+    match kind {
+        PortKind::Audio => ng::PORT_AUDIO,
+        PortKind::Text => ng::PORT_TEXT,
+        PortKind::Event => ng::PORT_EVENT,
+    }
+}
+
+/// Route ID associated with a node, when it belongs to one of the four configurable routes.
+pub fn route_id_for_node(id: &str) -> Option<&'static str> {
+    match id {
+        "in.mic" | "asr.mic" | "tx.mic" => Some("mic_chatbox"),
+        "in.chat" | "tx.chat" => Some("chat_chatbox"),
+        "in.speaker" | "asr.speaker" | "tx.speaker" => Some("speaker_caption"),
+        "in.ocr" | "tx.ocr" => Some("ocr_caption"),
+        _ => None,
+    }
+}
+
+/// Matching Common settings page for a node kind.
+pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
+    match kind {
+        "core.mic" | "core.speaker" | "core.output" | "core.speaker_output" => Some(PageId::Device),
+        "core.asr" | "core.glossary" => Some(PageId::Transcription),
+        "core.translate" => Some(PageId::Translation),
+        "core.chatbox" | "core.chat" => Some(PageId::Vrchat),
+        "core.caption" => Some(PageId::Vr),
+        "core.tts" | "core.tts.voicevox" | "core.tts.irodori" => Some(PageId::Tts),
+        "core.rvc" => Some(PageId::Rvc),
+        "core.ocr" => Some(PageId::Ocr),
+        "core.talk_ai" => Some(PageId::TalkAi),
+        _ => None,
+    }
+}
+
+/// Builds ordered metadata for every node in `project` following
+/// [`astarot_core::controller::messages::plan::free_graph::FreeGraph::logical_order`].
+pub fn build_node_catalog(project: &Project) -> Vec<NodeMeta> {
+    let empty = BTreeSet::new();
+    let all_ids: BTreeSet<String> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+    build_node_catalog_with_state(project, &project.config_summary, false, &empty, &all_ids)
+}
+
+/// Builds ordered metadata enriched with live runtime state (emergency stop, safe mode holds,
+/// per-node live execution state, missing inputs, and real config summary values).
+pub fn build_node_catalog_with_state(
+    project: &Project,
+    config_summary: &NodeConfigSummary,
+    emergency_stopped: bool,
+    safe_mode_blocked: &BTreeSet<String>,
+    live_nodes: &BTreeSet<String>,
+) -> Vec<NodeMeta> {
+    let order = project.graph.logical_order();
+    let mut catalog = Vec::with_capacity(order.len());
+    for (idx, id) in order.iter().enumerate() {
+        let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id) else {
+            continue;
+        };
+        catalog.push(describe_node(
+            project,
+            config_summary,
+            node,
+            idx + 1,
+            emergency_stopped,
+            safe_mode_blocked.contains(&node.id),
+            live_nodes.contains(&node.id),
+        ));
+    }
+    catalog
+}
+
+fn describe_node(
+    project: &Project,
+    config_summary: &NodeConfigSummary,
+    node: &GraphNode,
+    number: usize,
+    emergency_stopped: bool,
+    stopped_by_safe_mode: bool,
+    node_running: bool,
+) -> NodeMeta {
+    let route_id = route_id_for_node(&node.id);
+    let enabled = project.graph.node_is_enabled(&node.id, &project.routes);
+    let missing_input = project.graph.node_has_missing_input(&node.id);
+
+    let lane = if node.id.starts_with("out.file.") || node.kind.starts_with("core.file.") {
+        NodeLane::Files
+    } else if matches!(
+        node.id.as_str(),
+        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
+    ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.caption")
+    {
+        NodeLane::Incoming
+    } else {
+        NodeLane::Outgoing
+    };
+
+    let destination = match node.id.as_str() {
+        "in.mic" | "asr.mic" | "tx.mic" | "in.chat" | "tx.chat" | "out.chatbox" => ng::dest::CHATBOX.to_string(),
+        "in.speaker" | "asr.speaker" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption" => ng::dest::CAPTION.to_string(),
+        "tts.self" | "rvc.self" | "out.audio" => ng::dest::VOICE_OUTPUT.to_string(),
+        id if id.starts_with("out.file.") => ng::dest::FILE_OUTPUT.to_string(),
+        _ => match node.kind.as_str() {
+            "core.chatbox" => ng::dest::CHATBOX.to_string(),
+            "core.caption" => ng::dest::CAPTION.to_string(),
+            "core.output" | "core.speaker_output" => ng::dest::VOICE_OUTPUT.to_string(),
+            k if k.starts_with("core.file.") => ng::dest::FILE_OUTPUT.to_string(),
+            _ => ng::dest::NEXT_STAGE.to_string(),
+        },
+    };
+
+    let kind_name = display_kind_name(&node.kind);
+    let title = node
+        .custom_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| kind_name.clone());
+
+    let summary = real_status_summary(node, project, config_summary);
+
+    // State precedence:
+    // 1. Self OFF (stays Off/Stopped even during emergency stop per screen rules)
+    // 2. Emergency Stopped
+    // 3. Safe Mode Stopped (amber reason)
+    // 4. Input Disconnected (amber reason)
+    // 5. Workflow Stopped
+    // 6. Running
+    let card_state = if !enabled {
+        NodeCardState::SelfOff
+    } else if emergency_stopped {
+        NodeCardState::EmergencyStopped
+    } else if stopped_by_safe_mode {
+        NodeCardState::StoppedBySafeMode
+    } else if missing_input {
+        NodeCardState::InputDisconnected
+    } else if !node_running {
+        NodeCardState::StoppedByWorkflow
+    } else {
+        NodeCardState::Running
+    };
+    let status_line = if !enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
+        format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else {
+        format_card_status_line(&node.kind, card_state, &summary)
+    };
+    let needs_confirm = requires_consent_kind(&node.kind);
+
+    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+    let primary_port = out_ports
+        .first()
+        .or_else(|| in_ports.first())
+        .map_or(PortKind::Text, |p| p.kind);
+
+    // Searchable active-language + English reference terms (Report C §3).
+    let aliases = legacy_alias_key(&node.kind)
+        .map(|k| format!("{} {}", k, k.reference_text()))
+        .unwrap_or_default();
+    let search_blob = normalize_search(&format!(
+        "{:02} {} {} {} {} {} {} {} {}",
+        number, node.id, node.kind, title, kind_name, destination, summary, status_line, aliases
+    ));
+
+    NodeMeta {
+        id: node.id.clone(),
+        kind: node.kind.clone(),
+        number,
+        title,
+        kind_name,
+        destination,
+        summary,
+        status_line,
+        level: None,
+        card_state,
+        needs_confirm,
+        lane,
+        primary_port,
+        enabled,
+        route_id,
+        settings_page: settings_page_for_kind(&node.kind),
+        search_blob,
+    }
+}
+
+fn legacy_alias_key(kind: &str) -> Option<Key> {
+    Some(match kind {
+        "core.mic" => ng::aliases::MIC,
+        "core.chat" => ng::aliases::CHAT,
+        "core.speaker" => ng::aliases::SPEAKER,
+        "core.ocr" => ng::aliases::OCR,
+        "core.asr" => ng::aliases::ASR,
+        "core.translate" => ng::aliases::TRANSLATE,
+        "core.tts" => ng::aliases::TTS,
+        "core.rvc" => ng::aliases::RVC,
+        "core.chatbox" => ng::aliases::CHATBOX,
+        "core.caption" => ng::aliases::CAPTION,
+        "core.output" => ng::aliases::OUTPUT,
+        "core.file.txt" => ng::aliases::FILE_TXT,
+        "core.file.srt" => ng::aliases::FILE_SRT,
+        "core.file.translated_srt" => ng::aliases::FILE_TRANSLATED_SRT,
+        "core.file.wav" => ng::aliases::FILE_WAV,
+        _ => return None,
+    })
+}
+
+/// Filters `catalog` by `query` using NFKC + case-insensitive substring matching.
+/// An empty query returns the full ordered list.
+pub fn filter_catalog<'a>(catalog: &'a [NodeMeta], query: &str) -> Vec<&'a NodeMeta> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return catalog.iter().collect();
+    }
+    let tokens: Vec<String> = trimmed.split_whitespace().map(normalize_search).collect();
+    catalog
+        .iter()
+        .filter(|meta| tokens.iter().all(|tok| meta.search_blob.contains(tok.as_str())))
+        .collect()
+}
+
+/// Events emitted by the Search & List drawer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchAction {
+    JumpToNode(String),
+    Close,
+}
+
+/// Stateful Search & List panel (first-class keyboard & screen-reader path per Report C §3).
+#[derive(Debug, Default)]
+pub struct SearchPanel {
+    pub query: String,
+    pub highlight: usize,
+    focus_input: bool,
+}
+
+impl SearchPanel {
+    pub fn request_focus(&mut self) {
+        self.focus_input = true;
+    }
+
+    pub fn clear(&mut self) {
+        self.query.clear();
+        self.highlight = 0;
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+    ) -> Option<SearchAction> {
+        let mut action = None;
+        let mut matches = filter_catalog(catalog, &self.query);
+        if matches.is_empty() {
+            self.highlight = 0;
+        } else if self.highlight >= matches.len() {
+            self.highlight = matches.len() - 1;
+        }
+
+        ui.column()
+            .fill()
+            .p(theme.spacing.small)
+            .gap(theme.spacing.small)
+            .bg(theme.palette.rail)
+            .children(|ui| {
+                // Header row with title + count + close button.
+                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                    ui.text(tr!(ng::SEARCH_LIST))
+                        .text_size(theme.typography.subheading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .w_fill()
+                        .truncate();
+                    ui.text(tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()))
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    let close = ui
+                        .button(tr!(ng::INSPECTOR_CLOSE))
+                        .small()
+                        .outline()
+                        .response();
+                    if close.clicked() {
+                        action = Some(SearchAction::Close);
+                    }
+                });
+
+                // Search input field.
+                let field: Response = ui
+                    .text_input(&mut self.query)
+                    .w_fill()
+                    .placeholder(tr!(ng::SEARCH_PLACEHOLDER))
+                    .aria_label(tr!(ng::SEARCH_LIST))
+                    .response();
+                if std::mem::take(&mut self.focus_input) {
+                    ui.focus(&field);
+                }
+                if field.changed() {
+                    self.highlight = 0;
+                    matches = filter_catalog(catalog, &self.query);
+                }
+                if field.focused() && ui.input().preedit.is_empty() {
+                    if ui.take_key(CpuiKey::Down) && !matches.is_empty() {
+                        self.highlight = (self.highlight + 1).min(matches.len() - 1);
+                    }
+                    if ui.take_key(CpuiKey::Up) && !matches.is_empty() {
+                        self.highlight = self.highlight.saturating_sub(1);
+                    }
+                    if ui.take_key(CpuiKey::Escape) {
+                        action = Some(SearchAction::Close);
+                    }
+                }
+                if field.submitted() && ui.input().preedit.is_empty() {
+                    if let Some(target) = matches.get(self.highlight) {
+                        action = Some(SearchAction::JumpToNode(target.id.clone()));
+                    }
+                }
+
+                // Ordered result list.
+                if matches.is_empty() {
+                    status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
+                } else {
+                    ui.scroll().fill().children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .bg(theme.palette.surface)
+                            .rounded(theme.radii.control)
+                            .border(1.0, theme.palette.border)
+                            .py(2.0)
+                            .gap(0.0)
+                            .children(|ui| {
+                                const ROW_HEIGHT: f32 = 34.0;
+                                const ROW_KEYS: [CpuiKey; 2] = [CpuiKey::Enter, CpuiKey::Space];
+                                for (idx, meta) in matches.iter().enumerate() {
+                                    if idx > 0 {
+                                        ui.row()
+                                            .w_fill()
+                                            .h(1.0)
+                                            .bg(theme.palette.border)
+                                            .children(|_| {});
+                                    }
+                                    let is_highlighted = idx == self.highlight;
+                                    let is_selected = selected_id == Some(meta.id.as_str());
+                                    let state_word = if meta.enabled {
+                                        ng::STATUS_ON.to_string()
+                                    } else {
+                                        ng::STATUS_OFF.to_string()
+                                    };
+                                    let display_title = if meta.title.contains(&meta.destination) {
+                                        meta.title.clone()
+                                    } else {
+                                        format!("{} → {}", meta.title, meta.destination)
+                                    };
+                                    let number_str = format!("{:02}", meta.number);
+                                    let aria = format!("{number_str}  {display_title} ({state_word})");
+                                    let palette = theme.palette;
+                                    let body_sz = theme.typography.body;
+                                    let desc_sz = theme.typography.description;
+                                    let enabled = meta.enabled;
+
+                                    let resp = ui.key(("ng-search-row", meta.id.as_str()), |ui| {
+                                        let r = ui
+                                            .canvas(Sizing::FILL, ROW_HEIGHT)
+                                            .keys(&ROW_KEYS)
+                                            .aria_role(Role::Button)
+                                            .aria_label(&aria)
+                                            .paint(move |p| {
+                                                let (w, h) = p.size();
+                                                if is_selected || is_highlighted {
+                                                    p.rect(
+                                                        cpui::Rect::new(0.0, 0.0, w, h),
+                                                        palette.primary.alpha(if is_selected { 0.24 } else { 0.14 }),
+                                                    );
+                                                }
+                                                let num_font = Font::ui(desc_sz).weight(FontWeight::MEDIUM);
+                                                let title_font = Font::ui(body_sz).weight(if is_selected {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                });
+                                                let state_font = Font::ui(desc_sz);
+
+                                                let state_w = p.measure(state_font, &state_word).ceil();
+                                                let pill_w = state_w + 14.0;
+                                                let pill_h = 20.0;
+                                                let pill_x = (w - 10.0 - pill_w).max(80.0);
+                                                let pill_y = (h - pill_h) * 0.5;
+                                                let pill_bg = if enabled {
+                                                    palette.primary.alpha(0.18)
+                                                } else {
+                                                    palette.canvas
+                                                };
+                                                let pill_fg = if enabled {
+                                                    palette.text
+                                                } else {
+                                                    palette.secondary_text
+                                                };
+                                                p.rounded(
+                                                    cpui::Rect::new(pill_x, pill_y, pill_w, pill_h),
+                                                    4.0,
+                                                    pill_bg,
+                                                );
+                                                p.text(
+                                                    state_font,
+                                                    (pill_x + 7.0, pill_y + 3.0),
+                                                    &state_word,
+                                                    pill_fg,
+                                                );
+
+                                                let num_y = (h - desc_sz) * 0.5 - 1.0;
+                                                p.text(num_font, (10.0, num_y), &number_str, palette.secondary_text);
+
+                                                let title_x = 34.0;
+                                                let max_title_w = (pill_x - title_x - 8.0).max(24.0);
+                                                let fitted = fit_single_line(p, title_font, &display_title, max_title_w);
+                                                let title_y = (h - body_sz) * 0.5 - 1.0;
+                                                p.text(
+                                                    title_font,
+                                                    (title_x, title_y),
+                                                    &fitted,
+                                                    if enabled { palette.text } else { palette.secondary_text },
+                                                );
+                                            });
+                                        r
+                                    });
+                                    let activated = resp.clicked()
+                                        || (resp.focused()
+                                            && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
+                                    if activated {
+                                        self.highlight = idx;
+                                        action = Some(SearchAction::JumpToNode(meta.id.clone()));
+                                    }
+                                }
+                            });
+                    });
+                }
+            });
+
+        action
+    }
+}
+
+fn fit_single_line(p: &mut cpui::Painter<'_>, font: Font, text: &str, max_width: f32) -> String {
+    if p.measure(font, text) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "…";
+    let ellipsis_w = p.measure(font, ellipsis);
+    let budget = (max_width - ellipsis_w).max(0.0);
+    let mut end = 0;
+    for (idx, ch) in text.char_indices() {
+        let next_end = idx + ch.len_utf8();
+        if p.measure(font, &text[..next_end]) > budget {
+            break;
+        }
+        end = next_end;
+    }
+    format!("{}{ellipsis}", &text[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+
+    fn sample_project() -> Project {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        Project::from_config(&config)
+    }
+
+    #[test]
+    fn search_finds_translation_nodes_with_nfkc_and_separates_by_destination() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        let catalog = build_node_catalog(&project);
+        // Full-width "Ｔｅｍｐｅｒａｔｕｒｅ" matches translation nodes via NFKC folding.
+        let found = filter_catalog(&catalog, "Ｔｅｍｐｅｒａｔｕｒｅ");
+        assert_eq!(found.len(), 4);
+        assert!(found.iter().any(|m| m.id == "tx.mic"));
+        assert!(found.iter().any(|m| m.id == "tx.speaker"));
+        // Empty query preserves logical order starting with in.mic.
+        let all = filter_catalog(&catalog, "");
+        assert_eq!(all.first().map(|m| m.id.as_str()), Some("in.mic"));
+    }
+
+    #[test]
+    fn search_same_frame_text_and_submit_jumps_to_filtered_match() {
+        use cpui::{App, Context, Key, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        let catalog = build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            panel: SearchPanel,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+            last_action: Option<SearchAction>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if let Some(a) = self.panel.show(ui, &self.theme, &self.catalog, None) {
+                    self.last_action = Some(a);
+                }
+            }
+        }
+        let mut host = Host { panel: SearchPanel::default(), catalog, theme, last_action: None };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(420.0, 400.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        // Send text insertion and Enter in the SAME frame.
+        ctx.input.text = "翻訳".into();
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(
+            host.last_action,
+            Some(SearchAction::JumpToNode("tx.mic".into())),
+            "same-frame text+Enter must jump to the first filtered translation node, not in.mic"
+        );
+    }
+}

@@ -204,7 +204,7 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
-    /// whole from before the connection to `session.updated` (2 s).
+    /// whole from the start of networking (after worker creation) to `session.updated` (2 s).
     pub setup: Duration,
     /// The first utterance's result, while a GPU builds its kernels (120 s).
     pub first_result: Duration,
@@ -293,6 +293,8 @@ impl MuteBoundary {
 }
 
 struct Inner {
+    preview_ready: AtomicBool,
+    preview_stopped: AtomicBool,
     source: Source,
     options: Options,
     endpoint: Endpoint,
@@ -304,6 +306,9 @@ struct Inner {
     /// Ends the connection and the reads of the setup when the session is stopped, so that a
     /// server that does not answer cannot hold the thread (decision 81).
     cancel: Cancel,
+    worker: wire::Worker,
+    #[cfg(windows)]
+    device_start: astarot_audio_routing::wasapi::capture::DeviceStart,
     updates: Mutex<VecDeque<Update>>,
     arrived: Condvar,
     ingress: Mutex<Ingress>,
@@ -319,6 +324,7 @@ pub type CaptionWorker = fn() -> std::io::Result<std::process::Command>;
 /// A single-use session. Clone it to share.
 #[derive(Clone)]
 pub struct Session {
+    preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
     inner: Arc<Inner>,
     start_guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
@@ -390,6 +396,7 @@ fn percent(text: &str) -> String {
 }
 
 mod wire;
+mod stream;
 pub use wire::{CHILD_ARG, caption_address, child};
 use wire::Link;
 pub(crate) type Socket = WebSocket<astarot_net_transport::Socket>;
@@ -431,9 +438,12 @@ impl Session {
     /// Odd values send silence. A new capture also starts with an empty frame builder.
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
+            preview: None,
             caption_worker: None,
             start_guard: None,
             inner: Arc::new(Inner {
+                preview_ready: AtomicBool::new(false),
+                preview_stopped: AtomicBool::new(false),
                 boundary,
                 replaced: Box::new(replaced),
                 source,
@@ -443,6 +453,9 @@ impl Session {
                 status: Mutex::new(Status { state: "idle", error: None, cause: None, namespace: None, boundary: 0, opening: None }),
                 stop: AtomicBool::new(false),
                 cancel: Cancel::new(),
+                worker: wire::Worker::default(),
+                #[cfg(windows)]
+                device_start: Default::default(),
                 updates: Mutex::new(VecDeque::new()),
                 arrived: Condvar::new(),
                 ingress: Mutex::new(Ingress { frames: VecDeque::new(), samples: 0, reason: None }),
@@ -461,6 +474,17 @@ impl Session {
 
     pub fn uses_caption_child(&self) -> bool {
         self.caption_worker.is_some()
+    }
+
+    /// Run a test while another stop would find the worker slot busy.
+    #[cfg(feature = "test-worker-slot")]
+    pub fn hold_worker_slot(&self, f: impl FnOnce()) {
+        self.inner.worker.hold_slot(f);
+    }
+
+    /// A stop request alone cannot confirm the child has closed its socket.
+    pub fn caption_worker_stopping(&self) -> bool {
+        self.stopped() && self.inner.worker.pending()
     }
 
     /// Recheck permission to start before and after opening the first device.
@@ -555,11 +579,15 @@ impl Session {
     pub fn request_stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.cancel.cancel();
+        #[cfg(windows)]
+        self.inner.device_start.cancel();
+        self.inner.worker.stop();
         self.inner.updates.lock().unwrap_or_else(|e| e.into_inner()).clear();
         {
+            // Take the locks in the same order as start().
+            let started = self.inner.thread.lock().unwrap_or_else(|e| e.into_inner()).is_some();
             let mut status = self.status();
             if !matches!(status.state, "failed" | "closed") {
-                let started = self.inner.thread.lock().unwrap_or_else(|e| e.into_inner()).is_some();
                 status.state = if started && !self.inner.finished.load(Ordering::SeqCst) { "stopping" } else { "closed" };
             }
         }
@@ -766,9 +794,9 @@ impl Session {
         }
     }
 
-    fn connect(&self) -> Result<Link, Failure> {
+    fn connect(&self) -> Result<(Link, Instant), Failure> {
         let options = &self.inner.options;
-        let socket = Link::open(self.caption_worker, &options.base_url, &options.model.id, options.limits.setup, &self.inner.cancel);
+        let socket = Link::open(self.caption_worker, &options.base_url, &options.model.id, options.limits.setup, &self.inner.cancel, &self.inner.worker);
         match socket {
             Some(socket) => Ok(socket),
             None if self.stopped() => Err(Failure::Stopped),
@@ -814,6 +842,7 @@ impl Session {
     fn connection(&self, options: &serde_json::Map<String, Value>, diarization: bool, boundary: u64) -> Result<(), Failure> {
         let namespace = namespace();
         let mut events = Events::new(self.inner.source.as_str(), namespace.clone());
+        events.connection_revision = boundary;
         let previous = {
             let mut status = self.status();
             status.boundary = boundary;
@@ -822,8 +851,7 @@ impl Session {
         if let Some(old) = previous {
             (self.inner.replaced)(&old);
         }
-        let deadline = Instant::now() + self.inner.options.limits.setup;
-        let mut socket = self.connect()?;
+        let (mut socket, deadline) = self.connect()?;
         let created = self.recv_setup(&mut socket, deadline)?;
         if created["type"] != "session.created" {
             return Err(Failure::session("session_not_created"));
@@ -870,11 +898,14 @@ impl Session {
             }
         });
         self.status().opening = Some(Instant::now());
-        let opened = self
-            .inner
-            .platform
-            .open(self.inner.source, &Target::Endpoint(self.inner.endpoint.clone()), CAPTURE_OPEN_TIMEOUT, on_audio, on_error)
-            .map_err(|error| open_failure(&error));
+        let target = Target::Endpoint(self.inner.endpoint.clone());
+        #[cfg(windows)]
+        let opened = self.inner.platform.open_realtime(
+            self.inner.source, &target, CAPTURE_OPEN_TIMEOUT, on_audio, on_error, self.inner.device_start.clone(),
+        );
+        #[cfg(not(windows))]
+        let opened = self.inner.platform.open(self.inner.source, &target, CAPTURE_OPEN_TIMEOUT, on_audio, on_error);
+        let opened = opened.map_err(|error| open_failure(&error));
         self.status().opening = None;
         opened
     }
@@ -905,6 +936,7 @@ impl Session {
                 }
                 status.state = "ready";
             }
+            let relay = stream::Relay::start(self, events);
             // After unmute discard the tail of an utterance that is still audible.
             // Wait for a quiet block before letting a fresh utterance through.
             let mut awaiting_silence = self.inner.boundary.awaiting_silence(boundary);
@@ -964,7 +996,11 @@ impl Session {
                             gated(block)
                         };
                         self.heard(sent.push(&block, heard));
-                        socket.audio(&pcm::bytes(&block)).map_err(|_| Failure::session("send_failed"))?;
+                        let bytes = pcm::bytes(&block);
+                        socket.audio(&bytes).map_err(|_| Failure::session("send_failed"))?;
+                        if let Some(relay) = &relay && self.preview_active() {
+                            relay.offer(bytes, heard);
+                        }
                     }
                 }
                 let limits = self.inner.options.limits;

@@ -452,6 +452,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
 
     let write_err = format_save_failure_message("permission_denied");
     assert!(write_err.contains("自動で再試行"));
+    assert!(write_err.contains("権限") && write_err.contains("終了"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
     assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
     assert_eq!(app.snapshot().save_count, 0);
@@ -1210,7 +1211,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(!has(&texts, "AUTH_KEYS ="), "no saved value is listed");
     assert!(!has(&texts, "設定を読み込みました"), "diagnostic footer stays hidden without developer tools or errors");
     assert!(buttons.iter().any(|name| name == "読み上げを停止"), "top bar stop stays visible: {buttons:?}");
-    assert!(has(&texts, "このページの変更はすぐに反映されます"), "top bar immediate-apply notice stays visible");
+    assert!(has(&texts, "APIキーはEnterで保存します。ほかの変更は自動で保存します。"), "top bar immediate-apply notice stays visible");
 
     let (buttons, texts) = said(true);
     for name in ["今すぐ保存", "コアから再読み込み", "AUTH_KEYSを選択"] {
@@ -1287,7 +1288,10 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     assert!(fonts.contains(&"BIZ UDGothic (Windows UD)"), "{fonts:?}");
 
     assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
-    assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
+    let message = format_save_failure_message("permission_denied");
+    assert!(!message.contains("permission_denied"));
+    assert!(message.contains("permissions") && message.contains("quit"));
+    assert!(!format_save_failure_message("unknown_io_code").contains("unknown_io_code"));
 
     // Over-long instructions say why in English too.
     open_page(&mut ctx, &mut target, &mut app, PageId::Translation);
@@ -1434,7 +1438,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     // stay out of sight in tooltips.
     let nodes = ctx.accessibility().nodes;
     assert!(
-        nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")),
+        nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")),
         "top bar immediate-apply notice should be visible"
     );
     let hidden_descriptions = [
@@ -1720,13 +1724,13 @@ fn settings_top_bar_shows_stop_mute_and_applies_now_and_hides_diagnostic_footer_
     let nodes = ctx.accessibility().nodes;
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("読み上げを停止")));
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROTの音声出力をミュート")));
-    assert!(nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")));
+    assert!(nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")));
     assert!(!nodes.iter().any(|(_, n)| n.value().is_some_and(|v| v.contains("設定を読み込みました"))));
 
     // On About without pending restarts, the immediate-apply notice is omitted.
     open_page(&mut ctx, &mut target, &mut app, PageId::AboutVrct);
     let nodes = ctx.accessibility().nodes;
-    assert!(!nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")));
+    assert!(!nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")));
 
     // A direct link cannot bypass the experimental switch.
     app.settings_frame_mut().open_page(PageId::TalkAi);

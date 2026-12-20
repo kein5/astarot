@@ -901,7 +901,11 @@ impl Config {
         self.wake.notify_all();
     }
 
-    pub(super) fn load(&self, quick_chat_default: Option<fn(&Value) -> Option<Value>>) {
+    pub(super) fn load(
+        &self,
+        quick_chat_default: Option<fn(&Value) -> Option<Value>>,
+        linux_locale_language: Option<&'static str>,
+    ) {
         {
             let mut state = self.state.lock().unwrap();
             state.file.loaded = false;
@@ -910,7 +914,7 @@ impl Config {
         let result = self.read_file();
         match result {
             Ok(data) => {
-                self.apply_saved(data);
+                self.apply_saved(data, linux_locale_language);
                 if let Some(default) = quick_chat_default {
                     self.migrate_quick_chat_hotkey(default);
                 }
@@ -985,7 +989,7 @@ impl Config {
     }
 
     /// `_loadConfig` after the file was read.
-    fn apply_saved(&self, mut data: Map<String, Value>) {
+    fn apply_saved(&self, mut data: Map<String, Value>, linux_locale_language: Option<&'static str>) {
         let saved = data.clone();
         self.state.lock().unwrap().file.saved = data.clone();
         if let Some(voice) = data.get_mut("VOICE_SETTINGS").and_then(Value::as_object_mut) {
@@ -1013,12 +1017,15 @@ impl Config {
             if key == "UI_LANGUAGE" && value.as_str().is_some_and(|v| RETIRED_UI_LANGUAGES.contains(&v)) {
                 continue;
             }
-            // The retired engines load as none: the user chooses again, as on a first start. Up
-            // to 0.5 a saved Whisper moved to speech.cpp instead (#288).
+            // The retired engines and empty/whitespace values load as none: the user chooses
+            // again, as on a first start. Up to 0.5 a saved Whisper moved to speech.cpp instead
+            // (#288); on Linux, `migrate_linux_transcription_engine` restores `"SpeechCpp"` only
+            // when working local realtime ASR settings are already configured.
             if key == "SELECTED_TRANSCRIPTION_ENGINE"
-                && [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
-                    .iter()
-                    .any(|retired| value.as_str() == Some(retired))
+                && (value.as_str().is_some_and(|v| v.trim().is_empty())
+                    || [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
+                        .iter()
+                        .any(|retired| value.as_str() == Some(retired)))
             {
                 continue;
             }
@@ -1064,6 +1071,7 @@ impl Config {
         self.migrate_first_run_setup_auto_open(&saved);
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
+        self.migrate_linux_transcription_engine(&saved);
         self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
@@ -1071,6 +1079,7 @@ impl Config {
             let channel = if ["-beta", "-rc"].iter().any(|m| self.env.version.contains(m)) { "beta" } else { "stable" };
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }
+        self.apply_linux_locale_language(&saved, linux_locale_language);
         self.apply_installer_language();
     }
 
@@ -1150,6 +1159,9 @@ impl Config {
     /// used the app already: a saved file without the key keeps it off, as it was (#935). A file
     /// that could not be read loads as nothing saved, so it counts as a new install.
     fn migrate_first_run_setup_auto_open(&self, saved: &Map<String, Value>) {
+        if !saved.is_empty() && !saved.get("WORKFLOW_CARD_DISMISSED").is_some_and(Value::is_boolean) {
+            self.set_loading("WORKFLOW_CARD_DISMISSED", json!(true));
+        }
         if !saved.is_empty() && !saved.contains_key("FIRST_RUN_SETUP_AUTO_OPEN") {
             self.set_loading("FIRST_RUN_SETUP_AUTO_OPEN", json!(false));
         }
@@ -1195,6 +1207,57 @@ impl Config {
         }
     }
 
+    /// On Linux, backfill `SELECTED_TRANSCRIPTION_ENGINE` to `"SpeechCpp"` when an existing
+    /// saved profile has no engine selected (null, empty, whitespace, or retired `Google`/`Whisper`)
+    /// yet already carries working realtime ASR settings (decision 421-1, Option A).
+    ///
+    /// Previously, Linux realtime toggles ignored `SELECTED_TRANSCRIPTION_ENGINE`, so working
+    /// profiles could stay unset after `/run/apply_user_model`, manual server/model setup, a
+    /// failed engine selection on catalog apply, or retired `Google`/`Whisper` upgrades. Narrowing
+    /// the backfill to active bundled `asr.{model, vad_model}` or active external local URL +
+    /// model keeps those profiles working while leaving empty/incomplete profiles unselected
+    /// (`asr_engine`). Windows profiles are never backfilled here.
+    fn migrate_linux_transcription_engine(&self, saved: &Map<String, Value>) {
+        if self.env.platform != super::Platform::Linux || saved.is_empty() {
+            return;
+        }
+        if self.state.lock().unwrap().file.newer.contains_key("SELECTED_TRANSCRIPTION_ENGINE") {
+            return;
+        }
+        // Only backfill when the raw saved value itself was absent, null, empty/whitespace, or a
+        // retired engine (`Google` / `Whisper`). Unknown engine names (e.g. from an unmarked
+        // future version or typo) rejected by validation must stay unselected rather than being
+        // overwritten with `SpeechCpp`.
+        let eligible_raw = match saved.get("SELECTED_TRANSCRIPTION_ENGINE") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(value)) => {
+                value.trim().is_empty()
+                    || value == crate::languages::RETIRED_WHISPER_ENGINE
+                    || value == crate::languages::RETIRED_GOOGLE_ENGINE
+            }
+            Some(_) => false,
+        };
+        if !eligible_raw {
+            return;
+        }
+        let current = self.get("SELECTED_TRANSCRIPTION_ENGINE");
+        if current.as_str().is_some_and(|value| !value.trim().is_empty()) {
+            return;
+        }
+        let realtime = self.read(super::keys::REALTIME_ASR_SETTINGS);
+        let has_working_asr = if realtime.bundled() {
+            let servers = self.read(super::keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(astarot_speech_server::settings::Profile::Asr);
+            !asr.model.trim().is_empty() && !asr.vad_model.trim().is_empty()
+        } else {
+            astarot_transcription::speechcpp::local_url(&realtime.base_url).is_some()
+                && !realtime.model.trim().is_empty()
+        };
+        if has_working_asr {
+            self.set_loading("SELECTED_TRANSCRIPTION_ENGINE", json!(crate::languages::LOCAL_SPEECH_ENGINE));
+        }
+    }
+
     /// The tray companion graduated from the experimental features (#355): it lives in the tray in
     /// every run, and only its hexagram has a switch. A file saved before keeps the feature as
     /// `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops: the hexagram
@@ -1206,6 +1269,19 @@ impl Config {
         }
         if saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get("tray_companion")).and_then(Value::as_bool) == Some(true) {
             self.set_loading("TRAY_COMPANION_HEXAGRAM", json!(true));
+        }
+    }
+
+    /// On a fresh Linux profile (no saved `config.json`), infer the initial `UI_LANGUAGE` from
+    /// `LC_MESSAGES` then `LANG`, falling back to `"en"` when unrecognized. Existing profiles
+    /// keep their saved language untouched.
+    fn apply_linux_locale_language(&self, saved: &Map<String, Value>, override_language: Option<&'static str>) {
+        if self.env.platform != super::Platform::Linux || !saved.is_empty() {
+            return;
+        }
+        let language = override_language.unwrap_or_else(linux_ui_language_from_env);
+        if language != "en" {
+            self.set_loading("UI_LANGUAGE", json!(language));
         }
     }
 
@@ -1232,6 +1308,47 @@ impl Drop for Config {
         }
         self.wake.notify_all();
     }
+}
+
+/// Infers a supported UI language tag (`"ja"` or `"en"`) from POSIX locale environment values.
+///
+/// Precedence:
+/// 1. `LC_MESSAGES` when present and non-empty (after trimming whitespace).
+/// 2. `LANG` when present and non-empty (after trimming whitespace).
+/// 3. `"en"` otherwise.
+///
+/// A locale string such as `ja_JP.UTF-8@euro` or `ja-JP` is stripped at `@`, then `.`, then split
+/// at `_` or `-` to obtain the lowercase primary language subtag. `"ja"` maps to `"ja"`; `"en"`,
+/// `"c"`, `"posix"`, and any unsupported or malformed value fall back to `"en"`.
+pub fn infer_linux_ui_language(lc_messages: Option<&str>, lang: Option<&str>) -> &'static str {
+    let raw = [lc_messages, lang]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty());
+    let Some(raw) = raw else {
+        return "en";
+    };
+    let without_modifier = raw.split('@').next().unwrap_or(raw);
+    let without_codeset = without_modifier.split('.').next().unwrap_or(without_modifier);
+    let primary = without_codeset
+        .split(['_', '-'])
+        .next()
+        .unwrap_or(without_codeset)
+        .trim();
+    if primary.eq_ignore_ascii_case("ja") {
+        "ja"
+    } else {
+        "en"
+    }
+}
+
+/// Reads `LC_MESSAGES` and `LANG` from the process environment and maps them with
+/// [`infer_linux_ui_language`].
+pub fn linux_ui_language_from_env() -> &'static str {
+    let lc_messages = std::env::var("LC_MESSAGES").ok();
+    let lang = std::env::var("LANG").ok();
+    infer_linux_ui_language(lc_messages.as_deref(), lang.as_deref())
 }
 
 pub(super) fn local_stamp() -> String {
@@ -1277,6 +1394,15 @@ fn owner_only(path: &Path) -> bool {
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
     let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
     replace_locked(path, value)
+}
+
+/// Delete only the original document under the same lock as a save.
+pub(crate) fn delete_project(path: &Path, expected: &Value) -> io::Result<()> {
+    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+    if super::project_file::read(path)? != *expected {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::remove_file(path)
 }
 
 /// Compare and replace under the same cross-process lock as the temporary file.
@@ -1745,5 +1871,254 @@ mod persistence_api_tests {
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
         assert!(!config.holds_unsaved_change());
         assert_eq!(store.get("TEST/entry").as_deref(), Some("value"));
+    }
+
+    #[test]
+    fn infer_linux_ui_language_follows_lc_messages_then_lang_and_falls_back_to_en() {
+        // LC_MESSAGES takes precedence over LANG.
+        assert_eq!(infer_linux_ui_language(Some("ja_JP.UTF-8"), Some("en_US.UTF-8")), "ja");
+        assert_eq!(infer_linux_ui_language(Some("en_US.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        // Empty or whitespace-only LC_MESSAGES falls back to LANG.
+        assert_eq!(infer_linux_ui_language(Some(""), Some("ja_JP.UTF-8")), "ja");
+        assert_eq!(infer_linux_ui_language(Some("   "), Some("ja-JP")), "ja");
+        assert_eq!(infer_linux_ui_language(None, Some("JA_jp.eucJP@euro")), "ja");
+        assert_eq!(infer_linux_ui_language(None, Some("ja")), "ja");
+        // Explicit C/POSIX or unsupported LC_MESSAGES stays English instead of leaking LANG.
+        assert_eq!(infer_linux_ui_language(Some("C"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("POSIX"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("C.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(Some("fr_FR.UTF-8"), Some("ja_JP.UTF-8")), "en");
+        // Unsupported or unset values fall back to English.
+        assert_eq!(infer_linux_ui_language(None, Some("zh_CN.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(None, Some("ko_KR.UTF-8")), "en");
+        assert_eq!(infer_linux_ui_language(None, Some("")), "en");
+        assert_eq!(infer_linux_ui_language(None, None), "en");
+    }
+
+    #[test]
+    fn linux_first_run_infers_ui_language_without_overwriting_existing_profiles() {
+        // Fresh Linux profile infers Japanese from LANG.
+        let fresh = tempfile::tempdir().unwrap();
+        let mut env = test_env(fresh.path());
+        env.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env.clone(), MemoryStore::new(), None, Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("ja"));
+        config.close();
+
+        // Reopening the same profile with an English locale keeps the saved Japanese language.
+        let reopened = Config::open_with_linux_locale(env.clone(), MemoryStore::new(), Some("en_US.UTF-8"), Some("en_US.UTF-8"));
+        assert_eq!(reopened.get("UI_LANGUAGE"), json!("ja"));
+        reopened.close();
+
+        // Existing profile with explicit English stays English even under Japanese locale.
+        let existing_en = tempfile::tempdir().unwrap();
+        fs::write(existing_en.path().join("config.json"), r#"{"UI_LANGUAGE":"en"}"#).unwrap();
+        let mut env_en = test_env(existing_en.path());
+        env_en.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_en, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // Existing profile that omitted UI_LANGUAGE keeps the default English rather than changing it.
+        let existing_other = tempfile::tempdir().unwrap();
+        fs::write(existing_other.path().join("config.json"), r#"{"CHECK_SOFTWARE_UPDATES":false}"#).unwrap();
+        let mut env_other = test_env(existing_other.path());
+        env_other.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_other, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // Windows fresh profile does not use Linux locale inference.
+        let win = tempfile::tempdir().unwrap();
+        let mut env_win = test_env(win.path());
+        env_win.platform = Platform::Windows;
+        let config = Config::open_with_linux_locale(env_win, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+
+        // An explicit installer_language.txt marker takes precedence over OS locale inference.
+        let marker_dir = tempfile::tempdir().unwrap();
+        fs::write(marker_dir.path().join("installer_language.txt"), "en\n").unwrap();
+        let mut env_marker = test_env(marker_dir.path());
+        env_marker.platform = Platform::Linux;
+        let config = Config::open_with_linux_locale(env_marker, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
+        assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
+        config.close();
+    }
+
+    #[test]
+    fn linux_transcription_engine_backfill_option_a_respects_all_boundaries() {
+        let open = |platform: Platform, saved: Option<Value>| {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(saved) = saved {
+                fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+            }
+            let mut env = test_env(dir.path());
+            env.platform = platform;
+            env.version = "0.10.0".into();
+            let config = Config::open_with(env, MemoryStore::new());
+            let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
+            config.close();
+            let persisted: Value = fs::read_to_string(dir.path().join("config.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            (engine, persisted)
+        };
+
+        // 1. Fresh Linux profile (no config.json): stays unselected.
+        let (engine, _) = open(Platform::Linux, None);
+        assert_eq!(engine, Value::Null);
+
+        // 2. Saved Linux profile with bundled server + both asr.{model, vad_model} set:
+        //    null, omitted, empty, whitespace, and retired Google/Whisper all backfill SpeechCpp.
+        for unset in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!("   ")),
+            Some(json!("Google")),
+            Some(json!("Whisper")),
+        ] {
+            let mut saved = json!({
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            if let Some(val) = unset.clone() {
+                saved["SELECTED_TRANSCRIPTION_ENGINE"] = val;
+            }
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "bundled working settings with {unset:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 3. Bundled server with only one of model / vad_model (or whitespace) stays unselected,
+        //    including for retired Google/Whisper.
+        for (engine_in, model, vad) in [
+            (Value::Null, "/models/asr.gguf", ""),
+            (Value::Null, "/models/asr.gguf", "   "),
+            (Value::Null, "", "/models/vad.gguf"),
+            (json!("Google"), "/models/asr.gguf", ""),
+            (json!("Whisper"), "", ""),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": model, "vad_model": vad } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "incomplete bundled ({engine_in:?}, {model:?}, {vad:?})");
+        }
+
+        // 4. External server with valid local URL + non-empty model backfills SpeechCpp (even for
+        //    retired Google/Whisper and empty/whitespace engine values).
+        for engine_in in [Value::Null, json!(""), json!("  "), json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            });
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "working external settings with {engine_in:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 5. External server with missing model OR non-local URL stays unselected, even when
+        //    bundled asr.{model, vad_model} paths happen to be filled.
+        for (url, model) in [
+            ("http://127.0.0.1:8080", ""),
+            ("http://127.0.0.1:8080", "   "),
+            ("https://example.invalid", "qwen3-asr"),
+            ("", "qwen3-asr"),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": null,
+                "REALTIME_ASR_SETTINGS": { "server": "external", "base_url": url, "model": model },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "invalid external ({url:?}, {model:?}) must not backfill");
+        }
+
+        // 6. Windows profiles are never backfilled, even with complete bundled or external ASR.
+        for engine_in in [Value::Null, json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Windows, Some(saved));
+            assert_eq!(engine, Value::Null, "Windows must never backfill for {engine_in:?}");
+        }
+
+        // 7. Existing valid engine choice (e.g. OpenAI_Whisper) is preserved untouched.
+        let (engine, _) = open(
+            Platform::Linux,
+            Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, json!("OpenAI_Whisper"));
+
+        // 8. An unknown engine written by a newer version is preserved in `newer`, not clobbered.
+        let (engine, persisted) = open(
+            Platform::Linux,
+            Some(json!({
+                NEWEST_SAVING_VERSION: "9.9.9",
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, Value::Null);
+        assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("FutureEngine"));
+
+        // 9. An unknown engine WITHOUT a newer-version marker (rejected by validation to null in
+        //    memory) must also stay unselected rather than being overwritten with SpeechCpp.
+        for saved in [
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            }),
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            }),
+        ] {
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "unmarked unknown engine must stay unselected");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], Value::Null);
+        }
     }
 }

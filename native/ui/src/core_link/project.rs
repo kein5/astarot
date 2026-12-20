@@ -36,6 +36,8 @@ impl CoreLink {
         }
         stop("/set/disable/transcription_receive");
         stop("/set/disable/ocr_capture");
+        stop("/set/disable/check_mic_threshold");
+        stop("/set/disable/check_speaker_threshold");
         stop("/run/stop_direct_voice");
         stop("/run/disable_tts");
         stop("/set/disable/translation");

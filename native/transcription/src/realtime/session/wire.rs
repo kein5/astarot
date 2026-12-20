@@ -1,6 +1,8 @@
 //! Private app-to-child protocol. Only the child talks WebSocket. One pipe
 //! per connection makes the process lifetime the mute and session boundary.
 use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket};
+use astarot_ops::process::OwnedChild;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{
     io::{self, Read, Write},
     process::Stdio,
@@ -112,13 +114,61 @@ pub fn child() -> Result<()> {
         }
     }
 }
+/// One connection at a time. Stop must be able to reap the child even while
+/// the session thread is waiting for Windows to open the microphone.
+#[derive(Clone, Default)]
+pub(super) struct Worker(Arc<Mutex<Option<OwnedChild>>>);
+
+impl Worker {
+    #[cfg(feature = "test-worker-slot")]
+    pub(super) fn hold_slot(&self, f: impl FnOnce()) {
+        let _slot = self.0.lock().unwrap();
+        f();
+    }
+
+
+    // Creating a process can itself block on Windows. A busy slot is an
+    // unconfirmed stop, never proof that no child exists.
+    fn try_slot(&self) -> Option<MutexGuard<'_, Option<OwnedChild>>> {
+        match self.0.try_lock() {
+            Ok(slot) => Some(slot),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.try_slot().is_none_or(|slot| slot.is_some())
+    }
+
+    // The immediate request runs under the controller lock. Bound its wait.
+    pub(super) fn stop(&self) {
+        let Some(mut slot) = self.try_slot() else { return };
+        if let Some(child) = slot.as_ref()
+            && child.kill_and_reap(Duration::from_millis(50))
+        {
+            *slot = None;
+        }
+    }
+}
+
 pub(super) struct Pipe {
     cancel: Cancel,
-    // Drop kills and reaps the worker before queued audio can drain.
-    _child: astarot_ops::process::OwnedChild,
+    worker: Worker,
     tx: SyncSender<Vec<u8>>,
     rx: Receiver<Vec<u8>>,
     seq: u64,
+}
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        // Only the session thread waits for a delayed exit. Never reconnect
+        // or mark the session closed while the previous child is alive.
+        self.worker.stop();
+        while self.worker.pending() {
+            std::thread::sleep(Duration::from_millis(10));
+            self.worker.stop();
+        }
+    }
 }
 impl Pipe {
     fn post(&self, b: Vec<u8>) -> Result<()> {
@@ -147,21 +197,38 @@ impl Link {
         id: &str,
         wait: Duration,
         cancel: &Cancel,
-    ) -> Option<Self> {
+        owner: &Worker,
+    ) -> Option<(Self, Instant)> {
         let Some(executable) = worker else {
-            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| Self::Direct(Box::new(s)));
+            let deadline = Instant::now() + wait;
+            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
         };
         if !caption_address(url) {
             return None;
         }
         let mut command = executable().ok()?;
         command.arg(CHILD_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let child = astarot_ops::process::OwnedChild::spawn(command).ok()?;
+        // Serialize the final cancellation check and registration with stop.
+        // Never hold this lock over the handshake or any device operation.
+        let mut slot = owner.0.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let child = OwnedChild::spawn(command).ok()?;
+        // Windows can spend seconds creating a new executable. The session
+        // budget covers the handshake and setup only. Stop can already
+        // cancel the launch and we check it before sending the child a URL.
+        let deadline = Instant::now() + wait;
         let mut input = child.take_stdin()?;
         let mut out = child.take_stdout()?;
         let (tx, q) = sync_channel::<Vec<u8>>(32);
         let (res, rx) = sync_channel(2);
-        let pipe = Pipe { cancel: cancel.clone(), _child: child, tx, rx, seq: 0 };
+        *slot = Some(child);
+        drop(slot);
+        let pipe = Pipe { cancel: cancel.clone(), worker: owner.clone(), tx, rx, seq: 0 };
+        if cancel.is_cancelled() {
+            return None;
+        }
         std::thread::Builder::new()
             .spawn(move || {
                 while let Ok(b) = q.recv() {
@@ -184,7 +251,7 @@ impl Link {
         if pipe.answer().ok()? != hello().to_string().as_bytes() {
             return None;
         }
-        Some(Self::Via(pipe))
+        Some((Self::Via(pipe), deadline))
     }
     pub fn send(&mut self, m: Message) -> Result<()> {
         match self {
@@ -236,6 +303,17 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_in_progress_spawn_cannot_confirm_a_stop() {
+        let worker = Worker::default();
+        let spawning = worker.0.lock().unwrap();
+        assert!(worker.pending());
+        worker.stop();
+        assert!(worker.pending());
+        drop(spawning);
+        assert!(!worker.pending());
+    }
 
     #[test]
     fn pcm_is_bounded_sequenced_and_encoded_only_after_validation() {

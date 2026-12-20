@@ -1,0 +1,1152 @@
+//! 16-kind node catalog, real config status-line formatter, Add Node / Link Release dialog,
+//! and first-time confirmation dialog for consent-requiring node kinds.
+
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::{
+    ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
+    category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
+};
+use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::tr;
+use cpui::accesskit::Role;
+use cpui::{Color, Font, FontWeight, Key, Response, Sizing, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+
+use super::card_frame::{
+    CardIconGlyph, CardStatusTone, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
+    fit_text_width,
+};
+use super::search::normalize_search;
+
+/// Resolved runtime state for a node card's Tier 2 status row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeCardState {
+    Running,
+    StoppedBySafeMode,
+    ConsentRequired,
+    InputDisconnected,
+    StoppedByWorkflow,
+    EmergencyStopped,
+    SelfOff,
+}
+
+impl NodeCardState {
+    pub fn tone(self) -> CardStatusTone {
+        match self {
+            Self::Running => CardStatusTone::Active,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
+            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
+        }
+    }
+
+    pub fn is_dimmed(self) -> bool {
+        matches!(
+            self,
+            Self::StoppedBySafeMode
+                | Self::StoppedByWorkflow
+                | Self::EmergencyStopped
+                | Self::SelfOff
+        )
+    }
+}
+
+/// Visual kind styling: vector glyph + accent color (from semantic roles, readable on Dark Plum).
+pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
+    let teal = PORT_AUDIO_COLOR;
+    let purple = PORT_TEXT_COLOR;
+    let amber = theme.palette.state_warning;
+    let blue = Color::hex(0x60a5fa);
+    let rose = Color::hex(0xf472b6);
+    let emerald = Color::hex(0x34d399);
+    match kind {
+        "core.mic" => (CardIconGlyph::Mic, teal),
+        "core.speaker" => (CardIconGlyph::SpeakerListen, teal),
+        "core.chat" => (CardIconGlyph::TextInput, purple),
+        "core.ocr" => (CardIconGlyph::Ocr, purple),
+        "core.asr" => (CardIconGlyph::Asr, blue),
+        "core.translate" => (CardIconGlyph::Translate, purple),
+        "core.glossary" => (CardIconGlyph::Glossary, emerald),
+        "core.rvc" => (CardIconGlyph::VoiceChanger, rose),
+        "core.talk_ai" => (CardIconGlyph::TalkAi, amber),
+        "core.tts.voicevox" => (CardIconGlyph::Voicevox, emerald),
+        "core.tts.irodori" | "core.tts" => (CardIconGlyph::Irodori, rose),
+        "core.caption" => (CardIconGlyph::Caption, blue),
+        "core.chatbox" => (CardIconGlyph::Chatbox, amber),
+        "core.output" => (CardIconGlyph::VirtualMic, teal),
+        "core.speaker_output" => (CardIconGlyph::SpeakerOut, teal),
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
+            (CardIconGlyph::SubtitleFile, purple)
+        }
+        _ => (CardIconGlyph::Plugin, amber),
+    }
+}
+
+/// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple).
+pub fn port_kind_color(kind: PortKind, theme: &SegalTheme) -> Color {
+    match kind {
+        PortKind::Audio => PORT_AUDIO_COLOR,
+        PortKind::Text => PORT_TEXT_COLOR,
+        PortKind::Event => theme.palette.speaker_c,
+    }
+}
+
+/// Localized display name for a node kind (used as default card title and in Add Node dialog).
+pub fn display_kind_name(kind: &str) -> String {
+    match kind {
+        "core.mic" => ng::node_kind::MIC.to_string(),
+        "core.speaker" => ng::stage2::KIND_SPEAKER_LISTEN.to_string(),
+        "core.chat" => ng::stage2::KIND_TEXT_INPUT.to_string(),
+        "core.ocr" => ng::stage2::KIND_OCR_SHORT.to_string(),
+        "core.asr" => ng::stage2::KIND_ASR_SHORT.to_string(),
+        "core.translate" => ng::node_kind::TRANSLATE.to_string(),
+        "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
+        "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
+        "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
+        "core.tts" => ng::node_kind::TTS.to_string(),
+        "core.tts.voicevox" => ng::stage2::KIND_VOICEVOX.to_string(),
+        "core.tts.irodori" => ng::stage2::KIND_IRODORI.to_string(),
+        "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
+        "core.chatbox" => ng::stage2::KIND_VRCHAT_CHAT.to_string(),
+        "core.output" => ng::stage2::KIND_VIRTUAL_MIC.to_string(),
+        "core.speaker_output" => ng::stage2::KIND_SPEAKER_OUTPUT.to_string(),
+        "core.file.srt" => ng::stage2::KIND_SRT_FILE.to_string(),
+        "core.file.txt" => ng::node_kind::FILE_TXT.to_string(),
+        "core.file.translated_srt" => ng::node_kind::FILE_TRANSLATED_SRT.to_string(),
+        "core.file.wav" => ng::node_kind::FILE_WAV.to_string(),
+        "core.plugin" => ng::stage2::KIND_PLUGIN.to_string(),
+        _ => ng::node_kind::UNKNOWN.to_string(),
+    }
+}
+
+/// One-line description of a node kind for the Add Node dialog and detail panel.
+pub fn kind_description(kind: &str) -> String {
+    match kind {
+        "core.mic" => ng::stage2::DESC_MIC.to_string(),
+        "core.speaker" => ng::stage2::DESC_SPEAKER.to_string(),
+        "core.chat" => ng::stage2::DESC_CHAT.to_string(),
+        "core.ocr" => ng::stage2::DESC_OCR.to_string(),
+        "core.asr" => ng::stage2::DESC_ASR.to_string(),
+        "core.translate" => ng::stage2::DESC_TRANSLATE.to_string(),
+        "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
+        "core.rvc" => ng::stage2::DESC_RVC.to_string(),
+        "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
+        "core.tts" => ng::stage2::DESC_TTS.to_string(),
+        "core.tts.voicevox" => ng::stage2::DESC_VOICEVOX.to_string(),
+        "core.tts.irodori" => ng::stage2::DESC_IRODORI.to_string(),
+        "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
+        "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
+        "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
+        "core.speaker_output" => ng::stage2::DESC_SPEAKER_OUTPUT.to_string(),
+        "core.file.srt" => ng::stage2::DESC_SRT.to_string(),
+        "core.file.txt" => ng::stage2::DESC_TXT.to_string(),
+        "core.file.translated_srt" => ng::stage2::DESC_TRANSLATED_SRT.to_string(),
+        "core.file.wav" => ng::stage2::DESC_WAV.to_string(),
+        _ => ng::stage2::DESC_PLUGIN.to_string(),
+    }
+}
+
+/// Category heading label for the Add Node dialog.
+pub fn category_label(cat: NodeCategory) -> String {
+    match cat {
+        NodeCategory::Input => ng::stage2::CAT_INPUT.to_string(),
+        NodeCategory::RecognizeTransform => ng::stage2::CAT_RECOGNIZE.to_string(),
+        NodeCategory::Speech => ng::stage2::CAT_SPEECH.to_string(),
+        NodeCategory::Output => ng::stage2::CAT_OUTPUT.to_string(),
+        NodeCategory::Extension => ng::stage2::CAT_EXTENSION.to_string(),
+    }
+}
+
+/// Specific port label per node kind + direction + port ID, matching the screen-rules 16-kind table.
+pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_kind: PortKind) -> String {
+    match (kind, dir, port_id) {
+        ("core.asr", PortDirection::Out, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
+        ("core.translate", PortDirection::Out, "text") => ng::stage2::PORT_TRANSLATED.to_string(),
+        ("core.talk_ai", PortDirection::Out, "audio") => ng::stage2::PORT_REPLY_VOICE.to_string(),
+        ("core.talk_ai", PortDirection::Out, "text") => ng::stage2::PORT_REPLY_TEXT.to_string(),
+        ("core.caption", PortDirection::In, "text") => ng::stage2::PORT_ORIGINAL.to_string(),
+        ("core.caption", PortDirection::In, "translated") => ng::stage2::PORT_TRANSLATED.to_string(),
+        _ => match port_kind {
+            PortKind::Audio => ng::PORT_AUDIO.to_string(),
+            PortKind::Text => ng::stage2::PORT_TEXT_SHORT.to_string(),
+            PortKind::Event => ng::PORT_EVENT.to_string(),
+        },
+    }
+}
+
+/// Shortens a file/model path or catalog filename into a concise readable label.
+fn short_model_label(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let file = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    file.trim_end_matches(".gguf")
+        .trim_end_matches(".onnx")
+        .trim_end_matches(".pth")
+        .to_owned()
+}
+
+fn format_compute_device(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => "GPU/Auto".to_owned(),
+        "cpu" => "CPU".to_owned(),
+        "gpu" | "cuda" | "dml" | "directml" | "vulkan" => "GPU".to_owned(),
+        other if other.starts_with("vulkan") => format!("GPU ({})", raw.trim()),
+        _ => raw.trim().to_owned(),
+    }
+}
+
+pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
+    node
+        .settings
+        .get("route")
+        .and_then(serde_json::Value::as_str)
+        .map(|rid| project.routes.get(rid).translate)
+        .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
+/// Builds the real configuration summary (1 line, no fabricated values) for one node.
+pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
+    match node.kind.as_str() {
+        "core.mic" => {
+            if !cfg.mic_device.trim().is_empty() && cfg.mic_device != "NoDevice" {
+                cfg.mic_device.clone()
+            } else if cfg.auto_mic_select {
+                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+            } else if cfg.populated {
+                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
+            } else {
+                ng::summary::DEVICE_DEFAULT.to_string()
+            }
+        }
+        "core.speaker" => {
+            if !cfg.speaker_device.trim().is_empty() && cfg.speaker_device != "NoDevice" {
+                cfg.speaker_device.clone()
+            } else if cfg.auto_speaker_select {
+                ng::stage2::SUMMARY_AUTO_DEVICE.to_string()
+            } else if cfg.populated {
+                ng::stage2::SUMMARY_DEVICE_UNSET.to_string()
+            } else {
+                ng::summary::DEVICE_DEFAULT.to_string()
+            }
+        }
+        "core.chat" => match &cfg.quick_chat_hotkey {
+            Some(keys) => tr!(ng::stage2::SUMMARY_HOTKEY_OPEN, keys = keys.as_str()).to_string(),
+            None => ng::stage2::SUMMARY_HOTKEY_UNSET.to_string(),
+        },
+        "core.ocr" => ng::node_kind::OCR.to_string(),
+        "core.asr" => {
+            let model = short_model_label(&cfg.asr_model);
+            let dev = format_compute_device(&cfg.asr_device);
+            if !model.is_empty() {
+                format!("{model} ・ {dev}")
+            } else if let Some(engine) = cfg.asr_engine.as_deref().filter(|s| !s.is_empty()) {
+                format!("{engine} ・ {dev}")
+            } else {
+                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
+            }
+        }
+        "core.translate" => {
+            if !translation_enabled(node, project) {
+                return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
+            }
+            let langs = project.languages();
+            let engine = project.active_engine();
+            if langs.trim().is_empty() {
+                engine.to_owned()
+            } else {
+                format!("{langs} ・ {engine}")
+            }
+        }
+        "core.glossary" => tr!(
+            ng::stage2::SUMMARY_GLOSSARY_COUNTS,
+            builtin = cfg.vocabulary_builtin_count,
+            user = cfg.vocabulary_user_count
+        )
+        .to_string(),
+        "core.rvc" => {
+            let pitch = if cfg.rvc_pitch >= 0 {
+                format!("+{}", cfg.rvc_pitch)
+            } else {
+                cfg.rvc_pitch.to_string()
+            };
+            let dev = format_compute_device(&cfg.rvc_device);
+            tr!(ng::stage2::SUMMARY_RVC_PITCH, pitch = pitch, device = dev).to_string()
+        }
+        "core.talk_ai" => {
+            let provider = match cfg.talk_ai_provider.as_str() {
+                "gemini" => ng::stage2::SUMMARY_TALK_AI_GEMINI.to_string(),
+                "vllm_omni" => ng::stage2::SUMMARY_TALK_AI_LOCAL.to_string(),
+                _ => ng::stage2::SUMMARY_TALK_AI_OPENAI.to_string(),
+            };
+            let avatar = cfg
+                .talk_ai_avatar_model
+                .rsplit(['/', '\\'])
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match avatar {
+                Some(vrm) => format!("{provider} ・ {vrm}"),
+                None => provider,
+            }
+        }
+        "core.tts.voicevox" => {
+            let voice = if !cfg.voicevox_speaker.trim().is_empty() {
+                cfg.voicevox_speaker.clone()
+            } else {
+                ng::stage2::SUMMARY_VOICE_UNSET.to_string()
+            };
+            let dev = if cfg.voicevox_device.is_empty() {
+                "CPU".to_owned()
+            } else {
+                cfg.voicevox_device.clone()
+            };
+            format!("{voice} ・ {dev}")
+        }
+        "core.tts.irodori" | "core.tts" => {
+            if node.kind == "core.tts" && cfg.tts_engine.starts_with("voicevox") {
+                let voice = if !cfg.voicevox_speaker.trim().is_empty() {
+                    cfg.voicevox_speaker.clone()
+                } else {
+                    ng::stage2::SUMMARY_VOICE_UNSET.to_string()
+                };
+                let dev = if cfg.voicevox_device.is_empty() {
+                    "CPU".to_owned()
+                } else {
+                    cfg.voicevox_device.clone()
+                };
+                return format!("{voice} ・ {dev}");
+            }
+            let model = short_model_label(&cfg.irodori_model);
+            let dev = format_compute_device(&cfg.irodori_device);
+            if !model.is_empty() {
+                format!("{model} ・ {dev}")
+            } else {
+                format!("{} ・ {dev}", ng::stage2::SUMMARY_MODEL_UNSET)
+            }
+        }
+        "core.caption" => {
+            let target = match (cfg.caption_vr, cfg.caption_desktop) {
+                (true, true) => ng::stage2::SUMMARY_CAPTION_VR_DESKTOP.to_string(),
+                (true, false) => ng::stage2::SUMMARY_CAPTION_VR_ONLY.to_string(),
+                (false, true) => ng::stage2::SUMMARY_CAPTION_DESKTOP_ONLY.to_string(),
+                (false, false) => ng::stage2::SUMMARY_CAPTION_OFF.to_string(),
+            };
+            let lines = if cfg.caption_multiline {
+                ng::stage2::SUMMARY_CAPTION_MULTILINE.to_string()
+            } else {
+                ng::stage2::SUMMARY_CAPTION_SINGLE.to_string()
+            };
+            format!("{target} ・ {lines}")
+        }
+        "core.chatbox" => ng::stage2::SUMMARY_CHATBOX_OSC.to_string(),
+        "core.output" => {
+            if !cfg.virtual_mic_device.trim().is_empty() {
+                cfg.virtual_mic_device.clone()
+            } else if cfg.voice_routing == "managed" {
+                ng::stage2::SUMMARY_MANAGED_ROUTE.to_string()
+            } else {
+                ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
+            }
+        }
+        "core.speaker_output" => {
+            if !cfg.speaker_output_device.trim().is_empty() {
+                cfg.speaker_output_device.clone()
+            } else {
+                ng::stage2::SUMMARY_SYSTEM_DEFAULT.to_string()
+            }
+        }
+        "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
+            if let Some(dir) = cfg.srt_log_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                dir.rsplit(['/', '\\']).next().unwrap_or(dir).to_owned()
+            } else {
+                ng::stage2::SUMMARY_DEFAULT_FOLDER.to_string()
+            }
+        }
+        "core.plugin" => node
+            .settings
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| ng::stage2::SUMMARY_PLUGIN_UNSET.to_string(), str::to_owned),
+        _ => ng::STATUS_ON.to_string(),
+    }
+}
+
+/// Formats the final Tier 2 single-line status string according to screen rules:
+/// - Running: summary only
+/// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`
+/// - InputDisconnected: `入力が未接続 ・ <summary>`
+/// - StoppedByWorkflow / EmergencyStopped: `停止中 ・ <summary>`
+/// - SelfOff: `停止中 ・ <summary>` for server kinds, `オフ ・ <summary>` otherwise
+pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
+    match state {
+        NodeCardState::Running => summary.to_owned(),
+        NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
+        NodeCardState::StoppedBySafeMode => {
+            format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
+        }
+        NodeCardState::InputDisconnected => {
+            format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_DISCONNECTED)
+        }
+        NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
+            format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_STOPPED)
+        }
+        NodeCardState::SelfOff => {
+            let prefix = if is_server_kind(kind) {
+                ng::stage2::STATUS_PREFIX_STOPPED
+            } else {
+                ng::stage2::STATUS_PREFIX_OFF
+            };
+            format!("{prefix} ・ {summary}")
+        }
+    }
+}
+
+/// Filter criteria when the Add Node dialog is opened via Link Release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkReleaseFilter {
+    pub from_node: String,
+    pub from_port: String,
+    /// Direction of the port the user dragged FROM (the new node must provide the opposite direction).
+    pub dragged_from: PortDirection,
+    pub port_kind: PortKind,
+    pub drop_graph_xy: [i32; 2],
+}
+
+/// Mode in which the Add Node dialog was opened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddDialogMode {
+    /// Opened from `＋ ノードを追加` -> picking a kind enters Placement Mode.
+    Palette,
+    /// Opened by double-clicking empty canvas -> picking a kind places directly at `xy`.
+    DirectPlace([i32; 2]),
+    /// Opened by dropping a wire on empty canvas -> shows only matching kinds & connects on pick.
+    LinkRelease(LinkReleaseFilter),
+}
+
+/// Action emitted by [`AddNodeDialog`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddDialogAction {
+    ChooseKind { kind: String, mode: AddDialogMode },
+    Close,
+}
+
+/// Searchable 5-category 2-column Add Node / Link Release modal dialog.
+#[derive(Debug, Default)]
+pub struct AddNodeDialog {
+    pub mode: Option<AddDialogMode>,
+    pub query: String,
+    focus_search: bool,
+}
+
+impl AddNodeDialog {
+    pub fn is_open(&self) -> bool {
+        self.mode.is_some()
+    }
+
+    pub fn open(&mut self, mode: AddDialogMode) {
+        self.mode = Some(mode);
+        self.query.clear();
+        self.focus_search = true;
+    }
+
+    pub fn close(&mut self) {
+        self.mode = None;
+        self.query.clear();
+    }
+
+    /// Returns the matching built-in node kinds for the current dialog mode and search query.
+    pub fn filtered_kinds(&self) -> Vec<&'static str> {
+        let Some(mode) = &self.mode else {
+            return Vec::new();
+        };
+        let tokens: Vec<String> = self
+            .query
+            .trim()
+            .split_whitespace()
+            .map(normalize_search)
+            .collect();
+
+        ADDABLE_NODE_KINDS
+            .iter()
+            .copied()
+            .filter(|kind| {
+                // Link Release mode filters strictly to kinds having a compatible port in the required direction.
+                if let AddDialogMode::LinkRelease(filter) = mode {
+                    let (in_ports, out_ports) = ports_for_kind(kind);
+                    let target_ports = match filter.dragged_from {
+                        PortDirection::Out => in_ports,
+                        PortDirection::In => out_ports,
+                    };
+                    if !target_ports.iter().any(|p| p.kind == filter.port_kind) {
+                        return false;
+                    }
+                }
+                if tokens.is_empty() {
+                    return true;
+                }
+                let blob = normalize_search(&format!(
+                    "{} {} {} {}",
+                    kind,
+                    display_kind_name(kind),
+                    kind_description(kind),
+                    category_label(category_for_kind(kind)),
+                ));
+                tokens.iter().all(|tok| blob.contains(tok.as_str()))
+            })
+            .collect()
+    }
+
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<AddDialogAction> {
+        let mode = self.mode.clone()?;
+        let mut action = None;
+        let heading = match &mode {
+            AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => {
+                ng::stage2::ADD_NODE_TITLE.to_string()
+            }
+            AddDialogMode::LinkRelease(f) => match (f.dragged_from, f.port_kind) {
+                (PortDirection::Out, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_IN.to_string(),
+                (PortDirection::In, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_OUT.to_string(),
+                (PortDirection::Out, _) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
+                (PortDirection::In, _) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
+            },
+        };
+        let matching = self.filtered_kinds();
+
+        // Modal overlay scrim + centered dialog card (580 px max width, 2-column category grid).
+        ui.column()
+            .absolute()
+            .left(0.0)
+            .top(0.0)
+            .fill()
+            .bg(theme.palette.canvas.alpha(0.62))
+            .items_center()
+            .p(theme.spacing.large)
+            .children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .max_w(600.0)
+                    .h(480.0)
+                    .bg(theme.palette.rail)
+                    .rounded(theme.radii.control + 4.0)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.medium)
+                    .gap(theme.spacing.small)
+                    .children(|ui| {
+                        // Header row.
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            ui.text(&heading)
+                                .text_size(theme.typography.subheading)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .w_fill()
+                                .truncate();
+                            let close = ui
+                                .button(tr!(ng::INSPECTOR_CLOSE))
+                                .small()
+                                .outline()
+                                .response();
+                            if close.clicked() {
+                                action = Some(AddDialogAction::Close);
+                            }
+                        });
+
+                        // Search box.
+                        let field: Response = ui
+                            .text_input(&mut self.query)
+                            .w_fill()
+                            .placeholder(tr!(ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER))
+                            .aria_label(&heading)
+                            .response();
+                        if std::mem::take(&mut self.focus_search) {
+                            ui.focus(&field);
+                        }
+                        if field.focused() && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                            action = Some(AddDialogAction::Close);
+                        }
+                        if field.submitted()
+                            && ui.input().preedit.is_empty()
+                            && let Some(&first_kind) = matching.first()
+                        {
+                            action = Some(AddDialogAction::ChooseKind {
+                                kind: first_kind.to_owned(),
+                                mode: mode.clone(),
+                            });
+                        }
+
+                        // Categorized 2-column grid.
+                        if matching.is_empty() {
+                            status_readout(ui, theme, ReadoutTone::Info, &ng::stage2::ADD_NODE_EMPTY.to_string());
+                        } else {
+                            ui.scroll().fill().children(|ui| {
+                                ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                                    for cat in NodeCategory::ALL {
+                                        let in_cat: Vec<&'static str> = matching
+                                            .iter()
+                                            .copied()
+                                            .filter(|k| category_for_kind(k) == cat)
+                                            .collect();
+                                        if in_cat.is_empty() {
+                                            continue;
+                                        }
+                                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                                            ui.text(category_label(cat))
+                                                .text_size(theme.typography.description)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.palette.secondary_text);
+
+                                            for pair in in_cat.chunks(2) {
+                                                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                                                    for &kind in pair {
+                                                        if render_palette_kind_tile(ui, theme, kind) {
+                                                            action = Some(AddDialogAction::ChooseKind {
+                                                                kind: kind.to_owned(),
+                                                                mode: mode.clone(),
+                                                            });
+                                                        }
+                                                    }
+                                                    if pair.len() == 1 {
+                                                        ui.column().w_fill().children(|_| {});
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    }
+                                });
+                            });
+                        }
+                    });
+            });
+
+        action
+    }
+}
+
+fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static str) -> bool {
+    let title = display_kind_name(kind);
+    let desc = kind_description(kind);
+    let (glyph, icon_color) = kind_visual(kind, theme);
+    let needs_confirm = requires_consent_kind(kind);
+    let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
+    let aria = if needs_confirm {
+        format!("{title} ({}) · {desc}", ng::stage2::STATUS_CONFIRM_ARIA)
+    } else {
+        format!("{title} · {desc}")
+    };
+    let palette = theme.palette;
+    let radius = theme.radii.control;
+    const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
+
+    let resp = ui.key(("ng-add-tile", kind), |ui| {
+        ui.canvas(Sizing::FILL, 56.0)
+            .keys(&TILE_KEYS)
+            .aria_role(Role::Button)
+            .aria_label(&aria)
+            .rounded(radius)
+            .paint(move |p| {
+                let (w, h) = p.size();
+                let hovered = p.response().hovered();
+                let focused = p.response().focused();
+                let border = if focused {
+                    palette.focus
+                } else if hovered {
+                    palette.primary
+                } else {
+                    palette.border
+                };
+                let bg = if hovered { palette.surface_elevated } else { palette.surface };
+                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
+                p.rounded(cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)), (radius - 1.0).max(0.0), bg);
+
+                // Icon tile (32×32).
+                p.rounded(cpui::Rect::new(10.0, 12.0, 32.0, 32.0), 9.0, icon_color.alpha(0.16));
+                draw_kind_icon(p, glyph, (26.0, 28.0), icon_color);
+
+                // Optional confirm pill at top-right.
+                let title_font = Font::ui(13.0).weight(FontWeight::SEMIBOLD);
+                let desc_font = Font::ui(11.0);
+                let badge_reserve = if needs_confirm {
+                    let bw = p.measure(desc_font, &confirm_word).ceil() + 10.0;
+                    let bx = (w - 10.0 - bw).max(60.0);
+                    p.rounded(cpui::Rect::new(bx, 9.0, bw, 17.0), 4.0, palette.state_warning.alpha(0.18));
+                    p.text(desc_font, (bx + 5.0, 11.0), &confirm_word, palette.state_warning);
+                    bw + 8.0
+                } else {
+                    0.0
+                };
+
+                let text_x = 50.0;
+                let max_title_w = (w - text_x - 10.0 - badge_reserve).max(40.0);
+                let fitted_title = fit_text_width(p, title_font, &title, max_title_w);
+                p.text(title_font, (text_x, 10.0), &fitted_title, palette.text);
+
+                let max_desc_w = (w - text_x - 10.0).max(40.0);
+                let fitted_desc = fit_text_width(p, desc_font, &desc, max_desc_w);
+                p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
+            })
+    });
+    resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
+}
+
+/// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingConsent {
+    pub plugin: Option<astarot_core::plugin::Grant>,
+    /// Inspector route to enable atomically with approval, if requested.
+    pub route: Option<&'static str>,
+    pub node_id: String,
+    pub node_kind: String,
+    pub node_name: String,
+    pub plan_name: String,
+    pub checks: [bool; 3],
+}
+
+impl PendingConsent {
+    /// Apply approval to a candidate so a failed edit cannot grant permission.
+    pub(crate) fn approve(&self, candidate: &mut Project) -> Result<bool, GraphEditError> {
+        let node = candidate.graph.nodes.iter_mut().find(|n| n.id == self.node_id)
+            .ok_or_else(|| GraphEditError::MissingNode(self.node_id.clone()))?;
+        node.confirm_consent();
+        match self.route {
+            Some(route) => candidate.set_route_enabled(route, true),
+            None => candidate.graph.set_node_enabled(&self.node_id, true),
+        }
+    }
+}
+
+/// Outcome of rendering the first-time confirmation dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConsentAction {
+    Approved { node_id: String },
+    Cancelled,
+}
+
+/// Renders the screen-rules confirmation modal ("見出し＋ノード名とワークフロー名＋チェック付き3行＋注記、「やめておく」と「分かった、オンにする」").
+pub fn show_consent_dialog(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    pending: &mut PendingConsent,
+) -> Option<ConsentAction> {
+    let mut action = None;
+    let is_plugin = pending.node_kind == "core.plugin";
+    if is_plugin && pending.plugin.is_none() { return Some(ConsentAction::Cancelled); }
+    let meta_line = tr!(
+        ng::stage2::CONSENT_TARGET_META,
+        node = pending.node_name.as_str(),
+        plan = pending.plan_name.as_str()
+    )
+    .to_string();
+
+    ui.scroll()
+        .fill()
+        .bg(theme.palette.canvas.alpha(0.68))
+        .items_center()
+        .p(theme.spacing.large)
+        .children(|ui| {
+            ui.column()
+                .w_fill()
+                .max_w(480.0)
+                .bg(theme.palette.rail)
+                .rounded(theme.radii.control + 4.0)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.medium)
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    ui.text(tr!(ng::stage2::CONSENT_TITLE))
+                        .text_size(theme.typography.subheading)
+                        .font_weight(FontWeight::SEMIBOLD);
+                    ui.text(&meta_line).w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+
+                    {
+                        let (items, note) = if is_plugin {
+                            let grant = pending.plugin.as_ref().unwrap();
+                            let entry = grant.entry();
+                            let info = &entry.manifest;
+                            for line in [
+                                format!("{} {} · {}", info.id, info.version, info.license),
+                                format!("{} → {} → {}", grant.source(), info.program, grant.destination()),
+                                format!("SHA-256   {}", &entry.sha256[..32]),
+                                entry.sha256[32..].to_owned(),
+                            ] {
+                                ui.text(&line).w_fill().text_size(theme.typography.description);
+                            }
+                            ([ng::stage2::PLUGIN_DATA.to_string(), ng::stage2::PLUGIN_RIGHTS.to_string(),
+                              ng::stage2::PLUGIN_RECHECK.to_string()], ng::stage2::PLUGIN_TRUST.to_string())
+                        } else if pending.node_kind == "core.talk_ai" {
+                            (
+                                [
+                                    ng::stage2::CONSENT_TALK_AI_C1.to_string(),
+                                    ng::stage2::CONSENT_TALK_AI_C2.to_string(),
+                                    ng::stage2::CONSENT_TALK_AI_C3.to_string(),
+                                ],
+                                ng::stage2::CONSENT_TALK_AI_NOTE.to_string(),
+                            )
+                        } else {
+                            (
+                                [
+                                    ng::stage2::CONSENT_CHATBOX_C1.to_string(),
+                                    ng::stage2::CONSENT_CHATBOX_C2.to_string(),
+                                    ng::stage2::CONSENT_CHATBOX_C3.to_string(),
+                                ],
+                                ng::stage2::CONSENT_CHATBOX_NOTE.to_string(),
+                            )
+                        };
+
+                        ui.column()
+                            .w_fill()
+                            .bg(theme.palette.surface)
+                            .rounded(theme.radii.control)
+                            .border(1.0, theme.palette.border)
+                            .p(theme.spacing.small)
+                            .gap(theme.spacing.small)
+                            .children(|ui| {
+                                for (i, label) in items.iter().enumerate() {
+                                    ui.key(("ng-consent-check", i), |ui| {
+                                        crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false);
+                                    });
+                                }
+                            });
+
+                        status_readout(ui, theme, ReadoutTone::Info, &note);
+
+                        let all_checked = pending.checks.iter().all(|c| *c);
+                        let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
+                        buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+                            let cancel = ui
+                                .button(tr!(ng::stage2::CONSENT_CANCEL))
+                                .small()
+                                .outline()
+                                .response();
+                            if cancel.clicked() {
+                                action = Some(ConsentAction::Cancelled);
+                            }
+                            let confirm = ui
+                                .button(tr!(ng::stage2::CONSENT_CONFIRM))
+                                .small()
+                                .when(all_checked, |b| b.primary())
+                                .when(!all_checked, |b| b.outline())
+                                .disabled(!all_checked)
+                                .response();
+                            if confirm.clicked() && all_checked {
+                                action = Some(ConsentAction::Approved {
+                                    node_id: pending.node_id.clone(),
+                                });
+                            }
+                        });
+                    }
+                });
+        });
+
+    action
+}
+
+/// Outcome of the New Workflow from Template modal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TemplateDialogAction {
+    Create { name: String, template: WorkflowTemplate },
+    Close,
+}
+
+/// Modal dialog for creating a new workflow from one of the 5 bundled templates or an empty canvas.
+#[derive(Debug)]
+pub struct TemplateDialog {
+    pub open: bool,
+    pub name: String,
+    pub selected: WorkflowTemplate,
+    focus_name: bool,
+}
+
+impl Default for TemplateDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            name: String::new(),
+            selected: WorkflowTemplate::CaptionOnly,
+            focus_name: false,
+        }
+    }
+}
+
+impl TemplateDialog {
+    pub fn open_dialog(&mut self) {
+        self.open = true;
+        self.selected = WorkflowTemplate::CaptionOnly;
+        self.name = template_name(self.selected);
+        self.focus_name = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> Option<TemplateDialogAction> {
+        if !self.open {
+            return None;
+        }
+        let mut action = None;
+
+        ui.column()
+            .absolute()
+            .left(0.0)
+            .top(0.0)
+            .fill()
+            .bg(theme.palette.canvas.alpha(0.66))
+            .items_center()
+            .p(theme.spacing.large)
+            .children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .max_w(560.0)
+                    .h(540.0)
+                    .bg(theme.palette.rail)
+                    .rounded(theme.radii.control + 4.0)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.medium)
+                    .gap(theme.spacing.small)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            ui.text(tr!(ng::stage2::TEMPLATE_DIALOG_TITLE))
+                                .text_size(theme.typography.subheading)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .w_fill()
+                                .truncate();
+                            let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                            if close.clicked() {
+                                action = Some(TemplateDialogAction::Close);
+                            }
+                        });
+
+                        ui.text(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                        let field = ui
+                            .text_input(&mut self.name)
+                            .w_fill()
+                            .placeholder(tr!(ng::stage2::TEMPLATE_NAME_PLACEHOLDER))
+                            .aria_label(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
+                            .response();
+                        if std::mem::take(&mut self.focus_name) {
+                            ui.focus(&field);
+                        }
+                        if field.focused() && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                            action = Some(TemplateDialogAction::Close);
+                        }
+
+                        ui.scroll().fill().children(|ui| {
+                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                                for (tpl_idx, tpl) in WorkflowTemplate::ALL.into_iter().enumerate() {
+                                    let is_sel = self.selected == tpl;
+                                    let title = template_name(tpl);
+                                    let flow = template_flow(tpl);
+                                    let aria = format!("{title} · {flow}");
+                                    let palette = theme.palette;
+                                    let radius = theme.radii.control;
+                                    const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
+                                    let title_sz = theme.typography.body;
+                                    let flow_sz = theme.typography.description;
+                                    let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
+                                        ui.canvas(Sizing::FILL, 52.0)
+                                            .keys(&TPL_ROW_KEYS)
+                                            .aria_role(Role::Button)
+                                            .aria_label(&aria)
+                                            .rounded(radius)
+                                            .paint(move |p| {
+                                                let (w, h) = p.size();
+                                                let hovered = p.response().hovered();
+                                                let focused = p.response().focused();
+                                                let border = if focused {
+                                                    palette.focus
+                                                } else if is_sel {
+                                                    palette.primary
+                                                } else if hovered {
+                                                    palette.field_border
+                                                } else {
+                                                    palette.border
+                                                };
+                                                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
+                                                let inner = cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
+                                                let inner_r = (radius - 1.0).max(0.0);
+                                                p.rounded(inner, inner_r, if hovered { palette.surface_elevated } else { palette.surface });
+                                                if is_sel {
+                                                    p.rounded(inner, inner_r, palette.primary.alpha(0.18));
+                                                }
+                                                let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
+                                                let ff = Font::ui(flow_sz);
+                                                let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
+                                                let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
+                                                p.text(tf, (12.0, 8.0), &t_fit, palette.text);
+                                                p.text(ff, (12.0, 29.0), &f_fit, palette.secondary_text);
+                                            })
+                                    });
+                                    let activated = resp.clicked()
+                                        || (resp.focused()
+                                            && ui.input().preedit.is_empty()
+                                            && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
+                                    if activated {
+                                        let prev_default = template_name(self.selected);
+                                        self.selected = tpl;
+                                        if self.name.trim().is_empty() || self.name == prev_default {
+                                            self.name = template_name(tpl);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+
+                        let trimmed_name = self.name.trim();
+                        let name_error = if trimmed_name.chars().count() > 64 {
+                            Some(ng::stage2::TEMPLATE_NAME_TOO_LONG.to_string())
+                        } else if trimmed_name.chars().any(char::is_control) {
+                            Some(ng::stage2::TEMPLATE_NAME_INVALID.to_string())
+                        } else {
+                            None
+                        };
+                        if let Some(err) = &name_error {
+                            status_readout(ui, theme, ReadoutTone::Failed, err);
+                        }
+                        let can_create =
+                            !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
+                        ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                            let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                            if cancel.clicked() {
+                                action = Some(TemplateDialogAction::Close);
+                            }
+                            let create = ui
+                                .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
+                                .small()
+                                .when(can_create, |b| b.primary())
+                                .when(!can_create, |b| b.outline())
+                                .disabled(!can_create)
+                                .response();
+                            if (create.clicked() || (field.submitted() && can_create)) && can_create {
+                                action = Some(TemplateDialogAction::Create {
+                                    name: trimmed_name.to_owned(),
+                                    template: self.selected,
+                                });
+                            }
+                        });
+                    });
+            });
+
+        action
+    }
+}
+
+pub fn template_name(tpl: WorkflowTemplate) -> String {
+    match tpl {
+        WorkflowTemplate::CaptionOnly => ng::stage2::TEMPLATE_CAPTION_ONLY_NAME.to_string(),
+        WorkflowTemplate::CaptionAndSpeech => ng::stage2::TEMPLATE_CAPTION_TTS_NAME.to_string(),
+        WorkflowTemplate::Listening => ng::stage2::TEMPLATE_LISTENING_NAME.to_string(),
+        WorkflowTemplate::Streaming => ng::stage2::TEMPLATE_STREAMING_NAME.to_string(),
+        WorkflowTemplate::TalkAi => ng::stage2::TEMPLATE_TALK_AI_NAME.to_string(),
+        WorkflowTemplate::Empty => ng::stage2::TEMPLATE_EMPTY_NAME.to_string(),
+    }
+}
+
+pub fn template_flow(tpl: WorkflowTemplate) -> String {
+    match tpl {
+        WorkflowTemplate::CaptionOnly => ng::stage2::TEMPLATE_CAPTION_ONLY_FLOW.to_string(),
+        WorkflowTemplate::CaptionAndSpeech => ng::stage2::TEMPLATE_CAPTION_TTS_FLOW.to_string(),
+        WorkflowTemplate::Listening => ng::stage2::TEMPLATE_LISTENING_FLOW.to_string(),
+        WorkflowTemplate::Streaming => ng::stage2::TEMPLATE_STREAMING_FLOW.to_string(),
+        WorkflowTemplate::TalkAi => ng::stage2::TEMPLATE_TALK_AI_FLOW.to_string(),
+        WorkflowTemplate::Empty => ng::stage2::TEMPLATE_EMPTY_FLOW.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use std::collections::BTreeMap;
+
+    fn sample_project_with_config() -> Project {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        Project::from_config(&config)
+    }
+
+    #[test]
+    fn all_16_kinds_produce_non_empty_real_status_lines_and_stop_reason_prefixes() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project_with_config();
+        for &kind in ADDABLE_NODE_KINDS {
+            let node = GraphNode {
+                id: format!("test.{kind}"),
+                kind: kind.to_owned(),
+                version: 1,
+                xy: [0, 0],
+                settings: BTreeMap::new(),
+            };
+            let summary = real_status_summary(&node, &project, &project.config_summary);
+            assert!(!summary.is_empty(), "empty summary for {kind}");
+
+            // Running shows summary only.
+            assert_eq!(format_card_status_line(kind, NodeCardState::Running, &summary), summary);
+            // Safe mode stop shows amber reason prefix.
+            assert!(
+                format_card_status_line(kind, NodeCardState::StoppedBySafeMode, &summary)
+                    .starts_with("安全モードで停止中")
+            );
+            // Input disconnected shows amber reason prefix.
+            assert!(
+                format_card_status_line(kind, NodeCardState::InputDisconnected, &summary)
+                    .starts_with("入力が未接続")
+            );
+            // Server kinds show 停止中 when self-off; non-server kinds show オフ.
+            let self_off = format_card_status_line(kind, NodeCardState::SelfOff, &summary);
+            if is_server_kind(kind) {
+                assert!(self_off.starts_with("停止中"), "expected 停止中 for {kind}: {self_off}");
+            } else {
+                assert!(self_off.starts_with("オフ"), "expected オフ for {kind}: {self_off}");
+            }
+        }
+    }
+
+    #[test]
+    fn link_release_dialog_filters_to_matching_port_direction_and_type() {
+        let mut dialog = AddNodeDialog::default();
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "in.mic".into(),
+            from_port: "audio".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Audio,
+            drop_graph_xy: [400, 200],
+        }));
+        let kinds = dialog.filtered_kinds();
+        assert!(kinds.contains(&"core.asr"));
+        assert!(kinds.contains(&"core.rvc"));
+        assert!(kinds.contains(&"core.talk_ai"));
+        assert!(kinds.contains(&"core.output"));
+        assert!(kinds.contains(&"core.speaker_output"));
+        // Text-only nodes must NOT appear for Audio input Link Release.
+        assert!(!kinds.contains(&"core.translate"));
+        assert!(!kinds.contains(&"core.chatbox"));
+        assert!(!kinds.contains(&"core.mic"));
+    }
+
+    #[test]
+    fn canonical_tts_and_ocr_use_accurate_engine_neutral_names_and_descriptions() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        assert_eq!(display_kind_name("core.tts"), ng::node_kind::TTS.to_string());
+        assert_eq!(kind_description("core.tts"), ng::stage2::DESC_TTS.to_string());
+        assert_ne!(kind_description("core.tts"), kind_description("core.tts.irodori"));
+        assert_eq!(kind_description("core.ocr"), ng::stage2::DESC_OCR.to_string());
+        assert_ne!(kind_description("core.ocr"), kind_description("core.plugin"));
+    }
+}

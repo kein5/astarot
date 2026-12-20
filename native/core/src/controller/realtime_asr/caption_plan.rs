@@ -264,10 +264,17 @@ impl Core {
             self.publish_realtime_toggle(Source::Mic, None);
             return true;
         }
+        owner.session.stop_preview();
         runtime.revoke(CaptionView, |resource| disconnect(&owner.delivery, resource));
         drop(runtime);
         let namespace = owner.session.namespace();
+        let generation = state.generation[index(Source::Mic)];
         drop(state);
+        let mut health = self.realtime_state();
+        if health["mic"]["generation"] == generation {
+            health["mic"]["captions_active"] = json!(false);
+            self.run(200, "/get/data/realtime_asr_state", health);
+        }
         if let Some(namespace) = namespace {
             let weak = Arc::downgrade(self);
             self.draw_after_captions(Box::new(move || {
@@ -419,7 +426,7 @@ impl Core {
             guard,
             captions,
             starter: owner.starter,
-            endpoint: owner.endpoint.clone(),
+            endpoint: owner.endpoint.name.clone(),
             bundled: owner.bundled.clone(),
         };
         self.transcription().revoke(Source::Mic);

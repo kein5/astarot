@@ -17,6 +17,7 @@ use astarot_core::config::{Config, MessageAffixes, MessageFormat, Setting, Setti
 use astarot_core::controller::messages::format_message;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::others::{self as text, message_format_common as format_text};
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, IconName, Rect, Sizing, Style, Ui};
 use segal_cpui::{SegalTheme, fold, group, separator};
@@ -412,7 +413,7 @@ impl FormatEditor {
                             let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
                             let order = [first.as_str(), second.as_str()].join(" → ");
                             let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                            let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                            let button = ui.button(&order).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
                             land(ui, page, id, &button, disabled);
                             swap = button.clicked();
                             any_focused |= button.focused();
@@ -432,7 +433,6 @@ impl FormatEditor {
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .bg(theme.palette.rail)
-                    .border(1.0, theme.palette.border)
                     .rounded(theme.radii.control)
                     .children(|ui| {
                         // Stage header: Preview title on the left, color+word legend on the right.
@@ -517,6 +517,7 @@ impl FormatEditor {
                             ui.text(&name).text_size(small).text_color(quiet);
                             let response = ui
                                 .text_input(value)
+                                .placeholder(tr!(placeholder_text::MESSAGE_FORMAT_NOTHING))
                                 .w_fill()
                                 .disabled(disabled)
                                 .aria_label(&name)
@@ -641,7 +642,6 @@ fn chatbox_preview(ui: &mut Ui<'_>, theme: &SegalTheme, example: &Example) {
                 .gap(2.0)
                 .items_center()
                 .bg(p.canvas)
-                .border(1.0, p.border)
                 .rounded(theme.radii.dialog),
             &example.message,
             |ui| {

@@ -4,8 +4,8 @@
 //!
 //! - A row shows the saved value as it is now. It is read from the settings each frame, so a
 //!   change another screen made shows without a request.
-//! - A press asks the core for the change by the setting's endpoint, and the row takes no other
-//!   press until the core has answered. Drawing a row sends nothing.
+//! - A press asks the core for the change by the setting's endpoint, and the latest edit waits
+//!   behind a change still in flight. Drawing a row sends nothing.
 //! - A refusal is said under the row, in the words of its code, until the row is changed again.
 //!   The row then shows the saved value again, which is what the core kept.
 //!
@@ -13,7 +13,10 @@
 //! row each with it.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use astarot_i18n::keys::cpui::settings::translation as feedback;
 
+use astarot_i18n::keys::{cpui::settings::placeholders as placeholder_text, voice_ui};
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
 use segal_cpui::{
@@ -25,9 +28,14 @@ use serde_json::Value;
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::PageUi;
 
-/// Why the core refused a change, in words: the notice of its code where it has one that needs
-/// no value, else the general words with the code to report.
+/// Why the core refused a change, in words: the notice of its reason or code where it has one
+/// that needs no value, else the general words with the code to report.
 pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
+    if let Some(reason) = error.reason()
+        && let Some(key) = errors::key_in("realtime_toggle", reason).filter(|key| key.variables().is_empty())
+    {
+        return key.to_string();
+    }
     let code = error.error_code().unwrap_or_default();
     match errors::notice_key(code).filter(|key| key.variables().is_empty()) {
         Some(key) => key.to_string(),
@@ -39,11 +47,74 @@ pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
 /// is to be entered again with the new address.
 pub const CREDENTIAL_REENTRY_REQUIRED: &str = "CREDENTIAL_REENTRY_REQUIRED";
 
+/// Only a live URL edit may turn a re-entry reply into a destination for a key.
+/// Dropping the edit on Escape also invalidates a reply still in flight.
+#[derive(Default)]
+pub(crate) struct Destination {
+    pub sent: Option<String>,
+    pub candidate: Option<String>,
+    pub paired: Option<String>,
+}
+
+impl Destination {
+    pub fn poll(&mut self, writes: &mut Writes, url: &'static str, key: &'static str) {
+        if writes.take_ended(url) {
+            let sent = self.sent.take();
+            self.candidate = sent.filter(|_| writes.refusal_code(url) == Some(CREDENTIAL_REENTRY_REQUIRED));
+        }
+        if writes.take_ended(key) {
+            let pair = self.paired.take();
+            if writes.refusal(key).is_none() && self.candidate == pair {
+                self.candidate = None;
+            }
+        }
+    }
+
+    pub fn cancel_escape(&mut self, texts: &mut Texts, writes: &mut Writes, url: &'static str, key: &'static str) {
+        if texts.escaped_pair(url, key) {
+            *self = Self::default();
+            writes.pending.remove(url);
+            writes.clear_refusal(url);
+            writes.clear_refusal(key);
+        }
+    }
+}
+
+struct Pending {
+    slot: RequestSlot,
+    since: Instant,
+    expired: bool,
+    endpoint: String,
+    draft: Option<Value>,
+    next: Option<(String, Option<Value>)>,
+}
+
+impl Pending {
+    fn new(endpoint: &str) -> Self {
+        Self { slot: RequestSlot::new(), since: Instant::now(), expired: false, endpoint: endpoint.into(), draft: None, next: None }
+    }
+
+    fn expire(&mut self, now: Instant) -> bool {
+        if self.expired || now.saturating_duration_since(self.since) < Duration::from_secs(5) {
+            return false;
+        }
+        self.expired = true;
+        true
+    }
+
+    fn switch(&self) -> Option<bool> {
+        let endpoint = self.next.as_ref().map_or(self.endpoint.as_str(), |(name, _)| name);
+        if endpoint.starts_with("/set/enable/") { Some(true) }
+        else if endpoint.starts_with("/set/disable/") { Some(false) }
+        else { None }
+    }
+}
+
 /// The changes of a page's rows on their way to the core, and what the core refused.
 #[derive(Default)]
 pub struct Writes {
     /// One request for each row that waits for its answer, by the row's id.
-    pending: Vec<(&'static str, RequestSlot)>,
+    pending: HashMap<&'static str, Pending>,
     /// What the core refused of a row's last change, in words.
     refusals: HashMap<&'static str, String>,
     /// The code of what the core refused of a row's last change, where it gave one.
@@ -58,40 +129,101 @@ impl Writes {
         Self::default()
     }
 
-    /// Once a frame: takes the answers that came. A row whose request is gone without an answer
-    /// (the link was replaced under it) is free again. Answers whether a row's wait ended.
+    /// Keep a timed-out slot until the next edit so a late answer can still settle it.
     pub fn poll(&mut self, link: &CoreLink) -> bool {
-        let before = self.pending.len();
-        let (refusals, codes, ended) = (&mut self.refusals, &mut self.codes, &mut self.ended);
-        self.pending.retain_mut(|(id, slot)| match slot.poll(link) {
-            Some(reply) => {
-                if let Err(error) = &reply.outcome {
-                    refusals.insert(*id, refusal_words(error, &reply.endpoint));
-                    if let Some(code) = error.error_code() {
-                        codes.insert(*id, code.to_owned());
+        let now = Instant::now();
+        let mut changed = false;
+        self.pending.retain(|&id, request| {
+            let reply = request.slot.poll(link);
+            if reply.is_none() && request.slot.is_pending() {
+                if request.expire(now) {
+                    self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
+                    // A later answer can only describe the value that actually went out.
+                    changed = true;
+                    if request.next.take().is_some() {
+                        self.ended.push(id);
+                        return false;
                     }
                 }
-                if !ended.contains(id) {
-                    ended.push(*id);
-                }
-                false
+                return true;
             }
-            None => slot.is_pending(),
+            changed = true;
+            self.refusals.remove(id);
+            self.codes.remove(id);
+            if let Some(reply) = reply {
+                if let Some((endpoint, data)) = request.next.take()
+                    && link.is_ready()
+                {
+                    *request = Pending::new(&endpoint);
+                    request.slot.send(link, &endpoint, data.as_ref());
+                    request.draft = data;
+                    return true;
+                }
+                if let Err(error) = &reply.outcome {
+                    self.refusals.insert(id, refusal_words(error, &reply.endpoint));
+                    if let Some(code) = error.error_code() {
+                        self.codes.insert(id, code.to_owned());
+                    }
+                }
+            } else {
+                self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
+            }
+            if !self.ended.contains(&id) { self.ended.push(id); }
+            false
         });
-        self.pending.len() != before
+        changed
     }
 
-    /// Asks the core for a change of the row `id`. Not sent while the core is not ready or the
-    /// row's last change still waits. True when it was sent.
+    /// Never replay an action or a credential. Ordinary edits are serialized per row.
     pub fn send(&mut self, link: &CoreLink, id: &'static str, endpoint: &str, data: Option<&Value>) -> bool {
-        if !link.is_ready() || self.is_pending(id) {
+        if !link.is_ready() {
+            self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
             return false;
         }
+        if self.is_pending(id) {
+            if !endpoint.starts_with("/set/") || endpoint.contains("auth_key") { return false; }
+            if let Some(request) = self.pending.get_mut(id) {
+                let mut next = data.cloned();
+                if endpoint == "/set/data/voice_settings"
+                    && let Some((_, Some(Value::Object(previous)))) = &request.next
+                    && let Some(Value::Object(patch)) = &mut next
+                {
+                    for (key, value) in previous { patch.entry(key).or_insert_with(|| value.clone()); }
+                }
+                request.next = Some((endpoint.to_owned(), next));
+            }
+            return true;
+        }
         self.clear_refusal(id);
-        let mut slot = RequestSlot::new();
-        slot.send(link, endpoint, data);
-        self.pending.push((id, slot));
+        self.take_ended(id);
+        let mut request = Pending::new(endpoint);
+        request.slot.send(link, endpoint, data);
+        if matches!(endpoint, "/set/data/direct_voice_settings" | "/set/data/voice_settings") { request.draft = data.cloned(); }
+        self.pending.insert(id, request);
         true
+    }
+
+    pub(crate) fn latest(&self, id: &str) -> Option<&Value> {
+        let request = self.pending.get(id).filter(|p| !p.expired)?;
+        request.next.as_ref().and_then(|(_, value)| value.as_ref()).or(request.draft.as_ref())
+    }
+
+    pub(crate) fn apply_patch(&self, id: &str, saved: &mut Value) {
+        if let Some(request) = self.pending.get(id).filter(|p| !p.expired) {
+            for patch in [request.draft.as_ref(), request.next.as_ref().and_then(|(_, data)| data.as_ref())].into_iter().flatten() {
+                if let (Some(settings), Some(fields)) = (saved.as_object_mut(), patch.as_object()) {
+                    settings.extend(fields.clone());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn disconnected(&mut self) -> Self {
+        for (id, _) in self.pending.drain() {
+            self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
+            self.codes.remove(id);
+        }
+        std::mem::take(self)
     }
 
     /// Whether the core has answered a change of the row since this was last asked, saved or
@@ -106,12 +238,28 @@ impl Writes {
 
     /// Whether any row's change still waits for the core's answer.
     pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        self.pending.values().any(|request| !request.expired)
     }
 
     /// Whether the row's change still waits for the core's answer.
     pub fn is_pending(&self, id: &str) -> bool {
-        self.pending.iter().any(|(row, _)| *row == id)
+        self.pending.get(id).is_some_and(|request| !request.expired)
+    }
+
+    /// Whether the row has any in-flight or queued write that has not yet settled with the core,
+    /// including one that timed out waiting for a reply.
+    pub(crate) fn has_unsettled(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
+    }
+
+    pub(crate) fn switch_value(&self, id: &str, saved: bool) -> bool {
+        self.pending.get(id).filter(|p| !p.expired).and_then(Pending::switch).unwrap_or(saved)
+    }
+
+    pub(crate) fn list_state(&self, owner: &str, loading: bool, failed: bool) -> Key {
+        if loading || self.is_pending(owner) { feedback::LOADING }
+        else if failed || self.refusal(owner).is_some() { feedback::LIST_FAILED }
+        else { feedback::NO_MODELS }
     }
 
     /// A different control has accepted a new choice for this row.
@@ -141,14 +289,14 @@ impl Writes {
     #[doc(hidden)]
     pub fn hold_for_test(&mut self, id: &'static str) {
         self.clear_refusal(id);
-        self.pending.push((id, RequestSlot::new()));
+        self.pending.insert(id, Pending::new(""));
     }
 
     /// Takes the core's answer to a change held by [`Self::hold_for_test`] as given: saved, or
     /// refused with `refused`.
     #[doc(hidden)]
     pub fn answer_for_test(&mut self, id: &'static str, refused: Option<&str>) {
-        self.pending.retain(|(row, _)| *row != id);
+        self.pending.remove(id);
         if let Some(words) = refused {
             self.refusals.insert(id, words.to_owned());
         }
@@ -226,11 +374,13 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
         SwitchWords::Lead { lead, details } => Some(lead_description(lead, details)),
     };
     let ready = link.is_some_and(CoreLink::is_ready);
-    let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
+    let disabled = !ready || row.blocked.is_some();
+    if writes.is_pending(row.id) { ui.request_repaint_after(Duration::from_millis(100)); }
+    let current = writes.switch_value(row.id, row.on);
     let mut pressed = false;
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let control = |ui: &mut Ui<'_>| {
-        let mut shown = row.on;
+        let mut shown = current;
         let response = scaled_switch(
             ui,
             theme,
@@ -257,7 +407,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
         && !disabled
         && let Some(link) = link
     {
-        writes.send(link, row.id, &endpoint::set_enabled(row.name, !row.on), None);
+        writes.send(link, row.id, &endpoint::set_enabled(row.name, !current), None);
         ui.request_repaint();
     }
 }
@@ -312,7 +462,7 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
             // The button's own words say what it does; its name adds what it does it to.
             let words = row.button.to_string();
             let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
             land(ui, page, row.id, &response, disabled);
             pressed = response.clicked() && !disabled;
             response.focused()
@@ -337,7 +487,7 @@ pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, 
         |ui| {
             // The button says where it leads; its row says what is set there.
             let said = [label, action].join(": ");
-            let response = ui.button(action).small().outline().aria_label(&said).row_description(description).response();
+            let response = ui.button(action).small().ghost().aria_label(&said).row_description(description).response();
             page.tab_stop(&response);
             pressed = response.clicked();
             response.focused()
@@ -383,6 +533,8 @@ impl Sliders {
 
 /// A row with one slider: a setting that is a number in a range.
 pub struct SliderRow<'a> {
+    /// Why the control cannot be used. Shown at the control and read with it.
+    pub blocked: Option<Key>,
     /// The row's id: among the settings the search finds, and among its page's sliders.
     pub id: &'static str,
     pub label: Key,
@@ -412,13 +564,13 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let spec = SliderSpec { id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
                 let slid = slider_field(ui, page, sliders, spec);
                 focused = slid.focused;
                 save = slid.save;
                 ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
             });
-            said_under(ui, theme, None, row.refusal);
+            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
         });
         focused
     });
@@ -427,6 +579,8 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
 
 /// One slider of a page's [`Sliders`].
 pub struct SliderSpec<'a> {
+    /// Why the control cannot be used. Shown at the control and read with it.
+    pub blocked: Option<Key>,
     /// The slider's id among its page's sliders: the row's id for a row with one slider.
     pub id: &'static str,
     /// The slider's name for assistive technology.
@@ -458,7 +612,9 @@ pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Slider
     let saved = spec.value.clamp(spec.min, spec.max);
     let mut shown = sliders.held.get(spec.id).copied().unwrap_or(saved);
     let said = (spec.said)(shown);
-    let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).row_description(spec.description).response();
+    let reason = spec.blocked.map(|key| key.to_string());
+    let hint = [spec.description, reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
     land(ui, page, spec.id, &response, spec.disabled);
     if response.changed() {
         sliders.held.insert(spec.id, shown);
@@ -476,6 +632,8 @@ pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Slider
 
 /// A row with one choice among a few.
 pub struct ChoiceRow<'a> {
+    /// Why the control cannot be used. Shown at the control and read with it.
+    pub blocked: Option<Key>,
     /// The row's id among the settings the search finds.
     pub id: &'static str,
     pub label: Key,
@@ -499,14 +657,29 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(description.as_deref()).response();
+            let reason = row.blocked.map(|key| key.to_string());
+            let hint = [description.as_deref(), reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
             land(ui, page, row.id, &response, row.disabled);
             focused = response.focused();
-            said_under(ui, theme, None, row.refusal);
+            said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
         });
         focused
     });
     (chosen != row.value && !row.disabled).then_some(chosen)
+}
+
+/// A sample value as an empty field shows it, said to be an example. A field that refuses an
+/// empty value shows its default this way, so that the sample does not look like the value in
+/// use.
+pub fn example_placeholder(value: &str) -> String {
+    tr!(voice_ui::EXAMPLE, value = value).to_string()
+}
+
+/// The range a number field takes, from the definition that checks it. The numbers go in as
+/// texts, so that a port reads 65535 and not a number grouped by the language.
+pub fn range_placeholder(min: i64, max: i64) -> String {
+    tr!(placeholder_text::RANGE, min = min.to_string(), max = max.to_string()).to_string()
 }
 
 /// What the text fields of a page hold while they are typed into.
@@ -517,11 +690,15 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
 /// not sent, and the reason is said under the field until it is typed over or given up.
 #[derive(Debug, Default)]
 pub struct Texts {
+    confirming: Option<&'static str>,
+    escaped: Option<&'static str>,
     fields: HashMap<&'static str, TextField>,
 }
 
 #[derive(Debug, Default)]
 struct TextField {
+    secret: bool,
+    revised: bool,
     text: String,
     /// The saved value the text was last taken from.
     taken: Option<String>,
@@ -544,7 +721,7 @@ impl Texts {
     pub fn settle(&mut self, id: &'static str, saved: &str, focused: bool, submitted: bool) -> Option<String> {
         let field = self.fields.entry(id).or_default();
         let left = std::mem::replace(&mut field.focused, focused) && !focused;
-        if !(submitted || left) {
+        if !(submitted || (left && !field.secret)) || field.sent {
             return None;
         }
         field.problem = None;
@@ -552,13 +729,15 @@ impl Texts {
         // took sends nothing, also when the core saved another value meanwhile. Enter sends
         // what the field holds when it differs from the saved value.
         let edited = field.taken.as_deref() != Some(field.text.as_str());
-        ((submitted || edited) && field.text != saved).then(|| field.text.clone())
+        (field.revised || ((submitted || edited) && field.text != saved)).then(|| field.text.clone())
     }
 
     /// The text was sent: once the core has answered, the field takes the saved value again,
     /// also while it has the keyboard. After a refusal that is the value from before.
     pub fn sent(&mut self, id: &'static str) {
-        self.fields.entry(id).or_default().sent = true;
+        let field = self.fields.entry(id).or_default();
+        field.sent = true;
+        field.revised = false;
     }
 
     /// Says under the field why its text was not sent, or stops saying it.
@@ -574,6 +753,8 @@ impl Texts {
     /// Puts a text into the field, as if it was typed: a path a picker chose.
     pub fn put(&mut self, id: &'static str, text: &str) {
         let field = self.fields.entry(id).or_default();
+        field.revised |= field.sent;
+        field.sent = false;
         field.text = text.to_owned();
         field.problem = None;
     }
@@ -589,9 +770,43 @@ impl Texts {
         self.fields.get(id).is_some_and(|field| field.taken.as_deref() != Some(field.text.as_str()))
     }
 
+    pub(crate) fn escaped_pair(&mut self, url: &str, key: &str) -> bool {
+        if !self.escaped.is_some_and(|id| id == url || id == key) { return false; }
+        self.escaped = None;
+        self.forget(url);
+        self.forget(key);
+        true
+    }
+
+    pub(crate) fn delete_key(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &'static str, label: &str, words: &str, off: bool) -> (bool, bool) {
+        if self.confirming == Some(id) && (off || ui.key_pressed(cpui::Key::Escape)) { self.confirming = None; }
+        let mut button = |ui: &mut Ui<'_>, words: &str| {
+            let response = ui.button(words).small().ghost().disabled(off).aria_label(format!("{label}: {words}")).response();
+            if !off { page.tab_stop(&response); }
+            response
+        };
+        if self.confirming != Some(id) {
+            let ask = button(ui, words);
+            if ask.clicked() && !off {
+                self.confirming = Some(id);
+                ui.request_repaint();
+            }
+            return (false, ask.focused());
+        }
+        ui.text(feedback::DELETE_PROMPT.to_string()).w_fill();
+        let cancel = button(ui, &feedback::DELETE_CANCEL.to_string());
+        let confirm = button(ui, &feedback::DELETE_CONFIRM.to_string());
+        if cancel.clicked() || confirm.clicked() {
+            self.confirming = None;
+            ui.request_repaint();
+        }
+        (confirm.clicked() && !cancel.clicked() && !off, cancel.focused() || confirm.focused())
+    }
+
     /// One field is no longer drawn while its page is: it gives up the keyboard, and what was
     /// typed into it is dropped for the saved value.
     pub fn forget(&mut self, id: &str) {
+        if self.confirming == Some(id) { self.confirming = None; }
         self.fields.remove(id);
     }
 
@@ -600,9 +815,11 @@ impl Texts {
     /// is not drawn cannot notice that it left. A field that only had the keyboard sends
     /// nothing, as on leaving it.
     pub fn take_left(&mut self) -> Vec<(&'static str, String)> {
+        self.confirming = None;
+        self.fields.retain(|_, field| !field.secret);
         let mut left = Vec::new();
         for (id, field) in &mut self.fields {
-            if std::mem::take(&mut field.focused) && field.taken.as_deref() != Some(field.text.as_str()) {
+            if std::mem::take(&mut field.focused) && !field.sent && (field.revised || field.taken.as_deref() != Some(field.text.as_str())) {
                 left.push((*id, field.text.clone()));
             }
         }
@@ -613,6 +830,10 @@ impl Texts {
 
 /// One text field of a page's [`Texts`].
 pub struct TextSpec<'a> {
+    /// Why the control cannot be used. Shown at the control and read with it.
+    pub blocked: Option<Key>,
+    /// Inclusive limits, kept visible even when the field has a value.
+    pub range: Option<(i64, i64)>,
     /// The field's id among its page's texts: the row's id for a row with one field.
     pub id: &'static str,
     /// The field's name for assistive technology.
@@ -621,6 +842,10 @@ pub struct TextSpec<'a> {
     pub description: Option<&'a str>,
     /// The saved value.
     pub saved: &'a str,
+    /// What the field shows while it is empty: what empty means there, or the shape of a value
+    /// it takes. None only where the row already says that beside the field, or where a sample
+    /// would read as a value of the user's.
+    pub placeholder: Option<&'a str>,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
 
@@ -656,11 +881,13 @@ pub(crate) fn multiline_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mu
 enum InputKind { Plain, Secret, Path, Multiline }
 
 fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>, kind: InputKind) -> (bool, bool) {
+    if spec.pending { ui.request_repaint_after(Duration::from_millis(100)); }
     let field = texts.fields.entry(spec.id).or_default();
+    field.secret = matches!(kind, InputKind::Secret);
     // What is typed is not replaced under the keyboard, nor what was sent while it waits. Once
     // what was sent is answered, the field shows what the core kept.
     let answered = !spec.pending && std::mem::take(&mut field.sent);
-    if answered || (!spec.pending && !field.focused && field.taken.as_deref() != Some(spec.saved)) {
+    if answered || (!spec.pending && !field.focused && field.taken.as_deref().is_none_or(|old| old == field.text && old != spec.saved)) {
         // What was typed is given up for the saved value, and so is what was said of it.
         if field.text != spec.saved {
             field.problem = None;
@@ -668,22 +895,47 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
         field.text = spec.saved.to_owned();
         field.taken = Some(spec.saved.to_owned());
     }
-    let disabled = spec.disabled || spec.pending;
+    let disabled = spec.disabled;
     let before = field.text.clone();
-    let input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description(spec.description);
-    let input = match kind {
-        InputKind::Plain => input,
-        InputKind::Multiline => input.multiline(4),
-        InputKind::Secret => input.password(),
-        InputKind::Path if before.is_empty() => input.mono(),
-        InputKind::Path => input.mono().tooltip(&before),
-    };
-    let response = match spec.width {
-        Some(width) => input.w(width).response(),
-        None => input.w_fill().response(),
-    };
+    let reason = spec.blocked.map(|key| key.to_string());
+    let range = spec.range.map(|(min, max)| range_placeholder(min, max));
+    let hint = [spec.description, reason.as_deref(), range.as_deref(), field.problem.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let mut style = ui.theme();
+    if field.problem.is_some() {
+        style.border = style.danger;
+        style.border_strong = style.danger;
+        style.ring = style.danger;
+    }
+    let response = ui.with_theme(style, |ui| {
+        let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description((!hint.is_empty()).then_some(hint.as_str()));
+        if let Some(problem) = &field.problem {
+            input = input.tooltip(problem);
+        }
+        // CPUI draws the placeholder only while the value is empty, and it hides what is typed
+        // into a secret field, never the placeholder.
+        let input = match spec.placeholder { Some(placeholder) => input.placeholder(placeholder), None => input };
+        let input = match kind {
+            InputKind::Plain => input,
+            InputKind::Multiline => input.multiline(4),
+            InputKind::Secret => input.password(),
+            InputKind::Path if before.is_empty() => input.mono(),
+            InputKind::Path => input.mono().tooltip(&before),
+        };
+        match spec.width {
+            Some(width) => input.w(width).response(),
+            None => input.w_fill().response(),
+        }
+    });
+    if let Some(words) = range {
+        ui.text(words).text_color(style.muted_foreground);
+    }
+    if let Some(words) = reason {
+        ui.text(words).w_fill().text_color(style.warning);
+    }
 
     if field.text != before {
+        field.revised |= field.sent;
+        field.sent = false;
         // Typed over: what was said of the text before no longer holds.
         field.problem = None;
     }
@@ -693,6 +945,9 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
     if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
         // The saved text again, and nothing is sent. It is what an edit is told from from now
         // on: a text typed after it that differs is an edit, even when it is the one before.
+        field.revised = false;
+        texts.escaped = Some(spec.id);
+        texts.confirming = None;
         field.text = spec.saved.to_owned();
         field.taken = Some(spec.saved.to_owned());
         field.problem = None;
@@ -704,12 +959,18 @@ fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, sp
 
 /// A row with one text field: a setting that is a text or a number.
 pub struct TextRow<'a> {
+    /// Why the control cannot be used. Shown at the control and read with it.
+    pub blocked: Option<Key>,
+    /// Inclusive limits, kept visible even when the field has a value.
+    pub range: Option<(i64, i64)>,
     /// The row's id: among the settings the search finds, and among its page's texts.
     pub id: &'static str,
     pub label: Key,
     pub description: Option<Key>,
     /// The saved value, as the field shows it.
     pub saved: &'a str,
+    /// What the field shows while it is empty ([`TextSpec::placeholder`]).
+    pub placeholder: Option<String>,
     pub width: f32,
     /// Whether the row takes no change now: the core is not ready.
     pub disabled: bool,
@@ -728,7 +989,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, description: description.as_deref(), saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });
@@ -753,6 +1014,17 @@ pub struct KeyRow<'a> {
     /// key typed now goes with it (`/set/data/<name>_and_url`), so that it never reaches the
     /// address saved before.
     pub pair_url: Option<&'a str>,
+    /// What the empty field shows, where pasting an API key is not what it asks for (a client
+    /// secret, or a server that needs no key). None asks for the API key, or for a new one
+    /// while a key is saved.
+    pub placeholder: Option<Key>,
+}
+
+/// What a key field shows while it is empty, which is how it is always drawn: the words its row
+/// asks for, else the API key to paste, or a new one to replace the saved key with. Never a
+/// sample that looks like a key.
+pub fn key_placeholder(has_key: bool, asked: Option<Key>) -> String {
+    asked.unwrap_or(if has_key { placeholder_text::API_KEY_REPLACE } else { placeholder_text::API_KEY }).to_string()
 }
 
 /// Where a typed key is sent, and with what: alone, or with the address it belongs to.
@@ -764,47 +1036,42 @@ pub fn key_write(name: &str, pair_url: Option<&str>, typed: &str) -> (String, Va
 }
 
 /// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
-/// way to delete the saved key. What is typed is sent on Enter and when the keyboard leaves the
-/// field; an empty field keeps the saved key. Answers what was done ([`KeyAction`]).
+/// way to delete the saved key. What is typed is sent only on Enter; an empty field keeps the saved key. Answers what was done ([`KeyAction`]).
 #[allow(clippy::too_many_arguments)]
 pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
     use astarot_i18n::keys::config_page::common as common_text;
     use astarot_i18n::keys::cpui::settings::translation as key_text;
 
     let label = row.label.to_string();
+    let placeholder = key_placeholder(row.has_key, row.placeholder);
     let pending = writes.is_pending(row.id);
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
     let mut sent_with = None;
     setting_row_with_focus(ui, theme, &label, row.description, |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
+            let state = if pending { feedback::SAVING } else if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             // Where the key typed next goes, while it is not the address saved.
             if let Some(url) = row.pair_url {
                 let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
                 ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
             }
-            let spec = TextSpec { id: row.id, name: &label, description: row.description, saved: "", width: None, disabled: !ready, pending };
+            let spec = TextSpec { blocked: None, range: None, id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
                 if row.has_key {
                     let words = key_text::DELETE_KEY.to_string();
-                    let said = [label.as_str(), words.as_str()].join(": ");
-                    let off = !ready || pending;
-                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).row_description(row.description).response();
-                    if !off {
-                        page.tab_stop(&button);
-                    }
-                    delete = button.clicked() && !off;
-                    focused |= button.focused();
+                    let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
+                    delete = confirmed;
+                    focused |= active;
                 }
                 if row.page_url.is_some() {
                     // Short on the button, so that it fits a narrow window; whole for
                     // assistive technology.
                     let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).row_description(row.description).response();
+                    let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
                     page.tab_stop(&button);
                     get_key = button.clicked();
                     focused |= button.focused();
@@ -814,12 +1081,8 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         });
         focused
     });
-    // Enter in an empty field deletes the saved key, as its button does; leaving an empty field
-    // keeps it.
-    if submitted && row.has_key && ready && !pending && texts.text(row.id).unwrap_or_default().trim().is_empty() {
-        delete = true;
-    }
     if let Some(typed) = texts.settle(row.id, "", focused, submitted)
+        && ready && !pending && !delete
         && !typed.trim().is_empty()
         && let Some(link) = link
     {
@@ -852,6 +1115,64 @@ pub struct KeyAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_states_and_disconnection_are_specific_to_the_row() {
+        let mut writes = Writes::new();
+        writes.hold_for_test("provider");
+        assert_eq!(writes.list_state("provider", false, false), feedback::LOADING);
+        assert_eq!(writes.list_state("other", false, false), feedback::NO_MODELS);
+        let writes = writes.disconnected();
+        assert!(!writes.has_pending());
+        assert_eq!(writes.list_state("provider", false, false), feedback::LIST_FAILED);
+        assert_eq!(writes.refusal("provider"), Some(feedback::SAVE_FAILED.to_string().as_str()));
+    }
+
+    #[test]
+    fn a_save_expires_once_at_five_seconds_and_keeps_the_latest_switch_position() {
+        let mut save = Pending::new("/set/enable/example");
+        assert_eq!(save.switch(), Some(true));
+        save.next = Some(("/set/disable/example".into(), None));
+        assert_eq!(save.switch(), Some(false));
+        assert!(!save.expire(save.since + Duration::from_millis(4999)));
+        assert!(save.expire(save.since + Duration::from_secs(5)));
+        assert!(!save.expire(save.since + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn escape_discards_the_key_and_a_late_reentry_reply_for_either_service() {
+        for (url, key) in [("translation.openai_compatible_url", "translation.openai_compatible_auth_key"),
+            ("transcription.custom_whisper_url", "transcription.custom_whisper_auth_key")] {
+            for focus in [url, key] {
+                let mut texts = Texts::new();
+                let mut writes = Writes::new();
+                let mut target = Destination { sent: Some("https://cancelled.invalid".into()), ..Destination::default() };
+                texts.put(key, "synthetic");
+                texts.escaped = Some(focus);
+                target.cancel_escape(&mut texts, &mut writes, url, key);
+                writes.codes.insert(url, CREDENTIAL_REENTRY_REQUIRED.into());
+                writes.answer_for_test(url, Some("re-enter"));
+                target.poll(&mut writes, url, key);
+                assert_eq!(target.candidate, None);
+                assert_eq!(texts.text(key), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_secret_requires_enter_and_never_repeats_on_blur_or_page_exit() {
+        let mut texts = Texts::new();
+        let field = texts.fields.entry("key").or_default();
+        field.secret = true;
+        field.text = "synthetic".into();
+        assert_eq!(texts.settle("key", "", true, false), None);
+        assert_eq!(texts.settle("key", "", false, false), None);
+        assert_eq!(texts.settle("key", "", true, true).as_deref(), Some("synthetic"));
+        texts.sent("key");
+        assert_eq!(texts.settle("key", "", true, true), None);
+        assert!(texts.take_left().is_empty());
+        assert_eq!(texts.text("key"), None);
+    }
 
     #[test]
     fn a_row_that_was_refused_says_so_until_it_is_changed_again() {
@@ -910,6 +1231,31 @@ mod tests {
         texts.settle("folder", "C:\\logs", true, false);
         assert!(!texts.is_changed("folder"));
         assert!(texts.take_left().is_empty());
+    }
+
+    #[test]
+    fn an_empty_field_says_what_empty_means_and_a_sample_says_it_is_one() {
+        let _language = astarot_i18n::testing::use_language("en");
+        // A default a field refuses empty for is a sample, not the value in use.
+        assert_eq!(example_placeholder("127.0.0.1"), "e.g. 127.0.0.1");
+        // The numbers are not grouped by the language: a port is 65535.
+        assert_eq!(range_placeholder(1, 65535), "1 to 65535");
+        assert_eq!(range_placeholder(-24, 24), "-24 to 24");
+        // A key field asks for a key, and for a new one while one is saved.
+        assert_eq!(key_placeholder(false, None), "Paste the API key");
+        assert_eq!(key_placeholder(true, None), "Replace with a new key");
+        // The words a row asks for stand in both states: a client secret is not an API key.
+        assert_eq!(key_placeholder(false, Some(placeholder_text::PAPAGO_SECRET)), "Paste the Client Secret");
+        assert_eq!(key_placeholder(true, Some(placeholder_text::PAPAGO_SECRET)), "Paste the Client Secret");
+    }
+
+    #[test]
+    fn the_placeholders_of_the_shared_rows_are_japanese_too() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert_eq!(example_placeholder("127.0.0.1"), "例: 127.0.0.1");
+        assert_eq!(range_placeholder(1, 65535), "1〜65535");
+        assert_eq!(key_placeholder(false, None), "APIキーを貼り付け");
+        assert_eq!(key_placeholder(true, None), "新しいキーで置き換える");
     }
 
     /// P2 #13 of the impeccable critique: CPUI's switch keeps its 36 × 20 px target at any UI

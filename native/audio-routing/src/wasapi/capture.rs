@@ -154,7 +154,26 @@ struct DeviceStream {
     format: DeviceFormat,
 }
 
-fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
+/// Shared by one realtime session and its WASAPI opens. Serialize only
+/// Start with cancellation, never Initialize (which may wait for permission).
+#[derive(Clone, Default)]
+pub struct DeviceStart(Arc<std::sync::Mutex<bool>>);
+
+impl DeviceStart {
+    pub fn cancel(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    }
+
+    fn run(&self, stop: &AtomicBool, start: impl FnOnce() -> Result<()>) -> Result<()> {
+        let cancelled = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *cancelled || stop.load(Ordering::SeqCst) {
+            return Err(Error::new(Code::AsrCaptureStartTimeout));
+        }
+        start()
+    }
+}
+
+fn open_device(target: &DeviceTarget, loopback: bool, gate: &DeviceStart, stop: &AtomicBool) -> Result<DeviceStream> {
     use windows::core::HSTRING;
     // The shared lock covers finding the device only. Opening the stream can wait for the user
     // to answer Windows' microphone permission; under the lock, the device lists, speech output
@@ -190,7 +209,7 @@ fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
         }
         client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_DURATION, 0, &format, None).map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "initialize_failed", err))?;
         let reader: IAudioCaptureClient = client.GetService().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "get_service_failed", err))?;
-        client.Start().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "start_failed", err))?;
+        gate.run(stop, || client.Start().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "start_failed", err)))?;
         Ok(DeviceStream { client, reader, format: DeviceFormat { rate, channels } })
     }
 }
@@ -232,9 +251,22 @@ impl DeviceCapture {
         loopback: bool,
         fill_silence: bool,
         open_timeout: Duration,
+        on_audio: Box<dyn FnMut(&[u8], DeviceFormat) -> bool + Send>,
+        on_error: Box<dyn FnMut(&Error) + Send>,
+    ) -> Result<(Self, DeviceFormat)> {
+        Self::start_guarded(target, loopback, fill_silence, open_timeout, on_audio, on_error, DeviceStart::default())
+    }
+
+    pub fn start_guarded(
+        target: DeviceTarget,
+        loopback: bool,
+        fill_silence: bool,
+        open_timeout: Duration,
         mut on_audio: Box<dyn FnMut(&[u8], DeviceFormat) -> bool + Send>,
         mut on_error: Box<dyn FnMut(&Error) + Send>,
+        gate: DeviceStart,
     ) -> Result<(Self, DeviceFormat)> {
+        let opening = gate.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let (opened, started) = std::sync::mpsc::channel();
@@ -246,7 +278,7 @@ impl DeviceCapture {
                     return;
                 }
             };
-            let stream = match open_device(&target, loopback) {
+            let stream = match open_device(&target, loopback, &opening, &flag) {
                 Ok(stream) => {
                     let _ = opened.send(Ok(stream.format));
                     stream
@@ -297,12 +329,16 @@ impl DeviceCapture {
         })
         .map_err(|_| Error::new(Code::AsrCaptureFailed))?;
         let capture = Self { stop: stop.clone(), worker: Some(worker) };
-        match started.recv_timeout(open_timeout) {
-            Ok(Ok(format)) => Ok((capture, format)),
-            Ok(Err(error)) => Err(error),
-            Err(_) => {
-                stop.store(true, Ordering::SeqCst);
-                Err(Error::new(Code::AsrCaptureStartTimeout))
+        let since = std::time::Instant::now();
+        loop {
+            let left = open_timeout.saturating_sub(since.elapsed());
+            if left.is_zero() || *gate.0.lock().unwrap_or_else(|e| e.into_inner()) {
+                return Err(Error::new(Code::AsrCaptureStartTimeout));
+            }
+            match started.recv_timeout(left.min(Duration::from_millis(10))) {
+                Ok(result) => return result.map(|format| (capture, format)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err(Error::new(Code::AsrCaptureStartTimeout)),
             }
         }
     }
@@ -408,6 +444,16 @@ impl Drop for WasapiCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_permission_cannot_start_a_cancelled_device() {
+        let gate = super::DeviceStart::default();
+        let opening = gate.clone();
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        gate.cancel();
+        assert!(opening.run(&stopped, || panic!("started after stop")).is_err());
+        assert!(super::DeviceStart::default().run(&stopped, || Ok(())).is_ok());
+    }
 
     #[test]
     fn silence_after_a_long_gap_is_capped() {

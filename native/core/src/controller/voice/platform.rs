@@ -30,6 +30,14 @@ pub trait VoicePlatform: Send + Sync {
     }
     /// How a monitor (a local copy of the speech) opens its device.
     fn monitor_output(&self) -> MonitorFactory;
+    /// Open the reviewed local device without following a replacement by name.
+    fn local_answer(&self, id: &str, rate: u32, exclude: &[String]) -> Result<Box<dyn Output>> {
+        (self.monitor_output())(id, rate, 1, exclude)
+    }
+    /// A reviewed PipeWire node must also be the target on every reopen.
+    fn bound_answer(&self, _id: &str, _rate: u32, _identity: (u32, u64), _shared: bool) -> Result<Box<dyn Output>> {
+        Err(Error::new(Code::OutputMissing))
+    }
     /// The managed route's OS gate (Linux).
     fn gate(&self, app_dir: &Path) -> Arc<dyn Gate>;
     /// The microphone forwarded without conversion: to `output` (Windows) or into the managed
@@ -134,6 +142,28 @@ impl VoicePlatform for NativeVoice {
 
     fn monitor_output(&self) -> MonitorFactory {
         Arc::new(astarot_audio_routing::monitor::open_monitor_output)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    fn local_answer(&self, id: &str, rate: u32, exclude: &[String]) -> Result<Box<dyn Output>> {
+        use astarot_audio_routing::{graph, monitor, pipewire};
+        monitor::check_monitor_target(id, exclude)?;
+        let data = pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::PipewireUnavailable))?;
+        let endpoint = graph::local_playback(&data, id).ok_or_else(|| Error::new(Code::OutputMissing))?;
+        let identity = Some((endpoint.cookie, endpoint.serial));
+        Ok(Box::new(pipewire::output::PipeWireOutput::open(id, rate, 1, identity, monitor::MONITOR_NODE)?))
+    }
+
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    fn bound_answer(&self, id: &str, rate: u32, identity: (u32, u64), shared: bool) -> Result<Box<dyn Output>> {
+        use astarot_audio_routing::{monitor, pipewire};
+        let node = if shared {
+            "astarot.tts"
+        } else {
+            monitor::check_monitor_target(id, &[])?;
+            monitor::MONITOR_NODE
+        };
+        Ok(Box::new(pipewire::output::PipeWireOutput::open(id, rate, 1, Some(identity), node)?))
     }
 
     fn gate(&self, app_dir: &Path) -> Arc<dyn Gate> {

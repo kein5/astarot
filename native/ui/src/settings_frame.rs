@@ -90,6 +90,7 @@ use segal_cpui::{
 };
 
 use crate::core_link::{CoreLink, Watch};
+use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
 use crate::tab_stops::TabStops;
 
 pub use pages::{PAGES, PageGroup, PageId, PageSpec, split_feature_label};
@@ -181,6 +182,8 @@ pub struct SettingsFrame {
     /// `USAGE_PRESETS`), so the host can refresh cached views such as developer tools.
     usage_written: bool,
     more_pages: bool,
+    /// Set when the user clicks the permanent "First-run setup" action at the foot of the menu.
+    open_first_run: bool,
     /// The pages whose "More settings" fold is open.
     advanced_open: HashSet<PageId>,
     /// The other folds that are open, by their page and their key.
@@ -197,6 +200,10 @@ pub struct SettingsFrame {
     last_key: Option<Duration>,
     /// The controls of the page open now, so that Tab goes through them where the page scrolls.
     page_stops: TabStops,
+    /// Keeps the visible section or card pinned when banners above it change height.
+    page_anchor: ScrollAnchor,
+    /// Set when the page's scroll position was explicitly moved (page switch or search reveal).
+    anchor_reset: bool,
     /// The page whose row the menu last brought into view.
     menu_page: Option<PageId>,
     /// The row of the page open is to take the keyboard.
@@ -268,6 +275,12 @@ impl SettingsFrame {
     /// Returns whether the frame wrote a usage setting since the last call, clearing the flag.
     pub fn take_config_written(&mut self) -> bool {
         std::mem::take(&mut self.usage_written)
+    }
+
+    /// Returns whether the user clicked the sidebar's "First-run setup" reopen entry since the
+    /// last call, clearing the flag.
+    pub fn take_open_first_run(&mut self) -> bool {
+        std::mem::take(&mut self.open_first_run)
     }
 
     /// The setting a search result led to, while its section is marked or holds the keyboard.
@@ -377,7 +390,7 @@ impl SettingsFrame {
         });
         // The results are declared last, so they lie over the menu and the page.
         match results {
-            Some(results) => self.search_results(ui, cx, layout.search, &results),
+            Some(results) => self.search_results(ui, cx, &usage, layout.search, &results),
             None => {
                 self.results_rect = Rect::default();
                 self.results_hovered = None;
@@ -452,8 +465,8 @@ impl SettingsFrame {
         let absent = &self.absent_sections;
         let voice = cx.config.get("VOICE_SETTINGS");
         let results = search::search(&self.query, astarot_i18n::language(), |entry| {
-            (entry.id != "experimental_features.talk_ai_proxy" || usage.has_page(PageId::TalkAi))
-                && usage.has_page(entry.page) && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice)
+            prerequisite(entry, usage).is_some() || (usage.has_page(entry.page)
+                && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice))
         });
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);
@@ -477,7 +490,7 @@ impl SettingsFrame {
             };
             if response.submitted() {
                 if let Some(entry) = picked {
-                    self.reveal_entry(entry);
+                    self.reveal_entry(prerequisite(entry, usage).unwrap_or(entry));
                     ui.request_repaint();
                     return (region.rect(), None);
                 }
@@ -491,7 +504,7 @@ impl SettingsFrame {
 
     /// The settings the search found, listed under the field at `anchor`, or a line that says
     /// that none was found. A press on a result opens it.
-    fn search_results(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, anchor: Rect, results: &[&'static SettingEntry]) {
+    fn search_results(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, anchor: Rect, results: &[&'static SettingEntry]) {
         let theme = cx.theme;
         let factor = scale(theme);
         let mut picked: Option<&'static SettingEntry> = None;
@@ -504,7 +517,6 @@ impl SettingsFrame {
             .overlay(Place::Below(anchor))
             .w(width)
             .bg(theme.palette.surface_elevated)
-            .border(1.0, theme.palette.border)
             .rounded(theme.radii.control)
             .shadow(16.0, 4.0, theme.palette.shadow)
             .children_with_response(|ui| {
@@ -520,12 +532,12 @@ impl SettingsFrame {
                     ui.scroll().w_fill().max_h(RESULTS_HEIGHT_BASE * factor).p(theme.spacing.xsmall).children(|ui| {
                         for entry in results {
                             let is_selected = selected == Some(entry.id);
-                            let row = ui.key(entry.id, |ui| result_row(ui, theme, entry, &query, is_selected));
+                            let row = ui.key(entry.id, |ui| result_row(ui, theme, entry, &query, is_selected, prerequisite(entry, usage)));
                             if row.hovered() {
                                 hovered = Some(entry.id);
                             }
                             if row.clicked() {
-                                picked = Some(*entry);
+                                picked = Some(prerequisite(entry, usage).unwrap_or(entry));
                             }
                             if is_selected && ui.input().keys.iter().any(|key| matches!(key, Key::Down | Key::Up)) {
                                 ui.scroll_into_view(&row);
@@ -536,7 +548,11 @@ impl SettingsFrame {
                 // Announce the active result to assistive technology while keyboard focus stays
                 // in the search field (CPUI's public API does not expose aria-selected).
                 if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id == id)) {
-                    let active = entry.label_text();
+                    let mut active = entry.label_text();
+                    if let Some(required) = prerequisite(entry, usage) {
+                        active.push(' ');
+                        active.push_str(&tr!(search_text::REQUIRES, name = required.label_text()).to_string());
+                    }
                     ui.canvas(Sizing::FILL, 0.0).aria_role(Role::Status).aria_label(&active).paint(|_| {});
                 }
             });
@@ -668,6 +684,17 @@ impl SettingsFrame {
                 let (response, pressed) = sidebar_action(ui, theme, entry, &hint);
                 stops.push(response);
                 toggle_more = pressed;
+            }
+            // Permanent quiet entry to reopen First-run setup from any page, even after closing
+            // or completing it.
+            let setup_words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
+            let setup_hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
+            let setup_entry = SidebarEntry { label: &setup_words, name: &setup_words, icon: Some(IconName::Settings), compact };
+            let (setup_response, setup_pressed) = sidebar_action(ui, theme, setup_entry, &setup_hint);
+            stops.push(setup_response);
+            if setup_pressed {
+                self.open_first_run = true;
+                ui.request_repaint();
             }
         });
         if toggle_more {
@@ -834,9 +861,11 @@ impl SettingsFrame {
         }
     }
 
-    /// Finish Tab navigation after the host has drawn its shared scroll area.
+    /// Finish Tab navigation and scroll anchoring after the host has drawn its shared scroll area.
     pub fn end_host_scroll(&mut self, ui: &mut Ui<'_>, area: &Response) {
         self.page_stops.end_in(ui, area);
+        let reset = std::mem::take(&mut self.anchor_reset);
+        self.page_anchor.end_in(ui, area, reset);
     }
 
     /// The page open now: its heading and what `content` draws. Returns where it is.
@@ -860,6 +889,7 @@ impl SettingsFrame {
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
         let last_page_w = self.layout.page.w;
+        self.anchor_reset = to_top;
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {
             if show_usage_panel {
@@ -868,7 +898,6 @@ impl SettingsFrame {
                     .p(theme.spacing.small)
                     .gap(theme.spacing.small)
                     .bg(theme.palette.surface)
-                    .border(1.0, theme.palette.border)
                     .rounded(theme.radii.group)
                     .children(|ui| {
                         ui.text(tr!(usage_presets::TITLE))
@@ -903,9 +932,12 @@ impl SettingsFrame {
                     folds_open: &mut self.folds_open,
                     reveal: &mut self.reveal,
                     stops: &mut self.page_stops,
+                    anchors: &mut self.page_anchor,
+                    anchor_reset: &mut self.anchor_reset,
                     has_content: false,
                 };
                 page_ui.stops.begin();
+                page_ui.anchors.begin();
                 content(ui, &mut page_ui);
             });
             // If the page did not draw the target section (e.g. an absent or unimplemented
@@ -949,6 +981,8 @@ impl SettingsFrame {
             }).1
         });
         self.page_stops.end_in(ui, &area);
+        let reset = std::mem::take(&mut self.anchor_reset);
+        self.page_anchor.end_in(ui, &area, reset);
         if to_top {
             // A page opens from its top, as the Tauri UI resets the scroll position.
             ui.set_scroll_offset(&area, 0.0);
@@ -968,6 +1002,8 @@ pub struct PageUi<'f> {
     folds_open: &'f mut HashSet<(PageId, &'static str)>,
     reveal: &'f mut Option<Reveal>,
     stops: &'f mut TabStops,
+    anchors: &'f mut ScrollAnchor,
+    anchor_reset: &'f mut bool,
     has_content: bool,
 }
 
@@ -1021,15 +1057,19 @@ impl<'f> PageUi<'f> {
                 ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
             })
         });
-        let container = ui.column().w_fill();
-        let container = if marked {
-            container.p(theme.spacing.xsmall).rounded(theme.radii.group).ring(2.0, theme.palette.focus)
-        } else {
-            container
-        };
-        let (result, response) = container.children_with_response(|ui| body(ui, self));
+        let (result, response) = ui.key(("settings-section", name), |ui| {
+            let container = ui.column().w_fill();
+            let container = if marked {
+                container.p(theme.spacing.xsmall).rounded(theme.radii.group).ring(2.0, theme.palette.focus)
+            } else {
+                container
+            };
+            container.children_with_response(|ui| body(ui, self))
+        });
+        self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
             if std::mem::take(&mut reveal.scroll) {
+                *self.anchor_reset = true;
                 ui.scroll_into_view(&response);
             }
             // Unless a control of the part took the keyboard itself ([`PageUi::reveal_target`]).
@@ -1053,6 +1093,13 @@ impl<'f> PageUi<'f> {
         self.stops.add(control);
     }
 
+    /// Registers a stable item container inside the page as a scroll anchor so banners or status
+    /// readouts appearing/disappearing above it do not shift it on screen. Set `active` for an
+    /// item the user is actively downloading or applying.
+    pub fn scroll_anchor(&mut self, item: &Response, active: bool) {
+        self.anchors.add(item, if active { AnchorKind::ActiveItem } else { AnchorKind::Item });
+    }
+
     /// Tells the frame which control sets a setting of [`SETTINGS`]: when a search result leads
     /// to the setting, this control takes the keyboard and comes into view, as the first field
     /// of a setting does in the Tauri UI. Call it inside the setting's [section](Self::section),
@@ -1066,6 +1113,7 @@ impl<'f> PageUi<'f> {
             ui.focus(control);
         }
         if std::mem::take(&mut reveal.scroll) {
+            *self.anchor_reset = true;
             ui.scroll_into_view(control);
         }
         reveal.landing = false;
@@ -1175,7 +1223,21 @@ fn list_title(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str) {
 
 /// One result of the search: its page, the setting's name with the words found marked, what it
 /// needs, and its description.
-fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: &str, selected: bool) -> Response {
+// A locked result leads to the prerequisite, never toggling it on the user's behalf.
+fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingEntry> {
+    if (entry.page == PageId::TalkAi || entry.id == "experimental_features.talk_ai_proxy"
+        || matches!(entry.section, sections::HOTKEYS_TALK | sections::HOTKEYS_PROXY)) && !usage.has_page(PageId::TalkAi) {
+        SettingEntry::find("experimental_features.talk_ai_conversation")
+    } else if entry.section == sections::HOTKEYS_PROXY && usage.features["talk_ai_proxy"] != true {
+        SettingEntry::find("experimental_features.talk_ai_proxy")
+    } else if entry.page == PageId::SavedPhrases && !usage.has_page(PageId::SavedPhrases) {
+        SettingEntry::find("experimental_features.saved_phrases")
+    } else {
+        None
+    }
+}
+
+fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: &str, selected: bool, required: Option<&SettingEntry>) -> Response {
     let label = entry.label_text();
     let style = Style::column()
         .w_fill()
@@ -1192,7 +1254,7 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: 
                     .text_color(theme.palette.secondary_text);
             });
             marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
-            if let Some(parent) = entry.parent() {
+            if let Some(parent) = required.or_else(|| entry.parent()) {
                 ui.text(tr!(search_text::REQUIRES, name = parent.label_text()))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.state_warning);

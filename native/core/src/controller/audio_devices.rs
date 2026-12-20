@@ -59,7 +59,7 @@ use astarot_audio_routing::snapshot::DeviceSnapshot;
 use astarot_audio_routing::virtual_mic::{CablePair, VirtualMicCheck};
 use crate::config::{Setting, keys};
 
-pub use astarot_audio_routing::selection::Source;
+pub use astarot_audio_routing::selection::{Source, pipewire_node_name, same_device_id};
 
 /// The capture of one source, owned by the speech recognition (`model._mic_session`).
 pub trait CaptureOwner: Send + Sync {
@@ -285,6 +285,17 @@ impl AudioDevices {
         selection::target(&self.snapshot(), source, &self.saved(source), follow_default)
     }
 
+    /// The exact microphone and the label the user reviews before connecting.
+    pub fn review_microphone(&self) -> Option<(String, String)> {
+        let device = self.target(Source::Mic, true)?;
+        Self::mic_binding(&device)
+    }
+
+    pub(super) fn mic_binding(device: &Device) -> Option<(String, String)> {
+        if device.is_no_device() { return None; }
+        Some((device.endpoint_id.clone()?, device.name.clone()))
+    }
+
     fn features_on(&self, source: Source) -> bool {
         flags(source).iter().any(|flag| self.config.read(*flag))
     }
@@ -360,23 +371,33 @@ impl AudioDevices {
     fn publish_locked(&self, source: Source, device: Option<&Device>, previous: Option<&Device>) {
         let snapshot = self.snapshot();
         let saved = self.saved(source);
+        // Report the disconnected selection without replacing the saved host, name or ID.
+        let missing = device.is_none() && match source {
+            Source::Mic => !saved.auto,
+            Source::Speaker => saved.pinned_monitor(),
+        };
         let choice = device_keys(source);
-        let name = device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone());
-        let identity = device_id(device).to_owned();
+        let (name, identity) = if missing {
+            (saved.name.clone(), saved.id.clone())
+        } else {
+            (device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone()), device_id(device).to_owned())
+        };
         let ambiguous = selection::ambiguous(&snapshot, source, device, &saved);
-        if source == Source::Mic && (saved.id != identity || (!ambiguous && saved.name != name)) {
+        if source == Source::Mic && (!selection::same_device_id(Source::Mic, &saved.id, &identity) || (!ambiguous && saved.name != name)) {
             self.mic_choice_revision.fetch_add(1, Ordering::SeqCst);
         }
         if source == Source::Mic && !ambiguous {
-            let host = selection::host_of(&snapshot, device);
-            self.config.store_json(keys::SELECTED_MIC_HOST, json!(host));
+            let host = if missing { saved.host.clone() } else { selection::host_of(&snapshot, device) };
+            if !missing { self.config.store_json(keys::SELECTED_MIC_HOST, json!(host)); }
             self.notify_named("selectable_mic_host_list", json!(self.host_list()));
             self.notify_named("selected_mic_host", json!(host));
         }
-        if !ambiguous {
-            self.config.store_json(choice.device, json!(name));
+        if !missing {
+            if !ambiguous {
+                self.config.store_json(choice.device, json!(name));
+            }
+            self.config.store_json(choice.id, json!(identity));
         }
-        self.config.store_json(choice.id, json!(identity));
         // Options first, so a newly opened fallback has a visible label.
         let s = source.as_str();
         self.notify(&format!("/run/selectable_{s}_device_options"), self.options_locked(source));
@@ -411,6 +432,7 @@ impl AudioDevices {
         if generation.is_some_and(|g| g != self.generation(source)) {
             return;
         }
+        let explicit = device.is_some();
         let target = device.unwrap_or_else(|| self.target(source, follow_default));
         let owner = self.owner().filter(|_| self.features_on(source));
         let Some(owner) = owner else {
@@ -423,6 +445,18 @@ impl AudioDevices {
             self.publish_locked(source, None, None);
             return;
         };
+        // While a PipeWire capture is running, keep it pinned to its original (cookie, serial, name).
+        // If a topology update sees a different incarnation under the same node.name, stop instead of migrating.
+        if !explicit
+            && let Some(active) = owner.active_device(source)
+            && active.node_name.is_some()
+            && active.node_name == target.node_name
+            && astarot_audio_routing::graph::node_endpoint(&active) != astarot_audio_routing::graph::node_endpoint(&target)
+        {
+            owner.device_lost(source);
+            self.publish_locked(source, Some(&target), None);
+            return;
+        }
         let speaker = source == Source::Speaker;
         if speaker {
             self.manager().pause_speaker_endpoint_tracker();
@@ -568,7 +602,7 @@ impl AudioDevices {
         error(UiErrorCode::ValidationConfigValueInvalid, self.config.read_json(key))
     }
 
-    /// `setSelectedMicHost`: the saved name under the new host, else its first device.
+    /// A host change alone must not select a different manual microphone.
     fn set_mic_host(&self, data: &Value) -> Reply {
         if data.is_array() || data.is_object() {
             // Python looked the value up in a dict: an unhashable value raised.
@@ -580,9 +614,16 @@ impl AudioDevices {
             return self.rollback(keys::SELECTED_MIC_HOST);
         };
         self.advance(Source::Mic);
-        let saved_name = self.config.read(keys::SELECTED_MIC_DEVICE);
-        let chosen = resolve_device(devices, "", Some(&saved_name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned();
-        self.reconcile_locked(Source::Mic, None, false, Some(Some(chosen.unwrap_or_else(Device::no_device))), None);
+        let saved = self.saved(Source::Mic);
+        let chosen = if saved.auto {
+            resolve_device(devices, "", Some(&saved.name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned()
+        } else {
+            self.config.store_json(keys::SELECTED_MIC_HOST, data.clone());
+            let canonical = selection::stable_pipewire_id(Source::Mic, &saved.id);
+            let lookup = canonical.as_deref().unwrap_or(saved.id.as_str());
+            resolve_device(devices, lookup, Some(&saved.name)).cloned()
+        };
+        self.reconcile_locked(Source::Mic, None, false, Some(chosen), None);
         self.notify_named("selectable_mic_device_list", json!(self.mic_device_list()));
         ok(self.config.read_json(keys::SELECTED_MIC_HOST))
     }
@@ -593,8 +634,12 @@ impl AudioDevices {
         let _guard = self.lock(source);
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
         let chosen = match (by_id, data.as_str()) {
-            (true, Some(id)) if !id.is_empty() => resolve_device(&devices, id, None),
-            (false, Some(name)) => resolve_device(&devices, "", Some(name)),
+            (true, Some(id)) if !id.is_empty() => {
+                let canonical = selection::stable_pipewire_id(source, id);
+                let lookup = canonical.as_deref().unwrap_or(id);
+                resolve_device(&devices, lookup, None)
+            }
+            (false, Some(name)) => resolve_device(&devices, "", Some(name)).filter(|d| source != Source::Speaker || d.node_name.is_none()),
             _ => None,
         };
         let Some(chosen) = chosen.cloned() else { return self.rollback(key) };

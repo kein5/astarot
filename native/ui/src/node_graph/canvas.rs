@@ -1,0 +1,2216 @@
+//! CPUI 0.4.0 node graph canvas: background grid, viewport-culled typed cubic Bezier edges
+//! with exact per-port endpoints, variable-height 3-tier cards (`card_frame`), pointer drag
+//! wiring with magnetic snap & Link Release, placement mode, inline rename, keyboard 2-step
+//! wiring, marquee multi-selection, roving `tab_stop` (Report C §3), and <= 620px vertical layout.
+
+use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
+
+use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::{
+    GraphEdge, GraphNode, PortKind, ports_for_kind,
+};
+use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, ZOOM_MAX, ZOOM_MIN};
+use astarot_i18n::keys::node_graph as ng;
+use astarot_i18n::tr;
+use cpui::accesskit::Role;
+use cpui::{
+    Color, CursorIcon, FontWeight, Key, LineCap, Path, Rect, Response, Sizing, StrokeStyle, Ui,
+};
+use segal_cpui::SegalTheme;
+
+use super::card_frame::{
+    CARD_WIDTH, CARD_WIDGET_WIDTH, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
+    PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y, card_height,
+    hit_test_card, paint_card_frame, paint_ghost_card, port_center_local,
+};
+use super::catalog::{
+    LinkReleaseFilter, NodeCardState, display_kind_name, kind_visual, port_display_label,
+    port_kind_color,
+};
+use super::search::{NodeLane, NodeMeta};
+
+/// Maximum automatic Fit View zoom (Report C §2: 135%).
+pub const FIT_MAX_ZOOM: f32 = 1.35;
+
+/// Manual +/- zoom step in logical ratio (Report C §2: 20 percentage points).
+pub const ZOOM_STEP: f32 = 0.20;
+
+/// Width at or below which the graph switches to vertical stacked lanes (Report C §2: 620px).
+pub const VERTICAL_BREAKPOINT: f32 = 620.0;
+
+/// Level-of-detail threshold below which secondary summary/port text is omitted for legibility
+/// and CPU rasterization budget (re-calibrated for variable-height 284 px cards on 50-node / 80-edge bench).
+pub const LOD_DETAIL_THRESHOLD: f32 = 0.55;
+
+/// Magnetic snap radius (graph px) when releasing a dragged wire near a compatible port.
+pub const WIRE_SNAP_RADIUS: f32 = 44.0;
+
+/// Discrete repaint interval (ms) for flowing active edges (~12.5 fps; zero repaints when stopped).
+pub const FLOW_ANIMATION_INTERVAL_MS: u64 = 80;
+
+/// Margin around the viewport in screen px for culling off-screen edges and nodes.
+const CULL_MARGIN: f32 = 140.0;
+
+/// Safety clamp well below CPUI render's 8_000_000 px vector path limit.
+const MAX_SAFE_PATH_COORD: f32 = 100_000.0;
+
+const NODE_KEYS: [Key; 9] = [
+    Key::Left,
+    Key::Right,
+    Key::Up,
+    Key::Down,
+    Key::Enter,
+    Key::Space,
+    Key::Escape,
+    Key::Delete,
+    Key::Backspace,
+];
+
+/// Unique identity of one directed edge `[from_node, from_port] -> [to_node, to_port]`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EdgeKey {
+    pub from_node: String,
+    pub from_port: String,
+    pub to_node: String,
+    pub to_port: String,
+}
+
+impl EdgeKey {
+    pub fn from_edge(edge: &GraphEdge) -> Self {
+        Self {
+            from_node: edge.from[0].clone(),
+            from_port: edge.from[1].clone(),
+            to_node: edge.to[0].clone(),
+            to_port: edge.to[1].clone(),
+        }
+    }
+}
+
+/// Returns the variable logical `(width, height)` of a node card for `kind`.
+/// Width is always `CARD_WIDTH` (284 px); height depends strictly on port row count.
+pub fn node_card_size(kind: &str) -> (f32, f32) {
+    let (in_ports, out_ports) = ports_for_kind(kind);
+    (CARD_WIDTH, card_height(in_ports.len(), out_ports.len()))
+}
+
+/// Returns the exact graph-space center `(gx, gy)` of port `(dir, port_id)` on `node`.
+pub fn port_graph_position(node: &GraphNode, dir: PortDirection, port_id: &str) -> Option<(f32, f32)> {
+    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+    let ports = match dir {
+        PortDirection::In => in_ports,
+        PortDirection::Out => out_ports,
+    };
+    let index = ports.iter().position(|p| p.id == port_id)?;
+    let (lx, ly) = port_center_local(dir, index);
+    Some((node.xy[0] as f32 + lx, node.xy[1] as f32 + ly))
+}
+
+/// Snaps a graph coordinate to a 10 px placement grid.
+pub fn snap_10(v: f32) -> i32 {
+    ((v / 10.0).round() * 10.0) as i32
+}
+
+/// Camera transform in viewport-local logical pixels: `screen = origin + pan + graph * zoom`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub zoom: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { zoom: 1.0, pan_x: 24.0, pan_y: 24.0 }
+    }
+}
+
+impl Camera {
+    pub fn zoom_percent(self) -> i32 {
+        (self.zoom * 100.0).round() as i32
+    }
+
+    pub fn graph_to_local(self, gx: f32, gy: f32) -> (f32, f32) {
+        (self.pan_x + gx * self.zoom, self.pan_y + gy * self.zoom)
+    }
+
+    pub fn local_to_graph(self, lx: f32, ly: f32) -> (f32, f32) {
+        ((lx - self.pan_x) / self.zoom, (ly - self.pan_y) / self.zoom)
+    }
+
+    /// Zooms around a viewport-local point `(lx, ly)`, keeping that graph point fixed on screen.
+    pub fn zoom_at(&mut self, lx: f32, ly: f32, new_zoom: f32) {
+        let clamped = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        if (clamped - self.zoom).abs() < f32::EPSILON {
+            return;
+        }
+        let (gx, gy) = self.local_to_graph(lx, ly);
+        self.zoom = clamped;
+        self.pan_x = (lx - gx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (ly - gy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+    }
+
+    /// Fits all variable-height nodes inside `(viewport_w, viewport_h)` up to [`FIT_MAX_ZOOM`].
+    pub fn fit_nodes(&mut self, nodes: &[GraphNode], viewport_w: f32, viewport_h: f32) {
+        if nodes.is_empty() || viewport_w <= 1.0 || viewport_h <= 1.0 {
+            *self = Self::default();
+            return;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for n in nodes {
+            let (nw, nh) = node_card_size(&n.kind);
+            let x = n.xy[0] as f32;
+            let y = n.xy[1] as f32;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x + nw);
+            max_y = max_y.max(y + nh);
+        }
+        let pad = 36.0;
+        let content_w = (max_x - min_x).max(CARD_WIDTH);
+        let content_h = (max_y - min_y).max(card_height(1, 1));
+        let avail_w = (viewport_w - pad * 2.0).max(64.0);
+        let avail_h = (viewport_h - pad * 2.0).max(64.0);
+        let zoom = (avail_w / content_w).min(avail_h / content_h).clamp(ZOOM_MIN, FIT_MAX_ZOOM);
+        let cx = (min_x + max_x) * 0.5;
+        let cy = (min_y + max_y) * 0.5;
+        self.zoom = zoom;
+        self.pan_x = (viewport_w * 0.5 - cx * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (viewport_h * 0.5 - cy * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+    }
+
+    /// Centers the camera on `node` using its variable card height. When `ensure_readable` is true
+    /// and zoom is below 80%, restores zoom to 100% (Report C §2).
+    pub fn center_on(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32, ensure_readable: bool) {
+        if ensure_readable && self.zoom < 0.80 {
+            self.zoom = 1.0;
+        }
+        let (nw, nh) = node_card_size(&node.kind);
+        let cx = node.xy[0] as f32 + nw * 0.5;
+        let cy = node.xy[1] as f32 + nh * 0.5;
+        self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+    }
+
+    /// Pans minimally only if `node` lies outside the padded viewport (keyboard navigation).
+    pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
+        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
+    }
+
+    /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
+    /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
+    pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
+        if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
+            return false;
+        }
+        let (nw, nh) = node_card_size(&node.kind);
+        let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
+        let x1 = x0 + nw * self.zoom;
+        let y1 = y0 + nh * self.zoom;
+        let pad_x = 24.0_f32.min((visible_local.w - (x1 - x0)).max(0.0) * 0.5);
+        let pad_y = 24.0_f32.min((visible_local.h - (y1 - y0)).max(0.0) * 0.5);
+        let min_x = visible_local.x + pad_x;
+        let max_x = visible_local.x + visible_local.w - pad_x;
+        let min_y = visible_local.y + pad_y;
+        let max_y = visible_local.y + visible_local.h - pad_y;
+
+        let mut dx = 0.0_f32;
+        if x0 < min_x {
+            dx = min_x - x0;
+        } else if x1 > max_x {
+            dx = max_x - x1;
+        }
+        let mut dy = 0.0_f32;
+        if y0 < min_y {
+            dy = min_y - y0;
+        } else if y1 > max_y {
+            dy = max_y - y1;
+        }
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+        let prev_x = self.pan_x;
+        let prev_y = self.pan_y;
+        self.pan_x = (self.pan_x + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
+        self.pan_y = (self.pan_y + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
+        (self.pan_x - prev_x).abs() >= 0.5 || (self.pan_y - prev_y).abs() >= 0.5
+    }
+}
+
+/// Active pointer wire-drag state (exported so tests & screenshots can inspect or stage it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WireDragState {
+    pub from_node: String,
+    pub from_port: String,
+    pub from_dir: PortDirection,
+    pub port_kind: PortKind,
+    pub current_graph: (f32, f32),
+}
+
+/// A single compatible `(from_port -> to_node:to_port)` candidate in keyboard wiring mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardWireCandidate {
+    pub from_port: String,
+    pub port_kind: PortKind,
+    pub to_node: String,
+    pub to_port: String,
+}
+
+/// Active keyboard 2-step wiring session: cycles compatible `(output port -> target input port)` pairs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardWireState {
+    pub from_node: String,
+    pub candidates: Vec<KeyboardWireCandidate>,
+    pub candidate_index: usize,
+    /// True right after starting from a toolbar click until keyboard focus lands on the canvas/node.
+    pub focus_armed: bool,
+}
+
+impl KeyboardWireState {
+    pub fn current(&self) -> Option<&KeyboardWireCandidate> {
+        self.candidates.get(self.candidate_index)
+    }
+}
+
+/// Active inline card-name edit overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineRenameState {
+    pub node_id: String,
+    pub original: String,
+    pub text: String,
+    pub needs_focus: bool,
+    pub was_focused: bool,
+}
+
+/// Active pointer drag gesture on the canvas.
+#[derive(Debug, Clone)]
+enum DragGesture {
+    Pan {
+        start_pointer: (f32, f32),
+        start_pan: (f32, f32),
+        moved: bool,
+        middle: bool,
+    },
+    Node {
+        id: String,
+        start_pointer: (f32, f32),
+        start_xy: [i32; 2],
+        hit_title: bool,
+        moved: bool,
+    },
+    Wire(WireDragState),
+    Marquee {
+        start_local: (f32, f32),
+        current_local: (f32, f32),
+    },
+}
+
+/// Events produced by the canvas widget in a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CanvasEvent {
+    SelectNode { id: String, focus_inspector: bool },
+    ClearSelection,
+    CloseDrawer,
+    FocusNode(String),
+    MoveNodePreview { id: String, xy: [i32; 2] },
+    CommitNodeMove { id: String, from_xy: [i32; 2], to_xy: [i32; 2] },
+    ToggleNode { id: String },
+    CommitInlineRename { id: String, new_name: String },
+    ConnectPorts {
+        from_node: String,
+        from_port: String,
+        to_node: String,
+        to_port: String,
+    },
+    LinkRelease(LinkReleaseFilter),
+    DeleteEdge(EdgeKey),
+    DeleteNode(String),
+    DeleteMultiSelected,
+    PlaceNodeAt { kind: String, xy: [i32; 2] },
+    CancelPlacement,
+    EmptyDoubleClick { xy: [i32; 2] },
+    StartKeyboardWire(String),
+    CameraChanged,
+    OpenSearch,
+    ZoomIn,
+    ZoomOut,
+    FitView,
+    CenterSelection,
+}
+
+/// Interactive state of the graph canvas.
+#[derive(Debug, Default)]
+pub struct GraphCanvas {
+    pub camera: Camera,
+    pub viewport: Rect,
+    /// Window-space rectangle currently covered by an overlaid detail or search panel.
+    /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
+    pub overlay_rect: Option<Rect>,
+    drag: Option<DragGesture>,
+    /// Node that should receive CPUI keyboard focus on the next frame.
+    pending_focus: Option<String>,
+    /// True when the background canvas should receive focus (after edge or marquee selection).
+    pending_canvas_focus: bool,
+    /// Last node focused or navigated to, used as the single roving Tab stop.
+    pub roving_focus_id: Option<String>,
+    /// Currently selected edge (shows thick stroke + red × midpoint button).
+    pub selected_edge: Option<EdgeKey>,
+    /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
+    pub placing_kind: Option<String>,
+    /// Active inline rename overlay on a card's title.
+    pub inline_rename: Option<InlineRenameState>,
+    /// Active keyboard 2-step wiring session.
+    pub keyboard_wire: Option<KeyboardWireState>,
+    /// Multi-selected node IDs (via Shift + marquee drag).
+    pub multi_selected: BTreeSet<String>,
+    /// Whether active edges animate their dash flow (defaults to true; can be toggled in benchmarks).
+    pub animate_active_edges: bool,
+    /// Optional forced wire-drag preview (used by visual tests to capture mid-wiring state deterministically).
+    pub preview_wire_override: Option<WireDragState>,
+}
+
+impl GraphCanvas {
+    pub fn new() -> Self {
+        Self {
+            animate_active_edges: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn request_focus_node(&mut self, id: String) {
+        self.roving_focus_id = Some(id.clone());
+        self.pending_focus = Some(id);
+    }
+
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+    }
+
+    pub fn active_wire(&self) -> Option<&WireDragState> {
+        if let Some(DragGesture::Wire(w)) = &self.drag {
+            return Some(w);
+        }
+        self.preview_wire_override.as_ref()
+    }
+
+    /// Starts a keyboard 2-step wiring session from `from_node`'s output ports (supporting nodes
+    /// with multiple outputs such as `core.talk_ai`'s audio + text ports).
+    /// Returns `false` if `from_node` has no output port or no compatible input port exists.
+    pub fn start_keyboard_wire(&mut self, from_node_id: &str, project: &Project) -> bool {
+        let Some(from_node) = project.graph.nodes.iter().find(|n| n.id == from_node_id) else {
+            return false;
+        };
+        let (_, out_ports) = ports_for_kind(&from_node.kind);
+        if out_ports.is_empty() {
+            return false;
+        }
+        let order = project.graph.logical_order();
+        let mut candidates = Vec::new();
+        for out_port in out_ports {
+            for id in &order {
+                if id == from_node_id || project.graph.is_reachable(id, from_node_id) {
+                    continue;
+                }
+                if let Some(target) = project.graph.nodes.iter().find(|n| &n.id == id) {
+                    let (in_ports, _) = ports_for_kind(&target.kind);
+                    for inp in in_ports {
+                        if inp.kind == out_port.kind {
+                            candidates.push(KeyboardWireCandidate {
+                                from_port: out_port.id.to_owned(),
+                                port_kind: out_port.kind,
+                                to_node: target.id.clone(),
+                                to_port: inp.id.to_owned(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return false;
+        }
+        self.keyboard_wire = Some(KeyboardWireState {
+            from_node: from_node_id.to_owned(),
+            candidates,
+            candidate_index: 0,
+            focus_armed: true,
+        });
+        self.request_focus_node(from_node_id.to_owned());
+        true
+    }
+
+    /// Handles keyboard input for active 2-step keyboard wiring when the canvas/node owns focus.
+    /// Returns `true` when keyboard wiring consumed the input on this frame.
+    fn handle_keyboard_wire_input(
+        &mut self,
+        ui: &mut Ui<'_>,
+        can_edit_graph: bool,
+        canvas_focused: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) -> bool {
+        if self.keyboard_wire.is_none() || !ui.input().preedit.is_empty() {
+            return false;
+        }
+        if !can_edit_graph {
+            // A modal or lock took over: cancel keyboard wiring without stealing modal keys.
+            self.keyboard_wire = None;
+            return false;
+        }
+        if canvas_focused {
+            if let Some(kw) = self.keyboard_wire.as_mut() {
+                kw.focus_armed = false;
+            }
+        } else {
+            // Focus is elsewhere (e.g. plan name field or toolbar): cancel once focus handoff passed
+            // and never steal keys from another focused widget.
+            let armed = self.keyboard_wire.as_ref().is_some_and(|kw| kw.focus_armed);
+            if !armed {
+                self.keyboard_wire = None;
+            }
+            return false;
+        }
+        if ui.take_key(Key::Escape) {
+            self.keyboard_wire = None;
+            return true;
+        }
+        if ui.take_key(Key::Right) || ui.take_key(Key::Down) || ui.take_key(Key::Tab) {
+            if let Some(kw) = self.keyboard_wire.as_mut()
+                && !kw.candidates.is_empty()
+            {
+                kw.candidate_index = (kw.candidate_index + 1) % kw.candidates.len();
+            }
+            return true;
+        }
+        if ui.take_key(Key::Left) || ui.take_key(Key::Up) {
+            if let Some(kw) = self.keyboard_wire.as_mut()
+                && !kw.candidates.is_empty()
+            {
+                kw.candidate_index = if kw.candidate_index == 0 {
+                    kw.candidates.len() - 1
+                } else {
+                    kw.candidate_index - 1
+                };
+            }
+            return true;
+        }
+        if ui.take_key(Key::Enter) || ui.take_key(Key::Space) {
+            if let Some(kw) = self.keyboard_wire.take()
+                && let Some(cand) = kw.candidates.get(kw.candidate_index)
+            {
+                events.push(CanvasEvent::ConnectPorts {
+                    from_node: kw.from_node,
+                    from_port: cand.from_port.clone(),
+                    to_node: cand.to_node.clone(),
+                    to_port: cand.to_port.clone(),
+                });
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Renders either the full 2D zoom/pan canvas or the <= 620px vertical lane view.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        project: &Project,
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+        wheel_zoom: bool,
+        can_edit_graph: bool,
+        vertical_mode: bool,
+        emergency_stopped: bool,
+    ) -> Vec<CanvasEvent> {
+        let mut events = Vec::new();
+        // Ensure roving Tab stop always points to an existing node.
+        if self
+            .roving_focus_id
+            .as_deref()
+            .is_none_or(|id| !catalog.iter().any(|m| m.id == id))
+        {
+            self.roving_focus_id = selected_id
+                .map(str::to_owned)
+                .or_else(|| catalog.first().map(|m| m.id.clone()));
+        }
+        // Clear stale selected edge if removed.
+        if let Some(sel) = &self.selected_edge {
+            let exists = project.graph.edges.iter().any(|e| EdgeKey::from_edge(e) == *sel);
+            if !exists {
+                self.selected_edge = None;
+            }
+        }
+
+        if vertical_mode {
+            // Finalize any active wide-mode drag and clear wide-only placement / inline-rename
+            // overlays so shrinking the window never strands banners or blocks Undo/Redo.
+            if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take()
+                && can_edit_graph
+            {
+                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
+                    events.push(CanvasEvent::CommitNodeMove {
+                        id,
+                        from_xy: start_xy,
+                        to_xy: node.xy,
+                    });
+                }
+            }
+            if self.placing_kind.take().is_some() {
+                events.push(CanvasEvent::CancelPlacement);
+            }
+            self.inline_rename = None;
+            self.show_vertical(ui, theme, project, catalog, selected_id, can_edit_graph, &mut events);
+            return events;
+        }
+
+        let nodes_by_id: HashMap<&str, &GraphNode> =
+            project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let meta_by_id: HashMap<&str, &NodeMeta> =
+            catalog.iter().map(|m| (m.id.as_str(), m)).collect();
+
+        // Precompute connected ports so connected ports fill and unconnected ports show rings.
+        let mut connected_in: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut connected_out: BTreeSet<(&str, &str)> = BTreeSet::new();
+        for e in &project.graph.edges {
+            connected_out.insert((e.from[0].as_str(), e.from[1].as_str()));
+            connected_in.insert((e.to[0].as_str(), e.to[1].as_str()));
+        }
+
+        // Compute discrete flow phase ONLY when at least one edge is actively flowing.
+        let edges_snapshot: Vec<PaintedEdge> = project
+            .graph
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                build_painted_edge(
+                    edge,
+                    &nodes_by_id,
+                    &meta_by_id,
+                    selected_id,
+                    self.selected_edge.as_ref(),
+                    emergency_stopped,
+                    theme,
+                )
+            })
+            .collect();
+        let animate_edges = self.animate_active_edges && !theme.motion.reduced;
+        let any_flowing = animate_edges
+            && !emergency_stopped
+            && edges_snapshot.iter().any(|e| e.flowing);
+        let dash_phase = if any_flowing {
+            ui.request_repaint_after(Duration::from_millis(FLOW_ANIMATION_INTERVAL_MS));
+            let step = (ui.elapsed().as_millis() / u128::from(FLOW_ANIMATION_INTERVAL_MS)) as f32;
+            (step * 2.5) % 16.0
+        } else {
+            0.0
+        };
+
+        let camera = self.camera;
+        let palette = theme.palette;
+        let active_wire = self.active_wire().cloned();
+        let kb_wire = self.keyboard_wire.clone();
+        let placing_kind = self.placing_kind.clone();
+        let marquee_rect = match &self.drag {
+            Some(DragGesture::Marquee { start_local, current_local }) => {
+                let x = start_local.0.min(current_local.0);
+                let y = start_local.1.min(current_local.1);
+                let w = (current_local.0 - start_local.0).abs();
+                let h = (current_local.1 - start_local.1).abs();
+                Some(Rect::new(x, y, w, h))
+            }
+            _ => None,
+        };
+
+        // Precompute temporary wire endpoints (from pointer drag or keyboard 2-step wiring).
+        let temp_wire_preview: Option<((f32, f32), (f32, f32), Color)> = if let Some(w) = &active_wire {
+            nodes_by_id
+                .get(w.from_node.as_str())
+                .and_then(|n| port_graph_position(n, w.from_dir, &w.from_port))
+                .map(|start| {
+                    let color = port_kind_color(w.port_kind, theme);
+                    match w.from_dir {
+                        PortDirection::Out => (start, w.current_graph, color),
+                        PortDirection::In => (w.current_graph, start, color),
+                    }
+                })
+        } else if let Some(kw) = &kb_wire {
+            kw.candidates.get(kw.candidate_index).and_then(|cand| {
+                let start = nodes_by_id
+                    .get(kw.from_node.as_str())
+                    .and_then(|n| port_graph_position(n, PortDirection::Out, &cand.from_port))?;
+                let end = nodes_by_id
+                    .get(cand.to_node.as_str())
+                    .and_then(|n| port_graph_position(n, PortDirection::In, &cand.to_port))?;
+                Some((start, end, port_kind_color(cand.port_kind, theme)))
+            })
+        } else {
+            None
+        };
+
+        let pointer_for_ghost = ui.input().pointer;
+        let viewport_prev = self.viewport;
+        let ghost_preview = placing_kind.as_ref().and_then(|kind| {
+            let (px, py) = pointer_for_ghost?;
+            if !viewport_prev.contains(px, py) {
+                return None;
+            }
+            let (gx, gy) = camera.local_to_graph(px - viewport_prev.x, py - viewport_prev.y);
+            let snapped = (snap_10(gx) as f32, snap_10(gy) as f32);
+            let (lx, ly) = camera.graph_to_local(snapped.0, snapped.1);
+            let (glyph, color) = kind_visual(kind, theme);
+            let (in_p, out_p) = ports_for_kind(kind);
+            Some((lx, ly, display_kind_name(kind), glyph, color, in_p.len(), out_p.len()))
+        });
+        let theme_copy = *theme;
+
+        let (_, outer_resp) = ui
+            .stack()
+            .fill()
+            .overflow_hidden()
+            .bg(palette.rail)
+            .rounded(theme.radii.control)
+            .border(1.0, palette.border)
+            .children_with_response(|ui| {
+                // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
+                const CANVAS_KEYS: [Key; 9] = [
+                    Key::Delete,
+                    Key::Backspace,
+                    Key::Escape,
+                    Key::Enter,
+                    Key::Space,
+                    Key::Up,
+                    Key::Down,
+                    Key::Left,
+                    Key::Right,
+                ];
+                let canvas_needs_keys = self.selected_edge.is_some()
+                    || !self.multi_selected.is_empty()
+                    || self.keyboard_wire.is_some()
+                    || self.pending_canvas_focus;
+                let mut bg_canvas = ui
+                    .canvas(Sizing::FILL, Sizing::FILL)
+                    .track_pointer()
+                    .aria_label(tr!(ng::CANVAS_LABEL));
+                if canvas_needs_keys {
+                    bg_canvas = bg_canvas.keys(&CANVAS_KEYS);
+                }
+                let bg_resp = bg_canvas.paint(|p| {
+                        let (vw, vh) = p.size();
+                        p.rect(Rect::new(0.0, 0.0, vw, vh), palette.rail);
+                        if camera.zoom >= LOD_DETAIL_THRESHOLD {
+                            paint_dot_grid(p, vw, vh, camera, palette.border.alpha(0.32));
+                        }
+                        for pe in &edges_snapshot {
+                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
+                        }
+                    });
+                if self.pending_canvas_focus {
+                    ui.focus(&bg_resp);
+                    self.pending_canvas_focus = false;
+                }
+
+                // Layer 2: CPUI 0.4.0 subtree scale/translate container hosting individual
+                // variable-height 3-tier focusable node widgets (Decision 366 Q5).
+                let vw = self.viewport.w.max(bg_resp.rect().w);
+                let vh = self.viewport.h.max(bg_resp.rect().h);
+                let show_detail = camera.zoom >= LOD_DETAIL_THRESHOLD;
+                let mut node_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
+
+                ui.stack()
+                    .fill()
+                    .overflow_hidden()
+                    .scale(camera.zoom)
+                    .translate(camera.pan_x, camera.pan_y)
+                    .children(|ui| {
+                        for meta in catalog {
+                            let Some(node) = nodes_by_id.get(meta.id.as_str()).copied() else {
+                                continue;
+                            };
+                            let is_selected = selected_id == Some(meta.id.as_str());
+                            let is_multi = self.multi_selected.contains(&meta.id);
+                            let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
+                            let is_pending_focus = self.pending_focus.as_deref() == Some(meta.id.as_str());
+                            let (nw, nh) = node_card_size(&node.kind);
+
+                            // Viewport culling using exact variable card height.
+                            if vw > 1.0 && vh > 1.0 && !is_selected && !is_roving && !is_pending_focus {
+                                let (lx, ly) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
+                                let sw = nw * camera.zoom;
+                                let sh = nh * camera.zoom;
+                                if lx + sw < -CULL_MARGIN
+                                    || ly + sh < -CULL_MARGIN
+                                    || lx > vw + CULL_MARGIN
+                                    || ly > vh + CULL_MARGIN
+                                {
+                                    continue;
+                                }
+                            }
+
+                            let resp = ui.key(("ng-node", meta.id.as_str()), |ui| {
+                                render_node_widget(
+                                    ui,
+                                    theme,
+                                    node,
+                                    meta,
+                                    is_selected,
+                                    is_multi,
+                                    is_roving,
+                                    show_detail,
+                                    &connected_in,
+                                    &connected_out,
+                                    active_wire.as_ref(),
+                                    kb_wire.as_ref(),
+                                )
+                            });
+                            if is_pending_focus {
+                                ui.focus(&resp);
+                                self.pending_focus = None;
+                            }
+                            node_resps.push((meta.id.clone(), resp));
+                        }
+                    });
+
+                // Layer 2.5: Foreground overlay for active wire drag, placement ghost card,
+                // and marquee box so dragged wires are NEVER hidden beneath node cards.
+                if temp_wire_preview.is_some() || ghost_preview.is_some() || marquee_rect.is_some() {
+                    let _overlay = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
+                        if let Some((from_g, to_g, color)) = temp_wire_preview {
+                            paint_temp_wire(p, from_g, to_g, color, camera);
+                        }
+                        if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
+                            paint_ghost_card(
+                                p,
+                                &theme_copy,
+                                (lx, ly),
+                                camera.zoom,
+                                title,
+                                |p, center, color| super::card_frame::draw_kind_icon(p, glyph, center, color),
+                                color,
+                                in_c,
+                                out_c,
+                            );
+                        }
+                        if let Some(mr) = marquee_rect {
+                            p.rect(mr, palette.primary.alpha(0.14));
+                            let mut border = Path::new();
+                            border
+                                .move_to(mr.x, mr.y)
+                                .line_to(mr.x + mr.w, mr.y)
+                                .line_to(mr.x + mr.w, mr.y + mr.h)
+                                .line_to(mr.x, mr.y + mr.h)
+                                .close();
+                            p.stroke_path(&border, StrokeStyle::new(1.2), palette.primary.alpha(0.8));
+                        }
+                    });
+                }
+
+                // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
+                self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
+
+                self.handle_interactions(
+                    ui,
+                    &bg_resp,
+                    &node_resps,
+                    &nodes_by_id,
+                    &edges_snapshot,
+                    catalog,
+                    selected_id,
+                    wheel_zoom,
+                    can_edit_graph,
+                    &mut events,
+                );
+            });
+
+        self.viewport = outer_resp.rect();
+        events
+    }
+
+    fn render_inline_rename(
+        &mut self,
+        ui: &mut Ui<'_>,
+        nodes_by_id: &HashMap<&str, &GraphNode>,
+        can_edit_graph: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let Some(rename) = self.inline_rename.as_mut() else {
+            return;
+        };
+        let Some(node) = nodes_by_id.get(rename.node_id.as_str()) else {
+            self.inline_rename = None;
+            return;
+        };
+        let (lx, ly) = self
+            .camera
+            .graph_to_local(node.xy[0] as f32 + TITLE_X, node.xy[1] as f32 + TITLE_Y);
+        let w = (TITLE_W * self.camera.zoom).max(110.0);
+        let mut commit = false;
+        let mut cancel = false;
+
+        ui.column()
+            .absolute()
+            .left(lx)
+            .top(ly)
+            .w(w)
+            .children(|ui| {
+                let resp = ui
+                    .text_input(&mut rename.text)
+                    .w_fill()
+                    .aria_label(tr!(ng::stage2::INLINE_RENAME_ARIA))
+                    .response();
+                if rename.needs_focus {
+                    ui.focus(&resp);
+                    rename.needs_focus = false;
+                }
+                if resp.focused() {
+                    rename.was_focused = true;
+                    if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                        cancel = true;
+                    }
+                } else if rename.was_focused {
+                    commit = true;
+                }
+                if resp.submitted() && ui.input().preedit.is_empty() {
+                    commit = true;
+                }
+            });
+
+        if cancel {
+            self.inline_rename = None;
+        } else if commit {
+            if let Some(done) = self.inline_rename.take()
+                && can_edit_graph
+            {
+                let trimmed = done.text.trim();
+                if !trimmed.is_empty() && trimmed != done.original {
+                    events.push(CanvasEvent::CommitInlineRename {
+                        id: done.node_id,
+                        new_name: trimmed.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// <= 620px vertical list/flow layout keeping stable node IDs without mutating saved `xy`.
+    #[allow(clippy::too_many_arguments)]
+    fn show_vertical(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        project: &Project,
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+        can_edit_graph: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let lanes = [
+            (NodeLane::Outgoing, ng::LANE_OUTGOING),
+            (NodeLane::Incoming, ng::LANE_INCOMING),
+            (NodeLane::Files, ng::LANE_FILES),
+        ];
+        let kw_target = self.keyboard_wire.as_ref().and_then(|kw| {
+            let cand = kw.current()?;
+            let node = project.graph.nodes.iter().find(|n| n.id == cand.to_node)?;
+            let port_label = super::catalog::port_display_label(
+                &node.kind,
+                PortDirection::In,
+                &cand.to_port,
+                cand.port_kind,
+            );
+            Some((cand.to_node.clone(), port_label))
+        });
+        let mut row_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
+        let (_, area) = ui
+            .scroll()
+            .fill()
+            .p(theme.spacing.small)
+            .bg(theme.palette.rail)
+            .rounded(theme.radii.control)
+            .border(1.0, theme.palette.border)
+            .children_with_response(|ui| {
+                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                    for (lane, heading_key) in lanes {
+                        let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
+                        if lane_nodes.is_empty() {
+                            continue;
+                        }
+                        ui.text(heading_key.to_string())
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.palette.secondary_text);
+                        for meta in lane_nodes {
+                            let is_selected = selected_id == Some(meta.id.as_str());
+                            let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
+                            let kw_port = kw_target
+                                .as_ref()
+                                .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
+                            let base_aria = node_aria_label(meta, is_selected);
+                            let aria = if let Some(plabel) = kw_port {
+                                format!("{base_aria} · → {plabel}")
+                            } else {
+                                base_aria
+                            };
+                            let short_status = truncate_chars(&meta.status_line, 20);
+                            let label = if let Some(plabel) = kw_port {
+                                format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
+                            } else {
+                                format!("{:02}  {} · {}", meta.number, meta.title, short_status)
+                            };
+                            let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
+                                ui.button(&label)
+                                    .small()
+                                    .when(is_selected || kw_port.is_some(), |b| b.primary())
+                                    .when(!is_selected && kw_port.is_none(), |b| b.outline())
+                                    .w_fill()
+                                    .tab_stop(is_roving)
+                                    .aria_label(&aria)
+                                    .response()
+                            });
+                            if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
+                                ui.focus(&resp);
+                                self.pending_focus = None;
+                            }
+                            if resp.clicked() {
+                                self.roving_focus_id = Some(meta.id.clone());
+                                events.push(CanvasEvent::SelectNode {
+                                    id: meta.id.clone(),
+                                    focus_inspector: false,
+                                });
+                            }
+                            row_resps.push((meta.id.clone(), resp));
+                        }
+                    }
+                });
+            });
+        let any_row_focused = row_resps.iter().any(|(_, r)| r.focused());
+        let kw_consumed = self.handle_keyboard_wire_input(ui, can_edit_graph, any_row_focused, events);
+        if !kw_consumed && ui.input().preedit.is_empty() {
+            for (id, resp) in &row_resps {
+                if resp.focused() {
+                    self.handle_node_keyboard(ui, None, id, catalog, can_edit_graph, events);
+                    if ui.input().text.contains('/') {
+                        events.push(CanvasEvent::OpenSearch);
+                    }
+                }
+            }
+        }
+        self.viewport = area.rect();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handle_interactions(
+        &mut self,
+        ui: &mut Ui<'_>,
+        bg_resp: &Response,
+        node_resps: &[(String, Response)],
+        nodes_by_id: &HashMap<&str, &GraphNode>,
+        edges_snapshot: &[PaintedEdge],
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+        wheel_zoom: bool,
+        can_edit_graph: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let viewport = bg_resp.rect();
+        if viewport.w > 0.0 && viewport.h > 0.0 {
+            self.viewport = viewport;
+        }
+        let pointer = ui.input().pointer;
+        let pointer_over_overlay = self
+            .overlay_rect
+            .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        let pointer_in_viewport =
+            !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
+
+        // Cursor feedback for placement mode and active drag gestures.
+        if pointer_in_viewport {
+            if self.placing_kind.is_some() {
+                ui.set_cursor(CursorIcon::Crosshair);
+            } else if matches!(self.drag, Some(DragGesture::Pan { .. })) {
+                ui.set_cursor(CursorIcon::Grabbing);
+            }
+        }
+
+        // 0. Placement mode click / right-click cancel / Escape cancel.
+        if let Some(kind) = self.placing_kind.clone() {
+            if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                self.placing_kind = None;
+                events.push(CanvasEvent::CancelPlacement);
+                return;
+            }
+            if pointer_in_viewport && ui.input().secondary {
+                self.placing_kind = None;
+                events.push(CanvasEvent::CancelPlacement);
+                return;
+            }
+            if can_edit_graph
+                && pointer_in_viewport
+                && ui.input().pressed
+                && let Some((px, py)) = pointer
+            {
+                let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
+                let xy = [snap_10(gx), snap_10(gy)];
+                self.placing_kind = None;
+                events.push(CanvasEvent::PlaceNodeAt { kind, xy });
+                return;
+            }
+            return;
+        }
+
+        // 0.5. Keyboard 2-step wiring owns keys ONLY when the canvas or a node has focus.
+        let canvas_focused = bg_resp.focused() || node_resps.iter().any(|(_, r)| r.focused());
+        if self.handle_keyboard_wire_input(ui, can_edit_graph, canvas_focused, events) {
+            return;
+        }
+
+        // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
+        // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
+        if let Some(pinch) = ui.pinch_on(bg_resp) {
+            let next = self.camera.zoom * pinch.factor;
+            self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
+            events.push(CanvasEvent::CameraChanged);
+        }
+
+        // 2. Mouse wheel over viewport: bare wheel zooms by default (22%..180%).
+        let scroll_y = ui.input().scroll;
+        let scroll_x = ui.input().scroll_x;
+        if pointer_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
+            let (px, py) = pointer.unwrap_or((viewport.x + viewport.w * 0.5, viewport.y + viewport.h * 0.5));
+            let lx = px - viewport.x;
+            let ly = py - viewport.y;
+            if wheel_zoom || ui.input().command {
+                let factor = (-scroll_y / 240.0).clamp(-0.5, 0.5).exp();
+                let next = self.camera.zoom * factor;
+                self.camera.zoom_at(lx, ly, next);
+            } else {
+                self.camera.pan_x = (self.camera.pan_x - scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
+                self.camera.pan_y = (self.camera.pan_y - scroll_y).clamp(-PAN_LIMIT, PAN_LIMIT);
+            }
+            events.push(CanvasEvent::CameraChanged);
+        }
+
+        // 3. Keyboard navigation & Delete on focused node or selected edge.
+        if self.inline_rename.is_none() && ui.input().preedit.is_empty() {
+            let mut any_node_focused = false;
+            for (id, resp) in node_resps {
+                if resp.focused() {
+                    any_node_focused = true;
+                    self.roving_focus_id = Some(id.clone());
+                    self.handle_node_keyboard(ui, Some(resp), id, catalog, can_edit_graph, events);
+                    self.handle_canvas_shortcuts(ui, selected_id, events);
+                }
+            }
+            if !any_node_focused && bg_resp.focused() {
+                self.handle_canvas_shortcuts(ui, selected_id, events);
+            }
+            let delete_owned_by_canvas = can_edit_graph && !any_node_focused && bg_resp.focused();
+            if delete_owned_by_canvas
+                && self.selected_edge.is_some()
+                && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
+            {
+                if let Some(edge_key) = self.selected_edge.take() {
+                    events.push(CanvasEvent::DeleteEdge(edge_key));
+                }
+            } else if delete_owned_by_canvas
+                && !self.multi_selected.is_empty()
+                && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
+            {
+                events.push(CanvasEvent::DeleteMultiSelected);
+            }
+        }
+
+        // 3.5. Empty-canvas double-click opens Add Node dialog for immediate placement.
+        if can_edit_graph
+            && !pointer_over_overlay
+            && self.drag.is_none()
+            && self.inline_rename.is_none()
+            && bg_resp.double_clicked()
+            && let Some((px, py)) = pointer
+        {
+            let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
+            events.push(CanvasEvent::EmptyDoubleClick {
+                xy: [snap_10(gx), snap_10(gy)],
+            });
+            return;
+        }
+
+        // 4. Start drag gestures:
+        //    (a) Middle-button pan ALWAYS works anywhere in viewport — even over a node card!
+        //    (b) Selected edge red × button click deletes edge immediately.
+        //    (c) Node card press -> hit-test Port / Toggle / Title / Body.
+        //    (d) Edge press -> selects edge & closes inspector.
+        //    (e) Shift + empty press -> Marquee box multi-selection.
+        //    (f) Empty press -> Pan.
+        let mut handled_press = false;
+        if self.drag.is_none() && pointer_in_viewport && ui.input().middle_pressed
+            && let Some(ptr) = pointer
+        {
+            handled_press = true;
+            self.drag = Some(DragGesture::Pan {
+                start_pointer: ptr,
+                start_pan: (self.camera.pan_x, self.camera.pan_y),
+                moved: false,
+                middle: true,
+            });
+        }
+
+        // Check selected edge midpoint red × button before node/background presses.
+        if !handled_press
+            && can_edit_graph
+            && !pointer_over_overlay
+            && self.drag.is_none()
+            && pointer_in_viewport
+            && ui.input().pressed
+            && let Some((px, py)) = pointer
+            && let Some(sel_edge) = &self.selected_edge
+        {
+            let lx = px - viewport.x;
+            let ly = py - viewport.y;
+            if let Some(pe) = edges_snapshot.iter().find(|e| e.key == *sel_edge) {
+                let (mx, my) = edge_midpoint_local(pe, self.camera);
+                if (lx - mx).hypot(ly - my) <= 14.0 {
+                    handled_press = true;
+                    let key = sel_edge.clone();
+                    self.selected_edge = None;
+                    events.push(CanvasEvent::DeleteEdge(key));
+                }
+            }
+        }
+
+        if !handled_press && self.drag.is_none() && !pointer_over_overlay {
+            for (id, resp) in node_resps {
+                if resp.pressed()
+                    && let Some(ptr) = pointer
+                    && let Some(node) = nodes_by_id.get(id.as_str())
+                {
+                    handled_press = true;
+                    self.selected_edge = None;
+                    self.roving_focus_id = Some(id.clone());
+                    let (gx, gy) = self.camera.local_to_graph(ptr.0 - viewport.x, ptr.1 - viewport.y);
+                    let card_x = gx - node.xy[0] as f32;
+                    let card_y = gy - node.xy[1] as f32;
+                    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+                    match hit_test_card(card_x, card_y, in_ports.len(), out_ports.len()) {
+                        CardHitZone::Port { dir, index } if can_edit_graph => {
+                            let port_spec = match dir {
+                                PortDirection::In => &in_ports[index],
+                                PortDirection::Out => &out_ports[index],
+                            };
+                            self.drag = Some(DragGesture::Wire(WireDragState {
+                                from_node: id.clone(),
+                                from_port: port_spec.id.to_owned(),
+                                from_dir: dir,
+                                port_kind: port_spec.kind,
+                                current_graph: (gx, gy),
+                            }));
+                        }
+                        CardHitZone::Toggle if can_edit_graph => {
+                            events.push(CanvasEvent::ToggleNode { id: id.clone() });
+                        }
+                        CardHitZone::Title => {
+                            self.drag = Some(DragGesture::Node {
+                                id: id.clone(),
+                                start_pointer: ptr,
+                                start_xy: node.xy,
+                                hit_title: true,
+                                moved: false,
+                            });
+                        }
+                        CardHitZone::Body | CardHitZone::Port { .. } | CardHitZone::Toggle => {
+                            self.drag = Some(DragGesture::Node {
+                                id: id.clone(),
+                                start_pointer: ptr,
+                                start_xy: node.xy,
+                                hit_title: false,
+                                moved: false,
+                            });
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        if !handled_press && self.drag.is_none() && !pointer_over_overlay && bg_resp.pressed()
+            && let Some(ptr) = pointer
+        {
+            let lx = ptr.0 - viewport.x;
+            let ly = ptr.1 - viewport.y;
+            if let Some(hit_edge) = hit_test_edges(edges_snapshot, self.camera, lx, ly) {
+                self.selected_edge = Some(hit_edge);
+                self.multi_selected.clear();
+                self.pending_canvas_focus = true;
+                ui.focus(bg_resp);
+                events.push(CanvasEvent::ClearSelection);
+            } else if ui.input().shift {
+                self.selected_edge = None;
+                self.drag = Some(DragGesture::Marquee {
+                    start_local: (lx, ly),
+                    current_local: (lx, ly),
+                });
+            } else {
+                self.drag = Some(DragGesture::Pan {
+                    start_pointer: ptr,
+                    start_pan: (self.camera.pan_x, self.camera.pan_y),
+                    moved: false,
+                    middle: false,
+                });
+            }
+        }
+
+        // 5. Continue or finish active drag gesture.
+        if let Some(gesture) = self.drag.clone() {
+            match gesture {
+                DragGesture::Pan { start_pointer, start_pan, mut moved, middle } => {
+                    let still_down = if middle { ui.input().middle_down } else { ui.input().down };
+                    if let Some(ptr) = pointer {
+                        let dx = ptr.0 - start_pointer.0;
+                        let dy = ptr.1 - start_pointer.1;
+                        if dx.hypot(dy) > 3.0 {
+                            moved = true;
+                        }
+                        if still_down && moved {
+                            self.camera.pan_x = (start_pan.0 + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
+                            self.camera.pan_y = (start_pan.1 + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
+                            events.push(CanvasEvent::CameraChanged);
+                        }
+                    }
+                    if still_down {
+                        self.drag = Some(DragGesture::Pan { start_pointer, start_pan, moved, middle });
+                    } else {
+                        self.drag = None;
+                        if !middle && !moved {
+                            self.selected_edge = None;
+                            self.multi_selected.clear();
+                            events.push(CanvasEvent::ClearSelection);
+                        }
+                    }
+                }
+                DragGesture::Node { id, start_pointer, start_xy, hit_title, mut moved } => {
+                    let still_down = ui.input().down;
+                    let mut target_xy = start_xy;
+                    if let Some(ptr) = pointer {
+                        let dx = ptr.0 - start_pointer.0;
+                        let dy = ptr.1 - start_pointer.1;
+                        if can_edit_graph && dx.hypot(dy) > 4.0 {
+                            moved = true;
+                        }
+                        if moved {
+                            let gx = (dx / self.camera.zoom).round() as i32;
+                            let gy = (dy / self.camera.zoom).round() as i32;
+                            target_xy = [start_xy[0] + gx, start_xy[1] + gy];
+                        }
+                    }
+                    if still_down {
+                        if moved {
+                            events.push(CanvasEvent::MoveNodePreview { id: id.clone(), xy: target_xy });
+                        }
+                        self.drag = Some(DragGesture::Node { id, start_pointer, start_xy, hit_title, moved });
+                    } else {
+                        self.drag = None;
+                        if moved {
+                            events.push(CanvasEvent::CommitNodeMove {
+                                id,
+                                from_xy: start_xy,
+                                to_xy: target_xy,
+                            });
+                        } else if hit_title && can_edit_graph {
+                            let current_title = catalog
+                                .iter()
+                                .find(|m| m.id == id)
+                                .map(|m| m.title.clone())
+                                .unwrap_or_default();
+                            self.inline_rename = Some(InlineRenameState {
+                                node_id: id,
+                                original: current_title.clone(),
+                                text: current_title,
+                                needs_focus: true,
+                                was_focused: false,
+                            });
+                        } else {
+                            self.multi_selected.clear();
+                            events.push(CanvasEvent::SelectNode { id, focus_inspector: false });
+                        }
+                    }
+                }
+                DragGesture::Wire(mut wire) => {
+                    let still_down = ui.input().down;
+                    if let Some((px, py)) = pointer {
+                        wire.current_graph = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
+                    }
+                    if still_down {
+                        self.drag = Some(DragGesture::Wire(wire));
+                    } else {
+                        self.drag = None;
+                        // Releasing while locked, over the overlay drawer, or outside the viewport
+                        // cancels the wire preview instead of committing or triggering Link Release.
+                        if can_edit_graph && pointer_in_viewport {
+                            // Find nearest visible compatible port within magnetic snap radius
+                            // (excluding ports outside the viewport or covered by the overlay drawer).
+                            if let Some((target_node, target_port)) = find_nearest_compatible_port_visible(
+                                nodes_by_id,
+                                &wire,
+                                WIRE_SNAP_RADIUS,
+                                self.camera,
+                                viewport,
+                                self.overlay_rect,
+                            ) {
+                                let (from_node, from_port, to_node, to_port) = match wire.from_dir {
+                                    PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
+                                    PortDirection::In => (target_node, target_port, wire.from_node, wire.from_port),
+                                };
+                                events.push(CanvasEvent::ConnectPorts {
+                                    from_node,
+                                    from_port,
+                                    to_node,
+                                    to_port,
+                                });
+                            } else {
+                                // Link Release: dropped onto empty space inside the unobstructed canvas!
+                                events.push(CanvasEvent::LinkRelease(LinkReleaseFilter {
+                                    from_node: wire.from_node,
+                                    from_port: wire.from_port,
+                                    dragged_from: wire.from_dir,
+                                    port_kind: wire.port_kind,
+                                    drop_graph_xy: [
+                                        snap_10(wire.current_graph.0),
+                                        snap_10(wire.current_graph.1),
+                                    ],
+                                }));
+                            }
+                        }
+                    }
+                }
+                DragGesture::Marquee { start_local, mut current_local } => {
+                    let still_down = ui.input().down;
+                    if let Some((px, py)) = pointer {
+                        current_local = (px - viewport.x, py - viewport.y);
+                    }
+                    let rx0 = start_local.0.min(current_local.0);
+                    let ry0 = start_local.1.min(current_local.1);
+                    let rx1 = start_local.0.max(current_local.0);
+                    let ry1 = start_local.1.max(current_local.1);
+                    if still_down {
+                        self.drag = Some(DragGesture::Marquee { start_local, current_local });
+                    } else {
+                        self.drag = None;
+                        self.multi_selected.clear();
+                        for node in nodes_by_id.values() {
+                            let (nw, nh) = node_card_size(&node.kind);
+                            let (nx0, ny0) = self.camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
+                            let nx1 = nx0 + nw * self.camera.zoom;
+                            let ny1 = ny0 + nh * self.camera.zoom;
+                            if nx1 >= rx0 && nx0 <= rx1 && ny1 >= ry0 && ny0 <= ry1 {
+                                self.multi_selected.insert(node.id.clone());
+                            }
+                        }
+                        if !self.multi_selected.is_empty() {
+                            self.pending_canvas_focus = true;
+                            ui.focus(bg_resp);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_node_keyboard(
+        &mut self,
+        ui: &mut Ui<'_>,
+        canvas_resp: Option<&Response>,
+        current_id: &str,
+        catalog: &[NodeMeta],
+        can_edit_graph: bool,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let Some(pos) = catalog.iter().position(|m| m.id == current_id) else {
+            return;
+        };
+        let pressed = |ui: &mut Ui<'_>, key: Key| -> bool {
+            if let Some(resp) = canvas_resp {
+                ui.key_pressed_on(resp, key)
+            } else {
+                ui.take_key(key)
+            }
+        };
+        if pressed(ui, Key::Right) || pressed(ui, Key::Down) {
+            if pos + 1 < catalog.len() {
+                let next_id = catalog[pos + 1].id.clone();
+                self.request_focus_node(next_id.clone());
+                events.push(CanvasEvent::FocusNode(next_id));
+            }
+        } else if pressed(ui, Key::Left) || pressed(ui, Key::Up) {
+            if pos > 0 {
+                let prev_id = catalog[pos - 1].id.clone();
+                self.request_focus_node(prev_id.clone());
+                events.push(CanvasEvent::FocusNode(prev_id));
+            }
+        } else if pressed(ui, Key::Enter) || pressed(ui, Key::Space) {
+            events.push(CanvasEvent::SelectNode {
+                id: current_id.to_owned(),
+                focus_inspector: true,
+            });
+        } else if can_edit_graph && (pressed(ui, Key::Delete) || pressed(ui, Key::Backspace)) {
+            events.push(CanvasEvent::DeleteNode(current_id.to_owned()));
+        } else if pressed(ui, Key::Escape) {
+            events.push(CanvasEvent::CloseDrawer);
+        }
+    }
+
+    fn handle_canvas_shortcuts(&self, ui: &mut Ui<'_>, selected_id: Option<&str>, events: &mut Vec<CanvasEvent>) {
+        // Check character shortcuts (+, -, 0, /, ., c) without stealing IME input.
+        let text = ui.input().text.clone();
+        if text.contains('/') {
+            events.push(CanvasEvent::OpenSearch);
+        } else if text.contains('+') || text.contains('=') {
+            events.push(CanvasEvent::ZoomIn);
+        } else if text.contains('-') {
+            events.push(CanvasEvent::ZoomOut);
+        } else if text.contains('0') {
+            events.push(CanvasEvent::FitView);
+        } else if text.contains('.') && selected_id.is_some() {
+            events.push(CanvasEvent::CenterSelection);
+        } else if (text.contains('c') || text.contains('C'))
+            && let Some(id) = selected_id.or(self.roving_focus_id.as_deref())
+        {
+            events.push(CanvasEvent::StartKeyboardWire(id.to_owned()));
+        }
+    }
+}
+
+/// Finds the nearest compatible target port within `max_radius` (graph px), sorted by distance.
+pub fn find_nearest_compatible_port(
+    nodes_by_id: &HashMap<&str, &GraphNode>,
+    wire: &WireDragState,
+    max_radius: f32,
+) -> Option<(String, String)> {
+    find_nearest_compatible_port_inner(nodes_by_id, wire, max_radius, None)
+}
+
+/// Finds the nearest visible compatible target port within `max_radius` (graph px),
+/// skipping candidates outside `viewport` or covered by `overlay_rect`.
+fn find_nearest_compatible_port_visible(
+    nodes_by_id: &HashMap<&str, &GraphNode>,
+    wire: &WireDragState,
+    max_radius: f32,
+    camera: Camera,
+    viewport: Rect,
+    overlay_rect: Option<Rect>,
+) -> Option<(String, String)> {
+    find_nearest_compatible_port_inner(
+        nodes_by_id,
+        wire,
+        max_radius,
+        Some((camera, viewport, overlay_rect)),
+    )
+}
+
+fn find_nearest_compatible_port_inner(
+    nodes_by_id: &HashMap<&str, &GraphNode>,
+    wire: &WireDragState,
+    max_radius: f32,
+    visibility: Option<(Camera, Rect, Option<Rect>)>,
+) -> Option<(String, String)> {
+    let target_dir = match wire.from_dir {
+        PortDirection::Out => PortDirection::In,
+        PortDirection::In => PortDirection::Out,
+    };
+    let mut best: Option<(f32, String, String)> = None;
+    for node in nodes_by_id.values() {
+        if node.id == wire.from_node {
+            continue;
+        }
+        let (in_ports, out_ports) = ports_for_kind(&node.kind);
+        let ports = match target_dir {
+            PortDirection::In => in_ports,
+            PortDirection::Out => out_ports,
+        };
+        for (idx, p) in ports.iter().enumerate() {
+            if p.kind != wire.port_kind {
+                continue;
+            }
+            let (lx, ly) = port_center_local(target_dir, idx);
+            let gx = node.xy[0] as f32 + lx;
+            let gy = node.xy[1] as f32 + ly;
+            if let Some((camera, viewport, overlay_rect)) = visibility {
+                let (vx, vy) = camera.graph_to_local(gx, gy);
+                let wx = viewport.x + vx;
+                let wy = viewport.y + vy;
+                if !viewport.contains(wx, wy)
+                    || overlay_rect.is_some_and(|ov| ov.contains(wx, wy))
+                {
+                    continue;
+                }
+            }
+            let dist = (wire.current_graph.0 - gx).hypot(wire.current_graph.1 - gy);
+            if dist <= max_radius && best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
+                best = Some((dist, node.id.clone(), p.id.to_owned()));
+            }
+        }
+    }
+    best.map(|(_, nid, pid)| (nid, pid))
+}
+
+/// Accessible label carrying number, name, destination, status line, confirm requirement, and selection.
+pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
+    let sel = if selected { ng::STATUS_SELECTED } else { ng::STATUS_NOT_SELECTED };
+    let state_desc = if meta.needs_confirm {
+        format!("{} ({})", meta.status_line, ng::stage2::STATUS_CONFIRM_ARIA)
+    } else {
+        meta.status_line.clone()
+    };
+    tr!(
+        ng::NODE_ARIA,
+        number = format!("{:02}", meta.number),
+        name = meta.title.as_str(),
+        destination = meta.destination.as_str(),
+        state = state_desc,
+        selected = sel.to_string()
+    )
+    .to_string()
+}
+
+/// Port color from screen rules (Audio = teal, Text = purple).
+pub fn port_color(kind: PortKind, theme: &SegalTheme) -> Color {
+    port_kind_color(kind, theme)
+}
+
+/// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
+/// transformed graph container.
+#[allow(clippy::too_many_arguments)]
+fn render_node_widget(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    node: &GraphNode,
+    meta: &NodeMeta,
+    selected: bool,
+    multi_selected: bool,
+    roving_tab_stop: bool,
+    show_detail: bool,
+    connected_in: &BTreeSet<(&str, &str)>,
+    connected_out: &BTreeSet<(&str, &str)>,
+    active_wire: Option<&WireDragState>,
+    kb_wire: Option<&KeyboardWireState>,
+) -> Response {
+    let aria = node_aria_label(meta, selected);
+    let (in_specs, out_specs) = ports_for_kind(&node.kind);
+    let card_h = card_height(in_specs.len(), out_specs.len());
+    let (icon_glyph, icon_color) = kind_visual(&node.kind, theme);
+
+    let build_port_visual = |dir: PortDirection, port_id: &str, pkind: PortKind| -> PortVisualState {
+        if let Some(kw) = kb_wire
+            && let Some(cand) = kw.current()
+        {
+            if dir == PortDirection::In && cand.to_node == node.id && cand.to_port == port_id {
+                return PortVisualState::KeyboardTarget;
+            }
+            if dir == PortDirection::In && node.id != kw.from_node && pkind == cand.port_kind {
+                return PortVisualState::Compatible;
+            }
+            if !(dir == PortDirection::Out && node.id == kw.from_node && port_id == cand.from_port) {
+                return PortVisualState::Incompatible;
+            }
+        }
+        if let Some(w) = active_wire {
+            let is_origin = w.from_node == node.id && w.from_dir == dir && w.from_port == port_id;
+            if is_origin {
+                return PortVisualState::Compatible;
+            }
+            let opposite_dir = w.from_dir != dir;
+            if node.id != w.from_node && opposite_dir && pkind == w.port_kind {
+                return PortVisualState::Compatible;
+            }
+            return PortVisualState::Incompatible;
+        }
+        PortVisualState::Normal
+    };
+
+    let in_owned: Vec<(String, String, Color, bool, PortVisualState)> = in_specs
+        .iter()
+        .map(|p| {
+            (
+                p.id.to_owned(),
+                port_display_label(&node.kind, PortDirection::In, p.id, p.kind),
+                port_kind_color(p.kind, theme),
+                connected_in.contains(&(node.id.as_str(), p.id)),
+                build_port_visual(PortDirection::In, p.id, p.kind),
+            )
+        })
+        .collect();
+    let out_owned: Vec<(String, String, Color, bool, PortVisualState)> = out_specs
+        .iter()
+        .map(|p| {
+            (
+                p.id.to_owned(),
+                port_display_label(&node.kind, PortDirection::Out, p.id, p.kind),
+                port_kind_color(p.kind, theme),
+                connected_out.contains(&(node.id.as_str(), p.id)),
+                build_port_visual(PortDirection::Out, p.id, p.kind),
+            )
+        })
+        .collect();
+
+    let title = meta.title.clone();
+    let level = meta.level;
+    let status_line = meta.status_line.clone();
+    let card_state = meta.card_state;
+    let toggle_on = meta.enabled;
+    let needs_confirm = meta.needs_confirm;
+    let theme_copy = *theme;
+
+    let mut result = None;
+    ui.column()
+        .absolute()
+        .left(node.xy[0] as f32 - PORT_OVERHANG)
+        .top(node.xy[1] as f32)
+        .children(|ui| {
+            let mut canvas = ui
+                .canvas(CARD_WIDGET_WIDTH, card_h)
+                .aria_role(Role::Button)
+                .aria_label(&aria)
+                .rounded(theme.radii.control);
+            // Roving Tabindex: only the active node registers as focusable/Tab stop,
+            // so Tab crosses the entire graph in one stop while Arrow keys move node-by-node.
+            if roving_tab_stop {
+                canvas = canvas.keys(&NODE_KEYS);
+            }
+            let resp = canvas.paint(move |p| {
+                let hovered = p.response().hovered();
+                let focused = p.response().focused();
+                let in_ports: Vec<CardPortSpec<'_>> = in_owned
+                    .iter()
+                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                        id: id.as_str(),
+                        label: label.as_str(),
+                        color: *color,
+                        connected: *connected,
+                        state: *state,
+                    })
+                    .collect();
+                let out_ports: Vec<CardPortSpec<'_>> = out_owned
+                    .iter()
+                    .map(|(id, label, color, connected, state)| CardPortSpec {
+                        id: id.as_str(),
+                        label: label.as_str(),
+                        color: *color,
+                        connected: *connected,
+                        state: *state,
+                    })
+                    .collect();
+
+                let spec = CardFrameSpec {
+                    title: &title,
+                    icon_color,
+                    needs_confirm_badge: needs_confirm,
+                    toggle_on,
+                    inactive_dimmed: card_state.is_dimmed(),
+                    selected,
+                    multi_selected,
+                    hovered,
+                    focused,
+                    show_detail,
+                    status_tone: card_state.tone(),
+                    status_text: &status_line,
+                    level_meter: level,
+                    in_ports: &in_ports,
+                    out_ports: &out_ports,
+                };
+                paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
+            });
+            result = Some(resp);
+        });
+    result.expect("node widget rendered")
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// Precomputed edge geometry in graph space using exact per-port positions.
+struct PaintedEdge {
+    key: EdgeKey,
+    from: (f32, f32),
+    to: (f32, f32),
+    color: Color,
+    flowing: bool,
+    selected: bool,
+    highlighted: bool,
+}
+
+fn build_painted_edge(
+    edge: &GraphEdge,
+    nodes: &HashMap<&str, &GraphNode>,
+    metas: &HashMap<&str, &NodeMeta>,
+    selected_node: Option<&str>,
+    selected_edge: Option<&EdgeKey>,
+    emergency_stopped: bool,
+    theme: &SegalTheme,
+) -> Option<PaintedEdge> {
+    let from_node = nodes.get(edge.from[0].as_str())?;
+    let to_node = nodes.get(edge.to[0].as_str())?;
+    let (_, out_ports) = ports_for_kind(&from_node.kind);
+    let kind = out_ports
+        .iter()
+        .find(|p| p.id == edge.from[1])
+        .map_or(PortKind::Text, |p| p.kind);
+
+    let from_pos = port_graph_position(from_node, PortDirection::Out, &edge.from[1])?;
+    let to_pos = port_graph_position(to_node, PortDirection::In, &edge.to[1])?;
+
+    let from_running = metas
+        .get(from_node.id.as_str())
+        .is_some_and(|m| m.card_state == NodeCardState::Running);
+    let to_running = metas
+        .get(to_node.id.as_str())
+        .is_some_and(|m| m.card_state == NodeCardState::Running);
+    let flowing = !emergency_stopped && edge.is_enabled() && from_running && to_running;
+
+    let key = EdgeKey::from_edge(edge);
+    let is_selected_edge = selected_edge.is_some_and(|se| *se == key);
+    let highlighted = is_selected_edge
+        || selected_node.is_some_and(|sel| sel == from_node.id || sel == to_node.id);
+
+    let base_color = port_kind_color(kind, theme);
+    let color = if is_selected_edge {
+        base_color
+    } else if !flowing {
+        base_color.alpha(0.28)
+    } else if highlighted {
+        base_color
+    } else {
+        base_color.alpha(0.84)
+    };
+
+    Some(PaintedEdge {
+        key,
+        from: from_pos,
+        to: to_pos,
+        color,
+        flowing,
+        selected: is_selected_edge,
+        highlighted,
+    })
+}
+
+fn bezier_controls(x0: f32, y0: f32, x1: f32, y1: f32, zoom: f32) -> ((f32, f32), (f32, f32)) {
+    let dx = ((x1 - x0).abs() * 0.45).max(44.0 * zoom);
+    ((x0 + dx, y0), (x1 - dx, y1))
+}
+
+fn eval_cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let tt = t * t;
+    let uu = u * u;
+    let uuu = uu * u;
+    let ttt = tt * t;
+    let x = uuu * p0.0 + 3.0 * uu * t * p1.0 + 3.0 * u * tt * p2.0 + ttt * p3.0;
+    let y = uuu * p0.1 + 3.0 * uu * t * p1.1 + 3.0 * u * tt * p2.1 + ttt * p3.1;
+    (x, y)
+}
+
+fn edge_midpoint_local(edge: &PaintedEdge, camera: Camera) -> (f32, f32) {
+    let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
+    let p3 = camera.graph_to_local(edge.to.0, edge.to.1);
+    let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
+    eval_cubic(p0, p1, p2, p3, 0.5)
+}
+
+fn point_to_segment_distance(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq <= f32::EPSILON {
+        return (px - a.0).hypot(py - a.1);
+    }
+    let t = (((px - a.0) * dx + (py - a.1) * dy) / len_sq).clamp(0.0, 1.0);
+    let proj_x = a.0 + t * dx;
+    let proj_y = a.1 + t * dy;
+    (px - proj_x).hypot(py - proj_y)
+}
+
+fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Option<EdgeKey> {
+    const HIT_DIST: f32 = 10.0;
+    const MAX_ERROR: f32 = 0.5;
+    let mut best: Option<(f32, EdgeKey)> = None;
+    for edge in edges {
+        let p0 = camera.graph_to_local(edge.from.0, edge.from.1);
+        let p3 = camera.graph_to_local(edge.to.0, edge.to.1);
+        let (p1, p2) = bezier_controls(p0.0, p0.1, p3.0, p3.1, camera.zoom);
+        let mut min_d = f32::INFINITY;
+        let mut prev = p0;
+        // A chord over 1/n has error <= max |B''| / (8 n²). The cubic's
+        // second derivative is linear, so the endpoint norms bound it in screen pixels.
+        let second = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+            6.0 * (a.0 - 2.0 * b.0 + c.0).hypot(a.1 - 2.0 * b.1 + c.1)
+        };
+        let bound = second(p0, p1, p2).max(second(p1, p2, p3));
+        let samples = (bound / (8.0 * MAX_ERROR)).sqrt().ceil().max(1.0) as usize;
+        for step in 1..=samples {
+            let t = step as f32 / samples as f32;
+            let cur = eval_cubic(p0, p1, p2, p3, t);
+            min_d = min_d.min(point_to_segment_distance(lx, ly, prev, cur));
+            prev = cur;
+        }
+        if min_d <= HIT_DIST && best.as_ref().is_none_or(|(bd, _)| min_d < *bd) {
+            best = Some((min_d, edge.key.clone()));
+        }
+    }
+    best.map(|(_, k)| k)
+}
+
+fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, color: Color) {
+    let spacing = 32.0 * camera.zoom;
+    if spacing < 10.0 || vw <= 0.0 || vh <= 0.0 {
+        return;
+    }
+    let start_x = camera.pan_x.rem_euclid(spacing);
+    let start_y = camera.pan_y.rem_euclid(spacing);
+    let dot = (1.5 * camera.zoom).clamp(1.0, 2.5);
+    let mut y = start_y;
+    while y < vh {
+        let mut x = start_x;
+        while x < vw {
+            p.rect(Rect::new(x, y, dot, dot), color);
+            x += spacing;
+        }
+        y += spacing;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_edge(
+    p: &mut cpui::Painter<'_>,
+    edge: &PaintedEdge,
+    camera: Camera,
+    vw: f32,
+    vh: f32,
+    dash_phase: f32,
+    animate_edges: bool,
+    danger_color: Color,
+) {
+    let (x0, y0) = camera.graph_to_local(edge.from.0, edge.from.1);
+    let (x1, y1) = camera.graph_to_local(edge.to.0, edge.to.1);
+
+    let min_x = x0.min(x1);
+    let max_x = x0.max(x1);
+    let min_y = y0.min(y1);
+    let max_y = y0.max(y1);
+    if max_x < -CULL_MARGIN || min_x > vw + CULL_MARGIN || max_y < -CULL_MARGIN || min_y > vh + CULL_MARGIN {
+        return;
+    }
+
+    let clamp = |v: f32| v.clamp(-MAX_SAFE_PATH_COORD, MAX_SAFE_PATH_COORD);
+    let (x0, y0, x1, y1) = (clamp(x0), clamp(y0), clamp(x1), clamp(y1));
+    let ((cx0, cy0), (cx1, cy1)) = bezier_controls(x0, y0, x1, y1, camera.zoom);
+    let mut path = Path::new();
+    path.move_to(x0, y0)
+        .cubic_to(clamp(cx0), clamp(cy0), clamp(cx1), clamp(cy1), x1, y1);
+
+    let width = if edge.selected {
+        (3.6 * camera.zoom).clamp(2.4, 4.6)
+    } else if edge.highlighted {
+        (2.6 * camera.zoom).clamp(1.8, 3.6)
+    } else {
+        (2.0 * camera.zoom).clamp(1.3, 3.0)
+    };
+
+    if animate_edges && edge.flowing && !edge.selected && camera.zoom >= LOD_DETAIL_THRESHOLD {
+        // Single flowing dashed Bezier stroke (only when flowing animation is enabled).
+        let scale = camera.zoom.clamp(0.5, 1.5);
+        let dashes = [9.0 * scale, 5.0 * scale];
+        p.stroke_path(
+            &path,
+            StrokeStyle::new(width).cap(LineCap::Round).dash(&dashes, -dash_phase * scale),
+            edge.color,
+        );
+    } else {
+        p.stroke_path(&path, StrokeStyle::new(width).cap(LineCap::Round), edge.color);
+    }
+
+    // Selected edge shows red × delete handle at midpoint (t = 0.5).
+    if edge.selected {
+        let (mx, my) = eval_cubic((x0, y0), (cx0, cy0), (cx1, cy1), (x1, y1), 0.5);
+        let r = 10.5;
+        p.rounded(Rect::new(mx - r, my - r, r * 2.0, r * 2.0), r, danger_color);
+        let mut x_path = Path::new();
+        x_path
+            .move_to(mx - 4.0, my - 4.0)
+            .line_to(mx + 4.0, my + 4.0)
+            .move_to(mx + 4.0, my - 4.0)
+            .line_to(mx - 4.0, my + 4.0);
+        p.stroke_path(
+            &x_path,
+            StrokeStyle::new(1.8).cap(LineCap::Round),
+            Color::hex(0xffffff),
+        );
+    }
+}
+
+fn paint_temp_wire(
+    p: &mut cpui::Painter<'_>,
+    from_g: (f32, f32),
+    to_g: (f32, f32),
+    color: Color,
+    camera: Camera,
+) {
+    let (x0, y0) = camera.graph_to_local(from_g.0, from_g.1);
+    let (x1, y1) = camera.graph_to_local(to_g.0, to_g.1);
+    let ((cx0, cy0), (cx1, cy1)) = bezier_controls(x0, y0, x1, y1, camera.zoom);
+    let mut path = Path::new();
+    path.move_to(x0, y0).cubic_to(cx0, cy0, cx1, cy1, x1, y1);
+    let scale = camera.zoom.clamp(0.6, 1.5);
+    let dashes = [7.0 * scale, 5.0 * scale];
+    p.stroke_path(
+        &path,
+        StrokeStyle::new((2.4 * camera.zoom).clamp(1.6, 3.4))
+            .cap(LineCap::Round)
+            .dash(&dashes, 0.0),
+        color,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use astarot_core::controller::messages::plan::view_state::SavedViewport;
+    use cpui::{App, Context, Offscreen};
+
+    fn sample_project() -> Project {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        Project::from_config(&config)
+    }
+
+    #[test]
+    fn reveal_node_reaches_max_coordinate_at_max_zoom_and_persists_pan() {
+        let mut cam = Camera { zoom: ZOOM_MAX, pan_x: 0.0, pan_y: 0.0 };
+        let node = GraphNode {
+            id: "far".into(),
+            kind: "core.mic".into(),
+            version: 1,
+            xy: [50_000, 50_000],
+            settings: std::collections::BTreeMap::new(),
+        };
+        let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
+        assert!(cam.reveal_node_in_bounds(&node, bounds));
+        let (nw, nh) = node_card_size(&node.kind);
+        let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
+        assert!(x0 >= 0.0 && x0 + nw * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
+        assert!(y0 >= 0.0 && y0 + nh * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");
+        // Persisting through SavedViewport::sanitized keeps the same pan without clipping to ±50_000.
+        let saved = SavedViewport { zoom: cam.zoom, pan: [cam.pan_x, cam.pan_y] }.sanitized().unwrap();
+        assert!((saved.pan[0] - cam.pan_x).abs() < 0.5);
+        assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
+    }
+
+    #[test]
+    fn vertical_mode_updates_viewport_commits_active_drag_and_opens_search_on_slash() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_project();
+        project.set_node_xy("in.mic", [140, 120]);
+        let catalog = super::super::search::build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+            events: Vec<CanvasEvent>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false));
+            }
+        }
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, events: Vec::new() };
+        // Simulate an active node drag carried over from wide mode before resizing to vertical mode.
+        host.canvas.drag = Some(DragGesture::Node {
+            id: "in.mic".into(),
+            start_pointer: (0.0, 0.0),
+            start_xy: [24, 36],
+            moved: true,
+            hit_title: false,
+        });
+        host.canvas.request_focus_node("in.mic".into());
+
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540.0, 620.0, 1.0).unwrap();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.canvas.viewport.w > 100.0 && host.canvas.viewport.h > 100.0, "vertical mode must update viewport");
+        assert!(
+            host.events.iter().any(|e| matches!(
+                e,
+                CanvasEvent::CommitNodeMove { id, from_xy: [24, 36], to_xy: [140, 120] } if id == "in.mic"
+            )),
+            "switching to vertical mode mid-drag must commit move for Undo, got: {:?}",
+            host.events
+        );
+
+        // Next frames: node has focus, pressing '/' opens search in vertical mode.
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.text = "/".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(
+            host.events.contains(&CanvasEvent::OpenSearch),
+            "vertical mode focused node must open search on '/', got: {:?}",
+            host.events
+        );
+    }
+
+    #[test]
+    fn pinch_zoom_keeps_local_pinch_center_fixed_when_viewport_is_offset() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        let catalog = super::super::search::build_node_catalog(&project);
+        let theme = SegalTheme::dark_studio();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            theme: SegalTheme,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                // Offset the canvas viewport away from (0, 0) just like the real top bar does.
+                ui.column().fill().pt(120.0).pl(80.0).children(|ui| {
+                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false);
+                });
+            }
+        }
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(900.0, 640.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let vp = host.canvas.viewport;
+        assert!(vp.x >= 79.0 && vp.y >= 119.0);
+        // Pinch at window coordinate (vp.x + 200, vp.y + 150) => local center (200, 150).
+        let local_cx = 200.0_f32;
+        let local_cy = 150.0_f32;
+        let gx_before = (local_cx - host.canvas.camera.pan_x) / host.canvas.camera.zoom;
+        let gy_before = (local_cy - host.canvas.camera.pan_y) / host.canvas.camera.zoom;
+        ctx.input.pinch = Some(cpui::Pinch { factor: 1.5, center: (vp.x + local_cx, vp.y + local_cy) });
+        let _ = ctx.frame(&mut target, &mut host);
+        let (lx_after, ly_after) = host.canvas.camera.graph_to_local(gx_before, gy_before);
+        assert!((lx_after - local_cx).abs() < 0.5, "pinch x drifted: {lx_after} vs {local_cx}");
+        assert!((ly_after - local_cy).abs() < 0.5, "pinch y drifted: {ly_after} vs {local_cy}");
+    }
+
+    #[test]
+    fn keyboard_wiring_lists_candidates_across_all_output_ports_of_talk_ai() {
+        let mut project = sample_project();
+        let talk_ai = project.graph.add_node("core.talk_ai", [300, 120]).unwrap();
+        let mut canvas = GraphCanvas::default();
+        assert!(canvas.start_keyboard_wire(&talk_ai, &project));
+        let kw = canvas.keyboard_wire.as_ref().expect("talk_ai must have keyboard wire candidates");
+        assert!(
+            kw.candidates.iter().any(|c| c.from_port == "audio" && c.port_kind == PortKind::Audio),
+            "must include audio output candidates: {:?}",
+            kw.candidates
+        );
+        assert!(
+            kw.candidates.iter().any(|c| c.from_port == "text" && c.port_kind == PortKind::Text),
+            "must include text output candidates: {:?}",
+            kw.candidates
+        );
+    }
+
+    #[test]
+    fn hit_test_edges_detects_long_diagonal_edge_midway_between_samples() {
+        let edge = PaintedEdge {
+            key: EdgeKey {
+                from_node: "a".into(),
+                from_port: "text".into(),
+                to_node: "b".into(),
+                to_port: "text".into(),
+            },
+            from: (0.0, 100.0),
+            to: (10000.0, 10100.0),
+            color: Color::hex(0xffffff),
+            flowing: true,
+            selected: false,
+            highlighted: false,
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        let (a, b) = bezier_controls(0.0, 100.0, 10000.0, 10100.0, cam.zoom);
+        let (x, y) = eval_cubic(edge.from, a, b, edge.to, 0.5 / 24.0);
+        assert!(hit_test_edges(&[edge], cam, x, y).is_some());
+    }
+
+    #[test]
+    fn hit_test_edges_detects_long_horizontal_edge_midway_between_samples() {
+        let edge = PaintedEdge {
+            key: EdgeKey {
+                from_node: "a".into(),
+                from_port: "text".into(),
+                to_node: "b".into(),
+                to_port: "text".into(),
+            },
+            from: (0.0, 100.0),
+            to: (2400.0, 100.0),
+            color: Color::hex(0xffffff),
+            flowing: true,
+            selected: false,
+            highlighted: false,
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        // Probe at x = 1250 (halfway between coarse sample points on a 2400px straight edge).
+        let hit = hit_test_edges(&[edge], cam, 1250.0, 103.0);
+        assert!(hit.is_some(), "segment distance check must hit long edges between sample points");
+    }
+
+    #[test]
+    fn snap_excludes_ports_hidden_behind_overlay_drawer() {
+        let project = sample_project();
+        let nodes_by_id: HashMap<&str, &GraphNode> =
+            project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let asr = nodes_by_id["asr.mic"];
+        let (px, py) = port_center_local(PortDirection::In, 0);
+        let gx = asr.xy[0] as f32 + px;
+        let gy = asr.xy[1] as f32 + py;
+        let wire = WireDragState {
+            from_node: "in.mic".into(),
+            from_port: "audio".into(),
+            from_dir: PortDirection::Out,
+            port_kind: PortKind::Audio,
+            current_graph: (gx - 12.0, gy),
+        };
+        let cam = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        let viewport = Rect::new(0.0, 0.0, 1280.0, 720.0);
+        // Without overlay, asr.mic:audio snaps.
+        assert_eq!(
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, None),
+            Some(("asr.mic".into(), "audio".into()))
+        );
+        // With an overlay covering asr.mic's input port, it is excluded from snap candidates.
+        let overlay = Rect::new(gx - 20.0, 0.0, 400.0, 720.0);
+        assert_eq!(
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, Some(overlay)),
+            None
+        );
+    }
+}

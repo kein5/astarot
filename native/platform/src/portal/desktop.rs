@@ -4,6 +4,13 @@ use std::path::{Path, PathBuf};
 
 const ORIGIN: &str = "app.portal";
 
+/// The same 256 px icon the Linux packages install. An AppImage or a tar
+/// archive installs nothing on the system, so the desktop file below would
+/// name an icon no theme can find and Wayland would show a blank taskbar
+/// slot. The window icon does not cover this: Wayland takes the icon from
+/// the desktop file, not from the window.
+const ICON_PNG: &[u8] = include_bytes!("../../../../distribution/icons/128x128@2x.png");
+
 fn failed(reason: &'static str) -> impl FnOnce(std::io::Error) -> Error {
     move |error| Error::Desktop(DiagnosticCause::io(ORIGIN, reason, &error))
 }
@@ -70,27 +77,54 @@ pub(super) fn ensure_desktop_file() -> Result<(), Error> {
     let executable = executable
         .to_str()
         .ok_or_else(|| Error::Desktop(DiagnosticCause::new(ORIGIN, "executable_path_not_utf8")))?;
-    write_desktop_file(&data.join("applications"), executable)
+    if write_desktop_file(&data.join("applications"), executable)? {
+        // Best effort: a missing icon must not keep the portal from opening.
+        let _ = write_icon(&data);
+    }
+    Ok(())
+}
+
+/// Put the icon the desktop file names where icon themes look for it, unless
+/// one is already there. An existing file may be the user's own choice, so
+/// only a missing or empty one is replaced.
+fn write_icon(data: &Path) -> Result<(), Error> {
+    let directory = data.join("icons/hicolor/256x256/apps");
+    let path = directory.join(format!("{}.png", astarot_app_identity::LINUX_PACKAGE.current()));
+    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&directory).map_err(failed("create_icon_folder"))?;
+    let temporary = directory.join(format!(".{}.png.tmp", astarot_app_identity::LINUX_PACKAGE.current()));
+    std::fs::write(&temporary, ICON_PNG)
+        .map_err(|error| ("write_icon", error))
+        .and_then(|()| std::fs::rename(&temporary, &path).map_err(|error| ("rename_icon", error)))
+        .map_err(|(reason, error)| {
+            let _ = std::fs::remove_file(&temporary);
+            failed(reason)(error)
+        })
 }
 
 /// Writes the desktop file into `directory` (`$XDG_DATA_HOME/applications`), then removes the one
 /// an earlier version wrote under the old app ID. A file without that version's marker is the
 /// user's or a packager's and stays. Removing is tidying only: a failure there is not one of the
 /// portal's.
-fn write_desktop_file(directory: &Path, executable: &str) -> Result<(), Error> {
-    write_current_desktop_file(directory, executable)?;
+/// The result says whether the desktop file is this app's own. A packager's
+/// file comes with its own installed icon, so nothing is added beside it.
+fn write_desktop_file(directory: &Path, executable: &str) -> Result<bool, Error> {
+    let own = write_current_desktop_file(directory, executable)?;
     let old = directory.join(format!("{}.desktop", astarot_app_identity::APP_ID.legacy));
     if std::fs::read_to_string(&old).is_ok_and(|content| written_by_an_earlier_version(&content)) {
         let _ = std::fs::remove_file(&old);
     }
-    Ok(())
+    Ok(own)
 }
 
-fn write_current_desktop_file(directory: &Path, executable: &str) -> Result<(), Error> {
+fn write_current_desktop_file(directory: &Path, executable: &str) -> Result<bool, Error> {
     let path = directory.join(format!("{APP_ID}.desktop"));
     let (content, marker) = (desktop_entry(executable), desktop_marker());
     match std::fs::read_to_string(&path) {
-        Ok(existing) if existing == content || !existing.contains(&marker) => return Ok(()),
+        Ok(existing) if existing == content => return Ok(true),
+        Ok(existing) if !existing.contains(&marker) => return Ok(false),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(failed("read_desktop_file")(error)),
@@ -105,7 +139,8 @@ fn write_current_desktop_file(directory: &Path, executable: &str) -> Result<(), 
         .map_err(|(reason, error)| {
             let _ = std::fs::remove_file(&temporary);
             failed(reason)(error)
-        })
+        })?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -254,6 +289,39 @@ mod tests {
             Err(Error::Desktop(_))
         ));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    /// An AppImage installs no icon, so the desktop file this app writes
+    /// needs the icon beside it in the user's icon theme.
+    #[test]
+    fn the_icon_lands_where_the_desktop_file_names_it() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(write_desktop_file(&data.path().join("applications"), "/opt/astarot/astarot").unwrap());
+        write_icon(data.path()).unwrap();
+        let icon = data.path().join("icons/hicolor/256x256/apps/astarot.png");
+        assert_eq!(std::fs::read(&icon).unwrap(), ICON_PNG);
+        assert_eq!(&ICON_PNG[..8], b"\x89PNG\r\n\x1a\n");
+        // A second run changes nothing, and a user's own icon stays.
+        write_icon(data.path()).unwrap();
+        std::fs::write(&icon, b"theirs").unwrap();
+        write_icon(data.path()).unwrap();
+        assert_eq!(std::fs::read(&icon).unwrap(), b"theirs");
+        // An empty file shows as blank as no file, so it is replaced.
+        std::fs::write(&icon, b"").unwrap();
+        write_icon(data.path()).unwrap();
+        assert_eq!(std::fs::read(&icon).unwrap(), ICON_PNG);
+    }
+
+    /// A packager's desktop file already has an installed icon.
+    #[test]
+    fn a_packagers_desktop_file_is_not_this_apps_own() {
+        let directory = applications();
+        std::fs::write(
+            directory.path().join("io.github.kein5.astarot.desktop"),
+            "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n",
+        )
+        .unwrap();
+        assert!(!write_desktop_file(directory.path(), "/opt/astarot/astarot").unwrap());
     }
 
     #[test]

@@ -68,6 +68,14 @@ impl Drop for Setup {
     }
 }
 
+fn observe_download(m: &Downloads) -> Arc<AtomicBool> {
+    let published = Arc::new(AtomicBool::new(false));
+    let flag = published.clone();
+    let request = json!({"id": "test-model", "consent": true, "catalog_version": m.catalog_version()});
+    m.start_with(&request, move |_| flag.store(true, Ordering::SeqCst)).unwrap();
+    published
+}
+
 fn start(m: &Downloads) -> Result<Json, Error> {
     m.start(&json!({"id": "test-model", "consent": true, "catalog_version": m.catalog_version()}))
 }
@@ -358,9 +366,10 @@ fn incomplete_oversized_or_corrupt_download_never_publishes() {
     for (data, expected) in [(b"GGUFwrong".to_vec(), "size_mismatch"), (vec![b'x'; 200], "size_mismatch"), (corrupt, "hash_mismatch")] {
         let s = setup();
         s.manager.set_transport(Arc::new(move |_: &str| body(&data)));
-        start(&s.manager).unwrap();
+        let published = observe_download(&s.manager);
         let job = finish(&s.manager);
         assert_eq!((phase(&job), text(&job, "error_code")), ("failed", expected));
+        assert!(!published.load(Ordering::SeqCst));
         assert_eq!(job.get("paths"), Some(&Json::Object(Object::new())));
         assert!(files_named(&s.root, ".gguf").is_empty() && partials(&s.root).is_empty());
     }
@@ -389,16 +398,19 @@ fn cancel_keeps_no_partial_path_and_old_job_cannot_cancel_retry() {
     let (entered, release) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
     let (e, r) = (entered.clone(), release.clone());
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Gated { data: Cursor::new(CONTENT.to_vec()), entered: e.clone(), release: r.clone() })) }));
-    start(&s.manager).unwrap();
+    let published = observe_download(&s.manager);
     assert!(entered.wait(STUCK));
     let old = text(&job(&s.manager), "job_id").to_string();
     s.manager.cancel("test-model", &old).unwrap();
     release.set();
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    assert!(!published.load(Ordering::SeqCst));
     assert!(files_named(&s.root, ".gguf").is_empty());
     s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
-    start(&s.manager).unwrap();
+    let retried = observe_download(&s.manager);
     let retry = finish(&s.manager);
+    assert!(retried.load(Ordering::SeqCst));
+    assert!(!published.load(Ordering::SeqCst));
     assert_eq!(phase(&retry), "ready");
     assert_eq!(code(s.manager.cancel("test-model", &old).unwrap_err()), "stale_job");
     assert_eq!(text(&job(&s.manager), "job_id"), text(&retry, "job_id"));
@@ -1070,8 +1082,10 @@ fn a_download_whose_thread_cannot_start_puts_the_entry_back_and_can_be_asked_for
 #[test]
 fn a_first_download_whose_thread_cannot_start_leaves_no_job_behind() {
     let s = setup();
+    let before = s.manager.generation();
     s.manager.hooks().thread_unavailable = true;
     assert!(matches!(start(&s.manager), Err(Error::Io(_))));
+    assert_ne!(s.manager.generation(), before, "admission precedes the attempted spawn");
     assert_eq!(job(&s.manager), Json::Null, "no entry was started");
     assert!(s.opened.lock().unwrap().is_empty(), "nothing was fetched");
 
@@ -1373,4 +1387,26 @@ fn the_catalog_sends_each_kind_with_what_the_app_does_with_it() {
     assert_eq!(kinds[5], json!({"id": "rvc", "speech": false, "user_files": [{"role": "model", "suffix": ".pth"}, {"role": "index", "suffix": ".index"}], "pathless": false}));
     assert_eq!(kinds[7], json!({"id": "translation", "speech": false, "user_files": [], "pathless": true}));
     assert_eq!(kinds[8], json!({"id": "voicevox", "speech": false, "user_files": [], "pathless": true}));
+}
+
+#[test]
+fn stop_all_interrupts_the_body_and_allows_another_download() {
+    let s = setup();
+    let (entered, aborted) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
+    let (e, a) = (entered.clone(), aborted.clone());
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
+    start(&s.manager).unwrap();
+    assert!(entered.wait(STUCK));
+    let generation = s.manager.generation();
+    assert_eq!(s.manager.idle(), Some(false));
+    assert!(!s.manager.cancel_active(generation - 1, || true));
+    assert!(!s.manager.cancel_active(generation, || false));
+    assert!(!aborted.wait(Duration::ZERO));
+    assert!(s.manager.cancel_active(generation, || true));
+    assert_eq!(s.manager.idle(), Some(true));
+    assert!(aborted.wait(Duration::ZERO));
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
 }

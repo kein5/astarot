@@ -437,11 +437,16 @@ pub struct Projects {
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
-    pub notice: Option<String>,
+    pub stopping: bool,
+    /// Latest StopAll confirmation `(seq, confirmed_stopped)`, independent of `file_notice`.
+    pub last_stop: Option<(u64, bool)>,
+    pub notice: Option<astarot_i18n::Key>,
+    pub setup: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
+    DismissNotice,
     Acknowledge(Vec<u64>),
     Confirm(u64),
     CancelDestination,
@@ -453,6 +458,8 @@ pub enum FileAction {
     Recover(String),
 }
 
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartPrompt, StartResult, StopReport, StopState, StopTargets};
+
 pub enum ProjectAction {
     Apply(Box<Project>),
     StopAll,
@@ -462,6 +469,8 @@ struct Switching {
     _hold: astarot_core::controller::messages::plan::files::FileStartHold,
     action: ProjectAction,
     stop: ProjectStop,
+    targets: Option<StopTargets>,
+    resources: Option<std::sync::mpsc::Receiver<StopReport>>,
     deadline: Instant,
 }
 
@@ -519,13 +528,18 @@ pub struct IoFlow {
     library: Option<Vec<Project>>,
     preview: Option<(Project, String)>,
     problems: Vec<String>,
+    setup: Vec<String>,
     recovery: Vec<String>,
     prepared: Option<(FileAction, files::Destination)>,
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
+    stop_seq: u64,
+    last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
     switching: Option<Switching>,
+    prompt: Option<Box<StartPrompt>>,
+    pub stop_report: Option<StopReport>,
     notice: Option<astarot_i18n::Key>,
     flow: Option<Value>,
     flow_read: RequestSlot,
@@ -538,6 +552,20 @@ pub struct IoFlow {
     traces: Vec<Trace>,
     /// The last line of the core read ([`CoreLink::pushes_since`]).
     seq: u64,
+}
+
+fn file_gap_warnings(status: &files::FileStatus) -> Vec<String> {
+    status.gaps.iter().map(|(name, ms)| {
+        if status.no_audio.contains(name) {
+            text::FILE_NO_AUDIO.to_string()
+        } else if status.partial.contains(name) {
+            tr!(text::FILE_PARTIAL_WAV, file = name).to_string()
+        } else {
+            tr!(text::FILE_GAP, file = name, ms = *ms).to_string()
+        }
+    }).chain(status.finalize_failed.iter().map(|name| {
+        tr!(text::FILE_FINALIZE_FAILED, file = name).to_string()
+    })).collect()
 }
 
 impl IoFlow {
@@ -595,6 +623,12 @@ impl IoFlow {
 
     pub fn files(&mut self, controller: &RealtimeController, action: FileAction) {
         let core = controller.backend().core().clone();
+        if action == FileAction::DismissNotice {
+            self.file_notice = None;
+            if self.switching.is_none() { self.notice = None; }
+            self.recovery.clear();
+            return;
+        }
         if let FileAction::Acknowledge(ids) = &action {
             return core.acknowledge_file_warnings(ids);
         }
@@ -602,11 +636,13 @@ impl IoFlow {
             return;
         }
         self.file_notice = None;
+        self.recovery.clear();
+        if self.stop_notice().is_none() { self.notice = None; }
         if !matches!(action, FileAction::Confirm(_)) {
             self.prepared = None;
         }
         match action {
-            FileAction::CancelDestination | FileAction::Acknowledge(_) => {}
+            FileAction::DismissNotice | FileAction::CancelDestination | FileAction::Acknowledge(_) => {}
             FileAction::Import(path) => {
                 let name = text::SHARE_NAME.to_string();
                 self.preview = None;
@@ -646,13 +682,65 @@ impl IoFlow {
     }
 
     pub fn save(&mut self, controller: &RealtimeController, project: Project) -> Option<Project> {
+        self.file_notice = None;
         let result = controller.backend().core().save_project(project);
         self.library = None;
         self.notice = Some(if result.is_ok() { text::SAVED } else { text::SAVE_FAILED });
         result.ok()
     }
 
+    /// All start surfaces use the same confirmation and stop-before-commit sequence.
+    pub fn start_workflow(&mut self, controller: &RealtimeController, draft: Project,
+        answer: Option<(&StartPrompt, StartChoice)>) -> std::io::Result<StartResult> {
+        if self.switching.is_some() { return Err(std::io::ErrorKind::WouldBlock.into()); }
+        let result = controller.backend().core().start_workflow(draft, answer)?;
+        if let StartResult::Ready(candidate) = &result {
+            self.library = None;
+            self.begin_switch(controller, ProjectAction::Apply(candidate.clone()));
+        }
+        Ok(result)
+    }
+
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
+        if let ProjectAction::Apply(project) = action {
+            match self.start_workflow(controller, *project, None) {
+                Ok(StartResult::Confirm(prompt)) if !prompt.dirty => self.prompt = Some(prompt),
+                Ok(StartResult::Ready(_)) => (),
+                _ => {
+                    self.notice = Some(text::INVALID_PROJECT);
+                    self.library = None;
+                }
+            }
+        } else {
+            self.prompt = None;
+            if !self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll)) {
+                self.begin_switch(controller, action);
+            }
+        }
+    }
+
+    pub(crate) fn confirm_switch(&mut self, ui: &mut cpui::Ui<'_>, theme: &segal_cpui::SegalTheme,
+        controller: &RealtimeController, requested: bool) {
+        const KEY: &str = "workflow-switch";
+        if requested && self.prompt.is_some() { ui.open_dialog(KEY); }
+        if !ui.is_dialog_open(KEY) { return; }
+        let Some(prompt) = self.prompt.take() else { ui.close_dialog(KEY); return };
+        let name = |p: &Project| if p.id == 0 { text::PROJECT_DEFAULT.to_string() } else { p.name.clone() };
+        let Some(before) = &prompt.stopping else { ui.close_dialog(KEY); return };
+        let detail = tr!(text::SWITCH_WORKFLOW, before = name(before), after = name(&prompt.starting)).to_string();
+        if crate::confirm::ask(ui, theme, KEY, &text::APPLY_PLAN.to_string(), Some(&detail), &text::APPLY_PLAN.to_string()) {
+            if self.start_workflow(controller, prompt.starting.clone(), Some((&prompt, StartChoice::UseSaved))).is_err() {
+                self.notice = Some(text::INVALID_PROJECT);
+                self.library = None;
+            }
+            ui.waker().wake();
+        } else if ui.is_dialog_open(KEY) {
+            self.prompt = Some(prompt);
+        }
+    }
+
+    fn begin_switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
+        self.file_notice = None;
         if let ProjectAction::Apply(project) = &action
             && !controller.backend().core().can_select_project(project)
         {
@@ -662,8 +750,20 @@ impl IoFlow {
         }
         let hold = controller.backend().core().hold_file_starts();
         let stop = controller.stop_project();
+        let deadline = Instant::now() + ProjectStop::TIMEOUT;
+        let targets = matches!(action, ProjectAction::StopAll)
+            .then(|| controller.backend().core().workflow_stop_targets(Some(deadline)));
+        let resources = targets.map(|targets| {
+            self.stop_report = None;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let core = controller.backend().core().clone();
+            let _ = std::thread::Builder::new().name("workflow-stop".into()).spawn(move || {
+                let _ = tx.send(core.stop_workflow_targets(targets));
+            });
+            rx
+        });
         self.switching =
-            Some(Switching { _hold: hold, action, stop, deadline: Instant::now() + ProjectStop::TIMEOUT });
+            Some(Switching { _hold: hold, action, stop, targets, resources, deadline });
         self.notice = Some(text::STOPPING);
     }
 
@@ -672,18 +772,43 @@ impl IoFlow {
         self.notice.filter(|key| *key == text::STOPPING || *key == text::STOP_FAILED)
     }
 
+    pub(crate) fn last_stop(&self) -> Option<(u64, bool)> {
+        self.last_stop
+    }
+
     pub fn finish_switch(&mut self, controller: &RealtimeController) -> bool {
         let Some(mut change) = self.switching.take() else { return false };
         let core = controller.backend().core();
         use crate::core_link::talk_ai::Phase;
         let talk = controller.link().talk_ai();
+        if let Some(rx) = change.resources.as_ref() {
+            use std::sync::mpsc::TryRecvError;
+            self.stop_report = Some(match rx.try_recv() {
+                Ok(report) => report,
+                Err(TryRecvError::Empty) if Instant::now() < change.deadline => {
+                    self.switching = Some(change);
+                    return true;
+                }
+                Err(_) => StopReport::default(),
+            });
+            change.resources = None;
+        }
         let progress = change.stop.poll(controller.link(), change.deadline, &talk);
         self.notice = Some(match progress {
             StopProgress::Waiting => {
                 self.switching = Some(change);
                 return true;
             }
-            StopProgress::Failed => text::STOP_FAILED,
+            StopProgress::Failed => {
+                if matches!(change.action, ProjectAction::StopAll)
+                    && (core.active_features().contains(&true) || core.talk_ai_active() || core.saving_files() || core.recording_phrase())
+                {
+                    self.stop_report.get_or_insert_default().routes = StopState::StillRunning;
+                }
+                self.stop_seq = self.stop_seq.wrapping_add(1);
+                self.last_stop = Some((self.stop_seq, false));
+                text::STOP_FAILED
+            }
             StopProgress::Confirmed(_) if !controller.mic_stopped() => {
                 self.switching = Some(change);
                 return true;
@@ -691,11 +816,23 @@ impl IoFlow {
             StopProgress::Confirmed(epoch) => {
                 let stopped = matches!(talk.phase, Phase::Idle | Phase::Failed)
                     && !core.active_features().contains(&true) && !core.recording_phrase() && !core.talk_ai_active() && !core.saving_files();
-                if !stopped {
+                let complete = if let Some(targets) = change.targets {
+                    let report = self.stop_report.get_or_insert_default();
+                    report.routes = if !stopped { StopState::StillRunning }
+                        else if core.finish_workflow_stop(epoch) { StopState::Stopped }
+                        else { StopState::Unconfirmed };
+                    core.recheck_workflow_stop(targets, report);
+                    report.complete()
+                } else { stopped };
+                if !complete {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
-                    if core.select_project(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
+                    if core.activate_workflow(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, true));
                     text::STOPPED
                 }
             }
@@ -709,12 +846,13 @@ impl IoFlow {
         if open && (refresh || self.library.is_none()) {
             if self.library.is_none() { self.library = Some(core.saved_projects()); }
             use astarot_core::controller::audio_devices::Source;
-            self.problems.clear();
+            self.setup.clear();
             for (source, key) in [(Source::Mic, text::FILE_MISSING_MIC), (Source::Speaker, text::FILE_MISSING_SPEAKER)] {
                 if core.audio_devices().selected(source).is_none() {
-                    self.problems.push(key.to_string());
+                    self.setup.push(key.to_string());
                 }
             }
+            self.problems.clear();
             for id in core.broken_plans() {
                 self.problems.push(tr!(text::BROKEN_PLAN, id = id).to_string());
             }
@@ -722,11 +860,10 @@ impl IoFlow {
             self.estimates.insert(0, measured(&core.resource_usage()));
         }
         let mut problems = self.problems.clone();
-        if let Some(notice) = self.file_notice {
-            problems.push(notice.to_string());
-        }
         problems.extend(self.recovery.iter().cloned());
         let status = core.file_status();
+        let gap_warnings = file_gap_warnings(&status);
+        let incomplete = !gap_warnings.is_empty();
         let mut file_updates = Vec::new();
         for n in status.finalizing {
             file_updates.push(tr!(text::FILE_FINISHING, n = n).to_string());
@@ -738,17 +875,13 @@ impl IoFlow {
             let file = path.to_string_lossy().into_owned();
             problems.push(tr!(text::FILE_LOCATION, n = n, file = file).to_string());
         }
-        for n in status.finished.into_iter().rev() {
+        if status.active.is_none() && file_updates.is_empty() && !incomplete && let Some(&n) = status.finished.last() {
             file_updates.push(tr!(text::FILE_FINISHED, n = n).to_string());
         }
         for file in status.cleanup {
             problems.push(tr!(text::FILE_CLEANUP, file = file).to_string());
         }
-        let gaps = status.gaps;
-        let incomplete = !gaps.is_empty();
-        for (name, ms) in gaps {
-            problems.push(tr!(text::FILE_GAP, file = name, ms = ms).to_string());
-        }
+        problems.extend(gap_warnings);
         Projects {
             saving: status.active,
             file_updates,
@@ -766,7 +899,10 @@ impl IoFlow {
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
-            notice: self.notice.map(|key| key.to_string()),
+            stopping: status.stopping || self.switching.is_some(),
+            last_stop: self.last_stop,
+            notice: self.stop_notice().or(self.file_notice).or(self.notice),
+            setup: self.setup.clone(),
         }
     }
 
@@ -864,6 +1000,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn recording_warnings_distinguish_playable_absent_and_unfinished_files() {
+        let status = files::FileStatus {
+            gaps: vec![("saved.wav".into(), 1), ("absent.wav".into(), 2), ("broken.wav".into(), 3)],
+            partial: vec!["saved.wav".into()],
+            finalize_failed: vec!["complete.wav.part".into()],
+            no_audio: vec!["absent.wav".into()],
+            ..Default::default()
+        };
+        for (language, playable, absent, unfinished) in [
+            ("en", "play", "did not create", "Incomplete"),
+            ("ja", "再生できます", "作成しませんでした", "未完了"),
+        ] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let warnings = file_gap_warnings(&status);
+            assert!(warnings[3].contains("complete.wav.part"));
+            assert!(!warnings[3].contains("missing") && !warnings[3].contains("欠け"));
+            assert!(warnings[0].contains("saved.wav") && warnings[0].contains(playable));
+            assert!(warnings[1].contains(absent) && !warnings[1].contains("absent.wav"));
+            assert!(warnings[2].contains("broken.wav") && warnings[2].contains(unfinished));
+            assert!(!text::FILE_INCOMPLETE.to_string().to_lowercase().contains(&unfinished.to_lowercase()));
+            println!("{language} {} {warnings:?}", text::FILE_INCOMPLETE);
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

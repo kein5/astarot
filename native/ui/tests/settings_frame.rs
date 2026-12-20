@@ -114,6 +114,9 @@ impl Host {
                     ui.text(EXTRA_TEXT);
                 });
             }
+            PageId::ExperimentalFeatures => page.section(ui, sections::EXPERIMENTAL_FEATURES, |ui, _| {
+                ui.text("Talk AI");
+            }),
             _ => page.pending(ui),
         }
     }
@@ -808,6 +811,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         "Experimental",
         "About ASTAROT",
         "More pages (1)",
+        "First-run setup",
         FIELD,
         "More settings",
     ];
@@ -823,6 +827,8 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     // Shift+Tab goes the same way back.
     stage.tab_to(Role::TextInput, FIELD);
     stage.shift_tab();
+    assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
+    stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "More pages (1)"), "{:?}", stage.focused());
     stage.shift_tab();
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "{:?}", stage.focused());
@@ -831,6 +837,12 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::AboutVrct);
     assert!(stage.is_focused(Role::Link, "About ASTAROT"), "the keyboard stays on the page's row");
+
+    // Pressing the permanent sidebar entry requests opening First-run setup.
+    assert!(!stage.app.frame.take_open_first_run());
+    stage.click(Role::Button, "First-run setup");
+    assert!(stage.app.frame.take_open_first_run());
+    assert!(!stage.app.frame.take_open_first_run());
 }
 
 #[test]
@@ -1035,10 +1047,11 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         app.settings_frame_mut().open_page(page);
         let _ = ctx.frame(&mut target, app);
         let _ = ctx.frame(&mut target, app);
-        ctx.accessibility()
-            .nodes
-            .iter()
-            .flat_map(|(_, n)| [n.value(), n.label()])
+        let tree = ctx.accessibility();
+        let hint = "このページの変更はすぐに反映されます";
+        let immediate = !matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi | PageId::AboutVrct);
+        assert_eq!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Heading && n.description() == Some(hint)), immediate);
+        tree.nodes.iter().flat_map(|(_, n)| [n.value(), n.label()])
             .flatten()
             .map(str::to_owned)
             .collect()
@@ -1059,10 +1072,12 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
         assert!(!has(pending), "{}: no unimplemented stub page is reachable", page.id());
         // The top bar keeps Stop speech and Mute on every page, and shows the immediate-apply
-        // notice on every page except About; the diagnostic status footer stays hidden in normal mode.
+        // hint on the heading except About and credential pages; the diagnostic status footer stays hidden in normal mode.
         assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
-        assert_eq!(has("このページの変更はすぐに反映されます"), page != PageId::AboutVrct, "{}: {texts:?}", page.id());
+        let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+        assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
+        assert!(!has("このページの変更はすぐに反映されます"));
         assert!(!texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
 }
@@ -1280,6 +1295,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
         show_every_page(&config);
+        if name.ends_with("-200") { config.write(keys::UI_SCALING, 200).unwrap(); }
         let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
         let font_set = font_config.to_cpui_font_set();
         let mut target = Offscreen::with_fonts(width, height, 1.0, &font_set).expect("offscreen");
@@ -1294,6 +1310,16 @@ fn the_settings_layout_is_drawn_for_a_look() {
         setup(&mut ctx, &mut target, &mut app);
         for _ in 0..4 {
             let _ = ctx.frame(&mut target, &mut app);
+        }
+        if name == "row-hover" {
+            let b = ctx.accessibility().nodes.iter().find_map(|(_, n)|
+                (n.role() == Role::Switch && n.label()?.contains("通知音")).then(|| n.bounds()).flatten()).unwrap();
+            ctx.input.pointer = Some(((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.));
+            let now = Instant::now();
+            for i in 0..8 {
+                ctx.input.time = Some(now + Duration::from_millis(30 * i));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
         }
         let picture = target.snapshot();
         let path = folder.join(format!("{name}.png"));
@@ -1315,6 +1341,12 @@ fn the_settings_layout_is_drawn_for_a_look() {
         }
     };
 
+    for name in ["row-hover", "row-focus", "settings-200"] {
+        shot(name, "ja", 1280., 720., &open_vrchat_more);
+    }
+    for (name, w, h) in [("theme",1280.,720.),("theme-200",1280.,720.),("theme-short",860.,400.)] {
+        shot(name, "ja", w, h, &|_,_,app| app.settings_frame_mut().open_page(PageId::Appearance));
+    }
     for (tag, w, h) in [
         ("maximized", 1920.0_f32, 1080.0_f32),
         ("normal", 1080.0, 760.0),
@@ -1924,4 +1956,21 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
             check_lead_and_hint(language, 1040.0, row);
         }
     }
+}
+
+#[test]
+fn a_locked_proxy_result_leads_to_its_switch_without_enabling_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new();
+    stage.app.absent_sections.clear();
+    stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation":false,"talk_ai_proxy":false})).unwrap();
+    let saved = stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES);
+    stage.frames(3);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("Talk AI proxy conversation");
+    stage.key(Key::Down);
+    assert!(stage.labels(Role::Status).iter().any(|s| s.contains("Talk AI proxy conversation") && s.contains("Requires")), "{:?}", stage.labels(Role::Status));
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_conversation");
+    assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
 }

@@ -407,6 +407,21 @@ fn a_start_of_mic_input_that_failed_after_mute_sync_was_lost_does_not_let_settin
 }
 
 #[test]
+fn settings_resume_decline_still_precedes_unselected_engine_refusal_on_linux() {
+    let run = mic_input_paused_and_lost();
+    run.ui.backend.core().config().write_json(astarot_core::config::keys::SELECTED_TRANSCRIPTION_ENGINE, Value::Null).unwrap();
+    // Closing Settings after mute-sync loss declines cleanly (200 false), before checking engine selection.
+    let resumed = run.ui.request("/set/enable/transcription_send", Some(json!({ "reason": "settings_resume" })));
+    assert_eq!(resumed["status"], 200, "{resumed}");
+    assert_eq!(resumed["result"], false, "{resumed}");
+    // A manual turn-on without an engine is refused with 400 TRANSCRIPTION_ENGINE_NOT_SELECTED.
+    let manual = run.ui.request("/set/enable/transcription_send", None);
+    assert_eq!(manual["status"], 400, "{manual}");
+    assert_eq!(manual["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{manual}");
+    run.ui.stop();
+}
+
+#[test]
 fn a_start_on_the_settings_page_after_mute_sync_was_lost_turns_mic_input_on() {
     let pause = json!({ "reason": "settings_pause" });
     let resume = json!({ "reason": "settings_resume" });

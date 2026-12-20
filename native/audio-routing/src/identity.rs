@@ -76,6 +76,7 @@ pub struct CaptureKey {
     is_loopback: Option<bool>,
     node_name: Option<String>,
     object_serial: Option<u64>,
+    endpoint_id: Option<String>,
 }
 
 /// `None` for the placeholder or no row.
@@ -93,6 +94,7 @@ pub fn capture_key(device: Option<&Device>) -> Option<CaptureKey> {
         is_loopback: device.is_loopback,
         node_name: device.node_name.clone(),
         object_serial: device.object_serial,
+        endpoint_id: device.endpoint_id.clone(),
     })
 }
 

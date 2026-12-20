@@ -1,6 +1,6 @@
 //! A PipeWire graph snapshot through the native client API, in the shape of `pw-dump`.
 //!
-//! The connection binds every node, link and client and the `default` metadata, and
+//! The connection binds every device, node, link and client and the `default` metadata, and
 //! keeps their latest info, `Props` parameters and metadata entries. A snapshot ends
 //! with core round trips: the first makes sure every event sent before the snapshot
 //! began has been handled, and further ones collect the info of objects bound during
@@ -17,7 +17,7 @@ use pw::spa;
 use pw::types::ObjectType;
 use serde_json::{json, Map, Value};
 
-use crate::graph::{Graph, CLIENT, CORE, LINK, METADATA, NODE};
+use crate::graph::{Graph, CLIENT, CORE, DEVICE, LINK, METADATA, NODE, PORT};
 use crate::graph_source::{GraphUnavailable, Snapshotter};
 use crate::sync::{monotonic, Event};
 
@@ -253,6 +253,13 @@ fn bind(registry: &pw::registry::RegistryRc, global: &pw::registry::GlobalObject
     let id = global.id;
     let global_props = dict(global.props);
     let entry = match global.type_ {
+        ObjectType::Port => {
+            // The registry advertises monitor ports with their node ID and direction.
+            if global_props.get("port.monitor") == Some(&Value::Bool(true)) {
+                objects.borrow_mut().items.insert(id, json!({"id": id, "type": PORT, "info": {"props": global_props}}));
+            }
+            return;
+        }
         ObjectType::Node => {
             let Ok(node) = registry.bind::<pw::node::Node, _>(global) else { return };
             let (info_objects, param_objects) = (objects.clone(), objects.clone());
@@ -310,6 +317,21 @@ fn bind(registry: &pw::registry::RegistryRc, global: &pw::registry::GlobalObject
                 })
                 .register();
             Bound { _proxy: Box::new(link), _listener: Box::new(listener) }
+        }
+        ObjectType::Device => {
+            let Ok(device) = registry.bind::<pw::device::Device, _>(global) else { return };
+            let objects = objects.clone();
+            let listener = device
+                .add_listener_local()
+                .info(move |info| {
+                    let mut objects = objects.borrow_mut();
+                    if info.change_mask().contains(pw::device::DeviceChangeMask::PROPS) || !objects.items.contains_key(&id) {
+                        let item = json!({"id": id, "type": DEVICE, "info": {"props": dict(info.props())}});
+                        objects.items.insert(id, item);
+                    }
+                })
+                .register();
+            Bound { _proxy: Box::new(device), _listener: Box::new(listener) }
         }
         ObjectType::Client => {
             let Ok(client) = registry.bind::<pw::client::Client, _>(global) else { return };
