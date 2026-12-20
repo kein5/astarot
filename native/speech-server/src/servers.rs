@@ -76,6 +76,17 @@ impl SpeechServers {
         ProfileState { health, generation: slot.generation }
     }
 
+    /// Start an optional preview for this exact microphone server run. Its private
+    /// endpoint is never returned by `binding` and it receives no profile callbacks.
+    pub fn start_preview(&self, run: u64) -> Result<crate::server::PreviewServer, Code> {
+        let shared = self.inner.shared.lock().unwrap();
+        let slot = &shared.slots[Profile::Asr.index()];
+        if shared.closed || slot.run != Some(run) || slot.generation != run {
+            return Err(Code::SpeechServerStaleStart);
+        }
+        slot.owner.as_ref().ok_or(Code::SpeechServerNotReady)?.1.start_preview()
+    }
+
     /// The address of a ready server.
     pub fn binding(&self, profile: Profile) -> Result<String, Code> {
         let shared = self.inner.shared.lock().unwrap();
