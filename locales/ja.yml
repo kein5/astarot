@@ -3596,7 +3596,7 @@ io_flow:
     active_project: "適用中の計画　{{name}}"
     edit_project: "編集中の計画　{{name}}"
     recovered_draft: "復元元「{{source}}」"
-    recovery_full: "「{{name}}」を復元する下書きの空きがありません。元の下書きとやり直しの履歴は残っています。"
+    recovery_full: "「{{name}}」を復元する下書きの空きがありません。元の下書きと編集履歴は残っています。"
     copy_name: "{{name}}のコピー"
     duplicate: "計画を複製"
     save_plan: "計画を保存"
