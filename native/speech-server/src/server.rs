@@ -844,7 +844,8 @@ impl Inner {
                 if self.shared.lock().unwrap().options.device != *device {
                     return Err(Failure::new(Code::SpeechServerDeviceFailed, LAUNCH, "preview_device_changed").into());
                 }
-                let rows = device_rows(&binary, &self.launch.environment).unwrap_or_default();
+                let rows = self.preview_devices(&binary).unwrap_or_default();
+                if self.stopping() { return Ok(()); }
                 preview::check_memory(&rows, device).map_err(|code| Failure::new(code, LAUNCH, "preview_gpu_memory"))?;
             }
             Ok(self.watch(binary, deadline, &mut warm, &mut lines)?)
