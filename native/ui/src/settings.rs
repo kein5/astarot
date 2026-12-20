@@ -2137,6 +2137,7 @@ impl App for SettingsApp {
                         width: win_w,
                         height: (win_h - 24.0).max(200.0),
                     };
+                    if let Some(controller) = &self.realtime { self.node_graph.sync_workflows(controller); }
                     self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
@@ -2341,6 +2342,11 @@ impl App for SettingsApp {
         let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
+                NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
+                    if let Some(controller) = &self.realtime {
+                        self.node_graph.run_workflow_action(ui, action, controller, &mut self.io_flow);
+                    }
+                }
                 NodeGraphAction::ReloadWorkflows => {
                     self.io_flow.refresh_library();
                     ui.request_repaint();
