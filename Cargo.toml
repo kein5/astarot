@@ -88,8 +88,8 @@ thiserror = "=2.0.21"
 toml = "=1.2.3"
 tungstenite = { version = "=0.30.0", default-features = false }
 uuid = "=1.29.3"
-windows = "=0.62.2"
-windows-sys = "=0.61.2"
+windows = "=0.101.0"
+windows-sys = "=0.101.0"
 x11rb = { version = "=0.14.0", default-features = false }
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 zbus = "=6.6.0"
