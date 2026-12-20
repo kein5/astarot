@@ -480,7 +480,7 @@ impl NodeGraphViewState {
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         let add = ui
             .button("")
-            .icon(IconName::FilePlus)
+            .icon(IconName::Plus)
             .icon_only()
             .small()
             .outline()
