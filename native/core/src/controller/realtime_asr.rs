@@ -161,6 +161,8 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 
 #[derive(Default)]
 struct Toggle {
+    #[cfg(test)]
+    before_notice: Option<Box<dyn FnOnce() + Send>>,
     shown: [bool; 2],
     /// An OFF notice waiting for the worker slot. A new generation supersedes it.
     deferred_reason: [Option<(u64, String)>; 2],
@@ -857,13 +859,13 @@ impl Core {
 
     /// `_publishRealtimeToggle`: shows the realtime state on the main switch; `reason` says why
     /// a session stopped that nobody asked to stop.
-    pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
+    pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<(u64, String)>) {
         self.publish_realtime_toggle_shown(source, reason);
     }
 
     /// [`Self::publish_realtime_toggle`], answering what the switch shows once it is told, read
     /// under the same lock: a later change tells the switch again.
-    fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<String>) -> bool {
+    fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<(u64, String)>) -> bool {
         let toggles = self.realtime_toggles();
         let (told, shown) = {
             let mut toggle = self.realtime().toggle();
@@ -881,23 +883,29 @@ impl Core {
     /// last shown, with `reason` for one that turned off. `toggles` is [`Self::realtime_toggles`],
     /// read before the lock. `false` when nothing was looked at: the switches are not shown and
     /// this one is not on.
-    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<String>) -> bool {
+    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<(u64, String)>) -> bool {
         let i = index(source);
         if !toggles && !toggle.shown[i] {
             return false;
+        }
+        #[cfg(test)]
+        if let Some(hook) = toggle.before_notice.take() {
+            hook();
         }
         let dir = direction(source);
         let (active, reason) = {
             let state = self.realtime().state();
             let generation = state.generation[i];
             let deferred = toggle.deferred_reason[i].take().filter(|(at, _)| *at == generation);
-            let reason = reason.or_else(|| deferred.map(|(_, code)| code));
+            // Manual OFF can advance state even while we hold toggle. Never
+            // attribute a fresh or deferred failure to the generation we just read.
+            let reason = reason.filter(|(at, _)| *at == generation).or(deferred);
             // Even a second stop on an empty worker slot can briefly hold its lock.
             // Keep the indication until exit is confirmed, without authorizing delivery.
             // The ended callback may no longer know why this generation stopped.
             if state.owners[i].as_ref().is_some_and(|owner| owner.session.caption_worker_stopping()) {
                 if toggle.shown[i] {
-                    toggle.deferred_reason[i] = reason.map(|code| (generation, code));
+                    toggle.deferred_reason[i] = reason;
                 }
                 return false;
             }
@@ -906,7 +914,7 @@ impl Core {
         if active != toggle.shown[i] {
             toggle.shown[i] = active;
             match reason.filter(|_| !active) {
-                Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
+                Some((_, reason)) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
                 None => {
                     let state = if active { "enable" } else { "disable" };
                     self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
@@ -934,7 +942,8 @@ impl Core {
         if wanted {
             self.transcription().revoke(source);
         }
-        self.publish_realtime_toggle(source, wanted.then(|| code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())));
+        let reason = wanted.then(|| (generation, code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())));
+        self.publish_realtime_toggle(source, reason);
     }
 
     /// `_releaseAsrServer`: stops each bundled ASR server a switch started once no source uses it
@@ -1446,17 +1455,17 @@ impl Core {
         // (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
         let told = {
             let mut toggle = self.realtime().toggle();
-            let stopped = {
+            let reason = {
                 let mut state = self.realtime().state();
                 if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
-                    false
+                    None
                 } else {
                     self.invalidate_locked(&mut state, source);
                     state.errors[i] = Some(code.clone());
-                    true
+                    Some((state.generation[i], code))
                 }
             };
-            stopped && !toggle.restarting[i] && self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code))
+            reason.is_some() && !toggle.restarting[i] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason)
         };
         if told {
             self.release_asr_server();
@@ -1519,21 +1528,22 @@ impl Core {
         // before `code` is reported (lock order: `toggle` -> `state`, matching `tell_realtime_toggle`).
         let stopped = {
             let mut toggle = self.realtime().toggle();
-            let stopped = {
+            let reason = {
                 let mut state = self.realtime().state();
                 if state.closed
                     || !Self::realtime_active(&state, source)
                     || !state.owners[i].as_ref().is_some_and(|owner| owner.id == observed)
                 {
-                    false
+                    None
                 } else {
                     self.invalidate_locked(&mut state, source);
                     state.errors[i] = Some(code.to_owned());
-                    true
+                    Some((state.generation[i], code.to_owned()))
                 }
             };
+            let stopped = reason.is_some();
             if stopped {
-                self.tell_realtime_toggle(&mut toggle, toggles, source, Some(code.to_owned()));
+                self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
             }
             stopped
         };
@@ -1566,13 +1576,14 @@ impl Core {
         };
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
+            let mut at = expected;
             let result = match self.prepare_realtime(source, expected, starter, [false; 2]) {
                 Ok(None) => None,
-                Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
-                Err(refusal) => Some(refusal),
+                Ok(Some(options)) => self.start_realtime_attempt(source, &mut at, options, microphone).err(),
+                Err(refusal) => Some(refusal.code),
             };
             self.finish_server_wait(source, expected);
-            result
+            result.map(|code| (at, code))
         });
         // The outcome is told as the mark is lifted, under the same lock. The session this one
         // replaced ends on a thread of its own at about the same time, and a start that fails at
@@ -1581,7 +1592,7 @@ impl Core {
         // A start that went stale did not fail: a stop, a settings change or another start moved
         // the generation on, and the switch shows what that asked for, with no reason (★1 (a) of
         // PR #1702).
-        let reason = refused.map(|refusal| refusal.code).filter(|code| code != UiErrorCode::RealtimeStaleStart.as_str());
+        let reason = refused.filter(|(_, code)| code != UiErrorCode::RealtimeStaleStart.as_str());
         let toggles = self.realtime_toggles();
         {
             let mut toggle = self.realtime().toggle();
@@ -1668,7 +1679,14 @@ impl Core {
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
     /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
     /// the microphone: read again where the session is placed ([`super::microphone`]).
-    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+    fn start_realtime_session(self: &Arc<Self>, source: Source, mut expected: u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+        self.start_realtime_attempt(source, &mut expected, prepared, microphone)
+    }
+
+    // A restart reports preflight failures against the expected generation.
+    // If launch fails after placement, its own invalidation advances it again.
+    fn start_realtime_attempt(self: &Arc<Self>, source: Source, at: &mut u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
+        let expected = *at;
         let i = index(source);
         let Prepared { starter, resume, options: prepared, bundled } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
@@ -1747,12 +1765,13 @@ impl Core {
             state.errors[i] = None;
             (generation, options, endpoint, detect, language, external)
         };
-        let fail_start = |code: &str| -> String {
+        let mut fail_start = |code: &str| -> String {
             let mut state = self.realtime().state();
             if state.generation[i] == generation {
                 self.transcription().revoke(source);
                 let returning = state.talk_owner;
                 self.invalidate_locked(&mut state, source);
+                *at = state.generation[i];
                 // A failed return still owes its caller an error unless OFF wins.
                 if resume.is_some() {
                     state.talk_owner = returning;
@@ -2151,14 +2170,14 @@ impl Core {
             self.refuse_resume_after_asr_stop(profile);
         }
         let Some(run) = run else { return };
-        let affected: Vec<Source> = {
+        let affected = {
             let mut state = self.realtime().state();
             let mut affected = Vec::new();
             for source in [Source::Mic, Source::Speaker] {
                 let i = index(source);
                 if state.requested[i] && state.server_runs[i] == Some((state.generation[i], profile, run)) {
-                    affected.push(source);
                     self.invalidate_locked(&mut state, source);
+                    affected.push((source, state.generation[i]));
                 }
             }
             affected
@@ -2169,8 +2188,8 @@ impl Core {
         let row = self.speech_servers().state()[profile.name()].clone();
         let reason = (row["state"] == "failed")
             .then(|| row["error_code"].as_str().unwrap_or(UiErrorCode::SpeechServerStartFailed.as_str()).to_string());
-        for source in affected {
-            self.publish_realtime_toggle(source, reason.clone());
+        for (source, generation) in affected {
+            self.publish_realtime_toggle(source, reason.clone().map(|code| (generation, code)));
         }
     }
 }
@@ -2852,7 +2871,13 @@ mod tests {
         check_endpoint_loss(LossOrder::Restart);
     }
 
+    #[test]
+    fn manual_stop_before_deferral_supersedes_endpoint_loss() {
+        check_endpoint_loss(LossOrder::BeforeDeferral);
+    }
+
     enum LossOrder {
+        BeforeDeferral,
         Immediate,
         Ended,
         Restart,
@@ -2895,7 +2920,29 @@ mod tests {
             // Delivery can call request_stop again as it wakes. Freeze that thread
             // inside Worker::stop, before the follow thread checks pending().
             session.hold_worker_slot(|| {
-                std::thread::scope(|scope| scope.spawn(lose).join().unwrap());
+                std::thread::scope(|scope| {
+                    if matches!(order, LossOrder::BeforeDeferral) {
+                        // Loss holds toggle but has released state. OFF can invalidate
+                        // immediately, then has to wait for toggle to publish.
+                        let (ready, start) = std::sync::mpsc::channel();
+                        let observed = core.clone();
+                        core.realtime().toggle().before_notice = Some(Box::new(move || {
+                            let lost = observed.realtime().state().generation[0];
+                            ready.send(()).unwrap();
+                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                            while observed.realtime().state().generation[0] == lost {
+                                assert!(std::time::Instant::now() < deadline, "manual OFF blocked at generation {lost}");
+                                std::thread::yield_now();
+                            }
+                            assert!(!observed.realtime_session_on(Source::Mic));
+                        }));
+                        scope.spawn(lose);
+                        start.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                        core.disable_realtime_toggle(Source::Mic);
+                    } else {
+                        scope.spawn(lose);
+                    }
+                });
                 assert!(!core.realtime_session_on(Source::Mic));
                 assert!(core.realtime().toggle().shown[0]);
                 assert!(out.0.lock().unwrap().is_empty());
@@ -2914,7 +2961,7 @@ mod tests {
         core.publish_realtime_toggle(Source::Mic, None);
 
         let lines = out.0.lock().unwrap();
-        if matches!(order, LossOrder::ManualStop) {
+        if matches!(order, LossOrder::ManualStop | LossOrder::BeforeDeferral) {
             assert_eq!(&*lines, &[(200, Some("/set/disable/transcription_send".into()), json!(false))]);
             return;
         }
