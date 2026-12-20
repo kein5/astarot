@@ -39,6 +39,8 @@ pub struct NodeMeta {
     pub destination: String,
     pub summary: String,
     pub status_line: String,
+    /// A stopped node can still need attention. Never infer this from localized text.
+    pub(super) attention: Option<String>,
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
@@ -48,6 +50,23 @@ pub struct NodeMeta {
     pub route_id: Option<&'static str>,
     pub settings_page: Option<PageId>,
     pub search_blob: String,
+}
+
+impl NodeMeta {
+    /// The compact face is independent of the full search, tooltip and AccessKit text.
+    pub(super) fn face(&self) -> (super::card_frame::CardStatusTone, &str) {
+        use super::card_frame::CardStatusTone;
+        match self.card_state {
+            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
+                if let Some(reason) = &self.attention {
+                    (CardStatusTone::Warning, reason)
+                } else {
+                    (CardStatusTone::Inactive, "")
+                }
+            }
+            state => (state.tone(), &self.status_line),
+        }
+    }
 }
 
 /// Normalizes text using NFKC and lowercase folding (matching `settings_frame/search.rs`).
@@ -199,12 +218,22 @@ fn describe_node(
     } else {
         NodeCardState::Running
     };
-    let status_line = if !enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
+    let needs_confirm = requires_consent_kind(&node.kind);
+    let pending = needs_confirm && !node.consent_confirmed();
+    let attention = if pending {
+        Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if super::catalog::missing_setup(&node.kind, config_summary) {
+        Some(summary.clone())
+    } else {
+        None
+    };
+    let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if card_state == NodeCardState::Running {
+        format!("{}  {summary}", ng::STATE_RUNNING)
     } else {
         format_card_status_line(&node.kind, card_state, &summary)
     };
-    let needs_confirm = requires_consent_kind(&node.kind);
 
     let (in_ports, out_ports) = ports_for_kind(&node.kind);
     let primary_port = out_ports
@@ -230,6 +259,7 @@ fn describe_node(
         destination,
         summary,
         status_line,
+        attention,
         level: None,
         card_state,
         needs_confirm,
@@ -610,6 +640,33 @@ mod tests {
         };
         let config = Config::open_with(env, MemoryStore::new());
         Project::from_config(&config)
+    }
+
+    #[test]
+    fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+        use super::super::card_frame::CardStatusTone;
+        let project = sample_project();
+        let mut cards = build_node_catalog(&project);
+        let chat = cards.iter().find(|m| m.kind == "core.chatbox").unwrap();
+        assert!(chat.attention.is_some());
+        let m = &mut cards[0];
+        m.attention = None;
+        for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
+            m.card_state = state;
+            assert_eq!(m.face(), (CardStatusTone::Inactive, ""));
+            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
+        }
+        m.attention = Some("reason".into());
+        assert_eq!(m.face(), (CardStatusTone::Warning, "reason"));
+        m.attention = None;
+        for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
+            m.card_state = state;
+            assert_eq!(m.face(), (state.tone(), m.status_line.as_str()));
+        }
+        let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
+        assert!(super::super::catalog::missing_setup("core.asr", &cfg));
+        cfg.asr_engine = Some("local".into());
+        assert!(!super::super::catalog::missing_setup("core.asr", &cfg));
     }
 
     #[test]

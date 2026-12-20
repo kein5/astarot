@@ -70,6 +70,7 @@ impl Panel {
             };
             if let Some(cause) = cause {
                 m.card_state = NodeCardState::SelfOff;
+                m.attention = Some(cause.clone());
                 m.status_line = format!("{cause} ・ {}", m.summary);
             }
         }

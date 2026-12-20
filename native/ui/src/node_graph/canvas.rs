@@ -1711,7 +1711,7 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let status_line = meta.status_line.clone();
+    let (tone, status_line) = meta.face();
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
     let needs_confirm = meta.needs_confirm;
@@ -1784,8 +1784,8 @@ fn render_node_widget(
                     hovered,
                     focused,
                     show_detail,
-                    status_tone: card_state.tone(),
-                    status_text: &status_line,
+                    status_tone: tone,
+                    status_text: status_line,
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
@@ -1793,9 +1793,9 @@ fn render_node_widget(
                 paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
                 // The 24 px middle tier can carry one line even when port labels
                 // no longer fit. Fit the text before applying the camera transform.
-                if !show_detail {
+                if !show_detail && !status_line.is_empty() {
                     let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, &status_line, width - 38.);
+                    let text = super::card_frame::fit_text_width(p, font, status_line, width - 38.);
                     let color = match spec.status_tone {
                         super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
                         _ => theme_copy.palette.secondary_text,

@@ -202,7 +202,23 @@ pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_ki
     }
 }
 
-/// Shortens a file/model path or catalog filename into a concise readable label.
+pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
+    if !cfg.populated {
+        return false;
+    }
+    let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
+    match kind {
+        "core.mic" => !cfg.auto_mic_select && unset(&cfg.mic_device),
+        "core.speaker" => !cfg.auto_speaker_select && unset(&cfg.speaker_device),
+        "core.asr" => short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty),
+        "core.tts.voicevox" => cfg.voicevox_speaker.trim().is_empty(),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => cfg.voicevox_speaker.trim().is_empty(),
+        "core.tts" | "core.tts.irodori" => short_model_label(&cfg.irodori_model).is_empty(),
+        _ => false,
+    }
+}
+
+/// Shortens a model path or catalog filename for display.
 fn short_model_label(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

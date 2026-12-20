@@ -28,7 +28,7 @@ pub mod compact_text;
 pub mod compact_controls;
 pub mod step_meter;
 pub use compact_text::{identifier_label,middle_ellipsis,sentence_prefix};
-pub use step_meter::{step_meter,MeterStyle};
+pub use step_meter::step_meter;
 pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod item_list;
 pub mod node_card;

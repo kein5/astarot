@@ -1513,7 +1513,7 @@ impl NodeGraphViewState {
         ui.with_theme(style, |ui| {
         if compact {
             ui.row().w_fill().children(|ui| {
-                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total, segal_cpui::MeterStyle::Track);
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
             });
         }
         ui.row().w_fill().gap(4.).items_center().children(|ui| {
@@ -1522,7 +1522,7 @@ impl NodeGraphViewState {
             if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
             if !compact {
                 ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total, segal_cpui::MeterStyle::Track);
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
             }
             if tools.command(ui, IconName::ChevronDown, &words::CLOSE_SETUP.to_string(), None).clicked() && !blocked {
                 actions.push(NodeGraphAction::SetupCard(true));
