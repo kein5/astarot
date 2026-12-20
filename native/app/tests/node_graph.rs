@@ -1647,6 +1647,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 .unwrap()
         };
         if shot == "low-recording" {
+            let file_stop = button(&flow_text::FILE_STOP.to_string());
+            assert!(file_stop.x0 >= 0. && file_stop.x1 <= 70. && file_stop.y1 <= h as f64 - 52.);
             let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
             let field = tree.nodes.iter().find_map(|(_, node)| {
                 (node.role() == Role::TextInput && node.label()? == ng::SEARCH_LIST.to_string())

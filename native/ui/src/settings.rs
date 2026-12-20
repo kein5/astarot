@@ -4993,7 +4993,7 @@ fn render_voice_actions(
             let scope = voice.stop_scope().to_string();
             let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
                 ui.button("").icon(cpui::IconName::Stop).icon_only().small().outline()
-                    .aria_label(voice.stop_name()).aria_description(&scope).tooltip(voice.stop_name()).response()
+                    .aria_label(voice.stop_name()).aria_description(&scope).tooltip(&scope).response()
             });
             if stop.clicked() {
                 *stop_speech_clicked = true;
@@ -5487,6 +5487,12 @@ mod tests {
             let _ = ctx.frame(&mut target, &mut host);
             let tree = ctx.accessibility();
             assert!(tree.nodes.iter().any(|(id,n)| *id == tree.focus && n.label() == Some(&label)));
+            if label == host.1.stop_name() {
+                let scope = host.1.stop_scope().to_string();
+                assert!(tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.description() == Some(&scope)));
+                assert!(tree.nodes.iter().any(|(_, n)| n.role() == cpui::accesskit::Role::Tooltip));
+                assert!(tree.nodes.iter().any(|(_, n)| n.value() == Some(&scope)));
+            }
         }
     }
 

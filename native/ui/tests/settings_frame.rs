@@ -1044,6 +1044,10 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         app.settings_frame_mut().open_page(page);
         let _ = ctx.frame(&mut target, app);
         let _ = ctx.frame(&mut target, app);
+        // The hotkey page still lists the command even with an idle queue.
+        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == cpui::accesskit::Role::Button && n.label() == Some("読み上げを停止")
+        }), "idle stop button on {}", page.id());
         ctx.accessibility()
             .nodes
             .iter()
@@ -1067,9 +1071,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
         assert!(!has(pending), "{}: no unimplemented stub page is reachable", page.id());
-        // The top bar keeps Stop speech and Mute on every page, and shows the immediate-apply
+        // An idle top bar keeps Mute and hides Stop speech, and shows the immediate-apply
         // notice on every page except About; the diagnostic status footer stays hidden in normal mode.
-        assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
+        assert_eq!(has("読み上げを停止"), page == PageId::Hotkeys, "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
         let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
         assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
