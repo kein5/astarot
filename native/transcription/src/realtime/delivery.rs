@@ -128,6 +128,10 @@ impl Delivery {
         }
     }
 
+    pub(super) fn display_sink(&self) -> Arc<dyn Fn(Display) + Send + Sync> {
+        self.inner.display.clone()
+    }
+
     /// A held final with no caption row still needs a destination for confirmation.
     /// Only the settled reason can distinguish it from expired or revoked speech.
     pub fn with_hidden_held(mut self, notify: impl Fn(&FinalTranscript) + Send + Sync + 'static) -> Self {
