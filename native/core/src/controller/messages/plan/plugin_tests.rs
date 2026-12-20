@@ -5,9 +5,11 @@ use crate::{
 };
 use std::{
     fs,
-    path::Path,
     time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+use std::path::Path;
 
 fn wired(core: &Core, entry: &Entry) -> (Project, String, String) {
     let mut p = core.default_project().duplicate("Plugin".into());
@@ -337,11 +339,33 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
         &source,
         r#"
         fn main() {
+            #[cfg(windows)]
+            if std::env::args().nth(1).as_deref() == Some("nested") {
+                let lock = std::fs::File::create("nested-lock").unwrap();
+                lock.lock().unwrap();
+                std::fs::write("nested-ready", "").unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                return;
+            }
             let input = std::io::read_to_string(std::io::stdin()).unwrap();
             assert!(std::env::vars_os().all(|(k, _)|
                 cfg!(windows) && k.to_string_lossy().eq_ignore_ascii_case("SystemRoot")));
             let file = std::fs::File::create("lock").unwrap();
             file.lock().unwrap();
+            #[cfg(windows)]
+            let _nested = if input.contains("hold") {
+                use std::process::{Command, Stdio};
+                let child = Command::new(std::env::current_exe().unwrap())
+                    .arg("nested")
+                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                    .spawn().unwrap();
+                while !std::path::Path::new("nested-ready").exists() {
+                    std::thread::yield_now();
+                }
+                Some(child)
+            } else {
+                None
+            };
             std::fs::write("started", std::process::id().to_string()).unwrap();
             if input.contains("hold") {
                 std::thread::sleep(std::time::Duration::from_secs(60));
@@ -403,9 +427,28 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
         lock.try_lock(),
         Err(std::fs::TryLockError::WouldBlock)
     ));
+    #[cfg(windows)]
+    let nested = {
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(work.join("nested-lock"))
+            .unwrap();
+        assert!(matches!(
+            file.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        file
+    };
     c.revoke_delivery();
     assert_eq!(child.join().unwrap(), Err(Fault::Stopped));
     lock.try_lock().unwrap();
+    #[cfg(windows)]
+    while let Err(error) = nested.try_lock() {
+        assert!(matches!(error, std::fs::TryLockError::WouldBlock));
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
     assert_eq!(
         c.plugin_branch(&p, "chat", "core.file.srt")
             .unwrap()

@@ -4,11 +4,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(windows)]
+use astarot_ops::process::OwnedChild as Child;
+#[cfg(not(windows))]
+use std::process::Child;
 
 const LIMIT: usize = 65536;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -36,6 +41,12 @@ struct State {
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
 }
+#[cfg(windows)]
+fn terminate(child: &mut Child) {
+    // Removal drops OwnedChild, reaps the process and closes its kill-on-close job.
+    child.kill();
+}
+#[cfg(not(windows))]
 fn terminate(child: &mut Child) {
     #[cfg(unix)]
     // SAFETY: the child starts a new process group, and is still owned here.
@@ -161,6 +172,8 @@ impl Branch {
             .check(&self.root)
             .map_err(|_| Fault::Permission)?;
         registry::directory(&work).map_err(|_| Fault::Permission)?;
+        #[cfg(windows)]
+        let (exe, work) = windows_paths(exe, work)?;
         let mut command = Command::new(&exe);
         command
             .current_dir(work)
@@ -175,8 +188,6 @@ impl Branch {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
             if let Some(root) = std::env::var_os("SystemRoot") {
                 command.env("SystemRoot", root);
             }
@@ -194,8 +205,19 @@ impl Branch {
             if !exe.is_file() {
                 return Err(Fault::Permission);
             }
-            let mut child = command.spawn().map_err(|_| Fault::Exit)?;
-            let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+            #[cfg(windows)]
+            let (child, pipes) = {
+                // Assign the suspended child to its job before it can start descendants.
+                let child = Child::spawn(command).map_err(|_| Fault::Exit)?;
+                let pipes = (child.take_stdin().unwrap(), child.take_stdout().unwrap());
+                (child, pipes)
+            };
+            #[cfg(not(windows))]
+            let (child, pipes) = {
+                let mut child = command.spawn().map_err(|_| Fault::Exit)?;
+                let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+                (child, pipes)
+            };
             s.children.insert(
                 node.into(),
                 (self.grant.entry().installation.clone(), child),
@@ -270,4 +292,30 @@ impl Branch {
         }
         result
     }
+}
+
+#[cfg(windows)]
+fn windows_paths(exe: PathBuf, work: PathBuf) -> Result<(PathBuf, PathBuf), Fault> {
+    use std::os::windows::ffi::OsStrExt;
+    // CreateProcess accepts an extended executable path but limits the current
+    // directory to MAX_PATH. Never fall back to the host's working directory.
+    let long = |p: &PathBuf| p.as_os_str().encode_wide().count() >= 260;
+    let exe = if long(&exe) {
+        exe.canonicalize().map_err(|_| Fault::Permission)?
+    } else {
+        exe
+    };
+    if !long(&work) {
+        return Ok((exe, work));
+    }
+    let full = work.canonicalize().map_err(|_| Fault::Permission)?;
+    let short = full
+        .to_str()
+        .and_then(crate::log::short_name)
+        .map(PathBuf::from)
+        .ok_or(Fault::Exit)?;
+    if long(&short) || short.canonicalize().ok().as_ref() != Some(&full) {
+        return Err(Fault::Exit);
+    }
+    Ok((exe, short))
 }
