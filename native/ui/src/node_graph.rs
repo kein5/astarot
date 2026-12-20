@@ -188,6 +188,8 @@ struct PlanDraft {
     project: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
+    recovered_from: Option<(u64, String)>,
+    recovery_full: bool,
     /// Monotonic edit sequence incremented on every edit, undo, or redo.
     edit_seq: u64,
 }
@@ -199,6 +201,8 @@ impl PlanDraft {
             project,
             undo: Vec::new(),
             redo: Vec::new(),
+            recovered_from: None,
+            recovery_full: false,
             edit_seq: 0,
         }
     }
@@ -209,6 +213,8 @@ impl PlanDraft {
             project,
             undo: Vec::new(),
             redo: Vec::new(),
+            recovered_from: None,
+            recovery_full: false,
             edit_seq: 0,
         }
     }
@@ -223,6 +229,7 @@ impl PlanDraft {
         }
         self.undo.push(snapshot);
         self.redo.clear();
+        self.recovery_full = false;
         self.edit_seq = self.edit_seq.wrapping_add(1);
     }
 
@@ -445,12 +452,43 @@ impl NodeGraphViewState {
     /// Called by the host when an external surface (control panel save or preset import) updates
     /// the plan library. Never deletes unsaved graph duplicates or overwrites dirty graph drafts.
     pub fn on_external_project_saved(&mut self, saved: Project) {
-        let saved_id = saved.id;
-        if let Some(existing) = self.drafts.get_mut(&saved_id)
-            && !existing.is_dirty()
-        {
-            *existing = PlanDraft::new_saved(saved);
+        if self.refresh_saved(&saved) && self.current_plan_id == saved.id {
+            self.reset_graph_state();
         }
+    }
+
+    // Both library polling and explicit import callbacks can replace a clean draft.
+    // Redo replays whole projects, so keep the old timeline on a separate unsaved ID.
+    fn refresh_saved(&mut self, saved: &Project) -> bool {
+        let Some(old) = self.drafts.get(&saved.id) else { return false };
+        if old.is_dirty() || old.project == *saved || is_unsaved_plan_id(saved.id) {
+            return false;
+        }
+        if let Some(latest) = old.redo.first() {
+            // Every reachable snapshot must lose grants, including undo back to the old base.
+            let copy = |p: &Project| p.duplicate(p.name.clone());
+            let mut recovered = PlanDraft::new_unsaved(copy(latest));
+            recovered.recovered_from = Some((saved.id, old.project.name.clone()));
+            recovered.undo = old.undo.iter().chain([&old.project]).chain(old.redo[1..].iter().rev()).map(copy).collect();
+            let duplicate = self.unsaved_order.iter().filter_map(|id| self.drafts.get(id)).any(|d| {
+                d.recovered_from == recovered.recovered_from && d.project == recovered.project
+                    && d.undo == recovered.undo && d.redo.is_empty()
+            });
+            if !duplicate {
+                let id = self.next_unsaved_id;
+                if !is_unsaved_plan_id(id) || self.drafts.contains_key(&id)
+                    || self.unsaved_order.try_reserve(1).is_err() || self.drafts.try_reserve(1).is_err()
+                {
+                    self.drafts.get_mut(&saved.id).unwrap().recovery_full = true;
+                    return false;
+                }
+                self.drafts.insert(id, recovered);
+                self.unsaved_order.push(id);
+                self.next_unsaved_id -= 1;
+            }
+        }
+        self.drafts.insert(saved.id, PlanDraft::new_saved(saved.clone()));
+        true
     }
 
     /// Currently opened plan ID (`0` = default, `u64::MAX` = unsaved duplicate).
@@ -593,10 +631,7 @@ impl NodeGraphViewState {
         // Never advance the revision on which a local edit was based.
         let mut reset = false;
         for saved in &projects.saved {
-            if let Some(draft) = self.drafts.get_mut(&saved.id)
-                && !draft.is_dirty() && draft.project != *saved
-            {
-                *draft = PlanDraft::new_saved(saved.clone());
+            if self.refresh_saved(saved) {
                 reset |= saved.id == self.current_plan_id;
             }
         }
@@ -1430,6 +1465,10 @@ impl NodeGraphViewState {
         catalog: &[NodeMeta],
         projects: &Projects,
     ) {
+        if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full) {
+            let message = tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string();
+            status_readout(ui, theme, ReadoutTone::Warning, &message);
+        }
         // 1. Placement Mode top banner.
         if let Some(kind) = self.canvas.placing_kind.clone() {
             let kind_name = display_kind_name(&kind);
@@ -2783,6 +2822,74 @@ pub(crate) mod tests {
         assert!(!host.0.has_base(&host.1));
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
             && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
+    }
+
+    #[test]
+    fn external_refresh_recovers_the_redo_branch_without_carrying_consent() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        let source = &mut projects.saved[0];
+        for kind in ["core.talk_ai", "core.plugin"] {
+            source.graph.add_node(kind, [0, 0]).unwrap();
+        }
+        for node in &mut source.graph.nodes {
+            if matches!(node.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.plugin") {
+                node.confirm_consent();
+                node.settings.insert("enabled".into(), serde_json::json!(true));
+            }
+        }
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("First".into());
+        view.rename_current_plan("Last".into());
+        assert!(view.undo_current() && view.undo_current());
+        view.switch_plan(2, &projects);
+        projects.saved[0].revision += 1;
+        projects.saved[0].name = "External".into();
+        view.ensure_draft(&projects);
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert_eq!(view.current_plan_id(), 2);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+        assert!(view.drafts[&1].redo.is_empty());
+        assert_eq!(view.unsaved_order.len(), 1);
+        let id = view.unsaved_order[0];
+        view.switch_plan(id, &projects);
+        for name in ["Last", "First", "Plan A"] {
+            let p = view.current_project(&projects);
+            assert_eq!((p.id, p.revision, p.name.as_str()), (0, 0, name));
+            for kind in ["core.chatbox", "core.talk_ai", "core.plugin"] {
+                let node = p.graph.nodes.iter().find(|n| n.kind == kind).unwrap();
+                assert!(!node.consent_confirmed());
+                assert_eq!(node.explicit_enabled(), Some(false));
+            }
+            assert!(!p.routes.get("chat_chatbox").on);
+            if name != "Plan A" { assert!(view.undo_current()); }
+        }
+        assert!(view.redo_current() && view.redo_current());
+        assert_eq!(view.current_project(&projects).name, "Last");
+    }
+
+    #[test]
+    fn recovery_capacity_failure_keeps_redo_until_a_copy_can_be_created() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Local".into());
+        assert!(view.undo_current());
+        projects.saved[0].revision += 1;
+        view.next_unsaved_id = 1;
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert!(view.drafts[&1].recovery_full);
+        assert_eq!(view.drafts[&1].redo[0].name, "Local");
+        assert_eq!(view.drafts[&1].project.revision, 1);
+        view.next_unsaved_id = u64::MAX;
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert!(!view.drafts[&1].recovery_full);
+        view.rename_current_plan("Local".into());
+        assert!(view.undo_current());
+        projects.saved[0].revision += 1;
+        view.ensure_draft(&projects);
+        assert_eq!(view.unsaved_order.len(), 1);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
     }
 
     #[test]
