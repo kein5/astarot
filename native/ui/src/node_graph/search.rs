@@ -322,7 +322,8 @@ impl SearchPanel {
         rect: cpui::Rect,
     ) -> Option<SearchAction> {
         let scale = theme.ui_scaling_percent as f32 / 100.;
-        let inline = rect.h < 144. * scale && rect.w >= 400. * scale;
+        let inline = rect.h < 170. * scale;
+        let condensed = inline && rect.w < 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else if rect.h < 150. * scale { theme.spacing.xsmall } else { theme.spacing.small };
         let mut action = None;
@@ -369,11 +370,11 @@ impl SearchPanel {
                             title(ui);
                             count(ui);
                         });
-                    } else {
+                    } else if !condensed {
                         title(ui);
                     }
                     let field = inline.then(|| input(ui));
-                    if !stacked {
+                    if !stacked && !condensed {
                         if !inline {
                             ui.column().w_fill().children(|_| {});
                         }
@@ -384,7 +385,9 @@ impl SearchPanel {
                     }
                     field
                 }).unwrap_or_else(|| input(ui));
-                ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
+                if !inline && !stacked {
+                    ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
+                }
                 let previous = self.highlight;
                 if std::mem::take(&mut self.focus_input) {
                     ui.focus(&field);
@@ -404,17 +407,14 @@ impl SearchPanel {
                         action = Some(SearchAction::Close);
                     }
                 }
-                if field.submitted() && ui.input().preedit.is_empty() {
-                    if let Some(target) = matches.get(self.highlight) {
-                        action = Some(SearchAction::JumpToNode(target.id.clone()));
-                    }
-                }
+                let submit = field.submitted() && ui.input().preedit.is_empty();
 
                 // Ordered result list.
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
-                    let row_height = if inline { 26. } else { 34. } * scale.max(1.);
+                    let row_height = if rect.h < 300. && scale <= 1. { 26. } else { 34. } * scale.max(1.);
+                    let mut candidate = None;
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
@@ -517,17 +517,33 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    ui.tooltip(&resp, &aria);
+                                    if !inline && !stacked {
+                                        ui.tooltip(&resp, &aria);
+                                    }
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
-                                    if activated {
-                                        self.highlight = idx;
-                                        action = Some(SearchAction::JumpToNode(meta.id.clone()));
+                                    if activated || (submit && is_highlighted) {
+                                        candidate = Some((idx, resp));
                                     }
                                 }
                             });
                     });
+                    // The response bounds describe the previous painted frame. A new
+                    // query, a resize or scrolling can put the selected row outside it.
+                    if let Some((idx, row)) = candidate {
+                        let r = row.rect();
+                        let view = area.rect();
+                        if !field.changed() && r.h > 0. && r.w > 0.
+                            && r.y >= view.y && r.y + r.h <= view.y + view.h
+                            && r.y >= rect.y && r.y + r.h <= rect.y + rect.h
+                        {
+                            self.highlight = idx;
+                            action = Some(SearchAction::JumpToNode(matches[idx].id.clone()));
+                        } else {
+                            ui.scroll_into_view(&row);
+                        }
+                    }
                     if field.changed() || (field.focused() && self.highlight != previous) {
                         // Each result is followed by a one-pixel divider.
                         ui.set_scroll_offset(&area, (row_height + 1.) * self.highlight as f32);
@@ -595,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn search_same_frame_text_and_submit_jumps_to_filtered_match() {
+    fn search_requires_a_visible_result_before_submit() {
         use cpui::{App, Context, Key, Offscreen};
         let _lang = astarot_i18n::testing::use_language("ja");
         let project = sample_project();
@@ -622,14 +638,30 @@ mod tests {
         for _ in 0..3 {
             let _ = ctx.frame(&mut target, &mut host);
         }
+        let mut clipped = Offscreen::new(420., 72., 1.).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut clipped, &mut host);
+        }
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(&mut clipped, &mut host);
+        assert_eq!(host.last_action, None, "Enter must not choose a clipped row");
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
         // Send text insertion and Enter in the SAME frame.
         ctx.input.text = "翻訳".into();
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.last_action, None, "a new match has not been painted yet");
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
         ctx.input.keys.push(Key::Enter);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(
             host.last_action,
             Some(SearchAction::JumpToNode("tx.mic".into())),
-            "same-frame text+Enter must jump to the first filtered translation node, not in.mic"
+            "Enter on the visible match must jump to the first filtered translation node, not in.mic"
         );
     }
 }

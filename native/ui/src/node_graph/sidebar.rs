@@ -167,7 +167,7 @@ impl NodeGraphViewState {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
                         }
-                        if cx.width >= COMPACT_BREAKPOINT
+                        if !short && cx.width >= COMPACT_BREAKPOINT
                             && ui
                                 .button("")
                                 .icon(IconName::ChevronsRight)
