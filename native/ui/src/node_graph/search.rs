@@ -291,6 +291,7 @@ pub struct SearchPanel {
     pub highlight: usize,
     focus_input: bool,
     input_focused: bool,
+    close_focus: Option<cpui::Id>,
     input_id: Option<cpui::Id>,
     selection: Option<std::ops::Range<usize>>,
     result_layout: Option<(bool, bool, f32, f32)>,
@@ -307,6 +308,7 @@ impl SearchPanel {
         self.input_id = None;
         self.selection = None;
         self.input_focused = false;
+        self.close_focus = None;
         self.result_layout = None;
         self.query.clear();
         self.highlight = 0;
@@ -363,11 +365,16 @@ impl SearchPanel {
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
                 };
-                let close = |ui: &mut Ui<'_>, action: &mut Option<SearchAction>| {
-                    if ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response().clicked() {
+                let mut track_close = |ui: &mut Ui<'_>, button: cpui::Response, action: &mut Option<SearchAction>| {
+                    // The header and the inline row give Close different parent IDs.
+                    let restore = self.close_focus.is_some_and(|old| old != button.id()) && !self.focus_input;
+                    if restore { ui.focus(&button); }
+                    self.close_focus = (restore || button.focused()).then_some(button.id());
+                    if button.clicked() {
                         *action = Some(SearchAction::Close);
                     }
                 };
+                let close = |ui: &mut Ui<'_>| ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
                 if !inline {
                     ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                         if stacked {
@@ -380,7 +387,8 @@ impl SearchPanel {
                             ui.column().w_fill().children(|_| {});
                             count(ui);
                         }
-                        close(ui, &mut action);
+                        let button = close(ui);
+                        track_close(ui, button, &mut action);
                     });
                 }
                 // CPUI stores Undo by widget ID. Keep the same keyed row and input
@@ -400,7 +408,10 @@ impl SearchPanel {
                             if inline { field.small() } else { field }.response()
                         });
                         if inline && !condensed { count(ui); }
-                        if inline { close(ui, &mut action); }
+                        if inline {
+                            let button = close(ui);
+                            track_close(ui, button, &mut action);
+                        }
                         field
                     })
                 });
@@ -779,6 +790,24 @@ mod tests {
         ctx.input.push_key(Key::Redo);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.panel.query, "abcdYe");
+
+        for _ in 0..8 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label() == Some(&ng::INSPECTOR_CLOSE.to_string())) {
+                break;
+            }
+        }
+        for height in [320., 128., 320.] {
+            host.height = height;
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label() == Some(&ng::INSPECTOR_CLOSE.to_string())), "close at {height}");
+        }
+        ctx.input.push_key(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, Some(SearchAction::Close));
     }
 
 }
