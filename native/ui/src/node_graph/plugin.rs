@@ -391,6 +391,7 @@ mod tests {
 
     #[test]
     fn plugin_cleanup_warning_keeps_new_binding_disabled() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let (_dir, link) = setup();
         let core = link.backend().core();
         let mut projects = super::super::tests::sample_projects();
@@ -476,6 +477,7 @@ mod tests {
 
     #[test]
     fn plugin_picker_reports_a_changed_selection_and_releases_the_dialog() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let (dir, link) = setup();
         let dialogs = QueuedDialogs::new();
         let projects = super::super::tests::sample_projects();
