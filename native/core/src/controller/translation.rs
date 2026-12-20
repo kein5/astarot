@@ -144,6 +144,11 @@ pub trait LocalTranslation: Send + Sync {
     fn refresh(&self) {}
     /// Drops the loaded model: another kind of model is about to load (ADR-015).
     fn unload(&self) {}
+    /// A subprocess owner may still be waiting for exit after dropping its model.
+    fn unload_confirmed(&self) -> bool {
+        self.unload();
+        self.loaded().is_none()
+    }
 }
 
 /// No local translation in this build: nothing loads.
@@ -492,6 +497,7 @@ struct Live {
 pub(crate) struct Translators {
     // A removed session is not proof that an HTTP request has returned.
     requests: std::sync::RwLock<()>,
+    stop_generation: std::sync::atomic::AtomicU64,
     transport: Transport,
     endpoints: Endpoints,
     clients: Mutex<HashMap<Provider, Live>>,
@@ -516,6 +522,7 @@ impl Translators {
     pub(crate) fn new(ports: &super::TranslationPorts, env: &crate::config::Environment) -> Translators {
         Translators {
             requests: std::sync::RwLock::new(()),
+            stop_generation: Default::default(),
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
@@ -563,7 +570,6 @@ impl Translators {
         session: &Session,
         chat: &providers::Translation<'_>,
     ) -> Result<String, providers::Error> {
-        let _request = self.requests.read().unwrap();
         provider.translate(&self.transport, &session.access(), chat)
     }
 
@@ -613,6 +619,13 @@ impl Translators {
 
     fn session(&self, provider: Provider) -> Option<Session> {
         self.clients.lock().unwrap().get(&provider).map(|live| live.session.clone())
+    }
+
+    /// Hold admission from before the clone until the provider returns.
+    fn request_destination(&self, provider: Provider, generation: u64) -> Option<(Live, std::sync::RwLockReadGuard<'_, ()>)> {
+        let request = self.requests.read().unwrap();
+        let live = self.destination(provider)?;
+        (self.stop_generation.load(Ordering::Acquire) == generation).then_some((live, request))
     }
 
     /// The session and its mark ([`Live::since`]), read together.
@@ -1215,25 +1228,48 @@ impl Core {
         }
     }
 
-    fn disconnect_translation_clients(&self) {
+    fn disconnect_translation_clients(&self, current: &impl Fn() -> bool) -> bool {
         // Invalidate even a probe still in flight. Keep saved destinations for
         // ensure_translator on a later explicit start.
         let _guard = self.credential_lock.lock().unwrap();
+        if !current() { return false; }
+        self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
         for provider in Provider::ALL {
             self.translation.forget(provider);
         }
         self.translation.lmstudio_connected.store(false, Ordering::SeqCst);
         self.translation.ollama_connected.store(false, Ordering::SeqCst);
+        true
     }
 
-    pub(crate) fn unload_workflow_translation(&self) -> bool {
-        self.disconnect_translation_clients();
+    pub(crate) fn unload_workflow_translation(&self, current: &impl Fn() -> bool) -> super::messages::plan::workflow::StopState {
+        use super::messages::plan::workflow::StopState::*;
+        if !self.disconnect_translation_clients(current) { return Unconfirmed; }
         let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.translation.local.unload();
+        if !current() { return Unconfirmed; }
+        let ended = self.translation.local.unload_confirmed();
         self.record_local_for_budget();
-        self.translation.local.loaded().is_none()
-            && self.translation.clients.lock().unwrap().is_empty()
-            && self.translation.requests.try_write().is_ok()
+        if !ended { return Unconfirmed; }
+        match self.translation_clients_idle() {
+            Some(true) => Stopped,
+            Some(false) => StillRunning,
+            None => Unconfirmed,
+        }
+    }
+
+    fn translation_clients_idle(&self) -> Option<bool> {
+        let clients = self.translation.clients.try_lock().ok()?;
+        if !clients.is_empty() { return Some(false); }
+        match self.translation.requests.try_write() {
+            Ok(_) => Some(true),
+            Err(std::sync::TryLockError::WouldBlock) => Some(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    pub(crate) fn workflow_translation_idle(&self) -> Option<bool> {
+        let _guard = self.translation.local_lock.try_lock().ok()?;
+        Some(self.translation_clients_idle()? && self.translation.local.loaded().is_none())
     }
 
     fn load_local(&self) -> Result<(), LocalError> {
@@ -1431,6 +1467,7 @@ impl Core {
         generation: u64,
         speakers: &[String],
     ) -> Attempt {
+        let stop_generation = self.translation.stop_generation.load(Ordering::Acquire);
         if source == Some(target) {
             return Attempt::Text(text.to_string());
         }
@@ -1463,7 +1500,9 @@ impl Core {
         if self.translation.session(provider).is_none() && !self.ensure_translator(engine) {
             return Attempt::Failed;
         }
-        let Some(Live { session, since }) = self.translation.destination(provider) else { return Attempt::Failed };
+        let Some((Live { session, since }, _request)) = self.translation.request_destination(provider, stop_generation) else {
+            return Attempt::Failed;
+        };
         // The history was read before the session, outside the credential lock that a save
         // changing where the messages go holds, so such a save may have put this session in
         // meanwhile. The history then went to the destination before, and it is not sent here
@@ -1487,6 +1526,9 @@ impl Core {
             instructions: &instructions,
             speakers,
         };
+        if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
+            return Attempt::Failed;
+        }
         match self.translation.translate(provider, &session, &request) {
             Ok(text) => Attempt::Text(text),
             // Papago translates only some pairs of its languages directly.
@@ -2468,15 +2510,21 @@ mod tests {
         let provider = Provider::LmStudio;
         assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
         assert!(core.translation.session(provider).is_some());
-        let inflight = core.translation.requests.read().unwrap();
+        let generation = core.translation.stop_generation.load(Ordering::Acquire);
+        let (_cloned_session, inflight) = core.translation.request_destination(provider, generation).unwrap();
         assert_eq!(core.stop_workflow_resources().translation, super::super::messages::plan::workflow::StopState::StillRunning);
         drop(inflight);
+        assert!(core.translation.request_destination(provider, generation).is_none());
         let report = core.stop_workflow_resources();
         assert_eq!(report.translation, super::super::messages::plan::workflow::StopState::Stopped);
         assert!(core.translation.session(provider).is_none());
         assert!(!core.translation.connected(provider).load(Ordering::SeqCst));
         assert_eq!(core.check_local_server(provider).status, 200);
         assert!(core.translation.session(provider).is_some());
+        assert!(core.translation.request_destination(provider, generation).is_none());
+        assert_eq!(core.workflow_translation_idle(), Some(false));
+        let _busy = core.translation.local_lock.lock().unwrap();
+        assert_eq!(core.workflow_translation_idle(), None);
     }
 
     // #2131, AR-01 in `docs/spec/atomicity.md`: a translation reads the conversation history, then

@@ -511,7 +511,7 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
 
-Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order, as do all saved rows without this file. New rows and copies go last. Renaming keeps the ID. A deletion leaves the ID in place. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
+Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
 
 In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops permission. Plugin nodes cannot run. The graph schema is unchanged.
 
@@ -1132,7 +1132,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 
 `config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
 
-設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。ファイルがなければ保存した行はすべて番号順です。新規と複製は末尾に加え、改名では位置を変えません。削除した行の番号はその位置に残します。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
+設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
 
 `<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みでは同意を引き継ぎません。プラグインは動かせません。グラフの形式の版は変わりません。
 

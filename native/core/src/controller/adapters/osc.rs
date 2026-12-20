@@ -17,7 +17,7 @@ use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::net::IpAddr;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Weak, atomic::Ordering};
 use astarot_adapters::osc::{ANY_BELOW, AVATAR_PARAMETERS, OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
 use crate::config::keys;
 
@@ -363,31 +363,50 @@ impl Adapters {
 
     /// A stopped handler cannot be reused. Opening the destination again needs
     /// a new explicit request, and must not turn off mute sync.
-    pub(super) fn stop_workflow_osc(&self) -> bool {
+    pub(super) fn stop_workflow_osc(&self, current: &impl Fn() -> bool) -> bool {
         let _control = self.osc_control.lock().unwrap();
+        if !current() { return false; }
+        self.retire_osc()
+    }
+
+    fn retire_osc(&self) -> bool {
         self.with_mute(|state| {
             state.admitted = false;
             self.invalidate(state);
         });
         let Some(osc) = self.osc() else { return true };
+        self.osc_retiring.store(true, Ordering::Release);
         osc.request_stop();
         if osc.stop().is_err() { return false; }
         self.osc.lock().unwrap().take();
+        self.osc_retiring.store(false, Ordering::Release);
         true
     }
 
-    pub(crate) fn reopen_workflow_osc(self: &Arc<Self>) -> bool {
-        {
-            let _control = self.osc_control.lock().unwrap();
-            if self.osc().is_some() { return true; }
-            let ip = self.config.read(keys::OSC_IP_ADDRESS);
-            if self.change_destination(|_| Ok(()), &ip, None).is_err() { return false; }
+    /// Keep the new sender private until the plan is committed. A failed spawn
+    /// or a losing activation never exposes it to a concurrent send or receive.
+    pub(crate) fn with_workflow_osc(self: &Arc<Self>, commit: impl FnOnce() -> bool) -> bool {
+        let _control = self.osc_control.lock().unwrap();
+        if self.shutting_down() || (self.osc_retiring.load(Ordering::Acquire) && !self.retire_osc()) {
+            return false;
         }
+        if self.osc().is_some() { return commit(); }
+        let ip = self.config.read(keys::OSC_IP_ADDRESS);
+        let port = port_of(&self.config.read_json(keys::OSC_PORT));
+        let Ok(osc) = (self.open_osc)(&ip, port) else { return false };
+        let (publish, ready) = std::sync::mpsc::channel::<()>();
         if self.config.read(keys::OSC_QUERY) {
             let adapters = Arc::clone(self);
-            return std::thread::Builder::new().name("osc_resume".into())
-                .spawn(move || adapters.init_osc_receive()).is_ok();
+            if std::thread::Builder::new().name("osc_resume".into()).spawn(move || {
+                if ready.recv().is_ok() { adapters.init_osc_receive(); }
+            }).is_err() { return false; }
+        } else if osc.set_query_allowed(false).is_err() {
+            return false;
         }
+        let mut slot = self.osc.lock().unwrap();
+        if self.shutting_down() || !commit() { return false; }
+        *slot = Some(osc);
+        let _ = publish.send(());
         true
     }
 

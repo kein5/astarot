@@ -1078,12 +1078,6 @@ impl Core {
     /// Workflow activation also restricts the built-in row. The legacy settings
     /// action still returns to the live configuration without a saved selection.
     pub fn activate_workflow(&self, candidate: Project, epoch: u64) -> bool {
-        let send = candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
-            && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
-        if send && (!self.delivery.current(epoch) || !self.can_select_project(&candidate)
-            || self.adapters().is_some_and(|a| !a.reopen_workflow_osc())) {
-            return false;
-        }
         self.commit_project(candidate, epoch, true)
     }
 
@@ -1096,6 +1090,7 @@ impl Core {
             state.generation
         };
         if self.shutdown_requested()
+            || !self.delivery.current(epoch)
             || self.recording_phrase()
             || !self.can_select_project(&candidate)
             || self.active_features().contains(&true)
@@ -1107,22 +1102,31 @@ impl Core {
         let _languages = self.language_lock.lock().unwrap();
         let mut selected = self.delivery.selected.write().unwrap();
         let default = self.default_project();
-        // A start admitted after this point can only read the newly selected plan.
-        let mut state = self.delivery.lifecycle.lock().unwrap();
-        if state.generation != generation
-            || !candidate.provider_matches(&default)
-            || (candidate.id == 0 && candidate != default)
-            || self.delivery.epoch.compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire).is_err()
-        {
+        if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
             return false;
         }
-        self.stop_files();
+        let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
+            && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
         if workflow && candidate.id == 0 {
             candidate.enforce_consent(false);
         }
-        *selected = (workflow || candidate.id != 0).then_some(candidate);
-        state.running = true;
-        true
+        // Acquire the lifecycle lock last, including when installing a new sender.
+        let commit = || {
+            let mut state = self.delivery.lifecycle.lock().unwrap();
+            if state.generation != generation
+                || self.delivery.epoch.compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire).is_err()
+            {
+                return false;
+            }
+            self.stop_files();
+            *selected = (workflow || candidate.id != 0).then_some(candidate);
+            state.running = true;
+            true
+        };
+        if send && let Some(adapters) = self.adapters() {
+            return adapters.with_workflow_osc(commit);
+        }
+        commit()
     }
 
     pub fn talk_ai_active(&self) -> bool {

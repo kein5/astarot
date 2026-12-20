@@ -458,7 +458,7 @@ pub enum FileAction {
     Recover(String),
 }
 
-use astarot_core::controller::messages::plan::workflow::{StartChoice, StartPrompt, StartResult, StopReport, StopState};
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartPrompt, StartResult, StopReport, StopState, StopTargets};
 
 pub enum ProjectAction {
     Apply(Box<Project>),
@@ -469,6 +469,7 @@ struct Switching {
     _hold: astarot_core::controller::messages::plan::files::FileStartHold,
     action: ProjectAction,
     stop: ProjectStop,
+    targets: Option<StopTargets>,
     resources: Option<std::sync::mpsc::Receiver<StopReport>>,
     deadline: Instant,
 }
@@ -749,17 +750,20 @@ impl IoFlow {
         }
         let hold = controller.backend().core().hold_file_starts();
         let stop = controller.stop_project();
-        let resources = matches!(action, ProjectAction::StopAll).then(|| {
+        let deadline = Instant::now() + ProjectStop::TIMEOUT;
+        let targets = matches!(action, ProjectAction::StopAll)
+            .then(|| controller.backend().core().workflow_stop_targets(Some(deadline)));
+        let resources = targets.map(|targets| {
             self.stop_report = None;
             let (tx, rx) = std::sync::mpsc::channel();
             let core = controller.backend().core().clone();
             let _ = std::thread::Builder::new().name("workflow-stop".into()).spawn(move || {
-                let _ = tx.send(core.stop_workflow_resources());
+                let _ = tx.send(core.stop_workflow_targets(targets));
             });
             rx
         });
         self.switching =
-            Some(Switching { _hold: hold, action, stop, resources, deadline: Instant::now() + ProjectStop::TIMEOUT });
+            Some(Switching { _hold: hold, action, stop, targets, resources, deadline });
         self.notice = Some(text::STOPPING);
     }
 
@@ -808,11 +812,12 @@ impl IoFlow {
             StopProgress::Confirmed(epoch) => {
                 let stopped = matches!(talk.phase, Phase::Idle | Phase::Failed)
                     && !core.active_features().contains(&true) && !core.recording_phrase() && !core.talk_ai_active() && !core.saving_files();
-                let complete = if matches!(change.action, ProjectAction::StopAll) {
+                let complete = if let Some(targets) = change.targets {
                     let report = self.stop_report.get_or_insert_default();
                     report.routes = if !stopped { StopState::StillRunning }
                         else if core.finish_workflow_stop(epoch) { StopState::Stopped }
                         else { StopState::Unconfirmed };
+                    core.recheck_workflow_stop(targets, report);
                     report.complete()
                 } else { stopped };
                 if !complete {

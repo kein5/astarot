@@ -2,6 +2,7 @@
 use super::{Core, Project};
 use crate::config::{self, keys, project_file};
 use serde_json::{Value, json};
+use std::time::Instant;
 use std::{
     io::{self, ErrorKind},
     path::Path,
@@ -9,8 +10,10 @@ use std::{
 
 const ORDER: &str = "workflow-order.json";
 
-fn order(dir: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
-    let data = match project_file::read(&dir.join(ORDER)) {
+const RESERVED: &str = "workflow-reserved.json";
+
+fn read_ids(path: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
+    let data = match project_file::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok((None, vec![])),
         other => other?,
     };
@@ -19,6 +22,18 @@ fn order(dir: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
     }
     let ids: Vec<u64> = serde_json::from_value(data["ids"].clone())?;
     Ok((Some(data), ids))
+}
+
+// A damaged or missing display order must not make a deleted id available again.
+// Never overwrite an unreadable file or assume unknown reservations are empty.
+fn order(dir: &Path) -> io::Result<(Option<Value>, Vec<u64>)> {
+    match read_ids(&dir.join(ORDER)) {
+        Ok((Some(data), ids)) => Ok((Some(data), ids)),
+        missing => match read_ids(&dir.join(RESERVED))? {
+            (Some(_), ids) => Ok((None, ids)),
+            _ => missing,
+        },
+    }
 }
 
 pub(super) fn highest(dir: &Path) -> io::Result<u64> {
@@ -59,11 +74,11 @@ impl Core {
 
     /// The default is pinned. Keep the undo slot even when other rows move.
     pub fn reorder_workflows(&self, ids: &[u64]) -> io::Result<()> {
-        let deleted = self.delivery.deleted.lock().unwrap();
-        self.store_order(ids, deleted.as_ref().map(|v| v.0))
+        let _guard = self.delivery.deleted.lock().unwrap();
+        self.store_order(ids)
     }
 
-    fn store_order(&self, ids: &[u64], deleted: Option<u64>) -> io::Result<()> {
+    fn store_order(&self, ids: &[u64]) -> io::Result<()> {
         let dir = &self.config().environment().state_dir;
         let (before, old) = order(dir)?;
         let mut expected: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
@@ -73,17 +88,25 @@ impl Core {
         if sorted != expected {
             return Err(ErrorKind::InvalidInput.into());
         }
-        let mut next = ids.to_vec();
-        if let Some(id) = deleted
-            && let Some(pos) = old.iter().position(|x| *x == id)
-        {
-            next.insert(pos.min(next.len()), id);
+        let mut live = ids.iter().copied();
+        let mut next = Vec::new();
+        for id in old {
+            if expected.binary_search(&id).is_err() {
+                next.push(id);
+            } else if let Some(id) = live.next() {
+                next.push(id);
+            }
         }
+        next.extend(live);
         let value = json!({"schema":1, "ids":next});
         if config::to_python_json(&value).len() as u64 > project_file::LIMIT {
             return Err(ErrorKind::FileTooLarge.into());
         }
-        config::write_project(&dir.join(ORDER), before.as_ref(), &value)
+        let backup = dir.join(RESERVED);
+        let (previous, _) = read_ids(&backup)?;
+        config::write_project(&dir.join(ORDER), before.as_ref(), &value)?;
+        // No deletion is allowed until both copies reserve the number.
+        config::write_project(&backup, previous.as_ref(), &value)
     }
 
     /// Keep one original document in memory. The retained order entry also reserves its id.
@@ -99,7 +122,7 @@ impl Core {
             return Err(ErrorKind::InvalidData.into());
         }
         let ids: Vec<_> = self.saved_projects().iter().map(|p| p.id).collect();
-        self.store_order(&ids, deleted.as_ref().map(|v| v.0))?;
+        self.store_order(&ids)?;
         config::delete_project(&self.project_path(project.id), &data)?;
         *deleted = Some((project.id, data));
         Ok(())
@@ -211,6 +234,17 @@ impl Core {
     }
 
     pub fn finish_workflow_stop(&self, epoch: u64) -> bool {
+        let generation = {
+            let state = self.delivery.lifecycle.lock().unwrap();
+            if state.starting != 0 {
+                return false;
+            }
+            state.generation
+        };
+        self.finish_stop_generation(epoch, generation)
+    }
+
+    fn finish_stop_generation(&self, epoch: u64, generation: u64) -> bool {
         if self.active_features().contains(&true)
             || self.talk_ai_active()
             || self.saving_files()
@@ -220,7 +254,7 @@ impl Core {
             return false;
         }
         let mut state = self.delivery.lifecycle.lock().unwrap();
-        if state.starting != 0 || !self.delivery.current(epoch) {
+        if state.generation != generation || state.starting != 0 || !self.delivery.current(epoch) {
             return false;
         }
         state.running = false;
@@ -259,29 +293,115 @@ impl StopReport {
     }
 }
 
+/// Snapshot the owners at the button press, before the worker can be delayed.
+#[derive(Clone, Copy)]
+pub struct StopTargets {
+    epoch: u64,
+    deadline: Option<Instant>,
+    speech: u64,
+    models: u64,
+    runtime: u64,
+}
+
 impl Core {
-    /// Runs off the UI thread. External providers are never sent a server shutdown.
+    pub fn workflow_stop_targets(&self, deadline: Option<Instant>) -> StopTargets {
+        StopTargets {
+            epoch: self.delivery_epoch(),
+            deadline,
+            speech: self.speech_servers().hub().next_owner(),
+            models: self.download_generation(),
+            runtime: self.voice().map_or(0, |voice| voice.runtime_generation()),
+        }
+    }
+
     pub fn stop_workflow_resources(&self) -> StopReport {
+        self.stop_workflow_targets(self.workflow_stop_targets(None))
+    }
+
+    /// Runs off the UI thread. Check the same deadline as the receiving UI
+    /// before each side effect and after waiting for a service's control lock.
+    pub fn stop_workflow_targets(&self, targets: StopTargets) -> StopReport {
         use StopState::*;
+        let current = || {
+            self.delivery.current(targets.epoch)
+                && targets
+                    .deadline
+                    .is_none_or(|deadline| Instant::now() < deadline)
+        };
+        if !current() {
+            return StopReport::default();
+        }
         let runtime = self
             .voice()
-            .is_none_or(|voice| voice.stop_workflow_voice(self));
-        let speech = self.speech_servers().stop_owned();
-        self.stop_talk_proxy();
-        self.stop_avatar_link();
-        let downloads = self.cancel_workflow_downloads();
-        let connections = self.disconnect_workflow_clients();
-        let translation = self.unload_workflow_translation();
-        StopReport {
+            .is_none_or(|voice| voice.stop_workflow_voice(self, targets.runtime, current));
+        let downloads = current() && self.cancel_workflow_downloads(targets.models, current);
+        let speech = current() && self.speech_servers().stop_owned(targets.speech, current);
+        if current() {
+            self.stop_talk_proxy();
+        }
+        if current() {
+            self.stop_avatar_link();
+        }
+        let connections = current() && self.disconnect_workflow_clients(&current);
+        let translation = if current() {
+            self.unload_workflow_translation(&current)
+        } else {
+            Unconfirmed
+        };
+        let mut report = StopReport {
             routes: Unconfirmed,
             downloads: if downloads && runtime {
                 Stopped
             } else {
                 Unconfirmed
             },
-            translation: if translation { Stopped } else { StillRunning },
+            translation,
             speech_servers: if speech { Stopped } else { Unconfirmed },
             connections: if connections { Stopped } else { Unconfirmed },
+        };
+        self.recheck_workflow_stop(targets, &mut report);
+        report
+    }
+
+    /// A service may have restarted since its owner answered. Never promote
+    /// an unconfirmed child exit to success based on an empty model slot.
+    pub fn recheck_workflow_stop(&self, targets: StopTargets, report: &mut StopReport) {
+        use StopState::*;
+        match self.workflow_downloads_idle() {
+            Some(false) => report.downloads = StillRunning,
+            None => report.downloads = Unconfirmed,
+            Some(true) => {}
+        }
+        if !self.speech_servers().owned_idle() {
+            report.speech_servers = StillRunning;
+        }
+        match self.workflow_translation_idle() {
+            Some(false) => report.translation = StillRunning,
+            None => report.translation = Unconfirmed,
+            Some(true) => {}
+        }
+        if !self.workflow_clients_idle() && report.connections == Stopped {
+            report.connections = Unconfirmed;
+        }
+        // Cross-check the entire observation interval. A new owner could
+        // otherwise arrive between checking its slot and confirming the stop.
+        if report.downloads == Stopped
+            && (self.download_generation() != targets.models
+                || self
+                    .voice()
+                    .is_some_and(|v| v.runtime_generation() != targets.runtime))
+        {
+            report.downloads = Unconfirmed;
+        }
+        if report.speech_servers == Stopped
+            && self.speech_servers().hub().next_owner() != targets.speech
+        {
+            report.speech_servers = Unconfirmed;
+        }
+        if !self.delivery.current(targets.epoch)
+            || targets.deadline.is_some_and(|d| Instant::now() >= d)
+        {
+            report.routes = Unconfirmed;
         }
     }
 }
@@ -400,6 +520,26 @@ mod tests {
         fs::write(c.project_path(1), b"{}").unwrap();
         assert!(c.undo_delete_workflow().is_err());
         assert_eq!(fs::read(c.project_path(1)).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn earlier_deletions_stay_reserved_across_reorder_restart_and_damaged_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let a = save(&c, "A");
+        let b = save(&c, "B");
+        let d = save(&c, "C");
+        c.delete_workflow(&d).unwrap();
+        c.delete_workflow(&b).unwrap();
+        c.reorder_workflows(&[a.id]).unwrap();
+        assert_eq!(order(dir.path()).unwrap().1, [1, 2, 3]);
+        assert_eq!(c.undo_delete_workflow().unwrap(), b);
+        assert!(c.undo_delete_workflow().is_err());
+        fs::write(dir.path().join(ORDER), b"{").unwrap();
+        let reopened = core(dir.path(), Services::default());
+        assert_eq!(save(&reopened, "New").id, 4);
+        assert_eq!(highest(dir.path()).unwrap(), 3);
+        assert_eq!(fs::read(dir.path().join(ORDER)).unwrap(), b"{");
     }
 
     #[test]
@@ -658,6 +798,14 @@ mod tests {
         assert!(c.select_project(p.clone(), c.revoke_delivery()));
         let epoch = c.revoke_delivery();
         assert!(!c.finish_workflow_stop(epoch - 1));
+        let before = c.delivery.lifecycle.lock().unwrap().generation;
+        let start = c.delivery.begin_start();
+        assert!(!c.finish_workflow_stop(epoch));
+        drop(start);
+        assert!(!c.finish_stop_generation(epoch, before));
+        assert_eq!(c.running_workflow(), Some(p.clone()));
+        let expired = c.workflow_stop_targets(Some(Instant::now()));
+        assert_eq!(c.stop_workflow_targets(expired), StopReport::default());
         let mut report = c.stop_workflow_resources();
         assert!(!report.complete());
         assert!(c.finish_workflow_stop(epoch));

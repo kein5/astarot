@@ -690,7 +690,12 @@ fn stop_all_waits_for_the_owned_child_and_allows_a_new_start() {
     for _ in 0..2 {
         hub.start(profile, options(&folder, "tts", profile, None), hub.profile_state(profile).generation).unwrap();
         wait_for(|| hub.profile_state(profile).health.state == State::Ready);
-        assert!(hub.stop_all(SECOND));
+        let limit = hub.next_owner();
+        assert!(hub.stop_before(limit - 1, SECOND, || true, |_, _| panic!()));
+        assert!(hub.binding(profile).is_ok());
+        assert!(!hub.stop_before(limit, SECOND, || false, |_, _| panic!()));
+        assert!(hub.binding(profile).is_ok());
+        assert!(hub.stop_before(limit, SECOND, || true, |_, _| {}));
         assert_eq!(hub.profile_state(profile).health.state, State::Stopped);
         assert_eq!(hub.binding(profile).err(), Some(Code::SpeechServerNotReady));
     }

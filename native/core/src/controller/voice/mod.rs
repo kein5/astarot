@@ -1375,13 +1375,25 @@ impl Voice {
 
     pub(crate) fn workflow_voice_idle(&self) -> bool {
         !self.speech_active() && self.direct_idle() && self.audition.status()["state"] == "idle"
-            && !self.recorder.busy()
+            && !self.recorder.busy() && self.voicevox.placement().is_none() && self.voicevox.left_running().is_empty()
     }
 
-    pub(crate) fn stop_workflow_voice(&self, core: &Core) -> bool {
+    pub(crate) fn runtime_generation(&self) -> u64 {
+        self.runtimes.generation()
+    }
+
+    pub(crate) fn runtime_idle(&self) -> Option<bool> {
+        self.runtimes.idle()
+    }
+
+    pub(crate) fn stop_workflow_voice(&self, core: &Core, generation: u64, current: impl Fn() -> bool) -> bool {
+        if !current() { return false; }
         self.stop_voice(core);
+        if !current() { return false; }
         self.recorder.stop();
-        self.runtimes.cancel_active()
+        if !current() { return false; }
+        self.voicevox.stop();
+        self.runtimes.cancel_active(generation, current)
     }
 
     fn stop_voice(&self, core: &Core) -> Reply {

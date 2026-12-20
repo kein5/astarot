@@ -242,6 +242,7 @@ struct Inner {
     /// were found (#517, [`Downloads::mark_unreadable`]). A lock of its own that is never held
     /// while another is taken: the servers' starts mark files under locks of their own.
     unreadable: Mutex<Marks>,
+    generation: std::sync::atomic::AtomicU64,
     closing: AtomicBool,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
@@ -288,6 +289,7 @@ impl Downloads {
                 state: Mutex::new(State::default()),
                 cancel: Mutex::new(None),
                 unreadable: Mutex::new(Marks::default()),
+                generation: Default::default(),
                 closing: AtomicBool::new(false),
                 #[cfg(test)]
                 hooks: Mutex::new(TestHooks::default()),
@@ -523,6 +525,7 @@ impl Downloads {
         });
         match started {
             Ok(handle) => {
+                self.inner.generation.fetch_add(1, Ordering::Release);
                 state.worker = Some(Worker { handle, done });
                 Ok(self.inner.answer(&state))
             }
@@ -554,10 +557,20 @@ impl Downloads {
         thread::Builder::new().name("model-download".into()).spawn(work)
     }
 
-    /// Request cancellation without closing the manager to future user requests.
-    pub fn cancel_active(&self) -> bool {
-        self.inner.signal_cancel();
+    pub fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Acquire)
+    }
+
+    pub fn idle(&self) -> Option<bool> {
+        self.inner.state.try_lock().ok().map(|state| !state.busy()
+            && state.worker.as_ref().is_none_or(|w| w.done.wait(Duration::ZERO))
+            && state.apply_done.as_ref().is_none_or(|done| done.wait(Duration::ZERO)))
+    }
+
+    /// Check the target under the same lock that publishes a new download or apply.
+    pub fn cancel_active(&self, generation: u64, current: impl FnOnce() -> bool) -> bool {
         let mut state = self.inner.state.lock().unwrap();
+        if self.generation() != generation || !current() { return false; }
         if state.busy() {
             self.inner.signal_cancel();
             for (_,job) in &mut state.jobs {
@@ -611,6 +624,7 @@ impl Downloads {
             let cancel = Arc::new(AtomicBool::new(false));
             let done = Arc::new(Flag::default());
             *inner.cancel.lock().unwrap() = Some(cancel.clone());
+            inner.generation.fetch_add(1, Ordering::Release);
             state.apply_done = Some(done.clone());
             state.checked_job(id, job_id)?.phase = "verifying";
             (entry, cancel, done)

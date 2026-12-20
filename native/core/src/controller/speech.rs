@@ -342,11 +342,13 @@ impl SpeechServers {
         (builds, self.environment.clone())
     }
 
-    pub(crate) fn stop_owned(&self) -> bool {
-        for profile in Profile::ALL {
-            self.stop(profile);
-        }
-        self.hub.stop_all(CLOSE_TIMEOUT) && Profile::ALL.into_iter().all(|p| !self.is_running(p))
+    pub(crate) fn owned_idle(&self) -> bool {
+        Profile::ALL.into_iter().all(|p| !self.is_running(p))
+    }
+
+    pub(crate) fn stop_owned(&self, limit: u64, current: impl Fn() -> bool) -> bool {
+        self.hub.stop_before(limit, CLOSE_TIMEOUT, current,
+            |profile, run| tell_ended(&self.subscribers, Ended { profile, run, stopped: true }))
     }
 
     fn stop(&self, profile: Profile) {

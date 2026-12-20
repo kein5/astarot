@@ -1395,7 +1395,13 @@ fn stop_all_interrupts_the_body_and_allows_another_download() {
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
     start(&s.manager).unwrap();
     assert!(entered.wait(STUCK));
-    assert!(s.manager.cancel_active());
+    let generation = s.manager.generation();
+    assert_eq!(s.manager.idle(), Some(false));
+    assert!(!s.manager.cancel_active(generation - 1, || true));
+    assert!(!s.manager.cancel_active(generation, || false));
+    assert!(!aborted.wait(Duration::ZERO));
+    assert!(s.manager.cancel_active(generation, || true));
+    assert_eq!(s.manager.idle(), Some(true));
     assert!(aborted.wait(Duration::ZERO));
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
     s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));

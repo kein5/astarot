@@ -218,30 +218,43 @@ impl SpeechServers {
 
     /// Stop every server and refuse new starts. True when every child is known to be gone.
     pub fn close(&self, timeout: Duration) -> bool {
-        self.end_owners(timeout, true)
+        self.end_owners(timeout, None, || true, |_, _| {})
     }
 
-    /// Wait for owned children without closing admission to a later explicit start.
-    pub fn stop_all(&self, timeout: Duration) -> bool {
-        self.end_owners(timeout, false)
+    /// Return the first owner ID that a later start could receive.
+    pub fn next_owner(&self) -> u64 {
+        self.inner.shared.lock().unwrap().next_owner
     }
 
-    fn end_owners(&self, timeout: Duration, permanent: bool) -> bool {
+    /// Only affect children that belonged to this stop request.
+    pub fn stop_before(&self, limit: u64, timeout: Duration, current: impl FnOnce() -> bool,
+        notify: impl Fn(Profile, Option<u64>)) -> bool {
+        self.end_owners(timeout, Some(limit), current, notify)
+    }
+
+    fn end_owners(&self, timeout: Duration, limit: Option<u64>, current: impl FnOnce() -> bool,
+        notify: impl Fn(Profile, Option<u64>)) -> bool {
         let deadline = Instant::now() + timeout;
-        let owners: Vec<Arc<SpeechServer>> = {
+        let owners: Vec<_> = {
             let mut shared = self.inner.shared.lock().unwrap();
-            shared.closed |= permanent;
-            for slot in &mut shared.slots {
+            if !current() { return false; }
+            shared.closed |= limit.is_none();
+            Profile::ALL.into_iter().filter_map(|profile| {
+                let slot = &mut shared.slots[profile.index()];
+                if let Some((id, _)) = &slot.owner && limit.is_some_and(|n| *id >= n) {
+                    return None;
+                }
                 slot.generation += 1;
-            }
-            shared.slots.iter().filter_map(|slot| slot.owner.as_ref().map(|(_, owner)| owner.clone())).collect()
+                slot.owner.as_ref().map(|(_, owner)| (profile, slot.run, owner.clone()))
+            }).collect()
         };
-        for owner in &owners {
+        for (profile, run, owner) in &owners {
             owner.stop();
+            notify(*profile, *run);
         }
         // Every owner is closed, also after one of them could not be confirmed.
         let mut confirmed = true;
-        for owner in &owners {
+        for (_, _, owner) in &owners {
             confirmed &= owner.close(deadline.saturating_duration_since(Instant::now()));
         }
         confirmed
