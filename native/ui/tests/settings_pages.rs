@@ -547,7 +547,7 @@ fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
     let single = "Show captions (single line)";
     assert!(stage.find(Role::Switch, single).is_none(), "kept away until asked for");
     stage.open_more();
-    assert!(stage.says("VR headset (SteamVR) · Not used on the desktop"));
+    assert!(stage.says("VR headset (SteamVR)\nNot used on the desktop"));
     assert!(stage.find(Role::Switch, single).is_some());
     assert!(stage.find(Role::Switch, "Show the VR UI").is_some());
 
