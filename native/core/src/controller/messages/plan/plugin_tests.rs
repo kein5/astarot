@@ -339,7 +339,6 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
         &source,
         r#"
         fn main() {
-            #[cfg(windows)]
             if std::env::args().nth(1).as_deref() == Some("nested") {
                 let lock = std::fs::File::create("nested-lock").unwrap();
                 lock.lock().unwrap();
@@ -352,8 +351,7 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
                 cfg!(windows) && k.to_string_lossy().eq_ignore_ascii_case("SystemRoot")));
             let file = std::fs::File::create("lock").unwrap();
             file.lock().unwrap();
-            #[cfg(windows)]
-            let _nested = if input.contains("hold") {
+            let _nested = if input.contains("hold") || input.contains("finish") {
                 use std::process::{Command, Stdio};
                 let child = Command::new(std::env::current_exe().unwrap())
                     .arg("nested")
@@ -369,6 +367,10 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
             std::fs::write("started", std::process::id().to_string()).unwrap();
             if input.contains("hold") {
                 std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            if input.contains("finish") {
+                println!("{{\"text\":\"ok\"}}");
+                return;
             }
             println!("invalid");
         }
@@ -397,6 +399,21 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
     let work = c.plugin_root().join(&entry.installation).join("work");
     assert!(!work.exists());
     let (mut p, id, _) = approved(&c, &entry);
+    let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(branch.run("finish").unwrap(), "ok");
+    let nested = fs::File::open(work.join("nested-lock")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Err(error) = nested.try_lock() {
+        assert!(matches!(error, std::fs::TryLockError::WouldBlock));
+        assert!(
+            Instant::now() < deadline,
+            "helper still holds the lock after parent exit"
+        );
+        std::thread::yield_now();
+    }
+    drop(nested);
+    fs::remove_file(work.join("nested-ready")).unwrap();
+    fs::remove_file(work.join("started")).unwrap();
     p.set_file_output_enabled(1, files::TXT, true).unwrap();
     let p = c.save_project(p).unwrap();
     assert!(c.select_project(p.clone(), c.delivery_epoch()));
@@ -455,4 +472,85 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
             .run("late"),
         Err(Fault::Stopped)
     );
+}
+
+#[test]
+fn plugin_remove_missing_copy_and_retry_failed_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let path = c.plugin_root().join(&entry.installation);
+    fs::remove_dir_all(&path).unwrap();
+    c.remove_plugin(&entry).unwrap();
+    assert!(c.plugins().unwrap().is_empty());
+    let entry = c.install_plugin(None, None).unwrap();
+    let path = c.plugin_root().join(&entry.installation);
+    fs::remove_dir_all(&path).unwrap();
+    fs::write(&path, "blocked").unwrap();
+    assert!(c.remove_plugin(&entry).is_err());
+    assert_eq!(c.plugins().unwrap(), [entry.clone()]);
+    fs::remove_file(path).unwrap();
+    c.remove_plugin(&entry).unwrap();
+}
+
+#[test]
+fn plugin_draft_approval_preserves_saved_route_until_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(None, None).unwrap();
+    let (p, id, out) = approved(&c, &entry);
+    let mut draft = p.clone();
+    draft
+        .graph
+        .disconnect_edge(&id, "text", &out, "text")
+        .unwrap();
+    let txt = draft.graph.add_node("core.file.txt", [450, 250]).unwrap();
+    draft
+        .graph
+        .connect_ports(&id, "text", &txt, "text")
+        .unwrap();
+    let grant = c.plugin_proposal(&draft, &id).unwrap();
+    c.approve_plugin(&mut draft, &grant).unwrap();
+    assert!(c.can_select_project(&p));
+    assert!(grant.check(&c.plugin_root()).is_err());
+    let failed = c
+        .plugins
+        .save_permissions(&c.plugin_root(), &p, &draft, || {
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        });
+    assert_eq!(
+        failed.unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert!(c.can_select_project(&p));
+    assert!(grant.check(&c.plugin_root()).is_err());
+    let saved = c.save_project(draft).unwrap();
+    assert!(c.can_select_project(&saved));
+    assert!(p.graph.grants[&id].check(&c.plugin_root()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+// CT-35 (docs/spec/contracts.md): saving a disconnect prevents a pending launch.
+fn plugin_disconnect_between_verification_and_spawn_blocks_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = script(&c, dir.path(), r#"echo '{"text":"unexpected"}'"#);
+    let (p, id, out) = approved(&c, &entry);
+    let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    let marker = c
+        .plugin_root()
+        .join(&entry.installation)
+        .join("work/started");
+    branch.before_spawn = Some(Box::new(move || {
+        let mut draft = p.clone();
+        draft
+            .graph
+            .disconnect_edge(&id, "text", &out, "text")
+            .unwrap();
+        draft.sync_runtime_from_graph();
+        c.save_project(draft).unwrap();
+    }));
+    assert_eq!(branch.run("synthetic"), Err(Fault::Permission));
+    assert!(!marker.exists());
 }

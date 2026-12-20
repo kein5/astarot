@@ -52,33 +52,6 @@ impl Grant {
         }
         self.entry.verify(root)
     }
-    pub(super) fn store(&self, root: &Path) -> io::Result<()> {
-        let file = root.join("consent.json");
-        let (old, mut grants) = registry::load::<Vec<Self>>(&file)?;
-        grants.retain(|g| g.plan != self.plan || g.node != self.node);
-        grants.push(self.clone());
-        registry::save(&file, old.as_ref(), &grants)
-    }
-    pub(crate) fn revoke_removed(
-        root: &Path,
-        old_plan: &Project,
-        draft: &Project,
-    ) -> io::Result<()> {
-        let removed: Vec<_> = old_plan
-            .graph
-            .grants
-            .iter()
-            .filter(|(id, g)| draft.graph.grants.get(*id) != Some(*g))
-            .map(|(_, g)| g)
-            .collect();
-        if removed.is_empty() {
-            return Ok(());
-        }
-        let file = root.join("consent.json");
-        let (old, mut grants) = registry::load::<Vec<Self>>(&file)?;
-        grants.retain(|g| !removed.contains(&g));
-        registry::save(&file, old.as_ref(), &grants)
-    }
     pub(crate) fn matches(&self, g: &FreeGraph) -> bool {
         Self::for_graph(self.plan, g, &self.node, &self.entry).as_ref() == Some(self)
     }
@@ -174,6 +147,7 @@ impl Entry {
         n.settings
             .insert("command".into(), json!(self.manifest.program));
         n.settings.insert("enabled".into(), json!(false));
+        p.graph.pending_plugins.remove(id);
         p.graph.grants.remove(id);
         p.graph
             .requires
@@ -194,6 +168,7 @@ impl FreeGraph {
             .map(|(id, _)| id.clone())
             .collect();
         for id in stale {
+            self.pending_plugins.remove(&id);
             self.grants.remove(&id);
             if let Some(n) = self
                 .nodes

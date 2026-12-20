@@ -209,6 +209,11 @@ pub(super) fn remove(root: &Path, entry: &Entry) -> io::Result<()> {
         return Err(InvalidData.into());
     }
     let dir = entry.dir(root)?;
-    save(&path, old.as_ref(), &index)?;
-    fs::remove_dir_all(dir)
+    // Retain the entry on a cleanup error so the user can retry.
+    match fs::remove_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    save(&path, old.as_ref(), &index)
 }

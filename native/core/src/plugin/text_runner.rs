@@ -37,7 +37,7 @@ struct Frame {
 struct State {
     generation: u64,
     stopped: bool,
-    children: BTreeMap<String, (String, Child)>,
+    children: BTreeMap<String, (Grant, Child)>,
     busy: BTreeSet<String>,
     failures: BTreeMap<(u64, String), Fault>,
 }
@@ -66,6 +66,53 @@ impl Drop for State {
 #[derive(Default, Clone)]
 pub(crate) struct Host(Arc<Mutex<State>>);
 impl Host {
+    pub(crate) fn save_permissions(
+        &self,
+        root: &std::path::Path,
+        previous: &super::Project,
+        draft: &super::Project,
+        save: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let removed = |g: &Grant| {
+            previous.graph.grants.get(g.node()) == Some(g)
+                && draft.graph.grants.get(g.node()) != Some(g)
+        };
+        if draft.graph.pending_plugins.is_empty() && !previous.graph.grants.values().any(removed) {
+            return save();
+        }
+        let mut state = self.0.lock().unwrap();
+        let file = root.join("consent.json");
+        let (old, before) = registry::load::<Vec<Grant>>(&file)?;
+        let mut grants = before.clone();
+        grants.retain(|g| {
+            !removed(g) && !(g.plan() == draft.id && draft.graph.pending_plugins.contains(g.node()))
+        });
+        for id in &draft.graph.pending_plugins {
+            grants.push(
+                draft
+                    .graph
+                    .grants
+                    .get(id)
+                    .ok_or(std::io::ErrorKind::PermissionDenied)?
+                    .clone(),
+            );
+        }
+        registry::save(&file, old.as_ref(), &grants)?;
+        if let Err(error) = save() {
+            // Compare before restoring so a concurrent permission update wins.
+            registry::save(&file, Some(&serde_json::to_value(&grants)?), &before)?;
+            return Err(error);
+        }
+        state.children.retain(|_, (grant, child)| {
+            if !removed(grant) {
+                return true;
+            }
+            terminate(child);
+            false
+        });
+        Ok(())
+    }
+
     pub(crate) fn reset_if(&self, stopped: bool, current: impl FnOnce() -> bool) -> bool {
         let mut s = self.0.lock().unwrap();
         // A concurrent delivery stop must win even after the plan's epoch changed.
@@ -87,7 +134,7 @@ impl Host {
     pub(super) fn cancel_installation(&self, installation: &str) {
         let mut s = self.0.lock().unwrap();
         s.children.retain(|_, (owner, child)| {
-            if owner != installation {
+            if owner.entry().installation != installation {
                 return true;
             }
             terminate(child);
@@ -108,11 +155,15 @@ impl Host {
             grant,
             log,
             host: self.clone(),
+            #[cfg(test)]
+            before_spawn: None,
             generation: self.0.lock().unwrap().generation,
         }
     }
 }
 pub(crate) struct Branch {
+    #[cfg(test)]
+    pub(crate) before_spawn: Option<Box<dyn Fn() + Send + Sync>>,
     log: Arc<crate::log::Log>,
     root: PathBuf,
     grant: Grant,
@@ -192,6 +243,10 @@ impl Branch {
                 command.env("SystemRoot", root);
             }
         }
+        #[cfg(test)]
+        if let Some(hook) = &self.before_spawn {
+            hook();
+        }
         let node = self.grant.node();
         let deadline = Instant::now() + TIMEOUT;
         let (mut stdin, stdout) = {
@@ -202,6 +257,10 @@ impl Branch {
             if let Some(f) = s.failures.get(&(self.grant.plan(), node.into())) {
                 return Err(*f);
             }
+            // Serialize final admission with revocation. Never hold this lock over pipe I/O.
+            self.grant
+                .check(&self.root)
+                .map_err(|_| Fault::Permission)?;
             if !exe.is_file() {
                 return Err(Fault::Permission);
             }
@@ -218,10 +277,7 @@ impl Branch {
                 let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 (child, pipes)
             };
-            s.children.insert(
-                node.into(),
-                (self.grant.entry().installation.clone(), child),
-            );
+            s.children.insert(node.into(), (self.grant.clone(), child));
             pipes
         };
         // Neither a blocked write nor a child holding stdout open can prevent stop.
@@ -262,6 +318,12 @@ impl Branch {
                 }
                 let (_, child) = s.children.get_mut(node).ok_or(Fault::Stopped)?;
                 if let Some(status) = child.try_wait().map_err(|_| Fault::Exit)? {
+                    // try_wait reaped the leader. Helpers may still own files in the group.
+                    #[cfg(unix)]
+                    // SAFETY: signal only the process group created for this invocation.
+                    unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
                     s.children.remove(node);
                     if !status.success() {
                         return Err(Fault::Exit);

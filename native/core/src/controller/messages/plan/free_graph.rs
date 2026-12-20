@@ -379,6 +379,8 @@ pub struct TemplateOrigin {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FreeGraph {
     #[serde(skip)]
+    pub(crate) pending_plugins: std::collections::BTreeSet<String>,
+    #[serde(skip)]
     pub(crate) grants: BTreeMap<String, crate::plugin::Grant>,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
@@ -714,6 +716,7 @@ impl FreeGraph {
         Self {
             nodes,
             edges,
+            pending_plugins: Default::default(),
             grants: BTreeMap::new(),
             requires: GraphRequires::default(),
             template_origin: None,
@@ -836,6 +839,7 @@ impl FreeGraph {
             return Err(GraphEditError::SafetyGuardBypass("chatbox_consent_required".into()));
         }
         if node.kind == "core.plugin" {
+            self.pending_plugins.remove(id);
             self.grants.remove(id);
         }
         let prev = node.explicit_enabled();

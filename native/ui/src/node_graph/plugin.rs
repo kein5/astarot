@@ -4,7 +4,7 @@ use super::{
 };
 use astarot_core::{
     controller::{Core, messages::plan::Project},
-    plugin::{Entry, Fault},
+    plugin::{Entry, Fault, PluginStatus},
 };
 use astarot_i18n::keys::node_graph::stage2 as t;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
@@ -17,7 +17,8 @@ pub(super) struct Panel {
     command: Option<Command>,
     picker: Option<(u64, String, Option<Entry>)>,
     deleting: Option<Entry>,
-    checked: Option<(u64, u64, std::time::Instant)>,
+    checked: Option<((u64, u64, u64), std::time::Instant)>,
+    checking: Option<std::thread::JoinHandle<PluginStatus>>,
     invalid: Vec<String>,
     unavailable: std::collections::HashMap<String, String>,
 }
@@ -217,40 +218,94 @@ impl NodeGraphViewState {
             .drafts
             .get(&self.current_plan_id)
             .map_or(0, |d| d.edit_seq);
-        if self.plugins.checked.is_none_or(|(id, last, at)| {
-            id != self.current_plan_id || seq != last || at.elapsed().as_secs() >= 1
-        }) {
-            self.plugins.checked = Some((self.current_plan_id, seq, std::time::Instant::now()));
-            let project = self.current_project(projects);
-            self.plugins.invalid = core.invalid_plugin_nodes(&project);
+        let revision = self
+            .drafts
+            .get(&self.current_plan_id)
+            .map(|d| d.project.revision)
+            .or_else(|| {
+                projects
+                    .saved
+                    .iter()
+                    .find(|p| p.id == self.current_plan_id)
+                    .map(|p| p.revision)
+            })
+            .unwrap_or(projects.default.revision);
+        let version = (self.current_plan_id, revision, seq);
+        if self
+            .plugins
+            .checked
+            .is_some_and(|(last, _)| last != version)
+        {
+            self.plugins.checked = None;
+            self.plugins.invalid.clear();
             self.plugins.unavailable.clear();
-            for node in project.graph.nodes.iter().filter(|n| {
-                n.kind == "core.plugin" && !project.graph.node_is_enabled_in_graph(&n.id)
-            }) {
-                if let Err(error) = core.plugin_proposal(&project, &node.id) {
-                    let reason = match error.kind() {
-                        std::io::ErrorKind::NotFound => t::PLUGIN_UNAVAILABLE,
-                        std::io::ErrorKind::InvalidData => t::PLUGIN_HASH,
-                        _ => continue,
-                    };
-                    self.plugins
-                        .unavailable
-                        .insert(node.id.clone(), reason.to_string());
-                }
+        }
+        // Keep at most one scan in flight. Discard results from a previous edit.
+        if self
+            .plugins
+            .checking
+            .as_ref()
+            .is_some_and(|job| job.is_finished())
+        {
+            let result = self.plugins.checking.take().unwrap().join();
+            if self.plugins.checked.is_some()
+                && let Ok(status) = result
+            {
+                self.plugins.invalid = status.invalid;
+                self.plugins.unavailable = status
+                    .unavailable
+                    .into_iter()
+                    .map(|(id, kind)| {
+                        let label = if kind == std::io::ErrorKind::InvalidData {
+                            t::PLUGIN_HASH
+                        } else {
+                            t::PLUGIN_UNAVAILABLE
+                        };
+                        (id, label.to_string())
+                    })
+                    .collect();
+            }
+        }
+        if self.plugins.checking.is_none()
+            && self
+                .plugins
+                .checked
+                .is_none_or(|(_, at)| at.elapsed().as_secs() >= 1)
+        {
+            self.plugins.checked = Some((version, std::time::Instant::now()));
+            let project = self.current_project(projects);
+            if project.graph.nodes.iter().any(|n| n.kind == "core.plugin") {
+                let core = Arc::clone(core);
+                self.plugins.checking = std::thread::Builder::new()
+                    .spawn(move || core.plugin_status(&project))
+                    .ok();
+            } else {
+                self.plugins.invalid.clear();
+                self.plugins.unavailable.clear();
             }
         }
         let key = DialogKey::new("node-plugin");
+        let outcome = dialogs.take_outcome(&key);
+        if outcome.is_some()
+            && self.plugins.picker.as_ref().is_some_and(|(plan, node, _)| {
+                *plan != self.current_plan_id || self.selected_node.as_ref() != Some(node)
+            })
+        {
+            self.plugins.picker = None;
+            self.plugins.command = None;
+            if !matches!(outcome, Some(DialogOutcome::Cancelled)) {
+                self.plugin_warning(t::PLUGIN_SELECTION_CHANGED.to_string());
+            }
+            return;
+        }
         let Some(id) = self.selected_node.clone() else {
             self.plugins.command = None;
             return;
         };
-        let result = if let Some(outcome) = dialogs.take_outcome(&key) {
-            let Some((plan, node, replace)) = self.plugins.picker.take() else {
+        let result = if let Some(outcome) = outcome {
+            let Some((_, _, replace)) = self.plugins.picker.take() else {
                 return;
             };
-            if plan != self.current_plan_id || node != id {
-                return;
-            }
             match outcome {
                 DialogOutcome::Cancelled => return,
                 DialogOutcome::Picked(paths) if paths.len() == 1 => core
@@ -290,5 +345,77 @@ impl NodeGraphViewState {
             }
             _ => self.plugin_warning(t::PLUGIN_INVALID.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core_link::{CoreLink, Hooks};
+    use astarot_core::config::{Environment, Platform};
+    use astarot_platform::{MAIN_WINDOW_SCOPE, QueuedDialogs};
+
+    fn setup() -> (tempfile::TempDir, Arc<CoreLink>) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: Platform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.watchdog = None;
+        options.logs = false;
+        let link = CoreLink::start(options, Hooks::default());
+        (dir, link)
+    }
+
+    #[test]
+    fn plugin_display_defers_copy_checks_until_a_later_frame() {
+        let (_dir, link) = setup();
+        let dialogs = QueuedDialogs::new();
+        let mut projects = super::super::tests::sample_projects();
+        let mut view = super::super::NodeGraphView::new();
+        let p = &mut projects.saved[0];
+        view.current_plan_id = p.id;
+        let id = p.graph.add_node("core.plugin", [300, 400]).unwrap();
+        let n = p.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+        n.settings.insert("pluginId".into(), "missing".into());
+        let core = link.backend().core();
+        view.plugin_frame(core, &dialogs, &projects);
+        assert!(view.plugins.unavailable.is_empty(), "copy checked inline");
+        let start = std::time::Instant::now();
+        while !view.plugins.unavailable.contains_key(&id) {
+            assert!(start.elapsed().as_secs() < 2);
+            view.plugin_frame(core, &dialogs, &projects);
+            std::thread::yield_now();
+        }
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn plugin_picker_reports_a_changed_selection_and_releases_the_dialog() {
+        let (dir, link) = setup();
+        let dialogs = QueuedDialogs::new();
+        let projects = super::super::tests::sample_projects();
+        let mut view = super::super::NodeGraphView::new();
+        let core = link.backend().core();
+        view.selected_node = Some("plugin".into());
+        view.plugins.command = Some(Command::Pick(None));
+        view.plugin_frame(core, &dialogs, &projects);
+        let (key, _) = dialogs.next_request(MAIN_WINDOW_SCOPE).unwrap();
+        view.selected_node = None;
+        dialogs.finish(&key, DialogOutcome::Picked(vec![dir.path().to_owned()]));
+        view.plugin_frame(core, &dialogs, &projects);
+        assert!(view.plugins.picker.is_none());
+        assert_eq!(
+            view.toast.as_ref().unwrap().message,
+            t::PLUGIN_SELECTION_CHANGED.to_string()
+        );
+        assert!(core.plugins().unwrap().is_empty());
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

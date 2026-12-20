@@ -12,6 +12,12 @@ use std::{
 pub use text_runner::Fault;
 pub(crate) use text_runner::{Branch, Host};
 
+#[derive(Debug, Default)]
+pub struct PluginStatus {
+    pub invalid: Vec<String>,
+    pub unavailable: std::collections::HashMap<String, io::ErrorKind>,
+}
+
 impl Core {
     pub(crate) fn plugin_root(&self) -> PathBuf {
         self.config().environment().state_dir.join("plugins")
@@ -62,20 +68,45 @@ impl Core {
             .graph
             .validate()
             .map_err(|_| io::ErrorKind::InvalidData)?;
-        shown.store(&self.plugin_root())?;
+        // Only a successful save may replace the running workflow's permission.
+        candidate.graph.pending_plugins.insert(id.into());
         *p = candidate;
         Ok(())
     }
     /// Display-only check. Admission always verifies the copy and the grant again.
-    pub fn invalid_plugin_nodes(&self, p: &Project) -> Vec<String> {
-        p.graph
-            .grants
-            .values()
-            .filter(|g| {
-                g.plan() != p.id || !g.matches(&p.graph) || g.check(&self.plugin_root()).is_err()
-            })
-            .map(|g| g.node().to_owned())
-            .collect()
+    pub fn plugin_status(&self, p: &Project) -> PluginStatus {
+        let root = self.plugin_root();
+        let entries = registry::entries(&root).unwrap_or_default();
+        let stored = registry::load::<Vec<Grant>>(&root.join("consent.json"))
+            .map(|(_, grants)| grants)
+            .unwrap_or_default();
+        let mut status = PluginStatus::default();
+        let mut copies = std::collections::HashMap::new();
+        for node in p.graph.nodes.iter().filter(|n| n.kind == "core.plugin") {
+            let Some(key) = node.settings.get("pluginId").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(entry) = entries.get(key) else {
+                status
+                    .unavailable
+                    .insert(node.id.clone(), io::ErrorKind::NotFound);
+                continue;
+            };
+            let checked = copies
+                .entry(key)
+                .or_insert_with(|| entry.verify(&root).map_err(|e| e.kind()));
+            if let Err(kind) = checked {
+                status.unavailable.insert(node.id.clone(), *kind);
+            } else if let Some(grant) = p.graph.grants.get(&node.id)
+                && (grant.plan() != p.id
+                    || grant.entry() != entry
+                    || !grant.matches(&p.graph)
+                    || !(p.graph.pending_plugins.contains(&node.id) || stored.contains(grant)))
+            {
+                status.invalid.push(node.id.clone());
+            }
+        }
+        status
     }
     pub fn stop_plugins(&self) {
         self.plugins.reset_if(true, || true);

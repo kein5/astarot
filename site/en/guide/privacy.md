@@ -10,6 +10,8 @@ To try the example, add a Plugin node to a saved workflow. Connect typed chat to
 
 To use your own program, choose the folder containing `plugin.json`. Updating the copy or changing its destination requires permission again. Stop all ends the running plugin.
 
+Saving the workflow replaces the previous permission on this device. If you plan to return to a version without plugin support, turn off the plugin and save first. Otherwise that version opens the whole workflow as read-only.
+
 ## Usage data
 
 ASTAROT sends its developers two kinds of events, to fix problems and to learn which features run well on which PCs. Turn them off under Settings → "Advanced" → "Send usage data".

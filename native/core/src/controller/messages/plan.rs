@@ -601,6 +601,7 @@ impl Project {
     fn enforce_consent(&mut self, reset: bool) {
         let mut changed = false;
         if reset {
+            self.graph.pending_plugins.clear();
             self.graph.grants.clear();
         } else {
             self.graph.drop_stale_grants();
@@ -1081,11 +1082,17 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
-        for grant in draft.graph.grants.values() {
+        for (id, grant) in &draft.graph.grants {
             if grant.plan() != draft.id {
                 return Err(ErrorKind::PermissionDenied.into());
             }
-            grant.check(&self.plugin_root())?;
+            if draft.graph.pending_plugins.contains(id) {
+                if self.plugin_proposal(&draft, id)? != *grant {
+                    return Err(ErrorKind::PermissionDenied.into());
+                }
+            } else {
+                grant.check(&self.plugin_root())?;
+            }
         }
         draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
@@ -1096,12 +1103,15 @@ impl Core {
         if crate::config::to_python_json(&data).len() as u64 > crate::config::project_file::LIMIT {
             return Err(ErrorKind::FileTooLarge.into());
         }
-        // Revoke first. A concurrent save may leave the old plan off, but
-        // restoring a wire or a deleted node must not revive its permission.
-        if let Some(saved) = previous {
-            crate::plugin::Grant::revoke_removed(&self.plugin_root(), &saved, &draft)?;
+        let path = self.project_path(draft.id);
+        if let Some(saved) = previous.filter(|p| !p.graph.grants.is_empty() || !draft.graph.pending_plugins.is_empty()) {
+            self.plugins.save_permissions(&self.plugin_root(), &saved, &draft, || {
+                crate::config::write_project(&path, expected.as_ref(), &data)
+            })?;
+            draft.graph.pending_plugins.clear();
+        } else {
+            crate::config::write_project(&path, expected.as_ref(), &data)?;
         }
-        crate::config::write_project(&self.project_path(draft.id), expected.as_ref(), &data)?;
         Ok(draft)
     }
 

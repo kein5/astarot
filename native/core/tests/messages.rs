@@ -1388,7 +1388,7 @@ fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
     let shown = core.plugin_proposal(&p, &plugin).unwrap();
     core.approve_plugin(&mut p, &shown).unwrap();
     let p = core.save_project(p).unwrap();
-    assert!(core.select_project(p, core.revoke_delivery()));
+    assert!(core.select_project(p.clone(), core.revoke_delivery()));
     run.chat("one", "first");
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("[ASTAROT] first"));
     core.config().set("MIC_WORD_FILTER", json!(["ASTAROT"])).unwrap();
@@ -1397,5 +1397,14 @@ fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
     core.config().set("MIC_WORD_FILTER", json!([])).unwrap();
     core.revoke_delivery();
     run.chat("three", "third");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    assert!(core.select_project(p, core.revoke_delivery()));
+    let entry = core.plugins().unwrap().pop().unwrap();
+    core.remove_plugin(&entry).unwrap();
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id":"four","message":"fourth"})));
+    let answer = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(answer["result"]["output_failures"], json!([{"output":"osc","error_code":"MESSAGE_OUTPUT_FAILED"}]));
+    let failure = run.ui.wait_endpoint(mark, "/run/message_output_error");
+    assert_eq!(failure["result"]["data"]["id"], "four");
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
 }

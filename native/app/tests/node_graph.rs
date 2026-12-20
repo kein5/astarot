@@ -1581,7 +1581,7 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
         &ng::stage2::CONSENT_CONFIRM.to_string(),
     );
     assert!(app.node_graph().pending_consent.is_none());
-    assert!(run._dir.path().join("plugins/consent.json").exists());
+    assert!(!run._dir.path().join("plugins/consent.json").exists());
     let saved = ctx
         .accessibility()
         .nodes
@@ -1600,6 +1600,7 @@ fn plugin_card_and_permission_dialog_show_the_managed_command_and_actual_destina
         ((saved.x0 + saved.x1) * 0.5) as f32,
         ((saved.y0 + saved.y1) * 0.5) as f32,
     );
+    assert!(run._dir.path().join("plugins/consent.json").exists());
     let p = core.saved_projects().remove(0);
     assert!(p.graph.node_is_enabled_in_graph(&plugin));
     assert!(core.select_project(p.clone(), core.delivery_epoch()));
