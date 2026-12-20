@@ -82,13 +82,20 @@ pub struct LiveAudienceSummary {
     pub recording_files: Option<u64>,
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
     pub mic_chatbox_live: bool,
-    /// Whether speaker listening (`core.active_features()[2]`) is actively feeding captions.
+    pub mic_live: bool,
+    pub translation_live: bool,
+    pub manual_chat_live: bool,
+    pub talk_live: bool,
+    pub mic_level: Option<f32>,
+    pub speaker_level: Option<f32>,
+    pub budget_holds: Vec<crate::feature_switches::Feature>,
+    /// Whether speaker listening (`core.running_features()[2]`) is actively feeding captions.
     pub listening_live: bool,
-    /// Whether OCR chat reading (`core.active_features()[3]`) is actively feeding captions.
+    /// Whether OCR chat reading (`core.running_features()[3]`) is actively feeding captions.
     pub ocr_live: bool,
-    /// Whether TTS (`core.active_features()[4]`) is actively running on the host.
+    /// Whether TTS (`core.running_features()[4]`) is actively running on the host.
     pub tts_live: bool,
-    /// Whether RVC (`core.active_features()[5]`) is actively running on the host.
+    /// Whether RVC (`core.running_features()[5]`) is actively running on the host.
     pub rvc_live: bool,
     /// Whether voice output is actively routed to the virtual mic (`core.output`).
     pub virtual_mic_live: bool,
@@ -97,11 +104,23 @@ pub struct LiveAudienceSummary {
 }
 
 impl LiveAudienceSummary {
+    /// Same order as Core::running_features. Use the same sample for the graph and the host.
+    pub(crate) fn running_switches(&self) -> [bool; 6] {
+        [self.translation_live, self.mic_live, self.listening_live, self.ocr_live, self.tts_live, self.rvc_live]
+    }
+
+    /// Manual chat can still be translating after Stop All has confirmed every switch off.
+    pub(crate) fn chat_only(&self) -> bool {
+        self.manual_chat_live && !self.running_switches().contains(&true)
+            && !self.talk_live && self.recording_files.is_none()
+    }
+
     /// Whether any runtime route, caption source, voice stage, or file recording is currently live.
     pub fn any_live(&self) -> bool {
         !self.active_routes.is_empty()
             || self.recording_files.is_some()
             || self.mic_chatbox_live
+            || self.mic_live || self.translation_live || self.manual_chat_live || self.talk_live
             || self.listening_live
             || self.ocr_live
             || self.tts_live
@@ -129,6 +148,7 @@ pub enum NodeGraphAction {
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
     StopAll,
+    RestorePrevious,
     StopSpeech,
     ToggleMute,
     StopFiles(u64),
@@ -147,7 +167,7 @@ pub struct GraphToast {
 }
 
 /// Pre-emergency-stop active state preserved across manual toggles and stop-display exit
-/// so host-wired restore in the follow-up PR can restart only previously active non-consent
+/// so the host can restart only previously active non-consent
 /// routes and retain the snapshot for retry on failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmergencyStopSnapshot {
@@ -268,6 +288,17 @@ impl NodeGraphView {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct RecoveryDisplay {
+    pub available: bool,
+    pub pending: bool,
+    pub message: String,
+    pub held: BTreeSet<String>,
+    pub consent: bool,
+    pub budget: bool,
+    pub plan: u64,
+}
+
 /// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
 pub struct NodeGraphViewState {
@@ -300,6 +331,7 @@ pub struct NodeGraphViewState {
     stop_pending_after: u64,
     /// True after core confirms Emergency Stop (`StopAll`) until restored or any route/file recording resumes.
     pub emergency_stopped: bool,
+    pub(crate) recovery: RecoveryDisplay,
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
     pub add_dialog: AddNodeDialog,
@@ -311,7 +343,7 @@ pub struct NodeGraphViewState {
     pub toast: Option<GraphToast>,
     /// Snapshot captured when Stop All is clicked, promoted to `pre_stop_snapshot` once core confirms stop.
     pending_stop_snapshot: Option<EmergencyStopSnapshot>,
-    /// Preserved pre-stop snapshot kept intact for host-wired Emergency Stop restore in follow-up work.
+    /// Preserved pre-stop snapshot kept intact for Emergency Stop recovery.
     pre_stop_snapshot: Option<EmergencyStopSnapshot>,
 }
 
@@ -336,6 +368,7 @@ impl Default for NodeGraphViewState {
             stop_pending: false,
             stop_pending_after: 0,
             emergency_stopped: false,
+            recovery: RecoveryDisplay::default(),
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
@@ -428,7 +461,7 @@ impl NodeGraphViewState {
         self.emergency_stopped
     }
 
-    /// Whether a pre-emergency-stop snapshot is preserved for follow-up host-wired restore.
+    /// Whether a pre-emergency-stop snapshot is preserved for restore.
     pub fn has_pre_stop_snapshot(&self) -> bool {
         self.pre_stop_snapshot.is_some()
     }
@@ -486,6 +519,43 @@ impl NodeGraphViewState {
         self.pending_stop_snapshot = None;
         self.pre_stop_snapshot = Some(Self::capture_stop_snapshot_from_enabled(project));
         self.emergency_stopped = true;
+    }
+
+    pub(crate) fn begin_stop(&mut self, projects: &Projects, audience: &LiveAudienceSummary) {
+        self.recovery = RecoveryDisplay::default();
+        // Repeat clicks still send StopAll, but idle frames cannot replace
+        // a live snapshot while its acknowledgement is in flight.
+        let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
+        if !preserve_existing || (audience.any_live() && !audience.chat_only()) {
+            let live_project = projects.active.as_ref().unwrap_or(&projects.default);
+            self.pending_stop_snapshot =
+                Some(Self::capture_stop_snapshot_for_audience(live_project, audience));
+        }
+        self.stop_pending_after = projects.last_stop.map_or(0, |(seq, _)| seq);
+        self.stop_pending = true;
+        self.emergency_stopped = false;
+    }
+
+    pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, any_live: bool) {
+        if self.stop_pending {
+            if !stopping
+                && let Some((seq, ok)) = result
+                && seq > self.stop_pending_after
+            {
+                self.stop_pending = false;
+                if ok {
+                    self.emergency_stopped = !any_live;
+                    if let Some(snapshot) = self.pending_stop_snapshot.take() {
+                        self.pre_stop_snapshot = Some(snapshot);
+                    }
+                } else {
+                    self.emergency_stopped = false;
+                    self.pending_stop_snapshot = None;
+                }
+            }
+        } else if self.emergency_stopped && any_live && !self.recovery.pending {
+            self.emergency_stopped = false;
+        }
     }
 
     /// Returns the live edited project snapshot for testing/inspection.
@@ -682,25 +752,7 @@ impl NodeGraphViewState {
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
         let any_live = cx.audience.any_live();
-        if self.stop_pending {
-            if !cx.projects.stopping
-                && let Some((seq, ok)) = cx.projects.last_stop
-                && seq > self.stop_pending_after
-            {
-                self.stop_pending = false;
-                if ok && !any_live {
-                    self.emergency_stopped = true;
-                    if let Some(snapshot) = self.pending_stop_snapshot.take() {
-                        self.pre_stop_snapshot = Some(snapshot);
-                    }
-                } else {
-                    self.emergency_stopped = false;
-                    self.pending_stop_snapshot = None;
-                }
-            }
-        } else if self.emergency_stopped && any_live {
-            self.emergency_stopped = false;
-        }
+        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, any_live);
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
@@ -752,16 +804,30 @@ impl NodeGraphViewState {
         } else {
             BTreeSet::new()
         };
-        // Real Safe Mode hold state from core readiness is wired in the follow-up PR;
-        // never fabricate Safe Mode card states or notices from test-only ID sets.
-        let no_safe_mode_holds = BTreeSet::new();
-        let catalog = build_node_catalog_with_state(
+        self.canvas.animate_active_edges = self.view_state.animate_edges;
+        let holds = project_snapshot.graph.nodes.iter()
+            .filter(|node| cx.audience.budget_holds.iter().any(|f| feature_kinds(*f).contains(&node.kind.as_str())))
+            .map(|node| node.id.clone()).collect();
+        let mut catalog = build_node_catalog_with_state(
             &project_snapshot,
             config_summary,
-            self.emergency_stopped,
-            &no_safe_mode_holds,
+            self.emergency_stopped && !self.recovery.budget,
+            &holds,
             &live_nodes,
         );
+        for card in &mut catalog {
+            if displayed_is_active && !live_nodes.contains(&card.id)
+                && self.recovery.plan == active_plan_id && self.recovery.held.contains(&card.id) {
+                card.card_state = catalog::NodeCardState::ConsentRequired;
+                card.status_line = ng::RESTORE_CARD.to_string();
+            } else if live_nodes.contains(&card.id) {
+                card.level = match card.kind.as_str() {
+                    "core.mic" => cx.audience.mic_level,
+                    "core.speaker" => cx.audience.speaker_level,
+                    _ => None,
+                };
+            }
+        }
         let unlocked = !cx.projects.busy;
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
@@ -1178,17 +1244,7 @@ impl NodeGraphViewState {
                         .response()
                 });
                 if stop_all.clicked() && can_stop_all {
-                    // Repeat clicks still send StopAll, but idle frames cannot replace
-                    // a live snapshot while its acknowledgement is in flight.
-                    let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
-                    if cx.audience.any_live() || !preserve_existing {
-                        let live_project = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
-                        self.pending_stop_snapshot =
-                            Some(Self::capture_stop_snapshot_for_audience(live_project, cx.audience));
-                    }
-                    self.stop_pending_after = cx.projects.last_stop.map_or(0, |(seq, _)| seq);
-                    self.stop_pending = true;
-                    self.emergency_stopped = false;
+                    self.begin_stop(cx.projects, cx.audience);
                     actions.push(NodeGraphAction::StopAll);
                 }
             });
@@ -1196,8 +1252,6 @@ impl NodeGraphViewState {
 
     /// Always-pinned live status strip, or the red-bordered Emergency Stop banner when stopped.
     /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
-    /// Note: one-click restore UI stays hidden until host-wired restart + consent handling lands
-    /// in the follow-up PR (decision set 422); `pre_stop_snapshot` is still preserved in state.
     fn render_live_audience_strip(
         &mut self,
         ui: &mut Ui<'_>,
@@ -1206,7 +1260,26 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        if !(self.stop_pending || cx.projects.stopping) && self.emergency_stopped {
+        if !self.stop_pending && !cx.projects.stopping {
+            if self.recovery.pending {
+                status_readout(ui, theme, ReadoutTone::Info, &ng::RESTORE_PENDING.to_string());
+                if !cx.audience.any_live() { return; }
+            }
+            if self.recovery.available || !self.recovery.message.is_empty() {
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    if self.recovery.available && ui.button(tr!(ng::RESTORE_PREVIOUS)).small()
+                        .outline().disabled(cx.projects.busy).response().clicked() {
+                        actions.push(NodeGraphAction::RestorePrevious);
+                    }
+                    if !self.recovery.message.is_empty() {
+                        ui.column().w_fill().children(|ui| {
+                            status_readout(ui, theme, ReadoutTone::Info, &self.recovery.message);
+                        });
+                    }
+                });
+            }
+        }
+        if !(self.stop_pending || cx.projects.stopping || self.recovery.pending) && self.emergency_stopped {
             ui.column()
                 .w_fill()
                 .bg(theme.palette.state_failed.alpha(0.12))
@@ -1380,6 +1453,11 @@ impl NodeGraphViewState {
                     }
                 }
 
+                let flow = if self.view_state.animate_edges && !theme.motion.reduced { ng::FLOW_ON } else { ng::FLOW_OFF };
+                if ui.button(flow.to_string()).small().outline().disabled(theme.motion.reduced).response().clicked() {
+                    self.view_state.animate_edges = !self.view_state.animate_edges;
+                    self.view_state_dirty = true;
+                }
                 let zoom_out = ui.button("−").small().outline().aria_label(tr!(ng::ZOOM_OUT)).response();
                 if zoom_out.clicked() {
                     self.step_zoom(-ZOOM_STEP);
@@ -2562,6 +2640,18 @@ impl NodeGraphViewState {
     }
 }
 
+pub(crate) fn feature_kinds(feature: crate::feature_switches::Feature) -> &'static [&'static str] {
+    use crate::feature_switches::Feature::*;
+    match feature {
+        Translation => &["core.translate"],
+        MicInput => &["core.mic"],
+        Listening => &["core.speaker"],
+        ChatReading => &["core.ocr"],
+        Tts => &["core.tts", "core.tts.voicevox", "core.tts.irodori"],
+        Rvc => &["core.rvc"],
+    }
+}
+
 /// Computes the exact set of node IDs actively participating in a live runtime output directly
 /// from the host-reported live flags in [`LiveAudienceSummary`] (never reverse-parsing shared
 /// display labels). Unreported routes or idle sibling branches (such as typed chat when only mic
@@ -2569,6 +2659,17 @@ impl NodeGraphViewState {
 fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> BTreeSet<String> {
     let mut live = BTreeSet::new();
 
+    if audience.manual_chat_live {
+        live.extend(project.graph.nodes_between_kinds(&["core.chat"], &["core.chatbox"], true));
+    }
+    for node in &project.graph.nodes {
+        if ((audience.talk_live && node.kind == "core.talk_ai")
+            || (audience.mic_live && node.kind == "core.mic")
+            || (audience.translation_live && node.kind == "core.translate"))
+            && project.graph.node_is_enabled_in_graph(&node.id) {
+            live.insert(node.id.clone());
+        }
+    }
     if audience.mic_chatbox_live {
         live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.chatbox"], true));
     }
@@ -2609,7 +2710,8 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 
     // A path can pass through an idle processor, e.g. TTS through bypassed RVC.
     for node in &project.graph.nodes {
-        if (node.kind == "core.rvc" && !audience.rvc_live)
+        if (node.kind == "core.translate" && !catalog::translation_enabled(node, project))
+            || (node.kind == "core.rvc" && !audience.rvc_live)
             || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
         {
             live.remove(&node.id);
@@ -2619,14 +2721,14 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
     use cpui::{App, Context, Key, Offscreen};
     use cpui::accesskit::Role;
 
-    fn sample_projects() -> Projects {
+    pub(crate) fn sample_projects() -> Projects {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.10.0-test".into(),
@@ -3076,7 +3178,7 @@ mod tests {
     }
 
     #[test]
-    fn emergency_stop_hides_restore_control_and_preserves_snapshot_across_live_resume() {
+    fn offline_stop_hides_restore_control_and_preserves_snapshot_across_live_resume() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
@@ -3165,6 +3267,57 @@ mod tests {
             "resumed UI must not expose unwired restore control"
         );
         assert!(resumed_labels.iter().any(|l| l.contains(&ng::LIVE_AUDIENCE_CAPTIONS.to_string())));
+    }
+
+    #[test]
+    fn translation_alone_marks_only_enabled_translation_cards_live() {
+        let mut project = sample_projects().default;
+        project.routes.get_mut("speaker_caption").unwrap().translate = false;
+        project.sync_graph();
+        project.graph.set_node_enabled("tx.mic", false).unwrap();
+        project.graph.set_node_enabled("tx.chat", true).unwrap();
+        let audience = LiveAudienceSummary { translation_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        assert!(live.contains("tx.chat"));
+        assert!(!live.contains("tx.mic"));
+        assert!(!live.contains("tx.speaker"), "the route passes text through untranslated");
+        let listening = LiveAudienceSummary { listening_live: true, ..audience.clone() };
+        let path = compute_live_node_ids(&project, &listening);
+        assert!(path.contains("out.caption") && !path.contains("tx.speaker"));
+        let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        let state = |id: &str| cards.iter().find(|c| c.id == id).unwrap().card_state;
+        assert_eq!(state("tx.chat"), catalog::NodeCardState::Running);
+        assert_eq!(state("tx.mic"), catalog::NodeCardState::SelfOff);
+        assert!(project.graph.nodes.iter().filter(|n| live.contains(&n.id)).all(|n| n.kind == "core.translate"));
+    }
+
+    #[test]
+    fn a_second_stop_during_manual_chat_keeps_the_original_switches() {
+        let projects = sample_projects();
+        let mut graph = NodeGraphView::new();
+        let mut audience = LiveAudienceSummary {
+            manual_chat_live: true, listening_live: true, ..Default::default()
+        };
+        graph.begin_stop(&projects, &audience);
+        graph.observe_stop(false, Some((1, true)), true);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
+        audience.listening_live = false;
+        graph.begin_stop(&projects, &audience);
+        graph.observe_stop(false, Some((2, true)), false);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
+    }
+
+    #[test]
+    fn typed_chat_and_talk_are_driven_by_independent_host_flags() {
+        let mut project = sample_projects().default;
+        let talk = project.graph.add_node("core.talk_ai", [0, 0]).unwrap();
+        project.graph.set_node_enabled(&talk, true).unwrap();
+        let typed = LiveAudienceSummary { manual_chat_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &typed);
+        assert!(live.contains("in.chat") && live.contains("tx.chat") && live.contains("out.chatbox"));
+        assert!(!live.contains("tx.mic") && !live.contains(&talk));
+        let ai = LiveAudienceSummary { talk_live: true, ..Default::default() };
+        assert_eq!(compute_live_node_ids(&project, &ai), BTreeSet::from([talk]));
     }
 
     #[test]

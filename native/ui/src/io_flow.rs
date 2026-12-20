@@ -704,6 +704,10 @@ impl IoFlow {
         self.notice.filter(|key| *key == text::STOPPING || *key == text::STOP_FAILED)
     }
 
+    pub(crate) fn last_stop(&self) -> Option<(u64, bool)> {
+        self.last_stop
+    }
+
     pub fn finish_switch(&mut self, controller: &RealtimeController) -> bool {
         let Some(mut change) = self.switching.take() else { return false };
         let core = controller.backend().core();

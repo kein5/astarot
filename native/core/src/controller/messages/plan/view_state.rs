@@ -52,8 +52,11 @@ pub struct GraphViewState {
     #[serde(default)]
     pub last_plan_id: u64,
     /// Whether bare mouse wheel zooms the canvas (Decision 366 Q2 default: `true`).
-    #[serde(default = "default_wheel_zoom")]
+    #[serde(default = "default_on")]
     pub wheel_zoom: bool,
+    /// Active edge motion also respects the system reduced-motion preference.
+    #[serde(default = "default_on")]
+    pub animate_edges: bool,
     /// Saved viewport keyed by decimal plan ID.
     #[serde(default)]
     pub viewports: BTreeMap<String, SavedViewport>,
@@ -63,7 +66,7 @@ const fn default_schema() -> u32 {
     VIEW_STATE_SCHEMA
 }
 
-const fn default_wheel_zoom() -> bool {
+const fn default_on() -> bool {
     true
 }
 
@@ -73,6 +76,7 @@ impl Default for GraphViewState {
             schema: VIEW_STATE_SCHEMA,
             last_plan_id: 0,
             wheel_zoom: true,
+            animate_edges: true,
             viewports: BTreeMap::new(),
         }
     }
@@ -138,12 +142,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = GraphViewState::default();
         assert!(state.wheel_zoom);
+        let old: GraphViewState = serde_json::from_str("{}").unwrap();
+        assert!(old.animate_edges);
+        state.animate_edges = false;
         state.last_plan_id = 3;
         state.set_viewport(3, SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] });
         state.save(dir.path()).unwrap();
 
         let loaded = GraphViewState::load(dir.path());
         assert_eq!(loaded.last_plan_id, 3);
+        assert!(!loaded.animate_edges);
         assert_eq!(loaded.viewport_for(3), Some(SavedViewport { zoom: 1.35, pan: [-120.0, 48.0] }));
 
         // Corrupt file gracefully falls back to default without panicking.

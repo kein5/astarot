@@ -23,6 +23,7 @@ use super::search::normalize_search;
 pub enum NodeCardState {
     Running,
     StoppedBySafeMode,
+    ConsentRequired,
     InputDisconnected,
     StoppedByWorkflow,
     EmergencyStopped,
@@ -33,7 +34,7 @@ impl NodeCardState {
     pub fn tone(self) -> CardStatusTone {
         match self {
             Self::Running => CardStatusTone::Active,
-            Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
             Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
         }
     }
@@ -195,6 +196,16 @@ fn format_compute_device(raw: &str) -> String {
     }
 }
 
+pub(super) fn translation_enabled(node: &GraphNode, project: &Project) -> bool {
+    node
+        .settings
+        .get("route")
+        .and_then(serde_json::Value::as_str)
+        .map(|rid| project.routes.get(rid).translate)
+        .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
 /// Builds the real configuration summary (1 line, no fabricated values) for one node.
 pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfigSummary) -> String {
     match node.kind.as_str() {
@@ -237,14 +248,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             }
         }
         "core.translate" => {
-            let translate_on = node
-                .settings
-                .get("route")
-                .and_then(serde_json::Value::as_str)
-                .map(|rid| project.routes.get(rid).translate)
-                .or_else(|| node.settings.get("translate").and_then(serde_json::Value::as_bool))
-                .unwrap_or(true);
-            if !translate_on {
+            if !translation_enabled(node, project) {
                 return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
             }
             let langs = project.languages();
@@ -380,6 +384,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
         }
