@@ -215,6 +215,8 @@ Separate the sidebar and graph with space over a darker background. Reserve outl
 
 Keep the graph commands in groups on one line when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. Keep the stop square at the far right of the status bar. Zoom and notifications share the bar. The notification panel overlays the graph and leaves Stop available. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
 
+Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
+
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
 
 An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
@@ -484,6 +486,8 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 暗い下地に余白を設けて一覧とグラフを分けます。輪郭は操作中の状態を示すときに使います。復旧の通知で失敗の表示を置き換える前に、失敗をメモリ上の履歴に残します。届いてからの時間を表示し、検索中も停止の位置を保ちます。
 
 幅が足りるときはグラフの操作を用途ごとにまとめて横に並べます。選択中は地に色を付けます。マウスが乗ると薄い色が付きます。キーボードのフォーカスには輪郭を付けます。下部バーにはズームと通知を置きます。右端の停止は通知を開いても押せます。同意の確認や失敗の説明と期限付きの取り消しは操作した場所に残します。
+
+GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
 
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 

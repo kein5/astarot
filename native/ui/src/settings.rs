@@ -2154,6 +2154,8 @@ impl App for SettingsApp {
                     let setup = (!dismissed).then(|| self.setup_progress());
                     self.node_graph.guidance(setup, self.io_flow.stop_report);
                     self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+                    self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
+                        .and_then(|controller| controller.backend().core().mic_preview_refusal());
                     if let Some(controller) = &self.realtime {
                         self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
                     }

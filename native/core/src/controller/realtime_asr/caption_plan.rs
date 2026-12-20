@@ -265,6 +265,7 @@ impl Core {
             return true;
         }
         owner.session.stop_preview();
+        *owner.preview_refusal.lock().unwrap() = None;
         runtime.revoke(CaptionView, |resource| disconnect(&owner.delivery, resource));
         drop(runtime);
         let namespace = owner.session.namespace();

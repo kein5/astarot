@@ -76,15 +76,23 @@ pub(super) struct Sidebar {
     pub(super) focus_bell: bool,
 }
 
-fn memory_label(memory: Option<(u64, Option<u64>)>, compact: bool) -> (String, bool) {
+pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefusal) -> String {
+    use astarot_core::controller::PreviewMemoryRefusal;
+    let label = match reason {
+        PreviewMemoryRefusal::Unavailable => words::UNAVAILABLE,
+        PreviewMemoryRefusal::Insufficient => words::GPU_INSUFFICIENT,
+    };
+    tr!(words::PREVIEW_SKIPPED, reason = label.to_string()).to_string()
+}
+
+fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     let gib = |n: u64| n as f64 / 1073741824.0;
     match memory {
-        None if compact => ("—".into(), false),
         None => (words::UNAVAILABLE.to_string(), false),
         Some((used, limit)) => {
             let over = limit.is_some_and(|max| used > max);
             let label = match limit {
-                Some(max) if !compact => format!("{:.1} / {:.1} GiB", gib(used), gib(max)),
+                Some(max) => format!("{:.1} / {:.1} GiB", gib(used), gib(max)),
                 _ => format!("{:.1} GiB", gib(used)),
             };
             (label, over)
@@ -218,7 +226,7 @@ impl NodeGraphViewState {
                         self.plus(ui, cx, blocked);
                     }
                     self.setup_card(ui, t, compact, created, blocked, actions);
-                    self.page_buttons(ui, t, compact, blocked, actions);
+                    self.page_buttons(ui, compact, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -512,56 +520,33 @@ impl NodeGraphViewState {
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
-        theme: &SegalTheme,
         compact: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let (usage, over) = memory_label(self.sidebar.memory, compact);
-        let full = memory_label(self.sidebar.memory, false).0;
-        let hint = format!("{} {full}", words::RESOURCES);
         let mut controls = ui.theme();
         if compact {
             controls.control_height_sm = 32.;
             controls.font_size_sm = controls.font_size_sm.min(20.);
         }
-        let below = !compact && theme.typography.description > 12.;
-        let value = |ui: &mut Ui<'_>| {
-            let color = if over {
-                theme.palette.state_warning
-            } else {
-                theme.palette.secondary_text
-            };
-            ui.text(&usage)
-            .mono()
-            .w_fill()
-            .text_size(theme.typography.description.max(12.))
-            .text_color(color);
-        };
         ui.with_theme(controls, |ui| {
             ui.row().w_fill().gap(4.).items_center().children(|ui| {
-                let mut meter = ui.theme();
-                if over {
-                    meter.foreground = theme.palette.state_warning;
-                }
-                let resources = ui.with_theme(meter, |ui| {
-                    ui.button("")
-                        .small()
-                        .ghost()
-                        .icon(IconName::Cpu)
-                        .icon_only()
-                        .aria_label(&hint)
-                        .tooltip(&hint)
-                        .response()
-                });
+                let resources = ui.button("")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Cpu)
+                    .icon_only()
+                    .aria_label(tr!(words::RESOURCES))
+                    .tooltip(tr!(words::RESOURCES))
+                    .response();
                 if !blocked && std::mem::take(&mut self.sidebar.return_resources) {
                     ui.focus(&resources);
                 }
                 if resources.clicked() && !blocked {
                     self.sidebar.page = Page::Resources;
                 }
-                if !below && !compact {
-                    value(ui);
+                if !compact {
+                    ui.column().w_fill().children(|_| {});
                 }
                 let settings = ui
                     .button("")
@@ -583,9 +568,6 @@ impl NodeGraphViewState {
                 }
             });
         });
-        if below {
-            value(ui);
-        }
     }
 
     pub(super) fn close_sidebar_page(&mut self) {
@@ -892,9 +874,14 @@ impl NodeGraphViewState {
             match self.sidebar.page {
                 Page::Resources => {
                     ui.text(tr!(words::RESOURCES)).font_weight(FontWeight::BOLD);
-                    ui.text(memory_label(self.sidebar.memory, false).0).mono();
+                    let (usage, over) = memory_label(self.sidebar.memory);
+                    let palette = cx.theme.palette;
+                    ui.text(usage).mono().text_color(if over { palette.state_warning } else { palette.text });
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(8.).children(|ui| {
+                            if let Some(reason) = self.preview_refusal {
+                                status_readout(ui, cx.theme, ReadoutTone::Warning, &preview_notice(reason));
+                            }
                             if ui.button(tr!(words::CATALOG)).ghost().clicked() && !blocked {
                                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
                             }
@@ -1048,21 +1035,60 @@ mod tests {
     }
 
     #[test]
+    fn resource_measurements_stay_on_the_page_but_preview_refusals_reach_the_graph() {
+        use astarot_core::controller::PreviewMemoryRefusal::*;
+        use cpui::{App, Context, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                });
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), super::super::tests::sample_projects());
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        let unknown = memory_label(None).0;
+        for (page, refusal, missing, low) in [
+            (Page::Graph, None, false, false),
+            (Page::Resources, None, true, false),
+            (Page::Graph, Some(Unavailable), true, false),
+            (Page::Graph, Some(Insufficient), false, true),
+            (Page::Resources, Some(Insufficient), true, true),
+            (Page::Graph, None, false, false),
+        ] {
+            host.0.sidebar.page = page;
+            host.0.preview_refusal = refusal;
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            let has = |s: &str| tree.nodes.iter().any(|(_, n)| [n.label(), n.value(), n.description()]
+                .into_iter().flatten().any(|label| label.contains(s)));
+            assert_eq!(has(&unknown), missing, "{:?} {refusal:?}", host.0.sidebar.page);
+            assert_eq!(has("6.5 GiB"), low);
+            if let Some(reason) = refusal { assert!(has(&preview_notice(reason))); }
+        }
+    }
+
+    #[test]
     fn limits_and_missing_measurements_are_distinct_from_measured_zero() {
         let gib = 1 << 30;
         assert_ne!(
-            memory_label(None, false),
-            memory_label(Some((0, None)), false)
+            memory_label(None),
+            memory_label(Some((0, None)))
         );
         assert_eq!(
-            memory_label(Some((gib, Some(2 * gib))), false),
+            memory_label(Some((gib, Some(2 * gib)))),
             ("1.0 / 2.0 GiB".into(), false)
         );
         assert_eq!(
-            memory_label(Some((2 * gib, Some(gib))), true),
-            ("2.0 GiB".into(), true)
+            memory_label(Some((2 * gib, Some(gib)))),
+            ("2.0 / 1.0 GiB".into(), true)
         );
-        assert!(!memory_label(Some((gib, Some(gib))), false).1);
+        assert!(!memory_label(Some((gib, Some(gib)))).1);
     }
 
     #[test]

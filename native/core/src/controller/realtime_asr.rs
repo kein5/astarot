@@ -13,7 +13,7 @@ use super::messages::{MicLineCheck, REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
 use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
-use super::{Core, ok};
+use super::{Core, PreviewMemoryRefusal, ok};
 use crate::errors::{ErrorReply, Family, UiErrorCode};
 use crate::protocol::Reply;
 use crate::protocol::input::{
@@ -73,6 +73,7 @@ impl Default for RealtimeLimits {
 
 #[derive(Clone)]
 struct Owner {
+    preview_refusal: Arc<Mutex<Option<PreviewMemoryRefusal>>>,
     starter: Starter,
     bundled: Option<AsrSelection>,
     plan: Option<caption_plan::Shared>,
@@ -512,6 +513,15 @@ impl Core {
             config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).first().cloned()
         };
         first.map(|first| first.language)
+    }
+
+    /// Keep admission feedback local to the current microphone run, including while
+    /// the ordinary recognizer continues after its optional preview was refused.
+    pub fn mic_preview_refusal(&self) -> Option<PreviewMemoryRefusal> {
+        let state = self.realtime().state();
+        if !Self::realtime_active(&state, Source::Mic) { return None; }
+        let owner = state.owners[index(Source::Mic)].as_ref()?;
+        *owner.preview_refusal.lock().unwrap()
     }
 
     fn realtime_active(state: &State, source: Source) -> bool {
@@ -1836,11 +1846,14 @@ impl Core {
         };
         let plan = (source == Source::Mic && self.services().transcription.caption_plan).then(caption_plan::Shared::default);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint, plan.clone());
+        let preview_refusal = Arc::new(Mutex::new(None));
         let session = if let Some((_, Profile::Asr, run)) = state.server_runs[i]
             && source == Source::Mic && !external && resume.as_ref().is_none_or(|r| r.captions)
         {
             let weak = Arc::downgrade(self);
+            let refusal = preview_refusal.clone();
             session.with_preview(&delivery, move |live| {
+                *refusal.lock().unwrap() = None;
                 let Some(core) = weak.upgrade() else { return Err("preview_owner_gone") };
                 let child = core.speech_servers().hub().start_preview(run).map_err(|code| code.as_str())?;
                 drop(core);
@@ -1850,6 +1863,8 @@ impl Core {
                         return Ok((url, Box::new(child)));
                     }
                     if health.state != astarot_speech_server::State::Preparing {
+                        let mut reason = refusal.lock().unwrap();
+                        if live() { *reason = child.memory_refusal(); }
                         return Err(health.error_code.map_or("preview_not_ready", |code| code.as_str()));
                     }
                     std::thread::sleep(Duration::from_millis(10));
@@ -1860,7 +1875,7 @@ impl Core {
             session
         };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
+        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         state.awaiting[i] = None;
         drop(state);
         drop(registration);
@@ -3193,9 +3208,25 @@ mod tests {
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
         let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint };
+        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint };
         state.owners[i] = Some(owner);
         session
+    }
+
+    #[test]
+    fn preview_feedback_expires_with_the_microphone_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let mic = place_session(&core, Source::Mic);
+        let reason = core.realtime().state().owners[index(Source::Mic)].as_ref().unwrap().preview_refusal.clone();
+        *reason.lock().unwrap() = Some(PreviewMemoryRefusal::Unavailable);
+        assert_eq!(core.mic_preview_refusal(), Some(PreviewMemoryRefusal::Unavailable));
+        assert!(mic.close(std::time::Duration::from_secs(3)));
+        assert_eq!(core.mic_preview_refusal(), None);
+        let next = place_session(&core, Source::Mic);
+        *reason.lock().unwrap() = Some(PreviewMemoryRefusal::Insufficient);
+        assert_eq!(core.mic_preview_refusal(), None);
+        assert!(next.close(std::time::Duration::from_secs(3)));
     }
 
     #[test]

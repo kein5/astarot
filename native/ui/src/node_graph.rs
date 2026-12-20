@@ -323,6 +323,7 @@ pub(crate) struct RecoveryDisplay {
 /// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
 pub struct NodeGraphViewState {
+    pub(crate) preview_refusal: Option<astarot_core::controller::PreviewMemoryRefusal>,
     sidebar: sidebar::Sidebar,
     plugins: plugin::Panel,
     /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
@@ -374,6 +375,7 @@ pub struct NodeGraphViewState {
 impl Default for NodeGraphViewState {
     fn default() -> Self {
         Self {
+            preview_refusal: None,
             sidebar: sidebar::Sidebar::default(),
             plugins: Default::default(),
             current_plan_id: 0,
@@ -1434,6 +1436,9 @@ impl NodeGraphViewState {
         catalog: &[NodeMeta],
         projects: &Projects,
     ) {
+        if let Some(reason) = self.preview_refusal {
+            status_readout(ui, theme, ReadoutTone::Warning, &sidebar::preview_notice(reason));
+        }
         if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full) {
             let message = tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string();
             status_readout(ui, theme, ReadoutTone::Warning, &message);
