@@ -1793,6 +1793,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
                 })
                 .count();
+            // The default workflow matches this filter too.
             assert_eq!(visible, 5, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
@@ -3094,4 +3095,64 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
         }
     }
     run.shutdown();
+}
+
+#[test]
+fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    // Count whole rows, including the default. The 320 px window uses the automatic rail.
+    for (height, scale, expected) in [(720., 100, 11), (720., 200, 5), (480., 100, 6), (320., 100, 0)] {
+        let run = TestRealtime::start();
+        let core = run.realtime.backend().core();
+        core.config().set("UI_SCALING", json!(scale)).unwrap();
+        core.config().set("THEME", json!({"preset":"graphite","custom":{"base":"#261633","accent":"#a47af5"}})).unwrap();
+        for i in 1..=16 {
+            core.save_project(core.default_project().duplicate(format!("配信用の字幕 {i}"))).unwrap();
+        }
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(1280., height, 1.);
+        let mut baseline = None;
+        let mut pointer = None;
+        for state in ["open", "rail", "restored", "detail", "detail-rail", "detail-restored"] {
+            if state == "detail" {
+                app.node_graph_mut().drawer = DetailDrawer::Node("out.audio".into());
+            } else if let Some(point) = pointer {
+                // Do not move the pointer between press, release and the next press.
+                ctx.input.pointer = Some(point);
+                let _ = ctx.frame(&mut target, &mut app);
+                (ctx.input.pressed, ctx.input.down) = (true, true);
+                let _ = ctx.frame(&mut target, &mut app);
+                (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+                let _ = ctx.frame(&mut target, &mut app);
+                ctx.input.released = false;
+            }
+            step_frames(&mut ctx, &mut target, &mut app, 5);
+            save_offscreen_png(&target, &format!("fold-{height}-{scale}-{state}.png"));
+            let tree = ctx.accessibility();
+            let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
+            }).unwrap_or_else(|| panic!("{height} {scale} {state} missing {key}"));
+            let pages = [button(ng::sidebar::RESOURCES), button(ng::COMMON_SETTINGS), button(flow_text::STOP_ALL)];
+            let rows = tree.nodes.iter().filter_map(|(_, n)| {
+                n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
+            }).collect::<Vec<_>>();
+            eprintln!("pages {height} {scale} {state} {pages:?} rows {rows:?}");
+            let visible = rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= pages[0].y0 - 4.).count();
+            assert_eq!(visible, if state.ends_with("rail") { 0 } else { expected });
+            assert_eq!(pages[2].x1, 1268.);
+            if height == 320. { break; }
+            assert_eq!(app.node_graph().metrics.panel_rect.is_some(), state.starts_with("detail"));
+            let rail = state.ends_with("rail");
+            let fold = button(if rail { ng::sidebar::EXPAND } else { ng::sidebar::COLLAPSE });
+            eprintln!("fold {height} {scale} {state} {fold:?}");
+            assert_eq!((fold.x0, fold.y0), (22., 22.));
+            let side = if scale == 200 { 48. } else { 32. };
+            assert_eq!((fold.width(), fold.height()), (side, side));
+            pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
+            assert_eq!(baseline.get_or_insert((fold, pages)), &(fold, pages));
+        }
+        run.shutdown();
+    }
 }
