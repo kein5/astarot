@@ -355,7 +355,9 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
                 use std::process::{Command, Stdio};
                 let child = Command::new(std::env::current_exe().unwrap())
                     .arg("nested")
-                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                    .stdin(Stdio::null())
+                    .stdout(if input.contains("inherit") { Stdio::inherit() } else { Stdio::null() })
+                    .stderr(Stdio::null())
                     .spawn().unwrap();
                 while !std::path::Path::new("nested-ready").exists() {
                     std::thread::yield_now();
@@ -400,20 +402,23 @@ fn plugin_native_child_uses_private_working_directory_and_releases_lock_on_stop(
     assert!(!work.exists());
     let (mut p, id, _) = approved(&c, &entry);
     let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
-    assert_eq!(branch.run("finish").unwrap(), "ok");
-    let nested = fs::File::open(work.join("nested-lock")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while let Err(error) = nested.try_lock() {
-        assert!(matches!(error, std::fs::TryLockError::WouldBlock));
-        assert!(
-            Instant::now() < deadline,
-            "helper still holds the lock after parent exit"
-        );
-        std::thread::yield_now();
+    // A helper may keep the parent's output pipe open even after the parent exits.
+    for request in ["finish", "finish-inherit"] {
+        assert_eq!(branch.run(request).unwrap(), "ok");
+        let nested = fs::File::open(work.join("nested-lock")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while let Err(error) = nested.try_lock() {
+            assert!(matches!(error, std::fs::TryLockError::WouldBlock));
+            assert!(
+                Instant::now() < deadline,
+                "helper still holds the lock after parent exit"
+            );
+            std::thread::yield_now();
+        }
+        drop(nested);
+        fs::remove_file(work.join("nested-ready")).unwrap();
+        fs::remove_file(work.join("started")).unwrap();
     }
-    drop(nested);
-    fs::remove_file(work.join("nested-ready")).unwrap();
-    fs::remove_file(work.join("started")).unwrap();
     p.set_file_output_enabled(1, files::TXT, true).unwrap();
     let p = c.save_project(p).unwrap();
     assert!(c.select_project(p.clone(), c.delivery_epoch()));

@@ -299,19 +299,23 @@ impl Branch {
                 })
                 .map_err(|_| Fault::Exit)?;
             let mut output = Vec::new();
-            for _ in 0..2 {
-                if let Some(bytes) = rx
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .map_err(|_| Fault::Timeout)?
-                    .map_err(|_| Fault::Exit)?
-                {
+            let mut pending = 2;
+            let mut receive = |message: std::io::Result<Option<Vec<u8>>>| {
+                if let Some(bytes) = message.map_err(|_| Fault::Exit)? {
                     if bytes.len() > LIMIT {
                         return Err(Fault::Size);
                     }
                     output = bytes;
                 }
-            }
-            loop {
+                Ok(())
+            };
+            // Drain both pipes while polling the leader. An inherited pipe may
+            // reach EOF only after we close the job or kill the remaining group.
+            let status = loop {
+                for message in rx.try_iter() {
+                    receive(message)?;
+                    pending -= 1;
+                }
                 let mut s = self.host.0.lock().unwrap();
                 if s.generation != self.generation {
                     return Err(Fault::Stopped);
@@ -325,16 +329,22 @@ impl Branch {
                         libc::kill(-(child.id() as i32), libc::SIGKILL);
                     }
                     s.children.remove(node);
-                    if !status.success() {
-                        return Err(Fault::Exit);
-                    }
-                    break;
+                    break status;
                 }
                 drop(s);
                 if Instant::now() >= deadline {
                     return Err(Fault::Timeout);
                 }
                 thread::sleep(Duration::from_millis(3));
+            };
+            for _ in 0..pending {
+                let message = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|_| Fault::Timeout)?;
+                receive(message)?;
+            }
+            if !status.success() {
+                return Err(Fault::Exit);
             }
             // Serde also accepts positional arrays for structs. The protocol requires an object.
             if output.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
