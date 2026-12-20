@@ -748,3 +748,222 @@ fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
     // A server the user stopped tells its end once; a closed hub's server ends without a second notice.
     assert_eq!(ends.lock().unwrap().iter().filter(|(_, ended)| Some(*ended) == run).count(), 1);
 }
+
+fn haas_pair(folder: &Folder, free: u64, mode: &str) -> SpeechServers {
+    haas_with_launch(folder, free, mode, |_| {})
+}
+
+fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOnce(&mut Launch)) -> SpeechServers {
+    let binary = folder.0.join(format!("speech{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(FAKE, &binary).unwrap();
+    let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
+    std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
+    let mut launch = Launch::fixed(binary);
+    configure(&mut launch);
+    let servers = SpeechServers::new(launch, None);
+    servers.start(Profile::Asr, options(folder, mode, Profile::Asr, Some("diarization")), 0).unwrap();
+    wait_for(|| servers.binding(Profile::Asr).is_ok());
+    servers
+}
+
+#[test]
+fn preview_owns_only_its_child_and_releases_it_without_stopping_listening() {
+    let folder = Folder::new();
+    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let shared = servers.binding(Profile::Asr).unwrap();
+    assert!(servers.start_preview(0).is_err(), "stale run");
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    assert_ne!(preview.health().base_url.as_deref(), Some(shared.as_str()));
+    assert!(servers.start_preview(1).is_err());
+    let args = |name| std::fs::read_to_string(folder.0.join(name)).unwrap();
+    assert!(!args("regular.args").contains("--asr."));
+    assert!(args("regular.args").contains("diarization.gguf"));
+    let stream = args("preview.args");
+    assert!(!stream.contains("diarization.gguf"));
+    assert!(stream.contains("--asr.chunk-size-ms 160"));
+    assert!(!stream.contains("--asr.right-context-ms"));
+    assert!(stream.contains("--device Vulkan0"));
+    let pid = preview.pid().unwrap();
+    assert!(preview.close(SECOND));
+    assert!(gone(pid));
+    assert_eq!(servers.binding(Profile::Asr).unwrap(), shared);
+    let next = servers.start_preview(1).unwrap();
+    wait_for(|| next.health().state == State::Ready);
+    let pid = next.pid().unwrap();
+    drop(preview);
+    assert_eq!(next.health().state, State::Ready);
+    assert!(servers.close(SECOND));
+    assert!(gone(pid));
+    assert!(next.health().base_url.is_none());
+}
+
+#[test]
+fn preview_refusals_leave_the_ordinary_server_ready() {
+    for (mode, gib) in [("haas", 2), ("haas_mismatch", 6), ("haas_fail", 6)] {
+        let folder = Folder::new();
+        let servers = haas_pair(&folder, gib << 30, mode);
+        let preview = servers.start_preview(1).unwrap();
+        wait_for(|| preview.health().state == State::Failed);
+        assert!(preview.health().base_url.is_none());
+        assert_eq!(folder.0.join("preview.args").exists(), gib != 2);
+        assert!(preview.close(SECOND));
+        assert!(servers.binding(Profile::Asr).is_ok());
+        assert!(servers.close(SECOND));
+    }
+}
+
+#[test]
+fn preview_is_reaped_on_drop_and_stop_all_covers_a_pending_start() {
+    let folder = Folder::new();
+    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    let pid = preview.pid().unwrap();
+    drop(preview);
+    wait_for(|| gone(pid));
+    assert!(servers.binding(Profile::Asr).is_ok());
+    assert!(servers.close(SECOND));
+    let other = Folder::new();
+    let servers = haas_pair(&other, 6_u64 << 30, "haas");
+    let preview = servers.start_preview(1).unwrap();
+    assert!(servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {}));
+    assert!(preview.health().base_url.is_none());
+    assert!(preview.pid().is_none_or(gone));
+    assert!(servers.start_preview(1).is_err());
+    assert!(servers.close(SECOND));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_crashed_preview_cannot_end_or_replace_either_recognizer() {
+    let folder = Folder::new();
+    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let listening = Profile::AsrListening;
+    servers.start(listening, options(&folder, "asr", listening, None), 0).unwrap();
+    wait_for(|| servers.binding(listening).is_ok());
+    let normal = servers.binding(Profile::Asr).unwrap();
+    let separate = servers.binding(listening).unwrap();
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    let pid = preview.pid().unwrap();
+    assert!(std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+    wait_for(|| preview.health().state == State::Failed);
+    assert!(preview.close(SECOND));
+    assert!(gone(pid));
+    assert_eq!(servers.binding(Profile::Asr).unwrap(), normal);
+    assert_eq!(servers.binding(listening).unwrap(), separate);
+    let next = servers.start_preview(1).unwrap();
+    wait_for(|| next.health().state == State::Ready);
+    assert!(servers.stop(Profile::Asr, Some(1), None));
+    wait_for(|| next.health().state == State::Stopped);
+    assert!(next.close(SECOND));
+    assert_eq!(servers.binding(listening).unwrap(), separate);
+    assert!(servers.close(SECOND));
+}
+
+#[test]
+fn a_timed_out_preview_is_rechecked_before_stop_all_or_restart_can_succeed() {
+    check_preview_recovery(true);
+}
+
+#[test]
+fn restarting_asr_rechecks_a_timed_out_preview_without_another_stop() {
+    check_preview_recovery(false);
+}
+
+fn check_preview_recovery(retry_stop: bool) {
+    let folder = Folder::new();
+    let held = held_process();
+    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+        launch.slow_preview_end = Some(held.clone());
+        launch.end_check_limit = Duration::ZERO;
+    });
+    let profile = Profile::Asr;
+    let preview = servers.start_preview(1).unwrap();
+    wait_for(|| preview.health().state == State::Ready);
+    let pid = preview.pid().unwrap();
+    preview.stop();
+    wait_for(|| preview.health().error_code == Some(Code::SpeechServerCleanupUnconfirmed));
+    assert!(!preview.close(SECOND));
+    assert_eq!(servers.start_preview(1).err(), Some(Code::SpeechServerBusy));
+    let limit = servers.next_owner();
+    let stop_all = || servers.stop_before(limit, SECOND, || true, |_, _| {});
+    let opts = options(&folder, "haas", profile, None);
+    let restart = || servers.start(profile, opts.clone(), servers.profile_state(profile).generation);
+    assert!(!stop_all());
+    assert_eq!(servers.profile_state(profile).health.state, State::Stopped);
+    assert!(!stop_all());
+    assert_eq!(restart().err(), Some(Code::SpeechServerBusy));
+    drop(preview);
+    held.store(false, Ordering::SeqCst);
+    if retry_stop {
+        assert!(stop_all(), "the parent must be able to confirm the same preview is gone");
+    }
+    restart().unwrap();
+    assert!(gone(pid));
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(stop_all(), "the old stop must not reach the replacement");
+    assert!(servers.binding(profile).is_ok());
+    assert!(servers.close(SECOND));
+}
+
+fn blocked_preview_query(folder: &Folder, servers: &SpeechServers) -> (astarot_speech_server::server::PreviewServer, u32) {
+    let hold = folder.0.join("hold-devices");
+    std::fs::write(&hold, "").unwrap();
+    let preview = servers.start_preview(1).unwrap();
+    let query_pid = || std::fs::read_to_string(folder.0.join("devices.pid")).ok()?.parse::<u32>().ok();
+    wait_for(|| query_pid().is_some());
+    let pid = query_pid().unwrap();
+    assert!(preview.pid().is_none());
+    (preview, pid)
+}
+
+#[test]
+fn stop_all_cancels_a_blocked_preview_device_query_before_restarting_asr() {
+    let folder = Folder::new();
+    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let (preview, pid) = blocked_preview_query(&folder, &servers);
+    let stopped = servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {});
+    let reaped = gone(pid);
+    let profile = Profile::Asr;
+    let restarted = servers.start(profile, options(&folder, "haas", profile, None), servers.profile_state(profile).generation);
+    std::fs::remove_file(folder.0.join("hold-devices")).unwrap();
+    assert!(stopped, "the held devices command blocked stop all, restart error: {:?}", restarted.err());
+    assert!(reaped, "stop all returned before reaping the devices command");
+    assert!(preview.close(Duration::ZERO));
+    assert!(preview.pid().is_none());
+    assert!(!folder.0.join("preview.args").exists());
+    restarted.unwrap();
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(servers.close(SECOND));
+}
+
+#[test]
+fn a_cancelled_query_still_needs_confirmed_cleanup_even_without_a_serve_pid() {
+    let folder = Folder::new();
+    let held = held_process();
+    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+        launch.slow_preview_end = Some(held.clone());
+        launch.end_check_limit = Duration::ZERO;
+    });
+    let (preview, pid) = blocked_preview_query(&folder, &servers);
+    let limit = servers.next_owner();
+    let stop_all = || servers.stop_before(limit, SECOND, || true, |_, _| {});
+    assert!(!stop_all());
+    wait_for(|| preview.health().error_code == Some(Code::SpeechServerCleanupUnconfirmed));
+    assert!(preview.pid().is_none());
+    drop(preview);
+    let profile = Profile::Asr;
+    let opts = options(&folder, "haas", profile, None);
+    let restart = || servers.start(profile, opts.clone(), servers.profile_state(profile).generation);
+    assert_eq!(restart().err(), Some(Code::SpeechServerBusy));
+    assert!(!stop_all());
+    held.store(false, Ordering::SeqCst);
+    assert!(stop_all());
+    assert!(gone(pid));
+    assert!(!folder.0.join("preview.args").exists());
+    restart().unwrap();
+    wait_for(|| servers.binding(profile).is_ok());
+    assert!(servers.close(SECOND));
+}
