@@ -492,6 +492,7 @@ dependencies = [
  "rcgen",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tungstenite",
  "windows 0.101.0",

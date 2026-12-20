@@ -6,6 +6,20 @@
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
+## Final text plugins
+
+In a schema 3 workflow, connect a single source to a `core.plugin` node and connect that node directly to one SRT, TXT, translated SRT or approved Chatbox output. Each source and output format has one worker. Ambiguous routes stay off. Registration reads only the selected folder's `plugin.json` (64 KiB) and the named executable (8 MiB). For example, a manifest for Linux on x86-64 reads as follows.
+
+```json
+{"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
+```
+
+Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. Each installation has its own working directory. The child inherits no environment variables except SystemRoot on Windows.
+
+The host starts one process per final message. It writes one UTF-8 JSON object such as `{"text":"abc"}` and a newline to stdin, then closes it. Return one JSON object with the same single string field on stdout and exit successfully within two seconds. Each direction allows 65,536 bytes including whitespace. A failure stops the branch until the user reapplies the workflow. The host discards stderr and never retries or sends the original in place of a failed result.
+
+The host checks transformed text against the current word filter before sending or recording it. Blank or filtered results trigger an output failure. Saving a disconnection, replacing the program or removing its registration cancels pending Chatbox and recording output from that installation. Before publishing a recording, the host checks the registration and permission again. If either check fails, the recording stays unfinished. Previously published files remain available. On normal shutdown, recording workers have up to two seconds to finish queued files. Stop All stops plugins immediately. After verifying the temporary file, the host checks the installation, stop state and workflow generation under the same lock used by Stop All. Passing this check commits the recording for publication. If Stop All or a workflow change wins, the recording stays unfinished. The host releases the lock before creating the final name. Stop All never waits for that operation, so a recording committed earlier may first appear after Stop All returns. Windows uses a job to stop helpers. On Linux, ASTAROT starts a new process group and uses no_new_privs and seccomp in the child before execution. The filter denies setsid and setpgid. The Linux x64 build requires the native syscall ABI. If the filter cannot be installed, the program does not start. The host stops the group on stop or when the parent exits. This does not isolate programs from other services running as the same user or cancel work they have already handed off.
+
 ## OSC to VRChat
 
 In a direct Gemini Live conversation, CPUI can request reviewed replies when the user shares the VRChat window. The screen request binds the source, destination, model, node, protocol and app version to the session. Silent scene changes need a separate opt-in. The first frame waits for speech. The core compares a 160-pixel-wide grayscale image with the last successful write. During silence, two consecutive samples must each differ by more than 24 levels in at least 15% of pixels. The minimum interval is the configured interval or one second, whichever is longer, and at least three seconds during silence. JPEGs keep their aspect ratio and have a maximum long side of 768 pixels.
@@ -527,6 +541,20 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 > **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
+
+## 確定文のプラグイン
+
+スキーマ3のワークフローで、1つの入力から`core.plugin`に文を渡します。出力はSRT、TXT、翻訳後のSRT、許可済みのVRChatチャットから1つ選んで直接つなぎます。入力と出力形式の組み合わせごとに処理を1つ割り当てます。経路を特定できない場合はオフのままです。登録時には選んだフォルダーの`plugin.json`（64 KiBまで）と指定の実行ファイル（8 MiBまで）だけを読みます。次はLinuxのx86-64向けの例です。
+
+```json
+{"id":"org.example.prefix","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"prefix","protocol":1,"kind":"text.final"}
+```
+
+OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。登録ごとに作業フォルダーを分けます。子プロセスに引き継ぐ環境変数はWindowsのSystemRootだけです。
+
+確定文ごとに子プロセスを1つ起動します。標準入力にUTF-8のJSONオブジェクト（例は`{"text":"abc"}`）と改行を書いて閉じます。同じ形式で文字列のフィールドを1つだけ持つJSONオブジェクトを標準出力に返し、2秒以内に正常終了してください。入出力は空白を含めてそれぞれ65,536バイトまでです。失敗した枝は利用者がワークフローを再び適用するまで止まります。標準エラー出力は破棄します。自動での再試行や元の文の代送はしません。
+
+送信や録音の前に変換後の文を現在の禁止語リストと照合します。空白だけの文や禁止語を含む文は出力せず、失敗を知らせます。配線を外して保存した場合やプログラムの登録を更新、解除した場合は、変換を終えて送信や録音を待っている文も出力しません。録音を完成ファイルにする直前にも登録と許可を確認します。どちらかを確認できない場合は録音を未完成のまま残します。完成済みのファイルは残ります。通常の終了時は、受け付けた録音をファイルに書き終えるまで最長2秒間待ちます。「すべて停止」ではプラグインをすぐに止めます。一時ファイルを確認した後、「すべて停止」と同じロックを取って登録の失効、停止状態、ワークフローの世代を確認します。この確認を通った時点で録音の公開が確定します。停止や切り替えが先なら録音は未完成のまま残ります。完成ファイル名を付ける前にロックを解放するため、「すべて停止」はこの処理を待ちません。停止前に公開が確定したファイルが、停止の完了後に初めて見えることがあります。Windowsではジョブを使って補助プロセスを停止します。Linuxでは新しいプロセスグループを作り、子プロセスで実行前にno_new_privsとseccompを設定します。setsidとsetpgidを拒否し、Linux x64版ではネイティブのシステムコールABIだけを許可します。設定に失敗した場合は起動しません。停止時と親の終了時にグループを終了します。同じ利用者の権限で動く別のサービスとの通信は制限しません。すでに別のサービスに依頼した処理は取り消せません。
 
 ## VRChatへのOSC
 
