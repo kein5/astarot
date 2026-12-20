@@ -131,6 +131,21 @@ impl Core {
         self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))
     }
 
+    pub(crate) fn download_generation(&self) -> u64 {
+        self.ops.get().map_or(0, |ops| ops.downloads.generation())
+    }
+
+    pub(crate) fn workflow_downloads_idle(&self) -> Option<bool> {
+        let models = self.ops.get().map_or(Some(true), |ops| ops.downloads.idle());
+        let setup = self.voice().map_or(Some(true), |v| v.runtime_idle());
+        if models == Some(false) || setup == Some(false) { return Some(false); }
+        Some(models? && setup?)
+    }
+
+    pub(crate) fn cancel_workflow_downloads(&self, generation: u64, current: impl Fn() -> bool) -> bool {
+        self.ops.get().is_none_or(|ops| ops.downloads.cancel_active(generation, current))
+    }
+
     /// Stops the downloads and the probe at shutdown: every owner is told first, then each is
     /// waited for (`Controller.shutdown`).
     pub(crate) fn close_model_downloads(&self) {

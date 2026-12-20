@@ -297,6 +297,16 @@ impl GraphNode {
 
     pub fn consent_confirmed(&self) -> bool {
         self.settings.get("consentConfirmed").and_then(Value::as_bool) == Some(true)
+            && self.settings.get("consentVersion").and_then(Value::as_u64) == Some(1)
+            && self.kind != "core.plugin"
+    }
+
+    /// Only the confirmation dialog issues this record. A switch is not consent.
+    pub fn confirm_consent(&mut self) {
+        if matches!(self.kind.as_str(), "core.chatbox" | "core.talk_ai") {
+            self.settings.insert("consentVersion".into(), json!(1));
+            self.settings.insert("consentConfirmed".into(), json!(true));
+        }
     }
 
     /// Whether this node has been flagged as a required safety guard that cannot be bypassed.
@@ -776,6 +786,7 @@ impl FreeGraph {
         if let Some(dst) = self.nodes.iter_mut().find(|n| n.id == new_id) {
             dst.settings = src.settings;
             dst.settings.remove("consentConfirmed");
+            dst.settings.remove("consentVersion");
             dst.settings.insert("enabled".into(), json!(false));
             if dst.kind == "core.chatbox" {
                 dst.settings.insert("guard".into(), json!("confirm_and_filter"));
@@ -817,6 +828,9 @@ impl FreeGraph {
             .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
         if enabled && node.kind == "core.plugin" {
             return Err(GraphEditError::SafetyGuardBypass("plugin_consent_required".into()));
+        }
+        if enabled && node.kind == "core.talk_ai" && !node.consent_confirmed() {
+            return Err(GraphEditError::SafetyGuardBypass("talk_ai_consent_required".into()));
         }
         if enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
             return Err(GraphEditError::SafetyGuardBypass("chatbox_consent_required".into()));
@@ -1697,7 +1711,16 @@ impl FreeGraph {
         if self.nodes.len() != expected.nodes.len() || self.edges.len() != expected.edges.len() {
             return false;
         }
-        let mut actual_nodes: Vec<&GraphNode> = self.nodes.iter().collect();
+        // The consent record is independent of the wiring. A legacy rewrite
+        // rebuilds the canonical graph without transferring this grant.
+        let mut nodes = self.nodes.clone();
+        for node in &mut nodes {
+            if node.consent_confirmed() {
+                node.settings.remove("consentConfirmed");
+                node.settings.remove("consentVersion");
+            }
+        }
+        let mut actual_nodes: Vec<&GraphNode> = nodes.iter().collect();
         let mut expected_nodes: Vec<&GraphNode> = expected.nodes.iter().collect();
         actual_nodes.sort_by(|a, b| a.id.cmp(&b.id));
         expected_nodes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1763,6 +1786,12 @@ impl FreeGraph {
                 && node.settings.get("guard").and_then(Value::as_str) != Some("confirm_and_filter")
             {
                 return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
+            }
+            // A plugin grant can never be represented by a plan's consent fields.
+            if node.kind == "core.plugin"
+                && (node.settings.contains_key("consentConfirmed") || node.settings.contains_key("consentVersion"))
+            {
+                return Err(GraphValidationError::Invalid("plugin consent must be device-local".into()));
             }
             if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) && !self.node_is_enabled_in_graph(&node.id) {
                 return Err(GraphValidationError::Invalid(

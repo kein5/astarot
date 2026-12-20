@@ -471,3 +471,48 @@ fn shutdown_stops_osc_and_a_late_receive_start_changes_nothing() {
     assert_eq!(ui.saved()["VRC_MIC_MUTE_SYNC"], true);
     run.ui.stop();
 }
+
+#[test]
+fn workflow_reopen_never_reuses_a_stopped_sender_or_publishes_a_rejected_activation() {
+    use astarot_core::controller::{Core, messages::plan::workflow::StopState};
+    let (open, opened) = factory(false);
+    let invalidate = Arc::new(Mutex::new(None::<std::sync::Weak<Core>>));
+    let during_open = invalidate.clone();
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = Arc::new(move |ip, port| {
+            let osc = open(ip, port)?;
+            if let Some(core) = during_open.lock().unwrap().take().and_then(|weak| weak.upgrade()) {
+                core.revoke_delivery();
+            }
+            Ok(osc)
+        });
+    });
+    let ui = Ui::with(Setup { saved: Some(json!({"SEND_MESSAGE_TO_VRC":true,"OSC_QUERY":false})), services, ..Setup::default() });
+    ui.ready();
+    let core = ui.backend.core();
+    let mut plan = core.default_project();
+    plan.name = "Approved".into();
+    plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+    let saved = core.save_project(plan).unwrap();
+    let first = opened.last();
+    first.fail_stop.store(true, Ordering::SeqCst);
+    let mut report = core.stop_workflow_resources();
+    assert_eq!(report.connections, StopState::Unconfirmed);
+    assert!(!core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    assert!(Arc::ptr_eq(&first, &opened.last()));
+    first.fail_stop.store(false, Ordering::SeqCst);
+    assert!(!core.activate_workflow(saved.clone(), core.delivery_epoch().wrapping_sub(1)));
+    assert!(Arc::ptr_eq(&first, &opened.last()));
+    *invalidate.lock().unwrap() = Some(Arc::downgrade(core));
+    assert!(!core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    assert!(first.stopped.load(Ordering::SeqCst));
+    let rejected = opened.last();
+    assert!(!Arc::ptr_eq(&first, &rejected));
+    assert!(core.active_project().is_none());
+    assert!(core.activate_workflow(saved, core.revoke_delivery()));
+    assert!(!Arc::ptr_eq(&rejected, &opened.last()));
+    report.connections = StopState::Stopped;
+    core.recheck_workflow_stop(core.workflow_stop_targets(None), &mut report);
+    assert_ne!(report.connections, StopState::Stopped);
+    ui.stop();
+}

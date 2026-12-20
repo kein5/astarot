@@ -469,11 +469,28 @@ impl ChatboxOrder {
     }
 }
 
+/// Concurrent typed lines can overlap while translation is pending.
+struct ManualChat<'a>(&'a AtomicU64);
+
+impl<'a> ManualChat<'a> {
+    fn enter(count: &'a AtomicU64) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for ManualChat<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What the pipeline keeps between messages.
 #[derive(Default)]
 pub(crate) struct Messages {
     hooks: RwLock<MessageHooks>,
     log: Mutex<ConversationLog>,
+    manual_chat: AtomicU64,
     admitted: AtomicU64,
     chatbox: Mutex<ChatboxOrder>,
     previous_sent: Mutex<Option<String>>,
@@ -767,8 +784,14 @@ impl Core {
         self.process_message_stamped(spec, message, language, id, asr_ms, guard, None, None, None, None, None, None, None)
     }
 
+    /// In-flight work only. An enabled route on its own never indicates activity.
+    pub fn manual_chat_active(&self) -> bool {
+        self.messages().manual_chat.load(Ordering::Relaxed) != 0
+    }
+
     /// A reviewed line has no translation, history, speech or other outputs.
     pub(super) fn reviewed_chatbox(&self, text: &str, sound: bool, current: impl Fn() -> bool) -> std::io::Result<bool> {
+        let _chat = ManualChat::enter(&self.messages().manual_chat);
         let sequence = self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1;
         let result = self.messages().chatbox.lock().unwrap().send(sequence, || {
             let Some(adapters) = self.adapters() else { return Ok(false) };
@@ -923,6 +946,10 @@ impl Core {
             }
         }
 
+        let _chat = (spec.chatbox_route() == Some("chat_chatbox") && sequence.is_some()
+            && feature_enabled && config.read(keys::SEND_MESSAGE_TO_VRC)
+            && self.output_route(spec.chatbox_route()).on)
+            .then(|| ManualChat::enter(&self.messages().manual_chat));
         let file_run = if feature_enabled && current() {
             self.file_text(spec.kind, admitted_at, interval, Some(message), false)
         } else {
@@ -1709,6 +1736,17 @@ mod tests {
             "translation": { "prefix": "(", "separator": " / ", "suffix": ")" },
             "translation_first": first,
         }))
+    }
+
+    #[test]
+    fn manual_chat_tracks_overlapping_lines_until_the_last_one_returns() {
+        let count = AtomicU64::new(0);
+        let first = ManualChat::enter(&count);
+        let second = ManualChat::enter(&count);
+        drop(first);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        drop(second);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
     }
 
     #[test]

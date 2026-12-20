@@ -1381,6 +1381,9 @@ fn plugin_chatbox_checks_consent_and_filters_the_transformed_line() {
     assert!(core.plugin_proposal(&p, &plugin).is_err());
     let target = p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap();
     target.settings.insert("consentConfirmed".into(), json!(true));
+    assert!(p.graph.set_node_enabled(&sink, true).is_err());
+    assert!(core.plugin_proposal(&p, &plugin).is_err());
+    p.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
     p.graph.set_node_enabled(&sink, true).unwrap();
     let shown = core.plugin_proposal(&p, &plugin).unwrap();
     core.approve_plugin(&mut p, &shown).unwrap();

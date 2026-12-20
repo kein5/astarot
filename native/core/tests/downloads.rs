@@ -829,3 +829,28 @@ fn listening_alone_keeps_the_shared_vad_in_use() {
     assert_eq!(speech_settings(&ui)["profiles"]["asr"]["vad_model"], json!(old));
     ui.stop();
 }
+
+#[test]
+fn a_late_stop_neither_cancels_a_new_download_nor_reports_it_stopped() {
+    use astarot_core::controller::messages::plan::workflow::StopState;
+    let world = World::default();
+    let ui = world.start();
+    let core = ui.backend.core();
+    let targets = core.workflow_stop_targets(None);
+    let mut report = core.stop_workflow_targets(targets);
+    assert_eq!(report.downloads, StopState::Stopped);
+    let mut delayed = report;
+    ui.ok("/run/start_model_download", Some(consent("slow-x")));
+    wait_phase(&ui, "slow-x", &["downloading"]);
+    core.recheck_workflow_stop(targets, &mut report);
+    assert_eq!(report.downloads, StopState::StillRunning);
+    assert_eq!(core.stop_workflow_targets(targets).downloads, StopState::StillRunning);
+    assert_eq!(ui.ok("/get/data/model_download_state", None)["jobs"]["slow-x"]["phase"], "downloading");
+    assert_eq!(core.stop_workflow_resources().downloads, StopState::Stopped);
+    assert_eq!(wait_phase(&ui, "slow-x", &["cancelled", "failed"])["phase"], "cancelled");
+    // Even if a second stop has already ended the new download, the first
+    // stop no longer describes the generation being displayed.
+    core.recheck_workflow_stop(targets, &mut delayed);
+    assert_eq!(delayed.downloads, StopState::Unconfirmed);
+    ui.stop();
+}

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use astarot_adapters::osc::{OscArg, decode_packet};
 use astarot_app::start_realtime_controller;
-use astarot_ui::io_flow::ProjectAction;
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartResult};
 use astarot_audio_routing::graph::{Endpoint, OutputOption, Source as RouteSource};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch};
@@ -766,13 +766,29 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     let core = realtime.backend().core();
     let mut plans = astarot_ui::io_flow::IoFlow::new();
     let mut draft = core.default_project().duplicate("Conversation".into());
+    // This pipeline exercises delivery after the user has approved Chatbox.
+    draft.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
+        .confirm_consent();
+    draft.graph.set_node_enabled("out.chatbox", true).unwrap();
+    draft.sync_runtime_from_graph();
     draft.routes.get_mut("ocr_caption").unwrap().on = false;
     let saved = plans.save(&realtime, draft).unwrap();
     assert_eq!(core.active_project(), None);
     use astarot_ui::core_link::talk_ai::{Consent, Phase};
     assert!(realtime.link().start_talk_ai(Consent::Audio { provider: "openai", destination: "test" }));
     assert_eq!(realtime.link().talk_ai().phase, Phase::Starting);
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(saved.clone())));
+    let apply = |plans: &mut astarot_ui::io_flow::IoFlow, project: astarot_core::controller::messages::plan::Project| {
+        match plans.start_workflow(&realtime, project.clone(), None).unwrap() {
+            StartResult::Confirm(q) => {
+                assert!(!q.dirty);
+                assert!(q.stopping.is_some());
+                assert!(matches!(plans.start_workflow(&realtime, project, Some((&q, StartChoice::UseSaved))), Ok(StartResult::Ready(_))));
+            }
+            StartResult::Ready(_) => (),
+            StartResult::Cancelled => panic!(),
+        }
+    };
+    apply(&mut plans, saved.clone());
     assert_eq!(realtime.link().talk_ai().phase, Phase::Idle);
     wait_until(Duration::from_secs(12), "apply stopped copy", || !plans.finish_switch(&realtime));
     assert_eq!(core.active_project(), Some(saved.clone()));
@@ -1080,7 +1096,11 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     assert!(menu_has_transcription(&mut ctx), "speech recognition stays in the menu while running");
 
     // 10. Returning to the default must stop the same pipeline and keep the copy.
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(core.default_project())));
+    let default = core.default_project();
+    let StartResult::Confirm(q) = plans.start_workflow(&realtime, default.clone(), None).unwrap() else { panic!() };
+    assert_eq!(q.stopping.as_ref(), Some(&saved));
+    assert!(realtime.snapshot().mic_active);
+    assert!(matches!(plans.start_workflow(&realtime, default, Some((&q, StartChoice::UseSaved))), Ok(StartResult::Ready(_))));
     wait_until(Duration::from_secs(12), "return to default", || !plans.finish_switch(&realtime));
     assert_eq!(core.active_project(), None);
     assert_eq!(core.saved_projects().len(), 1);
@@ -1107,7 +1127,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
 
     // A newer delivery epoch invalidates the switch even if its stops already replied.
-    plans.switch(&realtime, ProjectAction::Apply(Box::new(saved)));
+    apply(&mut plans, saved);
     core.revoke_delivery();
     assert!(!plans.finish_switch(&realtime));
     assert_eq!(plans.stop_notice(), Some(astarot_i18n::keys::io_flow::STOP_FAILED));

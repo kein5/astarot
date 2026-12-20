@@ -1082,8 +1082,10 @@ fn a_download_whose_thread_cannot_start_puts_the_entry_back_and_can_be_asked_for
 #[test]
 fn a_first_download_whose_thread_cannot_start_leaves_no_job_behind() {
     let s = setup();
+    let before = s.manager.generation();
     s.manager.hooks().thread_unavailable = true;
     assert!(matches!(start(&s.manager), Err(Error::Io(_))));
+    assert_ne!(s.manager.generation(), before, "admission precedes the attempted spawn");
     assert_eq!(job(&s.manager), Json::Null, "no entry was started");
     assert!(s.opened.lock().unwrap().is_empty(), "nothing was fetched");
 
@@ -1385,4 +1387,26 @@ fn the_catalog_sends_each_kind_with_what_the_app_does_with_it() {
     assert_eq!(kinds[5], json!({"id": "rvc", "speech": false, "user_files": [{"role": "model", "suffix": ".pth"}, {"role": "index", "suffix": ".index"}], "pathless": false}));
     assert_eq!(kinds[7], json!({"id": "translation", "speech": false, "user_files": [], "pathless": true}));
     assert_eq!(kinds[8], json!({"id": "voicevox", "speech": false, "user_files": [], "pathless": true}));
+}
+
+#[test]
+fn stop_all_interrupts_the_body_and_allows_another_download() {
+    let s = setup();
+    let (entered, aborted) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
+    let (e, a) = (entered.clone(), aborted.clone());
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
+    start(&s.manager).unwrap();
+    assert!(entered.wait(STUCK));
+    let generation = s.manager.generation();
+    assert_eq!(s.manager.idle(), Some(false));
+    assert!(!s.manager.cancel_active(generation - 1, || true));
+    assert!(!s.manager.cancel_active(generation, || false));
+    assert!(!aborted.wait(Duration::ZERO));
+    assert!(s.manager.cancel_active(generation, || true));
+    assert_eq!(s.manager.idle(), Some(true));
+    assert!(aborted.wait(Duration::ZERO));
+    assert_eq!(phase(&finish(&s.manager)), "cancelled");
+    s.manager.set_transport(Arc::new(|_: &str| body(CONTENT)));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
 }

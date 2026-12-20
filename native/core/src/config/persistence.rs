@@ -1159,6 +1159,9 @@ impl Config {
     /// used the app already: a saved file without the key keeps it off, as it was (#935). A file
     /// that could not be read loads as nothing saved, so it counts as a new install.
     fn migrate_first_run_setup_auto_open(&self, saved: &Map<String, Value>) {
+        if !saved.is_empty() && !saved.get("WORKFLOW_CARD_DISMISSED").is_some_and(Value::is_boolean) {
+            self.set_loading("WORKFLOW_CARD_DISMISSED", json!(true));
+        }
         if !saved.is_empty() && !saved.contains_key("FIRST_RUN_SETUP_AUTO_OPEN") {
             self.set_loading("FIRST_RUN_SETUP_AUTO_OPEN", json!(false));
         }
@@ -1391,6 +1394,15 @@ fn owner_only(path: &Path) -> bool {
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
     let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
     replace_locked(path, value)
+}
+
+/// Delete only the original document under the same lock as a save.
+pub(crate) fn delete_project(path: &Path, expected: &Value) -> io::Result<()> {
+    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+    if super::project_file::read(path)? != *expected {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::remove_file(path)
 }
 
 /// Compare and replace under the same cross-process lock as the temporary file.

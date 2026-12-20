@@ -5,6 +5,7 @@
 //! settings prototype while keeping every control backed by real persisted settings.
 
 mod avatar;
+mod recovery;
 pub(crate) mod talk_ai;
 
 use std::path::{Path, PathBuf};
@@ -386,6 +387,7 @@ pub struct SettingsApp {
     graph_workspace: bool,
     /// The C-plan node graph canvas workspace.
     node_graph: NodeGraphView,
+    recovery: Option<Box<recovery::Recovery>>,
     project_epoch: u64,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
@@ -710,6 +712,7 @@ impl SettingsApp {
             io_flow: IoFlow::new(),
             graph_workspace: false,
             node_graph: NodeGraphView::new(),
+            recovery: None,
             project_epoch: 0,
             startup_failure_shown: false,
             startup_failure_closed: false,
@@ -1819,10 +1822,21 @@ impl App for SettingsApp {
             self.node_graph.on_external_project_saved(imported.clone());
             self.panel.saved_project(imported);
         }
-        if let Some(controller) = &self.realtime {
-            if self.io_flow.finish_switch(controller) || self.io_flow.files_pending() {
-                ui.request_repaint_after(Duration::from_millis(30));
-            }
+        let was_pending = self.node_graph.recovery.pending;
+        if let Some(wait) = self.poll_project_switch() {
+            ui.request_repaint_after(wait);
+        }
+        if self.io_flow.files_pending() {
+            ui.request_repaint_after(Duration::from_millis(30));
+        }
+        if self.realtime.is_some() && (self.graph_workspace || self.node_graph.recovery.pending) {
+            ui.request_repaint_after(self.switches.next_poll(Instant::now()).max(Duration::from_millis(16)));
+        }
+        if self.node_graph.stop_pending || self.node_graph.recovery.message.is_empty() {
+            ui.close_toast("graph_recovery");
+        }
+        if was_pending && !self.node_graph.recovery.pending {
+            ui.request_repaint();
         }
         if ui.window() == talk_ai::window() {
             self.talk_frame(ui, true);
@@ -2324,6 +2338,7 @@ impl App for SettingsApp {
             self.graph_workspace = true;
             ui.request_repaint();
         }
+        let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
                 NodeGraphAction::OpenCommonSettings(page) => {
@@ -2349,11 +2364,14 @@ impl App for SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                NodeGraphAction::RestorePrevious => {
+                    self.restore_previous();
+                    ui.waker().wake();
+                    ui.request_repaint();
+                }
                 NodeGraphAction::StopAll => {
-                    if let Some(controller) = &self.realtime {
-                        self.io_flow.switch(controller, ProjectAction::StopAll);
-                        ui.waker().wake();
-                    }
+                    self.stop_from_desktop();
+                    ui.waker().wake();
                     ui.request_repaint();
                 }
                 NodeGraphAction::StopSpeech => {
@@ -2372,6 +2390,9 @@ impl App for SettingsApp {
                     let _ = state.save(&self.config.environment().state_dir);
                 }
             }
+        }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
         if stop_speech_clicked {
             if let Some(link) = self.core_link.clone() {
@@ -2774,9 +2795,7 @@ impl App for SettingsApp {
             } else { None };
             let user_models = self.poll_background_user_models(&link, now);
             let talk = self.update_talk(app);
-            let switching = self.realtime.as_ref()
-                .is_some_and(|controller| self.io_flow.finish_switch(controller))
-                .then_some(Duration::from_millis(30));
+            let switching = self.poll_project_switch();
             if let Some(wait) = [recognition, speech, catalog, user_models, talk, switching].into_iter().flatten().min() {
                 if self.model_wake.is_none() {
                     self.model_wake = model_timer(app.waker());
@@ -2871,7 +2890,7 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 13] = crate::hotkeys_page::SERVED;
+    pub const SERVED_HOTKEYS: [&'static str; 14] = crate::hotkeys_page::SERVED;
 
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
@@ -2911,6 +2930,10 @@ impl SettingsApp {
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
+            "stop_all" => {
+                self.stop_from_desktop();
+                CommandEffect::None
+            }
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // The same presses as the control panel's switches, with their rules: a switch that
@@ -3051,6 +3074,18 @@ impl SettingsApp {
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
     pub fn voice(&self) -> &VoiceControls {
         &self.voice
+    }
+
+    /// Advance a project change without drawing a window. Returns the next timer delay.
+    pub fn poll_project_switch(&mut self) -> Option<Duration> {
+        let controller = self.realtime.as_ref()?;
+        let switching = self.io_flow.finish_switch(controller);
+        self.poll_recovery();
+        if switching {
+            Some(Duration::from_millis(30))
+        } else {
+            self.node_graph.recovery.pending.then_some(Duration::from_millis(40))
+        }
     }
 
     fn check_project_stop(&mut self) {
@@ -3571,6 +3606,7 @@ impl SettingsApp {
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
         self.show_notices(ui);
+        let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
                 PanelAction::Files(action) => {
@@ -3588,12 +3624,11 @@ impl SettingsApp {
                 }
                 PanelAction::ApplyProject(_) | PanelAction::StopAll => {
                     if let Some(controller) = &self.realtime {
-                        let candidate = if let PanelAction::ApplyProject(project) = action {
-                            ProjectAction::Apply(project)
+                        if let PanelAction::ApplyProject(project) = action {
+                            self.io_flow.switch(controller, ProjectAction::Apply(project));
                         } else {
-                            ProjectAction::StopAll
-                        };
-                        self.io_flow.switch(controller, candidate);
+                            self.stop_from_desktop();
+                        }
                         // Start background polling even if this was the panel's last frame.
                         ui.waker().wake();
                     }
@@ -3711,6 +3746,9 @@ impl SettingsApp {
                 }
             }
         }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
+        }
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.
@@ -3731,9 +3769,9 @@ impl SettingsApp {
             return summary;
         };
         let core = controller.backend().core();
-        // Active feature order from `Core::active_features`:
+        // Running feature order from `Core::running_features`:
         // [translation, mic_input, listening, chat_reading, tts, rvc]
-        let active = core.active_features();
+        let active = core.running_features();
         let mic_on = active[1];
         let listening_on = active[2];
         let ocr_on = active[3];
@@ -3741,13 +3779,33 @@ impl SettingsApp {
         let rvc_on = active[5];
         let send_to_chatbox = self.config.read(keys::SEND_MESSAGE_TO_VRC);
         let mic_chatbox_route_on = projects
-            .map(|p| p.active.as_ref().unwrap_or(&p.default).routes.get("mic_chatbox").on)
+            .map(|p| p.default.routes.get("mic_chatbox").on && p.active.as_ref().is_none_or(|a| a.routes.get("mic_chatbox").on))
             .unwrap_or(true);
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
         summary.mic_chatbox_live = mic_chatbox_live;
+        summary.mic_live = mic_on;
+        summary.translation_live = active[0];
+        summary.talk_live = core.talk_ai_active();
+        summary.manual_chat_live = core.manual_chat_active() && send_to_chatbox
+            && projects.is_some_and(|p| p.default.routes.get("chat_chatbox").on && p.active.as_ref().is_none_or(|a| a.routes.get("chat_chatbox").on));
+        let snap = controller.snapshot();
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+        for view in self.switches.views(&inputs, Instant::now()) {
+            if view.feature == Feature::MicInput { summary.mic_level = view.level; }
+            if view.block.is_some_and(|block| block.budget.is_some()) {
+                summary.budget_holds.push(view.feature);
+            }
+        }
+        summary.speaker_level = self.switches.speaker_meter();
+        if summary.talk_live {
+            summary.active_routes.push(ng::LIVE_TALK.to_string());
+            summary.has_external_audience = true;
+        }
+        if mic_on && !mic_chatbox_live { summary.active_routes.push(ng::LIVE_MIC.to_string()); }
+        if active[0] { summary.active_routes.push(ng::LIVE_TRANSLATION.to_string()); }
         summary.tts_live = tts_on;
         summary.rvc_live = rvc_on;
-        if mic_chatbox_live {
+        if mic_chatbox_live || summary.manual_chat_live {
             summary.active_routes.push(ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string());
             summary.has_external_audience = true;
         }
@@ -5472,7 +5530,7 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 
-    fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
+    pub(super) fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),
