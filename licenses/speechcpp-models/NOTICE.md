@@ -39,11 +39,20 @@ v2 keeps its earlier revision because none of its five files changed.
 | `parakeet-tdt_ctc-0.6b-ja-dialogue` | [dena-ai/parakeet-tdt_ctc-0.6b-ja-dialogue](https://huggingface.co/dena-ai/parakeet-tdt_ctc-0.6b-ja-dialogue) @ `839ce2508439c6865394a18f0e0899eec925fe3d`, fine-tuned from `nvidia/parakeet-tdt_ctc-0.6b-ja` | [sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF](https://huggingface.co/sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF/tree/e61a8410766c464040e5c03bdafa75e39f885548) @ `e61a8410766c464040e5c03bdafa75e39f885548` | CC BY 4.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 | `parakeet-tdt-0.6b-v3` | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) @ `541d1f99c6b0c3cd0b11a95167540bb8edefd82b` | [sakasegawa/parakeet-tdt-0.6b-v3-GGUF](https://huggingface.co/sakasegawa/parakeet-tdt-0.6b-v3-GGUF/tree/b7ed82dbfba6e63da0ef9cf5104f5fc67da44414) @ `b7ed82dbfba6e63da0ef9cf5104f5fc67da44414` | CC BY 4.0 | F16 (default), Q8_0, Q6_K, Q5_K, Q4_K |
 | `haas-ja-v1.0` | [third-intelligence/Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) @ `660728d39019e5e065046154beca44ac9a66a540` | [sakasegawa/Haas-ja-v1.0-GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF/tree/6b965d5007ba780585de51549d57a8c1c0d67c7e) @ `6b965d5007ba780585de51549d57a8c1c0d67c7e` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
+| `haas-ja-v1.5` | [third-intelligence/Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5/tree/faed245a74b5757815076e6b4b9d4314f400b69a) @ `faed245a74b5757815076e6b4b9d4314f400b69a` | [sakasegawa/Haas-ja-v1.5-GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2) @ `ddee7137f2df76c246607664c136d2a29aba30a2` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 | `nemotron-3.5-transcribe` | [nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B) @ `ef905575a106fdad904f3b0ce661dccad654607d` | [sakasegawa/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF](https://huggingface.co/sakasegawa/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF/tree/55d289085ed6b1acd1cfd2e6cf279fdeb32fee5f) @ `55d289085ed6b1acd1cfd2e6cf279fdeb32fee5f` | OpenMDW-1.1 | IQ4_NL (default), F16, Q8_0 |
 | `cohere-transcribe-2.0` | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) @ `48365bd792a8542f8a833ee468c261106a9dc80d` | [sakasegawa/cohere-transcribe-2.0-GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188) @ `2216e3e003943341daeebb0bdcd82cf9f749c188` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 | `cohere-transcribe-2.0-nano` | [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) @ `5c711e69110b7a9759876fe2e1ad4d831ab7bdc8` | [sakasegawa/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf) @ `4155e4a616703c5ca9c62e75b3fb73c12abaaecf` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 
 ## What was checked
+
+For Haas-ja-v1.5 (2026-12-20), Third Intelligence licenses the weights under
+Apache-2.0 and says third-party components retain their own licenses. The GGUF
+includes the ReDimNet2-B6 speaker network. ASTAROT does not use it for ordinary
+recognition. Its training data terms remain unverified. Some checkpoints use
+VoxCeleb2 alone and others also use VoxBlink2. Some distributors report
+non-commercial terms for the latter training data. The official Haas card
+does not identify the starting checkpoint.
 
 - The license of every GGUF repository at its pinned revision (model card
   metadata and text) and of its upstream model. They agree for all eleven offers. None

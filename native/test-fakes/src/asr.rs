@@ -67,6 +67,9 @@ pub struct Behaviour {
     /// Realtime: the connection is held without an answer to its handshake, as a server that
     /// is going away may do, until the client goes or 10 s pass.
     pub realtime_silent: AtomicBool,
+    /// When set, send two growing previews, then wait for the test to
+    /// release the final. Dropping the sender ends the utterance without it.
+    pub realtime_final_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub realtime_fault: Mutex<RealtimeFault>,
     /// Realtime: who spoke each utterance, as a diarizing server says it
     /// (`[{"speaker": "A", "start_ms": 0, "end_ms": 900}, ...]`); null sends none.
@@ -471,6 +474,18 @@ impl FakeAsr {
                             next("input_audio_buffer.speech_started", started),
                             next(&format!("{prefix}delta"), json!({ "item_id": id, "delta": half })),
                         ];
+                        let gate = self.behaviour.realtime_final_gate.lock().unwrap().take();
+                        if let Some(gate) = gate {
+                            messages.push(next(&format!("{prefix}delta"), json!({ "item_id": id, "delta": "…" })));
+                            for message in messages.drain(..) {
+                                if socket.send(message).is_err() {
+                                    return;
+                                }
+                            }
+                            if gate.recv_timeout(Duration::from_secs(10)).is_err() {
+                                return;
+                            }
+                        }
                         if places {
                             messages.push(next("input_audio_buffer.speech_stopped", json!({ "item_id": id, "audio_end_ms": sent_ms })));
                         }

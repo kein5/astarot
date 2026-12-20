@@ -1467,6 +1467,8 @@ impl Core {
         generation: u64,
         speakers: &[String],
     ) -> Attempt {
+        #[cfg(test)]
+        self.received_by(if engine == LOCAL_ENGINE { "local" } else { "external" });
         let stop_generation = self.translation.stop_generation.load(Ordering::Acquire);
         if source == Some(target) {
             return Attempt::Text(text.to_string());
@@ -1569,6 +1571,8 @@ impl Core {
         voices: Option<&super::messages::Voices>,
         snapshot: &super::messages::Snapshot,
     ) {
+        #[cfg(test)]
+        self.received_by("history");
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -1588,6 +1592,8 @@ impl Core {
         }
         let time = crate::local_time::message_time(&crate::local_time::now());
         let voices = voices.filter(|v| !v.speakers.is_empty()).cloned();
+        #[cfg(test)]
+        self.received_by("history_write");
         history.items.push(Said { source: source.to_string(), text: text.to_string(), time, voices });
         let excess = history.items.len().saturating_sub(HISTORY_ITEMS);
         history.items.drain(..excess);

@@ -20,7 +20,7 @@ use super::files;
 pub const FREE_GRAPH_SCHEMA: u64 = 3;
 
 /// Built-in node kinds recognized by this version. Any other `kind` (including third-party
-/// `external.*` declarations until Proposal A's plugin registry lands) marks a plan unresolved
+/// `external.*` declarations outside the built-in plugin node) marks a plan unresolved
 /// and keeps the original file read-only.
 pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.mic",
@@ -328,6 +328,20 @@ pub struct GraphEdge {
 }
 
 impl GraphEdge {
+    pub(crate) fn is_recording_upstream(&self) -> bool {
+        matches!(
+            (self.from[0].as_str(), self.to[0].as_str()),
+            ("in.mic", "asr.mic")
+                | ("asr.mic", "tx.mic")
+                | ("tx.mic", "tts.self")
+                | ("in.chat", "tx.chat")
+                | ("tx.chat", "tts.self")
+                | ("in.speaker", "asr.speaker")
+                | ("asr.speaker", "tx.speaker")
+                | ("in.ocr", "tx.ocr")
+        )
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)
     }
@@ -378,6 +392,10 @@ pub struct TemplateOrigin {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FreeGraph {
+    #[serde(skip)]
+    pub(crate) pending_plugins: std::collections::BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) grants: BTreeMap<String, crate::plugin::Grant>,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     #[serde(default)]
@@ -712,6 +730,8 @@ impl FreeGraph {
         Self {
             nodes,
             edges,
+            pending_plugins: Default::default(),
+            grants: BTreeMap::new(),
             requires: GraphRequires::default(),
             template_origin: None,
         }
@@ -816,8 +836,7 @@ impl FreeGraph {
 
     /// Sets a node's own on/off switch in the draft.
     ///
-    /// Turning `core.plugin` ON is refused until Proposal A implements the Rust plugin registry
-    /// and consent store (never invent a fake consent approval).
+    /// Only Core::approve_plugin may turn a plugin on.
     pub fn set_node_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, GraphEditError> {
         let node = self
             .nodes
@@ -832,6 +851,10 @@ impl FreeGraph {
         }
         if enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
             return Err(GraphEditError::SafetyGuardBypass("chatbox_consent_required".into()));
+        }
+        if node.kind == "core.plugin" {
+            self.pending_plugins.remove(id);
+            self.grants.remove(id);
         }
         let prev = node.explicit_enabled();
         node.settings.insert("enabled".into(), json!(enabled));
@@ -1004,6 +1027,7 @@ impl FreeGraph {
             }
         }
         self.edges = candidate.edges;
+        self.drop_stale_grants();
         // Once an incoming wire is explicitly connected to a standalone file output node, clear
         // the `standalone` marker so a subsequent disconnect clears the file bit normally.
         if let Some(dst_mut) = self.nodes.iter_mut().find(|n| n.id == to_node) {
@@ -1030,7 +1054,9 @@ impl FreeGraph {
                 && e.to[0] == to_node
                 && e.to[1] == to_port
         })?;
-        Some(self.edges.remove(pos))
+        let edge = self.edges.remove(pos);
+        self.drop_stale_grants();
+        Some(edge)
     }
 
     /// Removes a node and all incident edges. Never auto-splices upstream inputs into downstream
@@ -1053,6 +1079,7 @@ impl FreeGraph {
             }
             !incident
         });
+        self.drop_stale_grants();
         Ok(RemovedNode { node, removed_edges })
     }
 
@@ -1159,7 +1186,7 @@ impl FreeGraph {
 
     /// Resolves whether a node is enabled purely from the graph itself (no circular dependency
     /// on legacy `RouteSwitches`):
-    /// - `core.plugin` is always `false` until the plugin registry and consent store exist.
+    /// - `core.plugin` requires a device-local grant matching the wiring.
     /// - Explicit `settings["enabled"]` always wins when present.
     /// - Canonical nodes without an explicit `enabled` flag derive from their own graph edges:
     ///   route chain nodes stay enabled whenever at least one incident edge is enabled (or when
@@ -1171,7 +1198,7 @@ impl FreeGraph {
             return false;
         };
         if node.kind == "core.plugin" {
-            return false;
+            return node.explicit_enabled() == Some(true) && self.grants.get(node_id).is_some_and(|g| g.matches(self));
         }
         if let Some(explicit) = node.explicit_enabled() {
             return explicit;
@@ -1339,24 +1366,11 @@ impl FreeGraph {
                 self.node_is_enabled_in_graph(id)
             }
         };
-        let is_canonical_upstream_edge = |e: &GraphEdge| {
-            matches!(
-                (e.from[0].as_str(), e.to[0].as_str()),
-                ("in.mic", "asr.mic")
-                    | ("asr.mic", "tx.mic")
-                    | ("tx.mic", "tts.self")
-                    | ("in.chat", "tx.chat")
-                    | ("tx.chat", "tts.self")
-                    | ("in.speaker", "asr.speaker")
-                    | ("asr.speaker", "tx.speaker")
-                    | ("in.ocr", "tx.ocr")
-            )
-        };
         self.nodes_between(
             |n| n.id == start_id,
             |n| n.id == target_id,
             node_ok,
-            |e| e.is_enabled() || is_canonical_upstream_edge(e),
+            |e| e.is_enabled() || e.is_recording_upstream(),
         )
     }
 
@@ -1450,6 +1464,15 @@ impl FreeGraph {
         live
     }
 
+    // Only the authorized path to this particular file can use the recording
+    // exception. Disabled edges elsewhere, including Chatbox, stay disabled.
+    fn plugin_recording_nodes(&self, target: &str, slot: usize) -> Option<BTreeSet<String>> {
+        let (id, grant) = self.grants.iter().find(|(_, g)| {
+            g.destination() == target && files::SOURCES.get(slot) == Some(&g.source())
+        })?;
+        self.node_is_enabled_in_graph(id).then(|| grant.recording_nodes())
+    }
+
     fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {
         for n in &self.nodes {
             let Some((_, _, bit, port_kind)) = FILE_FORMATS.iter().find(|(_, kind, ..)| *kind == n.kind) else {
@@ -1460,6 +1483,9 @@ impl FreeGraph {
             }
             let is_audio = *port_kind == PortKind::Audio;
             let input_nodes = |slot| {
+                if let Some(nodes) = self.plugin_recording_nodes(&n.id, slot) {
+                    return nodes;
+                }
                 self.nodes_between(
                     |m| Some(m.kind.as_str()) == source_kind_for_index(slot),
                     |m| m.id == n.id,
@@ -1548,10 +1574,8 @@ impl FreeGraph {
             !n.id.starts_with("out.file.")
                 && n.kind == *target_kind
                 && self.node_is_enabled_in_graph(&n.id)
-                && self
-                    .nodes
-                    .iter()
-                    .any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id))
+                && (self.plugin_recording_nodes(&n.id, src_idx).is_some()
+                    || self.nodes.iter().any(|m| m.kind == src_kind && self.has_enabled_path_in_graph(&m.id, &n.id)))
         })
     }
 
@@ -1778,7 +1802,13 @@ impl FreeGraph {
             {
                 return Err(GraphValidationError::Invalid("chatbox guard cannot be disabled".into()));
             }
-            if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) {
+            // A plugin grant can never be represented by a plan's consent fields.
+            if node.kind == "core.plugin"
+                && (node.settings.contains_key("consentConfirmed") || node.settings.contains_key("consentVersion"))
+            {
+                return Err(GraphValidationError::Invalid("plugin consent must be device-local".into()));
+            }
+            if node.kind == "core.plugin" && node.explicit_enabled() == Some(true) && !self.node_is_enabled_in_graph(&node.id) {
                 return Err(GraphValidationError::Invalid(
                     "plugin node cannot be enabled without plugin registry and consent store".into(),
                 ));

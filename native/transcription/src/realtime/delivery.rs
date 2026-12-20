@@ -5,8 +5,10 @@
 //!
 //! [`realtime_delivery.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/realtime_delivery.py
 
+mod caption;
+use caption::Caption;
+pub use caption::{Display, FinalTranscript};
 use super::code::Code;
-use super::events::Update;
 use super::session::Session;
 use crate::diagnostics::{Event, Stage};
 use serde_json::{Value, json};
@@ -22,7 +24,7 @@ const FINALS: usize = 4;
 pub type Publish = Arc<dyn Fn(Value) -> bool + Send + Sync>;
 /// Processes a final while `current` holds, running its outputs through [`Output`];
 /// `Ok(None)` when it was filtered, `Ok(Some)` the pipeline's result, `Err` a failure.
-pub type Process = Arc<dyn Fn(&Update, Current, Output) -> Result<Option<Value>, ()> + Send + Sync>;
+pub type Process = Arc<dyn Fn(&FinalTranscript, Current, Output) -> Result<Option<Value>, ()> + Send + Sync>;
 /// Runs an output of a final (`output_progress`): `action` runs only while the final may still
 /// be delivered, and gives true when what it sent went out. One that went out makes the final
 /// delivered, whatever comes after it (it can expire or be revoked later); while one runs, the
@@ -31,7 +33,7 @@ pub type Output = Arc<dyn Fn(&mut dyn FnMut() -> bool) -> bool + Send + Sync>;
 /// Whether a final may still be delivered (its session, its admission and its 2 seconds).
 pub type Current = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// What an update was admitted with (`admit`): where it is shown, how a final is processed,
+/// What a final was admitted with (`admit`): where it is shown, how it is processed,
 /// and whether the admission still holds.
 #[derive(Clone)]
 pub struct Admission {
@@ -55,12 +57,12 @@ pub fn monotonic_ns(at: Instant) -> u64 {
 
 type Item = (String, String);
 
-fn item_key(update: &Update) -> Item {
-    (update.namespace.clone(), update.item_id.clone())
+fn item_key(update: &FinalTranscript) -> Item {
+    (update.namespace().to_owned(), update.item_id().to_owned())
 }
 
 struct Pending {
-    update: Update,
+    update: FinalTranscript,
     deadline: Instant,
     admission: Admission,
     shown: bool,
@@ -72,7 +74,8 @@ struct Pending {
 
 struct Inner {
     session: Session,
-    admit: Arc<dyn Fn(&Update) -> Admission + Send + Sync>,
+    display: Arc<dyn Fn(Display) + Send + Sync>,
+    admit: Arc<dyn Fn(&FinalTranscript) -> Admission + Send + Sync>,
     on_error: Arc<dyn Fn(Code) + Send + Sync>,
     on_stopped: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     stop: AtomicBool,
@@ -94,29 +97,15 @@ struct Threads {
 
 #[derive(Clone)]
 pub struct Delivery {
-    hidden_held: Option<Arc<dyn Fn(&Update) + Send + Sync>>,
+    hidden_held: Option<Arc<dyn Fn(&FinalTranscript) + Send + Sync>>,
     inner: Arc<Inner>,
-}
-
-fn payload(update: &Update) -> Value {
-    let received = update.received.unwrap_or_else(Instant::now);
-    json!({
-        "source": update.source,
-        "namespace": update.namespace,
-        "item_id": update.item_id,
-        "revision": update.revision,
-        "state": update.state,
-        "text": update.text,
-        "translations": [],
-        "expires_ns": monotonic_ns(received) + 2_000_000_000,
-        "speakers": update.speakers,
-    })
 }
 
 impl Delivery {
     pub fn new(
         session: Session,
-        admit: Arc<dyn Fn(&Update) -> Admission + Send + Sync>,
+        display: Arc<dyn Fn(Display) + Send + Sync>,
+        admit: Arc<dyn Fn(&FinalTranscript) -> Admission + Send + Sync>,
         on_error: Arc<dyn Fn(Code) + Send + Sync>,
         on_stopped: Box<dyn FnOnce() + Send>,
     ) -> Delivery {
@@ -124,6 +113,7 @@ impl Delivery {
             hidden_held: None,
             inner: Arc::new(Inner {
                 session,
+                display,
                 admit,
                 on_error,
                 on_stopped: Mutex::new(Some(on_stopped)),
@@ -138,9 +128,13 @@ impl Delivery {
         }
     }
 
+    pub(super) fn display_sink(&self) -> Arc<dyn Fn(Display) + Send + Sync> {
+        self.inner.display.clone()
+    }
+
     /// A held final with no caption row still needs a destination for confirmation.
     /// Only the settled reason can distinguish it from expired or revoked speech.
-    pub fn with_hidden_held(mut self, notify: impl Fn(&Update) + Send + Sync + 'static) -> Self {
+    pub fn with_hidden_held(mut self, notify: impl Fn(&FinalTranscript) + Send + Sync + 'static) -> Self {
         self.hidden_held = Some(Arc::new(notify));
         self
     }
@@ -196,11 +190,11 @@ impl Delivery {
         self.inner.stop.load(Ordering::SeqCst)
     }
 
-    fn current(&self, update: &Update) -> bool {
-        !self.stopping() && self.inner.session.is_current(&update.namespace)
+    fn current(&self, update: &FinalTranscript) -> bool {
+        !self.stopping() && self.inner.session.is_current(update.namespace())
     }
 
-    fn reason(&self, update: &Update, deadline: Instant, admission: &Admission) -> Option<&'static str> {
+    fn reason(&self, update: &FinalTranscript, deadline: Instant, admission: &Admission) -> Option<&'static str> {
         if !self.current(update) || !(admission.admitted)() {
             return Some("revoked");
         }
@@ -218,7 +212,7 @@ impl Delivery {
     }
 
     /// `_settle`: the outcome of a final, told once on its caption row.
-    fn settle(&self, update: &Update, outcome: &'static str, reason: Option<&str>, result: Option<Value>) {
+    fn settle(&self, update: &FinalTranscript, outcome: &'static str, reason: Option<&str>, result: Option<Value>) {
         let pending = {
             let mut pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
             let key = item_key(update);
@@ -238,9 +232,9 @@ impl Delivery {
         }
         let mut shown = pending.shown;
         if let Some(result) = result {
-            let mut translated = payload(update);
+            let mut translated = update.payload();
             translated["state"] = json!("translated");
-            translated["revision"] = json!(update.revision + 1);
+            translated["revision"] = json!(update.revision() + 1);
             translated["original"] = result["original"].clone();
             translated["translations"] = result["translations"].clone();
             shown = (pending.admission.publish)(translated) || shown;
@@ -266,10 +260,10 @@ impl Delivery {
         }
         if shown {
             (pending.admission.publish)(json!({
-                "source": update.source,
-                "namespace": update.namespace,
-                "item_id": update.item_id,
-                "revision": update.revision + 2,
+                "source": update.source(),
+                "namespace": update.namespace(),
+                "item_id": update.item_id(),
+                "revision": update.revision() + 2,
                 "state": "outcome",
                 "outcome": outcome,
                 "reason": reason,
@@ -311,7 +305,7 @@ impl Delivery {
     }
 
     fn settle_invalid(&self) {
-        let items: Vec<Update> =
+        let items: Vec<FinalTranscript> =
             self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).values().map(|p| p.update.clone()).collect();
         for update in items {
             let reason = {
@@ -341,65 +335,23 @@ impl Delivery {
                 }
                 continue;
             };
-            if !self.current(&update) || self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner()).contains(&item_key(&update)) {
+            let key = (update.namespace.clone(), update.item_id.clone());
+            if self.stopping() || !self.inner.session.is_current(&update.namespace)
+                || self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner()).contains(&key)
+            {
                 continue;
             }
-            let received = update.received.unwrap_or_else(Instant::now);
-            let deadline = received + FINAL_WINDOW;
-            let expired = Instant::now() >= deadline;
-            let empty_final = update.is_final && update.text.trim().is_empty();
-            let mut shown_payload = payload(&update);
-            if expired || empty_final {
-                shown_payload["state"] = json!("discarded");
-                shown_payload["text"] = json!("");
-            }
-            if update.is_final || update.state == "discarded" || expired {
+            let caption = caption::classify(update);
+            if !matches!(caption, Caption::Display(Display::Preview(_))) {
                 let mut terminal = self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner());
-                terminal.push_back(item_key(&update));
+                terminal.push_back(key);
                 if terminal.len() > 256 {
                     terminal.pop_front();
                 }
             }
-            let admission = (self.inner.admit)(&update);
-            let shown = (admission.publish)(shown_payload);
-            if update.is_final && !expired && !empty_final {
-                self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    item_key(&update),
-                    Pending {
-                        update: update.clone(),
-                        deadline,
-                        admission: admission.clone(),
-                        shown,
-                        output_pending: false,
-                        committed: false,
-                    },
-                );
-                if let Some(reason) = self.reason(&update, deadline, &admission) {
-                    self.settle(&update, "not_delivered", Some(reason), None);
-                    continue;
-                }
-                if self.inner.session.uses_caption_child() {
-                    self.settle(&update, "not_delivered", Some("captions_only"), None);
-                    continue;
-                }
-                if admission.quiet {
-                    self.settle(&update, "not_delivered", Some("quiet"), None);
-                    continue;
-                }
-                if admission.held {
-                    self.settle(&update, "not_delivered", Some("held"), None);
-                    continue;
-                }
-                let mut finals = self.inner.finals.lock().unwrap_or_else(|e| e.into_inner());
-                if finals.len() >= FINALS {
-                    drop(finals);
-                    self.settle(&update, "failed", Some("queue_full"), None);
-                    self.report(Code::RealtimeFinalQueueFull, true);
-                    continue;
-                }
-                finals.push_back(item_key(&update));
-                drop(finals);
-                self.inner.queued.notify_all();
+            match caption {
+                Caption::Display(row) => (self.inner.display)(row),
+                Caption::Final(update) => self.enqueue(update),
             }
         }
         self.settle_invalid();
@@ -407,6 +359,49 @@ impl Delivery {
             stopped();
         }
         self.finish();
+    }
+
+    fn enqueue(&self, update: FinalTranscript) {
+        let deadline = update.received() + FINAL_WINDOW;
+        let admission = (self.inner.admit)(&update);
+        let shown = (admission.publish)(update.payload());
+        self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            item_key(&update),
+            Pending {
+                update: update.clone(),
+                deadline,
+                admission: admission.clone(),
+                shown,
+                output_pending: false,
+                committed: false,
+            },
+        );
+        if let Some(reason) = self.reason(&update, deadline, &admission) {
+            self.settle(&update, "not_delivered", Some(reason), None);
+            return;
+        }
+        if self.inner.session.uses_caption_child() {
+            self.settle(&update, "not_delivered", Some("captions_only"), None);
+            return;
+        }
+        if admission.quiet {
+            self.settle(&update, "not_delivered", Some("quiet"), None);
+            return;
+        }
+        if admission.held {
+            self.settle(&update, "not_delivered", Some("held"), None);
+            return;
+        }
+        let mut finals = self.inner.finals.lock().unwrap_or_else(|e| e.into_inner());
+        if finals.len() >= FINALS {
+            drop(finals);
+            self.settle(&update, "failed", Some("queue_full"), None);
+            self.report(Code::RealtimeFinalQueueFull, true);
+            return;
+        }
+        finals.push_back(item_key(&update));
+        drop(finals);
+        self.inner.queued.notify_all();
     }
 
     fn translate(&self) {
@@ -436,14 +431,14 @@ impl Delivery {
             let (guarded, still_admitted) = (update.clone(), admission.admitted.clone());
             let current: Current =
                 Arc::new(move || delivery.current(&guarded) && (still_admitted)() && Instant::now() < deadline);
-            let received = update.received.unwrap_or_else(Instant::now);
+            let received = update.received();
             let queue_ms = received.elapsed().as_secs_f64() * 1000.0;
             if let Some(diagnostics) = self.inner.session.diagnostics() {
                 diagnostics.record(
-                    update.source,
+                    update.source(),
                     Event::RealtimeDelivery,
                     &[(Stage::RealtimeQueue, queue_ms)],
-                    Some(format!("[ASR-queue][{}] realtime wait={queue_ms:.1}ms", update.source)),
+                    Some(format!("[ASR-queue][{}] realtime wait={queue_ms:.1}ms", update.source())),
                     false,
                 );
             }
@@ -455,10 +450,10 @@ impl Delivery {
             if let Some(diagnostics) = self.inner.session.diagnostics() {
                 let total_ms = received.elapsed().as_secs_f64() * 1000.0;
                 diagnostics.record(
-                    update.source,
+                    update.source(),
                     Event::RealtimeProcessed,
                     &[(Stage::RealtimeTotal, total_ms)],
-                    Some(format!("[latency][{}] realtime delivery={total_ms:.1}ms queue={queue_ms:.1}ms", update.source)),
+                    Some(format!("[latency][{}] realtime delivery={total_ms:.1}ms queue={queue_ms:.1}ms", update.source())),
                     false,
                 );
             }
@@ -470,7 +465,7 @@ impl Delivery {
     }
 
     /// Runs the message pipeline on a final and settles its caption with the outcome.
-    fn process(&self, update: &Update, admission: &Admission, current: Current) {
+    fn process(&self, update: &FinalTranscript, admission: &Admission, current: Current) {
         let (delivery, item) = (self.clone(), item_key(update));
         let output: Output = Arc::new(move |action: &mut dyn FnMut() -> bool| delivery.output(&item, action));
         match (admission.process)(update, current.clone(), output) {

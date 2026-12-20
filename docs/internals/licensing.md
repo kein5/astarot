@@ -663,6 +663,8 @@ Each Cohere model has five entries, one per type of speech.cpp's catalog, with t
 
 The decision on 2026-12-20 waived the 14-day wait for [speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0) alone (commit `f1e4765a8d2d4c73f5393df331561af8be32b3f4`). The SHA-256 hashes of all three ZIPs matched the release checksums. The MIT license, vendored libraries and GGML revision are unchanged from 0.19.0, but all twelve Windows GGML DLLs have new hashes. The app offers no new models.
 
+Third Intelligence released Haas-ja v1.5 under Apache-2.0. The [license review](../../licenses/speechcpp-models/NOTICE.md) covers all five GGUF files and records the unresolved training data terms for ReDimNet2-B6. Ordinary recognition does not use that network.
+
 ## speech.cpp 0.19.0 (2026-12-18)
 
 DeNA's Irodori-TTS v5 Small PDD4 and PDD2, their codec and both distilled decoders use MIT. The codec base uses Apache-2.0. Only Q8_0 of the [reviewed GGUF revisions](../../licenses/speechcpp-models/NOTICE.md) is offered, without login and by download only. The providers prohibit impersonation without permission and misleading synthetic speech.
@@ -949,6 +951,8 @@ The native app takes [segal-cpui](https://github.com/kein5/segal/tree/0ad916d699
 On 2026-12-15 ASTAROT copied that revision's source, test data and MIT license into `native/segal-cpui`. Its manifest inherits the workspace license and CPUI dependency. The license collector includes Segal's own license even though Cargo now resolves it by path. CPUI, cpui-icons and cpui-render 0.3.0 retain Apache-2.0.
 
 On 2026-12-18 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.0. All three still use Apache-2.0. The renderer now also uses x11rb 0.13.2, already in the lockfile.
+
+On 2026-12-21 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.2 (Apache-2.0). The X11 input method uses zed-xim 0.4.0-zed. Two of its dependencies, xim-ctext 0.3.0 and xim-parser 0.2.2, omit the MIT license text from their packages. The [license register](../../licenses/rust/supplements.json) links to the text at each published revision. The build also uses tiny-keccak 2.0.2 (CC0-1.0) through const-random-macro.
 
 ## Rust licenses by app (2026-12-13)
 
@@ -1630,6 +1634,8 @@ Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き�
 
 2026-12-20の決定により、[speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0)（コミット`f1e4765a8d2d4c73f5393df331561af8be32b3f4`）に限り、公開から14日を待たずに採用した。3種類のZIPのSHA-256は公式のチェックサムと一致した。MITライセンス、ソースに含まれるライブラリ、GGMLのリビジョンは0.19.0と同じだが、Windows用のGGMLのDLLは12本ともハッシュが変わった。アプリで取得できるモデルに変更はない。
 
+Third IntelligenceはHaas-ja v1.5をApache-2.0で公開した。GGUF全5種類を[台帳](../../licenses/speechcpp-models/NOTICE.md)に載せた。通常の認識では話者網ReDimNet2-B6を使わない。学習データの条件は未確認と記録した。
+
 ## speech.cpp 0.19.0（2026-12-18）
 
 DeNAのIrodori-TTS v5 Small PDD4とPDD2、codec、同梱の蒸留デコーダー2種類はMIT、codecの基盤はApache-2.0。取得するのは[確認した版のGGUF](../../licenses/speechcpp-models/NOTICE.md)のQ8_0だけで、アプリには同梱しない。どちらもログインは不要。本人の許可を得ない声の模倣と人を欺く音声の生成を提供者が禁じている。
@@ -1916,6 +1922,8 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 2026-12-15に同じ版のソース、テストデータ、MITライセンスを`native/segal-cpui`に取り込みました。ライセンスとCPUIの依存指定はワークスペースから引き継ぎます。パスで参照するようになっても配布物にSegalのライセンスを同梱します。CPUI、cpui-icons、cpui-renderの0.3.0は引き続きApache-2.0です。
 
 2026-12-18にcpui、cpui-icons、cpui-renderを0.4.0に更新しました。3つとも引き続きApache-2.0です。描画を担うcpui-renderも、すでにロックファイルにあるx11rb 0.13.2を使うようになりました。
+
+2026-12-21にcpui、cpui-icons、cpui-renderを0.4.2に更新しました。3つともApache-2.0です。X11の文字入力にはzed-xim 0.4.0-zedを使います。依存先のxim-ctext 0.3.0とxim-parser 0.2.2にはMITライセンスの本文が入っていないため、[台帳](../../licenses/rust/supplements.json)に各公開版の原文へのリンクを記録しました。ビルド時にはconst-random-macroを通じてtiny-keccak 2.0.2（CC0-1.0）も使います。
 
 ## アプリごとのRustのライセンス（2026-12-13）
 
