@@ -5464,6 +5464,7 @@ mod tests {
 
     #[test]
     fn queued_speech_adds_a_keyboard_stop_without_moving_mute() {
+        let _language = astarot_i18n::testing::use_language("ja");
         struct Host(SegalTheme, VoiceState);
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {

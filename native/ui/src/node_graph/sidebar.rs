@@ -1429,6 +1429,7 @@ mod stop_results {
 
     #[test]
     fn a_mixed_report_keeps_each_outcome_and_the_two_different_next_steps() {
+        let _language = astarot_i18n::testing::use_language("ja");
         use StopState::*;
         let report = StopReport {
             routes: Stopped,
