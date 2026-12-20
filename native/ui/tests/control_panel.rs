@@ -294,11 +294,17 @@ fn stop_asks_for_nothing_while_there_is_nothing_to_stop_and_says_when_it_can_be_
     assert_eq!(stage.take_asked(), [], "a press with nothing to stop asks for nothing");
 }
 
-/// How far the words of a button lean to red at their reddest: the failed color's red over its
-/// blue, nothing in white.
-fn reddest(stage: &Stage, button: Rect) -> i32 {
+/// CPUI blends glyphs in linear light. Measure the red over blue relative to the
+/// surface in that space, since half opacity does not halve the encoded sRGB bytes.
+fn reddest(stage: &Stage, button: Rect) -> f32 {
     let words = Rect::new(button.x + 4.0, button.y + 4.0, button.w - 8.0, button.h - 8.0);
-    stage.pixels_in(words).iter().map(|[red, _, blue]| i32::from(*red) - i32::from(*blue)).max().expect("the words")
+    let linear = |byte: u8| {
+        let v = f32::from(byte) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let red_over_blue = |[r, _, b]: [u8; 3]| linear(r) - linear(b);
+    let surface = red_over_blue(channels(stage.app.theme.palette.surface));
+    stage.pixels_in(words).into_iter().map(red_over_blue).reduce(f32::max).expect("the words") - surface
 }
 
 #[test]
@@ -312,7 +318,7 @@ fn stop_is_red_words_on_no_fill_while_there_is_something_to_stop() {
     let body = Rect::new(stop.x + 3.0, stop.y + stop.h / 2.0 - 1.0, 2.0, 2.0);
     assert!(stage.pixels_in(body).iter().all(|&px| px == channels(p.surface)), "{:?}", stage.pixels_in(body));
     let lean = reddest(&stage, stop);
-    assert!(lean > 30, "the words are in the failed color ({lean})");
+    assert!(lean > 0.1, "the words are in the failed color ({lean})");
 }
 
 #[test]
@@ -329,7 +335,7 @@ fn stop_is_red_words_at_half_strength_while_a_press_would_do_nothing() {
     for (what, voice) in [("nothing to stop", VoiceState::default()), ("stopping", stopping)] {
         let stage = Stage::new(voice);
         let lean = reddest(&stage, stage.rect(Role::Button, &stop_name()));
-        assert!(lean > 10 && lean * 3 < full * 2, "{what}: the words lean to red at half strength ({lean}, {full} at full)");
+        assert!((0.4..=0.6).contains(&(lean / full)), "{what}: the words lean to red at half strength ({lean}, {full} at full)");
     }
 }
 

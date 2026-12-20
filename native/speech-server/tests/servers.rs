@@ -769,7 +769,7 @@ fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOn
 #[test]
 fn preview_owns_only_its_child_and_releases_it_without_stopping_listening() {
     let folder = Folder::new();
-    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let servers = haas_pair(&folder, 7_u64 << 30, "haas");
     let shared = servers.binding(Profile::Asr).unwrap();
     assert!(servers.start_preview(0).is_err(), "stale run");
     let preview = servers.start_preview(1).unwrap();
@@ -800,13 +800,17 @@ fn preview_owns_only_its_child_and_releases_it_without_stopping_listening() {
 
 #[test]
 fn preview_refusals_leave_the_ordinary_server_ready() {
-    for (mode, gib) in [("haas", 2), ("haas_mismatch", 6), ("haas_fail", 6)] {
+    // 6 GiB sits between the old 5 GiB line and the measured 6.5 GiB one, so it covers
+    // the machines that used to start a preview and now keep the ordinary partials.
+    for (mode, gib, launched) in
+        [("haas", 2, false), ("haas", 6, false), ("haas_mismatch", 7, true), ("haas_fail", 7, true)]
+    {
         let folder = Folder::new();
         let servers = haas_pair(&folder, gib << 30, mode);
         let preview = servers.start_preview(1).unwrap();
         wait_for(|| preview.health().state == State::Failed);
         assert!(preview.health().base_url.is_none());
-        assert_eq!(folder.0.join("preview.args").exists(), gib != 2);
+        assert_eq!(folder.0.join("preview.args").exists(), launched);
         assert!(preview.close(SECOND));
         assert!(servers.binding(Profile::Asr).is_ok());
         assert!(servers.close(SECOND));
@@ -816,7 +820,7 @@ fn preview_refusals_leave_the_ordinary_server_ready() {
 #[test]
 fn preview_is_reaped_on_drop_and_stop_all_covers_a_pending_start() {
     let folder = Folder::new();
-    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let servers = haas_pair(&folder, 7_u64 << 30, "haas");
     let preview = servers.start_preview(1).unwrap();
     wait_for(|| preview.health().state == State::Ready);
     let pid = preview.pid().unwrap();
@@ -825,7 +829,7 @@ fn preview_is_reaped_on_drop_and_stop_all_covers_a_pending_start() {
     assert!(servers.binding(Profile::Asr).is_ok());
     assert!(servers.close(SECOND));
     let other = Folder::new();
-    let servers = haas_pair(&other, 6_u64 << 30, "haas");
+    let servers = haas_pair(&other, 7_u64 << 30, "haas");
     let preview = servers.start_preview(1).unwrap();
     assert!(servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {}));
     assert!(preview.health().base_url.is_none());
@@ -838,7 +842,7 @@ fn preview_is_reaped_on_drop_and_stop_all_covers_a_pending_start() {
 #[test]
 fn a_crashed_preview_cannot_end_or_replace_either_recognizer() {
     let folder = Folder::new();
-    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let servers = haas_pair(&folder, 7_u64 << 30, "haas");
     let listening = Profile::AsrListening;
     servers.start(listening, options(&folder, "asr", listening, None), 0).unwrap();
     wait_for(|| servers.binding(listening).is_ok());
@@ -875,7 +879,7 @@ fn restarting_asr_rechecks_a_timed_out_preview_without_another_stop() {
 fn check_preview_recovery(retry_stop: bool) {
     let folder = Folder::new();
     let held = held_process();
-    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+    let servers = haas_with_launch(&folder, 7_u64 << 30, "haas", |launch| {
         launch.slow_preview_end = Some(held.clone());
         launch.end_check_limit = Duration::ZERO;
     });
@@ -922,7 +926,7 @@ fn blocked_preview_query(folder: &Folder, servers: &SpeechServers) -> (astarot_s
 #[test]
 fn stop_all_cancels_a_blocked_preview_device_query_before_restarting_asr() {
     let folder = Folder::new();
-    let servers = haas_pair(&folder, 6_u64 << 30, "haas");
+    let servers = haas_pair(&folder, 7_u64 << 30, "haas");
     let (preview, pid) = blocked_preview_query(&folder, &servers);
     let stopped = servers.stop_before(servers.next_owner(), SECOND, || true, |_, _| {});
     let reaped = gone(pid);
@@ -943,7 +947,7 @@ fn stop_all_cancels_a_blocked_preview_device_query_before_restarting_asr() {
 fn a_cancelled_query_still_needs_confirmed_cleanup_even_without_a_serve_pid() {
     let folder = Folder::new();
     let held = held_process();
-    let servers = haas_with_launch(&folder, 6_u64 << 30, "haas", |launch| {
+    let servers = haas_with_launch(&folder, 7_u64 << 30, "haas", |launch| {
         launch.slow_preview_end = Some(held.clone());
         launch.end_check_limit = Duration::ZERO;
     });

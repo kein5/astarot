@@ -315,6 +315,20 @@
         "LICENSE-APACHE": "https://raw.githubusercontent.com/webgpu-tools/wesl-rs/3ab716c0910e77f30c20415c9263cfaf6994f777/LICENSE-APACHE"
       },
       "note": "Published from 3ab716c0910e77f30c20415c9263cfaf6994f777. Use the matching upstream repository texts."
+    },
+    "xim-ctext-0.3.0": {
+      "license": "MIT",
+      "files": {
+        "LICENSE": "https://github.com/Riey/xim-rs/blob/65f77e44524ba487285a63aac4080faf2c05b4ed/LICENSE"
+      },
+      "note": "The published crate omits the license file. This is the repository root's LICENSE at the commit in .cargo_vcs_info.json."
+    },
+    "xim-parser-0.2.2": {
+      "license": "MIT",
+      "files": {
+        "LICENSE": "https://github.com/Riey/xim-rs/blob/7300de35a111de2df1a694bf70454532a8419685/LICENSE"
+      },
+      "note": "The published crate omits the license file. This is the repository root's LICENSE at the commit in .cargo_vcs_info.json."
     }
   }
 }
