@@ -558,6 +558,7 @@ impl SegalTheme {
             row_height: even(32.0),
             spacing: self.spacing.small,
             motion: self.motion.effective_fast(),
+            motion_effects: cpui::MotionEffects::all(),
             disabled_opacity: 0.5,
         }
     }
@@ -617,6 +618,8 @@ mod tests {
         assert_eq!(cpui.accent, SegalPalette::dark_studio().primary);
         assert_eq!(cpui.accent_foreground, SegalPalette::dark_studio().on_primary);
         assert_eq!(cpui.motion, 0.0);
+        assert!(!cpui.motion_enabled(cpui::MotionEffect::Feedback));
+        assert!(SegalTheme::dark_studio().to_cpui_theme().motion_enabled(cpui::MotionEffect::Feedback));
         assert!(cpui.font_size > SegalTypography::default_scale().body);
         assert!(cpui.spacing > SegalSpacing::default_scale().small);
     }
