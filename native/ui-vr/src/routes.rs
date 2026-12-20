@@ -527,20 +527,25 @@ mod tests {
         // Re-read stop button rect after resize and click it via PanelSurface::pointer.
         host.render_and_publish();
         let stop_rect = host.app().stop_button_rect();
-        // How far the stop's words lean to red at their reddest: the failed color's red over
-        // its blue, nothing in white.
+        // CPUI blends text in linear light. Subtract the surface before comparing opacity.
+        let linear = |byte: u8| {
+            let v = f32::from(byte) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        let surface = theme.palette.surface;
+        let background = linear((surface.r * 255.0).round() as u8) - linear((surface.b * 255.0).round() as u8);
         let reddest = |handoff: &PageHandoff| {
             let frame = handoff.capture(id).expect("frame");
             let (x0, y0) = (stop_rect.x.ceil() as u32 + 4, stop_rect.y.ceil() as u32 + 4);
             let (x1, y1) = ((stop_rect.x + stop_rect.w) as u32 - 4, (stop_rect.y + stop_rect.h) as u32 - 4);
             (y0..y1)
                 .flat_map(|y| (x0..x1).map(move |x| ((y * frame.width + x) * 4) as usize))
-                .map(|at| i32::from(frame.bgra[at + 2]) - i32::from(frame.bgra[at]))
-                .max()
+                .map(|at| linear(frame.bgra[at + 2]) - linear(frame.bgra[at]) - background)
+                .reduce(f32::max)
                 .expect("the stop's words")
         };
         let running = reddest(&handoff);
-        assert!(running > 30, "stop all is red words while routes run ({running})");
+        assert!(running > 0.1, "stop all is red words while routes run ({running})");
         let press = |handoff: &PageHandoff, host: &mut VrPanelHost<VrRoutesPanel>| {
             let cx = (stop_rect.x + stop_rect.w * 0.5) as i64;
             let cy = (stop_rect.y + stop_rect.h * 0.5) as i64;
@@ -556,7 +561,7 @@ mod tests {
         assert_eq!(host.app().state().stop_all_count, 1);
         // With nothing running it is drawn at half strength, and it still answers a press.
         let idle = reddest(&handoff);
-        assert!(idle > 10 && idle * 3 < running * 2, "stop all at half strength ({idle}, {running} while running)");
+        assert!((0.4..=0.6).contains(&(idle / running)), "stop all at half strength ({idle}, {running} while running)");
         press(&handoff, &mut host);
         assert_eq!(host.app().state().stop_all_count, 2);
 
