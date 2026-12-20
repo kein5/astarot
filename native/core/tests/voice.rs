@@ -470,6 +470,9 @@ fn muting_local_speech_removes_the_speaker_destination_but_keeps_tts_on() {
     eventually("local speech muted", || run.status()["muted"] == true);
     assert_eq!(run.status()["tts_enabled"], true);
     assert_eq!(routes(), (false, false));
+    // The bus goes silent before the route accepts a resume.
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the local mute", || route()["phase"] == "muted", || route().to_string());
     run.ui.ok("/run/resume_voice", None);
     eventually("speaker destination restored", || routes() == (false, true));
     run.ui.stop();
