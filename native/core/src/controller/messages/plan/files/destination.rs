@@ -327,7 +327,7 @@ pub(super) fn create_part(path: &Path) -> io::Result<File> {
 fn delete_on_close(file: &File) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: the borrowed handle and its disposition buffer remain valid during the call.
     let ok = unsafe {
         SetFileInformationByHandle(

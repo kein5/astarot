@@ -9,6 +9,7 @@ pub mod free_graph;
 pub mod graph;
 mod share;
 pub mod view_state;
+pub mod workflow;
 
 use super::{CHAT, MIC, OCR, REALTIME_MIC, REALTIME_SPEAKER, SPEAKER, Setting, Snapshot, Source, Spec};
 
@@ -590,18 +591,17 @@ impl Project {
 
     pub fn duplicate(&self, name: String) -> Self {
         let mut copy = Self { id: 0, revision: 0, name, ..self.clone() };
-        copy.reset_consent_for_new_plan();
+        copy.enforce_consent(true);
         copy
     }
 
-    fn reset_consent_for_new_plan(&mut self) {
+    /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
+    fn enforce_consent(&mut self, reset: bool) {
         let mut changed = false;
         for node in &mut self.graph.nodes {
-            if !free_graph::requires_consent_kind(&node.kind) {
-                continue;
-            }
-            // Legacy and portable plans infer Chatbox activity from wires without a consent key.
-            if node.settings.remove("consentConfirmed").is_some() || node.kind == "core.chatbox" {
+            if free_graph::requires_consent_kind(&node.kind) && (reset || !node.consent_confirmed()) {
+                node.settings.remove("consentConfirmed");
+                node.settings.remove("consentVersion");
                 node.settings.insert("enabled".into(), json!(false));
                 changed = true;
             }
@@ -745,6 +745,7 @@ impl Project {
             {
                 project.unresolved.push(data["schema"].to_string());
             }
+            project.enforce_consent(false);
             return Some(project);
         }
 
@@ -890,6 +891,7 @@ impl Project {
             {
                 project.unresolved.push(free_graph::FREE_GRAPH_SCHEMA.to_string());
             }
+            project.enforce_consent(false);
             return Some(project);
         }
 
@@ -912,6 +914,7 @@ pub(crate) struct DeliveryInputs {
 pub(crate) struct Delivery {
     files: files::Recorder,
     selected: RwLock<Option<Project>>,
+    deleted: Mutex<Option<(u64, Value)>>,
     epoch: AtomicU64,
     lifecycle: Mutex<Lifecycle>,
 }
@@ -920,6 +923,7 @@ pub(crate) struct Delivery {
 // session or settings lock is taken while holding it.
 #[derive(Default)]
 struct Lifecycle {
+    running: bool,
     generation: u64,
     starting: usize,
 }
@@ -953,11 +957,11 @@ impl Core {
     }
 
     pub fn active_project_name(&self) -> Option<String> {
-        self.delivery.selected.read().unwrap().as_ref().map(|p| p.name.clone())
+        self.delivery.selected.read().unwrap().as_ref().filter(|p| p.id != 0).map(|p| p.name.clone())
     }
 
     pub fn active_project(&self) -> Option<Project> {
-        self.delivery.selected.read().unwrap().clone()
+        self.delivery.selected.read().unwrap().clone().filter(|p| p.id != 0)
     }
 
     pub fn revoke_delivery(&self) -> u64 {
@@ -1018,7 +1022,7 @@ impl Core {
                 self.read_project(id)
             })
             .collect();
-        projects.sort_by_key(|item| item.id);
+        workflow::sort(self, &mut projects);
         projects
     }
 
@@ -1029,7 +1033,7 @@ impl Core {
             return Err(ErrorKind::InvalidInput.into());
         }
         let expected = if draft.revision == 0 {
-            draft.id = self.saved_projects().last().map_or(0, |p| p.id).checked_add(1).ok_or(ErrorKind::InvalidData)?;
+            draft.id = self.saved_projects().iter().map(|p| p.id).max().unwrap_or(0).max(workflow::reserved(self)?).checked_add(1).ok_or(ErrorKind::InvalidData)?;
             while self.project_path(draft.id).try_exists()? {
                 draft.id = draft.id.checked_add(1).ok_or(ErrorKind::InvalidData)?;
             }
@@ -1042,6 +1046,7 @@ impl Core {
             Some(saved_raw)
         };
         draft.sync_graph();
+        draft.enforce_consent(false);
         if draft.graph.validate().is_err() || !draft.is_runtime_in_sync_with_graph() {
             return Err(ErrorKind::InvalidInput.into());
         }
@@ -1067,6 +1072,16 @@ impl Core {
     /// Called after the existing controls have acknowledged the stops.
     /// A concurrent stop, edit or start invalidates the switch.
     pub fn select_project(&self, candidate: Project, epoch: u64) -> bool {
+        self.commit_project(candidate, epoch, false)
+    }
+
+    /// Workflow activation also restricts the built-in row. The legacy settings
+    /// action still returns to the live configuration without a saved selection.
+    pub fn activate_workflow(&self, candidate: Project, epoch: u64) -> bool {
+        self.commit_project(candidate, epoch, true)
+    }
+
+    fn commit_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> bool {
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
@@ -1075,6 +1090,7 @@ impl Core {
             state.generation
         };
         if self.shutdown_requested()
+            || !self.delivery.current(epoch)
             || self.recording_phrase()
             || !self.can_select_project(&candidate)
             || self.active_features().contains(&true)
@@ -1086,18 +1102,31 @@ impl Core {
         let _languages = self.language_lock.lock().unwrap();
         let mut selected = self.delivery.selected.write().unwrap();
         let default = self.default_project();
-        // A start admitted after this point can only read the newly selected plan.
-        let state = self.delivery.lifecycle.lock().unwrap();
-        if state.generation != generation
-            || !candidate.provider_matches(&default)
-            || (candidate.id == 0 && candidate != default)
-            || self.delivery.epoch.compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire).is_err()
-        {
+        if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
             return false;
         }
-        self.stop_files();
-        *selected = (candidate.id != 0).then_some(candidate);
-        true
+        let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
+            && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
+        if workflow && candidate.id == 0 {
+            candidate.enforce_consent(false);
+        }
+        // Acquire the lifecycle lock last, including when installing a new sender.
+        let commit = || {
+            let mut state = self.delivery.lifecycle.lock().unwrap();
+            if state.generation != generation
+                || self.delivery.epoch.compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire).is_err()
+            {
+                return false;
+            }
+            self.stop_files();
+            *selected = (workflow || candidate.id != 0).then_some(candidate);
+            state.running = true;
+            true
+        };
+        if send && let Some(adapters) = self.adapters() {
+            return adapters.with_workflow_osc(commit);
+        }
+        commit()
     }
 
     pub fn talk_ai_active(&self) -> bool {
@@ -1137,9 +1166,16 @@ mod tests {
     use super::*;
     use crate::controller::{Services, test_support::core};
 
-    // Exercise existing plans whose Chatbox state still comes from the wires.
     fn legacy_plan(core: &Core, name: &str) -> Project {
         Project { name: name.into(), ..core.default_project() }
+    }
+
+    // These cases exercise live routes after the user approves Chatbox.
+    fn approved(core: &Core, name: &str) -> Project {
+        let mut project = core.default_project();
+        project.name = name.into();
+        project.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+        project
     }
 
     #[test]
@@ -1179,7 +1215,7 @@ mod tests {
             services.transcription.caption_plan = planned;
             let core = core(dir.path(), services);
             let original = core.default_project();
-            let mut copy = legacy_plan(&core, "会話");
+            let mut copy = approved(&core, "会話");
             copy.routes.get_mut("chat_chatbox").unwrap().on = false;
             copy.tab = "2".into();
             let saved = core.save_project(copy).unwrap();
@@ -1283,7 +1319,7 @@ mod tests {
     fn legacy_field_edits_win_on_reconciliation_while_preserving_node_coordinates() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let mut draft = legacy_plan(&core, "Compat");
+        let mut draft = approved(&core, "Compat");
         assert!(draft.set_node_xy("tx.mic", [700, 90]));
         let saved = core.save_project(draft).unwrap();
         let path = core.project_path(saved.id);
@@ -1456,7 +1492,7 @@ mod tests {
     fn schema3_preserves_requires_models_across_resave_and_marks_extra_edges_readonly() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let draft = legacy_plan(&core, "WithRequires");
+        let draft = approved(&core, "WithRequires");
         let saved = core.save_project(draft).unwrap();
         let path = core.project_path(saved.id);
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -1659,13 +1695,29 @@ mod tests {
         for id in ["mic_chatbox", "chat_chatbox"] {
             legacy.routes.get_mut(id).unwrap().on = true;
         }
-        std::fs::write(core.project_path(1), legacy.encode_legacy().to_string()).unwrap();
-        let source = core.saved_projects().pop().unwrap();
+        legacy.sync_graph();
+        let original = legacy.encode_legacy().to_string();
+        std::fs::write(core.project_path(1), &original).unwrap();
+        let reopened = core.saved_projects().pop().unwrap();
+        assert!(reopened.unresolved.is_empty());
+        assert!(!reopened.graph.node_is_enabled_in_graph("out.chatbox"));
+        assert!(!reopened.routes.get("chat_chatbox").on && !reopened.routes.get("mic_chatbox").on);
+        assert_eq!(reopened.graph.edges, legacy.graph.edges);
+
+        // Exercise each boundary with the original ON bits, before loading can clear them.
+        let source = legacy;
+        assert!(!source.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
         assert!(source.graph.node_is_enabled_in_graph("out.chatbox"));
         assert!(source.routes.get("chat_chatbox").on && source.routes.get("mic_chatbox").on);
         let saved = if import {
             let path = dir.path().join("preset.json");
-            std::fs::write(&path, core.shared_plan(&source).unwrap()).unwrap();
+            let preset = core.shared_plan(&source).unwrap();
+            let decoded = share::decode_preset(
+                &serde_json::from_str(&preset).unwrap(), "Preview".into(),
+                &core.config().get("SELECTABLE_TRANSLATION_ENGINE_LIST"),
+            ).unwrap();
+            assert!(!decoded.routes.get("mic_chatbox").on && !decoded.routes.get("chat_chatbox").on);
+            std::fs::write(&path, preset).unwrap();
             core.import_plan(&path, "Imported".into()).unwrap()
         } else {
             let copy = source.duplicate("Copy".into());
@@ -1688,10 +1740,11 @@ mod tests {
             }
         }
 
+        assert_eq!(std::fs::read_to_string(core.project_path(1)).unwrap(), original);
         let mut approved = loaded;
         assert!(approved.graph.set_node_enabled("out.chatbox", true).is_err());
         approved.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
-            .settings.insert("consentConfirmed".into(), json!(true));
+            .confirm_consent();
         approved.graph.set_node_enabled("out.chatbox", true).unwrap();
         approved.sync_runtime_from_graph();
         let approved = core.save_project(approved).unwrap();
@@ -1709,7 +1762,7 @@ mod tests {
         plan.routes.get_mut("chat_chatbox").unwrap().translate = true;
         plan.sync_graph();
         plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
-            .settings.insert("consentConfirmed".into(), json!(true));
+            .confirm_consent();
         plan.graph.set_node_enabled("out.chatbox", true).unwrap();
         let source = core.save_project(plan).unwrap();
         assert!(core.select_project(source.clone(), core.delivery_epoch()));
@@ -1720,11 +1773,13 @@ mod tests {
         let path = dir.path().join("approved.json");
         let preset = core.shared_plan(&source).unwrap();
         assert!(!preset.contains("consentConfirmed"));
+        assert!(!preset.contains("consentVersion"));
         std::fs::write(&path, preset).unwrap();
         let imported = core.import_plan(&path, "Imported".into()).unwrap();
         for new_plan in [&copy, &saved, &imported] {
             let node = new_plan.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
             assert!(!node.settings.contains_key("consentConfirmed"));
+            assert!(!node.settings.contains_key("consentVersion"));
             assert_eq!(node.explicit_enabled(), Some(false));
             assert_eq!(node.settings["guard"], "confirm_and_filter");
             assert_eq!(new_plan.graph.edges, source.graph.edges);
@@ -1798,7 +1853,7 @@ mod tests {
             assert!(!core.output_route(Some("mic_chatbox")).on);
             assert!(loaded.set_route_enabled("chat_chatbox", true).is_err());
             let cb = loaded.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap();
-            cb.settings.insert("consentConfirmed".into(), json!(true));
+            cb.confirm_consent();
             loaded.graph.set_node_enabled("out.chatbox", true).unwrap();
             loaded.sync_runtime_from_graph();
             let approved = core.save_project(loaded).unwrap();
@@ -1900,7 +1955,7 @@ mod tests {
     fn deleting_or_rewiring_canonical_file_node_and_disconnecting_route_stays_in_sync() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let mut draft = legacy_plan(&core, "FileAndRouteSync");
+        let mut draft = approved(&core, "FileAndRouteSync");
         draft.files[0] |= files::SRT;
         draft.sync_graph();
         assert!(draft.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
@@ -1988,7 +2043,7 @@ mod tests {
     fn explicit_enabled_true_and_legacy_ocr_edge_decode_losslessly() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let saved = core.save_project(legacy_plan(&core, "ExplicitEnabled")).unwrap();
+        let saved = core.save_project(approved(&core, "ExplicitEnabled")).unwrap();
         let path = core.project_path(saved.id);
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         // Mark an enabled canonical edge with explicit `"enabled": true` and downgrade OCR edge to legacy `text`.
@@ -2041,7 +2096,7 @@ mod tests {
         assert!(reloaded_tpl.graph.has_enabled_path("tpl.mic", "tpl.caption", &reloaded_tpl.routes));
 
         // 2. Node off -> on + file output disconnect/disable verified through save, reload, and runtime `select_project`.
-        let mut plan = legacy_plan(&core, "RuntimeSync");
+        let mut plan = approved(&core, "RuntimeSync");
         plan.routes.get_mut("mic_chatbox").unwrap().on = true;
         plan.routes.get_mut("chat_chatbox").unwrap().on = false;
         plan.files = [files::TXT | files::SRT, 0, 0, 0];
@@ -2142,7 +2197,7 @@ mod tests {
         // Regression 2 (Thread 2 / Major):
         // Connected mic SRT + `in.mic` OFF -> `in.mic` ON must preserve card, edge, route, and SRT bit
         // both in-memory AND across save -> reload -> runtime selection.
-        let mut p2 = legacy_plan(&core, "MicToggleKeepsSrt");
+        let mut p2 = approved(&core, "MicToggleKeepsSrt");
         p2.routes.get_mut("mic_chatbox").unwrap().on = true;
         p2.routes.get_mut("chat_chatbox").unwrap().on = false;
         p2.files[0] |= files::SRT;
@@ -2282,13 +2337,13 @@ mod tests {
 
         // --- Thread 3 (Major): Custom wiring `in.mic -> new_asr -> out.chatbox` can be turned OFF
         //     and back ON via `set_route_enabled` without breaking sibling `chat_chatbox`. ---
-        let mut p_custom = legacy_plan(&core, "CustomRoute");
+        let mut p_custom = approved(&core, "CustomRoute");
         p_custom.routes.get_mut("mic_chatbox").unwrap().on = true;
         p_custom.routes.get_mut("chat_chatbox").unwrap().on = true;
         p_custom.sync_graph();
         // This case exercises an already approved route.
         p_custom.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap()
-            .settings.insert("consentConfirmed".into(), json!(true));
+            .confirm_consent();
         let new_asr = p_custom.graph.add_node("core.asr", [400, 120]).unwrap();
         p_custom.graph.connect_ports("in.mic", "audio", &new_asr, "audio").unwrap();
         p_custom.graph.connect_ports(&new_asr, "text", "out.chatbox", "text").unwrap();
@@ -2363,7 +2418,7 @@ mod tests {
         // --- Table-driven 3-shape matrix verification (Canonical, Template, Custom wiring):
         //     save -> reload -> select_project -> delivery_inputs / output_route / files match. ---
         let canonical_case = {
-            let mut p = legacy_plan(&core, "MatrixCanonical");
+            let mut p = approved(&core, "MatrixCanonical");
             p.tab = "2".into();
             p.routes.get_mut("mic_chatbox").unwrap().on = true;
             p.routes.get_mut("mic_chatbox").unwrap().translate = false;

@@ -707,7 +707,7 @@ impl PendingConsent {
     pub(crate) fn approve(&self, candidate: &mut Project) -> Result<bool, GraphEditError> {
         let node = candidate.graph.nodes.iter_mut().find(|n| n.id == self.node_id)
             .ok_or_else(|| GraphEditError::MissingNode(self.node_id.clone()))?;
-        node.settings.insert("consentConfirmed".into(), serde_json::json!(true));
+        node.confirm_consent();
         match self.route {
             Some(route) => candidate.set_route_enabled(route, true),
             None => candidate.graph.set_node_enabled(&self.node_id, true),

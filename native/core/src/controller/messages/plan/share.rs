@@ -83,7 +83,7 @@ pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::
     if !project.portable(engines) || project.share() != *data {
         return Err(InvalidData.into());
     }
-    project.reset_consent_for_new_plan();
+    project.enforce_consent(true);
     Ok(project)
 }
 

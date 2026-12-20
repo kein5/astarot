@@ -242,6 +242,7 @@ struct Inner {
     /// were found (#517, [`Downloads::mark_unreadable`]). A lock of its own that is never held
     /// while another is taken: the servers' starts mark files under locks of their own.
     unreadable: Mutex<Marks>,
+    generation: std::sync::atomic::AtomicU64,
     closing: AtomicBool,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
@@ -288,6 +289,7 @@ impl Downloads {
                 state: Mutex::new(State::default()),
                 cancel: Mutex::new(None),
                 unreadable: Mutex::new(Marks::default()),
+                generation: Default::default(),
                 closing: AtomicBool::new(false),
                 #[cfg(test)]
                 hooks: Mutex::new(TestHooks::default()),
@@ -499,6 +501,8 @@ impl Downloads {
         let asked = self.inner.unreadable.lock().unwrap().next;
         let job_id = job.job_id.clone();
         let id = entry.id.clone();
+        // Invalidate an earlier stop before publishing a job or spawning a worker.
+        self.inner.generation.fetch_add(1, Ordering::Release);
         // What the new job replaces, put back if its thread cannot be started.
         let replaced = match state.job(&id) {
             Some(slot) => Some(std::mem::replace(slot, job)),
@@ -554,6 +558,36 @@ impl Downloads {
         thread::Builder::new().name("model-download".into()).spawn(work)
     }
 
+    pub fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Acquire)
+    }
+
+    pub fn idle(&self) -> Option<bool> {
+        self.inner.state.try_lock().ok().map(|state| !state.busy()
+            && state.worker.as_ref().is_none_or(|w| w.done.wait(Duration::ZERO))
+            && state.apply_done.as_ref().is_none_or(|done| done.wait(Duration::ZERO)))
+    }
+
+    /// Check the target under the same lock that publishes a new download or apply.
+    pub fn cancel_active(&self, generation: u64, current: impl FnOnce() -> bool) -> bool {
+        let mut state = self.inner.state.lock().unwrap();
+        if self.generation() != generation || !current() { return false; }
+        if state.busy() {
+            self.inner.signal_cancel();
+            for (_,job) in &mut state.jobs {
+                if ACTIVE.contains(&job.phase) { job.phase = "cancelling"; }
+            }
+            if let Some(response) = &state.response { response.abort(); }
+        }
+        let worker = state.worker.as_ref().map(|w| w.done.clone());
+        let apply = state.apply_done.clone();
+        drop(state);
+        worker.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && apply.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && !self.inner.state.lock().unwrap().busy()
+            && self.generation() == generation
+    }
+
     /// Cancels the job if it is still active. A job id that is not the entry's current one:
     /// `stale_job`.
     pub fn cancel(&self, id: &str, job_id: &str) -> Result<Json, Error> {
@@ -593,6 +627,7 @@ impl Downloads {
             let cancel = Arc::new(AtomicBool::new(false));
             let done = Arc::new(Flag::default());
             *inner.cancel.lock().unwrap() = Some(cancel.clone());
+            inner.generation.fetch_add(1, Ordering::Release);
             state.apply_done = Some(done.clone());
             state.checked_job(id, job_id)?.phase = "verifying";
             (entry, cancel, done)

@@ -131,7 +131,9 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 51] = [
+const CORE_ONLY_KEYS: [&str; 53] = [
+    "WORKFLOW_CARD_DISMISSED",
+    "WORKFLOW_SIDEBAR_COLLAPSED",
     "QUICK_CHAT_HOTKEY_MIGRATED",
     "OLLAMA_URL",
     "SAFE_MODE",
@@ -210,6 +212,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
             hotkeys.shift_remove(slot);
         }
+        hotkeys.shift_remove("stop_all");
         // Talk AI's hotkeys are the core's own (#1501).
         for action in astarot_core::config::schema::TALK_AI_HOTKEYS {
             hotkeys.shift_remove(action);

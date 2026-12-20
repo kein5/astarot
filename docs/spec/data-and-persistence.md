@@ -507,6 +507,14 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 - Going back to 0.5.x means entering the keys again, because the moved keys are not in `secrets.json`. The keys remain in the OS store. The same applies when going back to 0.4 or earlier.
 - When "Delete the application data" is chosen in the Windows uninstaller, the uninstaller reads `store_id` from `secrets.json` in the install folder, deletes the generic credentials whose names start with `ASTAROT/<store_id>/` or the 0.6.0 `VRCT-VOX/<store_id>/` from Credential Manager, and then deletes `secrets.json`. If some entries could not be deleted, `secrets.json` is kept, so that uninstalling again with the app data (after installing again into the same folder) can delete the rest with the same `store_id`. Entries of other `store_id` values (of other installs, or of settings separated with `ASTAROT_CONFIG_DIR`) are not touched. When there is no `store_id`, or it is not 16 lower-case hexadecimal digits, no credentials are deleted. If some entries could not be deleted, the uninstaller says that `secrets.json` was kept and gives the start of their names, and tells the user to uninstall again or to delete them under "Windows Credentials" in Credential Manager ([What the Windows uninstaller removes](#what-the-windows-uninstaller-removes)).
 
+## Workflow preferences and consent
+
+In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
+
+Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
+
+In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfirmed: true` and `consentVersion: 1` in its settings. A missing or malformed record or any other version turns it off, including on older graphs. A copy or import drops permission. Plugin nodes cannot run. The graph schema is unchanged.
+
 ## Other files
 
 | File | Location | Content |
@@ -1120,6 +1128,14 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 - 翻訳のカタログに利用者が足したAPIの項目（#413）のキーも同じ保管場所に置く。項目の名前は`TRANSLATION_CATALOG/<項目のID>`で、設定（`SECRET_SETTINGS`）には入れない。項目を足すときにキーを書いて読み戻す。書けない、読み戻せないときも項目は足し、キーは設定のキーと同じくその起動のあいだだけメモリーに持つ（`native/core/src/config/persistence.rs`の`Config::keep_secret`）。`/run/secret_store_failed`で1回だけ知らせ、次の保存、30秒ごと、アプリを閉じるときにもう一度書く。平文のファイルには書かない。キーを保管したあと、別の書き込みで項目の`key`を`true`にする。書き込みに失敗するとファイルには`false`が残る。翻訳と音声認識のカタログを読むときは、該当する項目を保管場所と照合する。キーが見つかればファイルの更新をやり直す。メモリにしかないキーは照合に使わない。保管場所の読み取りに失敗したら、次の要求まで照合を打ち切る。保管場所に置けないままアプリを閉じた項目は、次の起動ではキーのない項目になる。画面は「APIキーがありません」と示し、項目を削除して追加し直すよう伝える。使うときは、メモリーに持っているキーを先に使う。保管場所が一時的に読めないとき（`locked`、`unavailable`など）は、キーがないとは扱わず、409の`translation_catalog_key_unreadable`を返して何も変えない。項目を削除すると、メモリーと保管場所のキーも消す。保管場所から消せなければ、設定のキーと同じく次の保存と30秒ごとにやり直す。
 - 0.5.xに戻すと、移したキーは`secrets.json`にないので入れ直しが要る。キーはOSのストアに残っている。0.4以前に戻した場合も同じである。
 - Windowsのアンインストーラーで「アプリケーションデータを削除する」を選ぶと、アンインストーラーはインストール先の`secrets.json`から`store_id`を読み、資格情報マネージャーから`ASTAROT/<store_id>/`と0.6.0の`VRCT-VOX/<store_id>/`で始まる汎用の資格情報を消してから、`secrets.json`を消す。消しきれなかった項目があるときは`secrets.json`を残し、もう一度アプリのデータごとアンインストールしたとき（同じフォルダーにもう一度インストールしてから行う）に、同じ`store_id`で残りを消し直せるようにする。ほかの`store_id`の項目（別のインストールや`ASTAROT_CONFIG_DIR`で分けた設定のもの）には触れない。`store_id`がないとき、16桁の小文字の16進でないときは、資格情報を消さない。消せなかった項目があれば、`secrets.json`を残したことと名前の始まりを示して、アンインストールをし直すか、資格情報マネージャーの「Windows資格情報」で消すよう伝える（[Windowsのアンインストールで消すもの](#windowsのアンインストールで消すもの)）。
+## ワークフローの設定と同意
+
+`config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
+
+設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
+
+`<id>.astarot-graph.json` のチャットボックスとおしゃべりAIのノードでは、設定に `consentConfirmed: true` と `consentVersion: 1` の両方が必要です。古い形式を含め、記録の欠落、形式の誤り、版の違いがあればオフにします。複製と取り込みでは同意を引き継ぎません。プラグインは動かせません。グラフの形式の版は変わりません。
+
 ## そのほかのファイル
 
 | ファイル | 置き場所 | 内容 |

@@ -329,8 +329,8 @@ pub struct NodeGraphViewState {
     pub stop_pending: bool,
     /// Sequence number of `Projects::last_stop` observed when `StopAll` was requested.
     stop_pending_after: u64,
-    /// True after core confirms Emergency Stop (`StopAll`) until restored or any route/file recording resumes.
-    pub emergency_stopped: bool,
+    /// Sequence of the last successful stop shown in the UI. Never gates a start.
+    confirmed_stop: Option<u64>,
     pub(crate) recovery: RecoveryDisplay,
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
@@ -367,7 +367,7 @@ impl Default for NodeGraphViewState {
             focus_inspector_next: false,
             stop_pending: false,
             stop_pending_after: 0,
-            emergency_stopped: false,
+            confirmed_stop: None,
             recovery: RecoveryDisplay::default(),
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
@@ -456,9 +456,9 @@ impl NodeGraphViewState {
         self.selected_node.as_deref()
     }
 
-    /// Whether the workspace is currently in Emergency Stop mode.
-    pub fn is_emergency_stopped(&self) -> bool {
-        self.emergency_stopped
+    /// Whether the latest stop acknowledgement is still shown.
+    pub fn has_stop_receipt(&self) -> bool {
+        self.confirmed_stop.is_some()
     }
 
     /// Whether a pre-emergency-stop snapshot is preserved for restore.
@@ -518,7 +518,7 @@ impl NodeGraphViewState {
         self.stop_pending = false;
         self.pending_stop_snapshot = None;
         self.pre_stop_snapshot = Some(Self::capture_stop_snapshot_from_enabled(project));
-        self.emergency_stopped = true;
+        self.confirmed_stop = Some(0);
     }
 
     pub(crate) fn begin_stop(&mut self, projects: &Projects, audience: &LiveAudienceSummary) {
@@ -533,7 +533,7 @@ impl NodeGraphViewState {
         }
         self.stop_pending_after = projects.last_stop.map_or(0, |(seq, _)| seq);
         self.stop_pending = true;
-        self.emergency_stopped = false;
+        self.confirmed_stop = None;
     }
 
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, any_live: bool) {
@@ -544,17 +544,17 @@ impl NodeGraphViewState {
             {
                 self.stop_pending = false;
                 if ok {
-                    self.emergency_stopped = !any_live;
+                    self.confirmed_stop = (!any_live).then_some(seq);
                     if let Some(snapshot) = self.pending_stop_snapshot.take() {
                         self.pre_stop_snapshot = Some(snapshot);
                     }
                 } else {
-                    self.emergency_stopped = false;
+                    self.confirmed_stop = None;
                     self.pending_stop_snapshot = None;
                 }
             }
-        } else if self.emergency_stopped && any_live && !self.recovery.pending {
-            self.emergency_stopped = false;
+        } else if self.has_stop_receipt() && any_live && !self.recovery.pending {
+            self.confirmed_stop = None;
         }
     }
 
@@ -796,7 +796,6 @@ impl NodeGraphViewState {
             && !dirty;
         let workflow_running = displayed_is_active
             && any_live
-            && !self.emergency_stopped
             && !self.stop_pending
             && !cx.projects.stopping;
         let live_nodes = if workflow_running {
@@ -811,7 +810,7 @@ impl NodeGraphViewState {
         let mut catalog = build_node_catalog_with_state(
             &project_snapshot,
             config_summary,
-            self.emergency_stopped && !self.recovery.budget,
+            false,
             &holds,
             &live_nodes,
         );
@@ -926,7 +925,7 @@ impl NodeGraphViewState {
                                 self.view_state.wheel_zoom,
                                 can_edit_graph,
                                 vertical_mode,
-                                self.emergency_stopped,
+                                false,
                             );
                         });
 
@@ -957,7 +956,7 @@ impl NodeGraphViewState {
                                                 is_editable_copy,
                                                 unlocked,
                                                 compact,
-                                                self.emergency_stopped,
+                                                self.has_stop_receipt() && displayed_is_active,
                                                 &mut self.focus_inspector_next,
                                             );
                                         }
@@ -1177,21 +1176,6 @@ impl NodeGraphViewState {
                     self.promote_default_to_draft(cx.projects);
                 }
 
-                if self.emergency_stopped {
-                    ui.row()
-                        .bg(theme.palette.state_failed.alpha(0.18))
-                        .rounded(theme.radii.control)
-                        .border(1.0, theme.palette.state_failed)
-                        .px(theme.spacing.small)
-                        .py(3.0)
-                        .children(|ui| {
-                            ui.text(tr!(ng::EMERGENCY_STOPPED_BADGE))
-                                .text_size(theme.typography.description)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.palette.state_failed);
-                        });
-                }
-
                 let common = ui
                     .button(tr!(ng::COMMON_SETTINGS))
                     .small()
@@ -1250,7 +1234,7 @@ impl NodeGraphViewState {
             });
     }
 
-    /// Always-pinned live status strip, or the red-bordered Emergency Stop banner when stopped.
+    /// The latest stop receipt replaces the live status strip until activity resumes.
     /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
     fn render_live_audience_strip(
         &mut self,
@@ -1279,22 +1263,8 @@ impl NodeGraphViewState {
                 });
             }
         }
-        if !(self.stop_pending || cx.projects.stopping || self.recovery.pending) && self.emergency_stopped {
-            ui.column()
-                .w_fill()
-                .bg(theme.palette.state_failed.alpha(0.12))
-                .rounded(theme.radii.control)
-                .border(1.0, theme.palette.state_failed)
-                .p(theme.spacing.small)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    status_readout(
-                        ui,
-                        theme,
-                        ReadoutTone::Failed,
-                        &ng::EMERGENCY_STOPPED_BANNER.to_string(),
-                    );
-                });
+        if !(self.stop_pending || cx.projects.stopping || self.recovery.pending) && self.has_stop_receipt() {
+            status_readout(ui, theme, ReadoutTone::Info, &ng::EMERGENCY_STOPPED_BANNER.to_string());
             return;
         }
 
@@ -2111,11 +2081,11 @@ impl NodeGraphViewState {
         if let ConsentAction::Approved { node_id } = action
             && node_id == pending.node_id
         {
+            // Approve against the copy so a first edit cannot restore other default routes.
+            self.ensure_editable_draft(projects);
             let mut candidate = self.current_project(projects);
             match pending.approve(&mut candidate) {
                 Ok(_) => {
-                    // This approval belongs to the new draft, even on the first edit.
-                    self.ensure_editable_draft(projects);
                     self.commit_candidate_edit(candidate, projects);
                     // Emergency stop Fix 1: manual enable during emergency stop does NOT discard pre_stop_snapshot!
                     if let Some(snap) = self.pre_stop_snapshot.as_mut() {
@@ -2968,14 +2938,14 @@ pub(crate) mod tests {
 
         assert!(host.last_actions.contains(&NodeGraphAction::StopAll), "Stop All must fire during file busy");
         assert!(host.view.stop_pending, "must enter stop_pending");
-        assert!(!host.view.emergency_stopped, "must NOT claim emergency_stopped before core confirms");
+        assert!(!host.view.has_stop_receipt(), "must NOT claim emergency_stopped before core confirms");
 
         // Next frame while stopping is in flight and route is still active: stays pending and shows STOPPING.
         host.projects.stopping = true;
         host.projects.notice = Some(flow_text::STOPPING);
         let _ = ctx.frame(&mut target, &mut host);
         assert!(host.view.stop_pending);
-        assert!(!host.view.emergency_stopped);
+        assert!(!host.view.has_stop_receipt());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&flow_text::STOPPING.to_string()))));
         assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
 
@@ -2989,7 +2959,7 @@ pub(crate) mod tests {
         host.audience.has_external_audience = false;
         let _ = ctx.frame(&mut target, &mut host);
         assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
-        assert!(host.view.emergency_stopped);
+        assert!(host.view.has_stop_receipt());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
     }
 
@@ -3183,7 +3153,7 @@ pub(crate) mod tests {
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
         view.trigger_emergency_stop(&projects.default);
-        assert!(view.is_emergency_stopped());
+        assert!(view.has_stop_receipt());
         let captured = view
             .pre_stop_snapshot()
             .expect("emergency stop must capture pre-stop snapshot")
@@ -3250,7 +3220,7 @@ pub(crate) mod tests {
         for _ in 0..2 {
             let _ = ctx.frame(&mut target, &mut host);
         }
-        assert!(!host.view.is_emergency_stopped());
+        assert!(!host.view.has_stop_receipt());
         assert_eq!(
             host.view.pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
             Some(captured.as_slice()),
@@ -3311,6 +3281,11 @@ pub(crate) mod tests {
     fn typed_chat_and_talk_are_driven_by_independent_host_flags() {
         let mut project = sample_projects().default;
         let talk = project.graph.add_node("core.talk_ai", [0, 0]).unwrap();
+        assert!(matches!(
+            project.graph.set_node_enabled(&talk, true),
+            Err(GraphEditError::SafetyGuardBypass(reason)) if reason == "talk_ai_consent_required"
+        ));
+        project.graph.nodes.iter_mut().find(|node| node.id == talk).unwrap().confirm_consent();
         project.graph.set_node_enabled(&talk, true).unwrap();
         let typed = LiveAudienceSummary { manual_chat_live: true, ..Default::default() };
         let live = compute_live_node_ids(&project, &typed);
@@ -3480,6 +3455,7 @@ pub(crate) mod tests {
         use astarot_core::controller::messages::plan::free_graph::PortKind;
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
+        assert!(projects.default.routes.get("chat_chatbox").on);
         view.place_and_connect_link_release("core.chatbox", &catalog::LinkReleaseFilter {
             from_node: "in.chat".into(),
             from_port: "text".into(),
@@ -3516,6 +3492,28 @@ pub(crate) mod tests {
         view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
         assert!(card(&view).enabled);
         assert!(view.current_project(&projects).routes.get("mic_chatbox").on);
+    }
+
+    #[test]
+    fn first_inspector_approval_does_not_restore_the_default_mic_route() {
+        let mut projects = sample_projects();
+        projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
+        projects.default.sync_graph();
+        assert!(projects.default.routes.get("mic_chatbox").on);
+        let mut view = NodeGraphView::new();
+        view.apply_inspector_action(
+            InspectorAction::SetRouteOn { route: "chat_chatbox", on: true },
+            &projects,
+            &mut Vec::new(),
+        );
+        assert_eq!(view.pending_consent.as_ref().unwrap().route, Some("chat_chatbox"));
+        assert_eq!(view.current_project(&projects), projects.default);
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
+        let draft = view.current_project(&projects);
+        assert_ne!(view.current_plan_id(), 0);
+        assert!(draft.routes.get("chat_chatbox").on);
+        assert!(!draft.routes.get("mic_chatbox").on);
+        assert!(draft.is_runtime_in_sync_with_graph());
     }
 
     #[test]
@@ -3604,12 +3602,12 @@ pub(crate) mod tests {
         projects.default.sync_graph();
 
         let mut view = NodeGraphView::new();
-        // Start with a saved legacy plan, before duplication turns off unconfirmed outputs.
-        let draft_id = 1;
-        let mut legacy = projects.default.clone();
-        legacy.id = draft_id;
-        view.current_plan_id = draft_id;
-        view.drafts.insert(draft_id, PlanDraft::new_saved(legacy));
+        view.promote_default_to_draft(&projects);
+        let draft_id = view.current_plan_id();
+        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
+        assert!(view.pending_consent.is_some());
+        view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
         assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
         assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
         assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
@@ -3650,6 +3648,9 @@ pub(crate) mod tests {
         //    Canonical out.chatbox OFF -> ON triggers consent dialog; approving consent restores
         //    previously-ON mic_chatbox while keeping originally-OFF chat_chatbox OFF.
         view.toggle_node_with_consent("out.chatbox", Some(false), &projects);
+        // A new consent version invalidates the earlier decision.
+        view.drafts.get_mut(&draft_id).unwrap().project.graph.nodes.iter_mut()
+            .find(|n| n.id == "out.chatbox").unwrap().settings.remove("consentVersion");
         assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
         assert!(view.pending_consent.is_some(), "unconfirmed canonical chatbox must require consent");
@@ -3752,7 +3753,7 @@ pub(crate) mod tests {
         host.projects.last_stop = Some((1, true));
         host.audience = LiveAudienceSummary::default();
         let _ = ctx.frame(&mut target, &mut host);
-        assert!(host.view.is_emergency_stopped());
+        assert!(host.view.has_stop_receipt());
         let first_snapshot = host
             .view
             .pre_stop_snapshot()
@@ -3768,7 +3769,7 @@ pub(crate) mod tests {
         host.projects.stopping = false;
         host.projects.last_stop = Some((2, true));
         let _ = ctx.frame(&mut target, &mut host);
-        assert!(host.view.is_emergency_stopped());
+        assert!(host.view.has_stop_receipt());
         assert_eq!(
             host.view.pre_stop_snapshot().map(|s| s.active_node_ids.as_slice()),
             Some(first_snapshot.as_slice()),
@@ -3789,7 +3790,7 @@ pub(crate) mod tests {
         // Resume, stop normally, then press Stop All again while already idle.
         host.audience.listening_live = true;
         let _ = ctx.frame(&mut target, &mut host);
-        assert!(!host.view.is_emergency_stopped());
+        assert!(!host.view.has_stop_receipt());
         host.audience = LiveAudienceSummary::default();
         host.last_actions.clear();
         click_stop(&mut ctx, &mut target, &mut host);
