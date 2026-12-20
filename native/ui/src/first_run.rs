@@ -124,6 +124,8 @@ pub struct Found {
 /// What the host is to do after a frame of the setup.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
+    /// Show the dismissed workflow card only on explicit request.
+    pub restore_setup_card: bool,
     /// Open this page: the setup was closed for it.
     pub open_page: Option<PageId>,
     /// Open the virtual microphone's guide: the setup was closed for it.
@@ -310,7 +312,7 @@ impl FirstRun {
                 Step::Prepare => self.show_prepare(ui, theme, link, progress, &mut outcome, &mut close),
             });
         });
-        if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
+        if close || outcome.restore_setup_card || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
             self.returning = outcome.open_page.is_some() || outcome.open_virtual_mic_guide;
             self.close();
             ui.close_dialog(SETUP_DIALOG);
@@ -325,9 +327,17 @@ impl FirstRun {
         ui.text(tr!(text::uses::HEADING)).text_size(theme.typography.subheading);
         ui.text(tr!(text::uses::LEAD)).text_size(small);
 
+        let ready = link.is_some_and(CoreLink::is_ready);
+        if config.read(keys::WORKFLOW_CARD_DISMISSED) {
+            outcome.restore_setup_card = ui
+                .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
+                .outline()
+                .disabled(!ready)
+                .clicked();
+        }
+
         // The language of the screen, in each language's own name: the label is in both on
         // purpose, so that it is found whichever language the screen is in.
-        let ready = link.is_some_and(CoreLink::is_ready);
         let saved: String = config.read(keys::UI_LANGUAGE);
         let mut language = saved.clone();
         // i18n-exempt: the label stands in both languages, as in the shipping app

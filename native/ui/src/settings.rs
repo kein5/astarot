@@ -1669,6 +1669,10 @@ impl SettingsApp {
         let progress = self.setup_monitor.evaluate(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
         let link = self.core_link.clone();
         let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found, &progress);
+        if outcome.restore_setup_card {
+            self.set_setup_card_dismissed(ui, false);
+            self.open_graph_workspace();
+        }
         if outcome.retry_readiness
             && let Some(link) = link.as_deref()
         {
@@ -1695,6 +1699,14 @@ impl SettingsApp {
             self.ui_scaling = first_run::LARGER_TEXT_UI_SCALING as u32;
             self.commit_ui_scaling(ui);
         }
+    }
+
+    fn set_setup_card_dismissed(&mut self, ui: &mut Ui<'_>, dismissed: bool) {
+        let saved = self.realtime.as_ref().is_some_and(|controller| {
+            controller.backend().core().set_setup_card_dismissed(dismissed).is_ok()
+        });
+        self.node_graph.setup_card_result(saved);
+        ui.request_repaint();
     }
 
     /// Renders minimal contextual bridges from unconfigured pages to Device, VRChat, Captions,
@@ -2357,11 +2369,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::SetupCard(dismissed) => {
-                    if let Some(controller) = &self.realtime {
-                        let result = controller.backend().core().set_setup_card_dismissed(dismissed);
-                        self.node_graph.setup_card_result(result.is_ok());
-                    }
-                    ui.request_repaint();
+                    self.set_setup_card_dismissed(ui, dismissed);
                 }
                 NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
                     if let Some(controller) = &self.realtime {

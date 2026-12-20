@@ -5049,6 +5049,7 @@ cpui:
         captions_ready: "Captions are enabled."
         captions_off: "Captions are off. Turn on desktop or VR captions."
         open_control_panel: "Open control panel"
+        setup_search_terms: "First-run setup setup card initial setup"
         sidebar_hint: "Open First-run setup for models, device, VRChat and captions"
         bridge_mic_missing: "No microphone is selected yet."
         bridge_vrchat_missing: "VRChat OSC is not ready yet."

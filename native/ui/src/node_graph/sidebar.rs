@@ -789,12 +789,6 @@ impl NodeGraphViewState {
                             if ui.button(tr!(words::CATALOG)).outline().clicked() && !blocked {
                                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
                             }
-                            if self.sidebar.setup.is_none()
-                                && ui.button(tr!(words::SHOW_SETUP)).outline().clicked()
-                                && !blocked
-                            {
-                                actions.push(NodeGraphAction::SetupCard(false));
-                            }
                             for line in &cx.projects.forecast {
                                 ui.text(line).w_fill();
                             }

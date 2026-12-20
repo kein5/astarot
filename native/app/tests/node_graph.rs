@@ -2386,7 +2386,34 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target,"resource-links.png");
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::SHOW_SETUP.to_string());
+    let restore = ng::sidebar::SHOW_SETUP.to_string();
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+    let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
+    }).unwrap();
+    click_at(&mut ctx, &mut target, &mut app, field.x0 as f32 + 14., field.y0 as f32 + 12.);
+    ctx.input.text = "セットアップ".into();
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "setup-search.png");
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    save_offscreen_png(&target, "setup-dialog.png");
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
+    click_access_node(&mut ctx, &mut target, &mut app, &astarot_i18n::keys::first_run_setup::TITLE.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &restore);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::sidebar::CHECKLIST.to_string())));
+    assert!(!core.active_features().contains(&true));
+    save_offscreen_png(&target, "setup-restored.png");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
     assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));

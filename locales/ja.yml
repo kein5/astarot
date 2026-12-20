@@ -5034,6 +5034,7 @@ cpui:
         captions_ready: "字幕はオンです。"
         captions_off: "字幕がオフです。デスクトップかVRの字幕をオンにしてください。"
         open_control_panel: "コントロールパネルを開く"
+        setup_search_terms: "初回設定 初期設定 セットアップ 初回案内"
         sidebar_hint: "モデル、デバイス、VRChat、字幕の初期設定を開きます"
         bridge_mic_missing: "マイクがまだ選ばれていません。"
         bridge_vrchat_missing: "VRChat連携がまだ整っていません。"
