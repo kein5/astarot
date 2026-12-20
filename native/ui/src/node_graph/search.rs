@@ -291,6 +291,9 @@ pub struct SearchPanel {
     pub highlight: usize,
     focus_input: bool,
     input_focused: bool,
+    input_id: Option<cpui::Id>,
+    selection: Option<std::ops::Range<usize>>,
+    result_layout: Option<(bool, bool, f32, f32)>,
     last_layout: Option<(f32, f32, f32)>,
 }
 
@@ -301,6 +304,10 @@ impl SearchPanel {
 
     pub fn clear(&mut self) {
         self.last_layout = None;
+        self.input_id = None;
+        self.selection = None;
+        self.input_focused = false;
+        self.result_layout = None;
         self.query.clear();
         self.highlight = 0;
     }
@@ -394,8 +401,18 @@ impl SearchPanel {
                     ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
                 }
                 let previous = self.highlight;
-                if std::mem::take(&mut self.focus_input) || (resized && self.input_focused) {
+                let moved = self.input_id.replace(field.id()).is_some_and(|old| old != field.id());
+                let row_height = if rect.h < 300. && scale <= 1. { 26. } else { 34. } * scale.max(1.);
+                let geometry = (inline, stacked, row_height, scale);
+                let reflow = self.result_layout.replace(geometry).is_some_and(|old| old != geometry);
+                if std::mem::take(&mut self.focus_input) || (moved && self.input_focused) {
                     ui.focus(&field);
+                }
+                // CPUI keys the caret by parent. Preserve both ends when the input changes rows.
+                if moved && !field.changed() && let Some(selection) = self.selection.take() {
+                    ui.select_text(&field, selection);
+                } else {
+                    self.selection = ui.text_selection(&field).map(|s| s.anchor..s.caret);
                 }
                 self.input_focused = field.focused();
                 if field.changed() {
@@ -413,13 +430,12 @@ impl SearchPanel {
                         action = Some(SearchAction::Close);
                     }
                 }
-                let submit = !resized && field.submitted() && ui.input().preedit.is_empty();
+                let submit = !moved && !reflow && field.submitted() && ui.input().preedit.is_empty();
 
                 // Ordered result list.
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
-                    let row_height = if rect.h < 300. && scale <= 1. { 26. } else { 34. } * scale.max(1.);
                     let mut candidate = None;
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
@@ -540,7 +556,7 @@ impl SearchPanel {
                     if let Some((idx, row)) = candidate {
                         let r = row.rect();
                         let view = area.rect();
-                        if !resized && !field.changed() && r.h > 0. && r.w > 0.
+                        if (!resized || submit) && !field.changed() && r.h > 0. && r.w > 0.
                             && r.y >= view.y && r.y + r.h <= view.y + view.h
                             && r.y >= rect.y && r.y + r.h <= rect.y + rect.h
                         {
@@ -720,6 +736,32 @@ mod tests {
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
         }
+
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        host.height = 321.;
+        ctx.input.push_key(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+
+        ctx.input.text = "abcde".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.push_key(Key::Left);
+        let _ = ctx.frame(&mut target, &mut host);
+        host.height = 128.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.text = "X".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdXe");
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Left);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.shift = false;
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.text = "Y".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdYe");
     }
 
 }
