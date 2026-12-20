@@ -352,7 +352,10 @@ impl NodeGraphViewState {
                         ui.request_repaint_after(left);
                         Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
                     } else if !cx.audience.any_live() {
-                        Some((ng::LIVE_STRIP_IDLE, ng::LIVE_STRIP_IDLE))
+                        // Keep the idle state in the accessibility tree without painting a label.
+                        ui.canvas(1., 1.).aria_role(Role::Status)
+                            .aria_label(ng::LIVE_STRIP_IDLE.to_string()).paint(|_| {});
+                        None
                     } else {
                         None
                     };
