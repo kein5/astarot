@@ -294,8 +294,19 @@ fn link_handle(file: &File, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn link(file: &File, source: &Path, target: &Path) -> io::Result<()> {
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_COMMIT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub(super) static BEFORE_COMMIT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn link(file: &File, source: &Path, target: &Path, commit: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     verify(file, source)?;
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_COMMIT.take() { hook(); }
+    commit()?;
+    #[cfg(test)]
+    if let Some(hook) = AFTER_COMMIT.take() { hook(); }
     #[cfg(target_os = "linux")]
     link_handle(file, target)?;
     #[cfg(not(target_os = "linux"))]
@@ -327,7 +338,7 @@ pub(super) fn create_part(path: &Path) -> io::Result<File> {
 fn delete_on_close(file: &File) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: the borrowed handle and its disposition buffer remain valid during the call.
     let ok = unsafe {
         SetFileInformationByHandle(
@@ -702,7 +713,7 @@ mod tests {
         let target = root.path().join("file");
         let file = create_part(&part).unwrap();
         file.sync_all().unwrap();
-        link(&file, &part, &target).unwrap();
+        link(&file, &part, &target, || Ok(())).unwrap();
         cleanup(&file, &part).unwrap();
         drop(file);
         assert!(!part.exists());
@@ -723,8 +734,8 @@ mod tests {
         let file = File::create_new(&part).unwrap();
         file.sync_all().unwrap();
         let target = folder.path(&parent).join("astarot-test.txt");
-        link(&file, &part, &target).unwrap();
-        assert_eq!(link(&file, &part, &target).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        link(&file, &part, &target, || Ok(())).unwrap();
+        assert_eq!(link(&file, &part, &target, || Ok(())).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(unfinished(path).unwrap().names.len(), 1);
         fs::remove_file(&part).unwrap();
         let empty = unfinished(path).unwrap();
@@ -779,7 +790,7 @@ mod tests {
         fs::rename(&part, path.join("original")).unwrap();
         fs::write(&part, b"different").unwrap();
         let target = path.join("recording");
-        assert!(link(&file, &part, &target).is_err());
+        assert!(link(&file, &part, &target, || Ok(())).is_err());
         assert!(!target.exists());
     }
 

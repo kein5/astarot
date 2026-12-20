@@ -424,6 +424,8 @@ impl Core {
     /// session gave the model, which the final is screened against. The recorder's engines are
     /// given no vocabulary, so its finals come with none.
     pub(crate) fn proxy_heard(&self, text: &str, voices: Option<&Voices>) {
+        #[cfg(test)]
+        self.received_by("proxy_heard");
         if let Some(runtime) = self.talk_proxy.open() {
             let voices = voices.cloned().unwrap_or_default();
             runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: voices.speakers, voiced_ms: voices.voiced_ms, hint: voices.hint }));
@@ -432,6 +434,8 @@ impl Core {
 
     /// The user spoke into their microphone: a final or a partial of its recognition.
     pub(crate) fn proxy_user_spoke(&self) {
+        #[cfg(test)]
+        self.received_by("user_spoke");
         if let Some(runtime) = self.talk_proxy.open() {
             runtime.send(Input::UserSpoke);
         }
@@ -992,6 +996,10 @@ impl Worker {
             // from inputs ahead of the clear and the duplicate from the clear itself.
             transcript = transcript && !shared.clearing && !cleared;
             if transcript {
+                #[cfg(test)]
+                if let Some(core) = self.core.upgrade() {
+                    core.received_by("conversation_history");
+                }
                 shared.transcript = machine.transcript().clone();
             }
             if let Some(ending) = ended {

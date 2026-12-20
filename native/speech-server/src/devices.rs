@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use astarot_ops::process::{run, Keep};
+use astarot_ops::process::{Keep, Running};
 use astarot_server_runner::devices::kind;
 use serde_json::Value;
 
@@ -70,15 +70,16 @@ pub fn resolve_device(device: &str, rows: Option<&[Value]>) -> String {
     }
 }
 
-/// The output of `speech devices [--json]`, both streams, or None on any failure.
-fn run_devices(binary: &Path, environment: &Environment, json: bool) -> Option<(Vec<u8>, Vec<u8>)> {
+const DEVICE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Start the query on its owner's thread so the owner can keep the process handle.
+pub(crate) fn start_devices(binary: &Path, environment: &Environment, json: bool) -> Option<Running> {
     let mut command = command(binary, environment);
     command.arg("devices");
     if json {
         command.arg("--json");
     }
-    let output = run(command, Keep::First(1024 * 1024), Keep::First(1024 * 1024), Duration::from_secs(15)).ok()?;
-    output.status.success().then_some((output.stdout.bytes, output.stderr.bytes))
+    Running::start(command, Keep::First(1024 * 1024), Keep::First(1024 * 1024)).ok()
 }
 
 /// The GPUs a server can be told to use, by the names the bundled speech.cpp prints.
@@ -89,14 +90,25 @@ pub fn list_gpus(binary: &Path, environment: &Environment) -> Vec<Gpu> {
 /// The GPUs, or None when `speech devices` did not run to its end (a Vulkan build without its
 /// loader, a crash, a time-out).
 pub fn list_gpus_checked(binary: &Path, environment: &Environment) -> Option<Vec<Gpu>> {
-    let (mut text, stderr) = run_devices(binary, environment, false)?;
-    text.extend(stderr);
+    let output = start_devices(binary, environment, false)?.wait(DEVICE_TIMEOUT, &|| false).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut text = output.stdout.bytes;
+    text.extend(output.stderr.bytes);
     Some(parse_devices(&String::from_utf8_lossy(&text)))
 }
 
 /// The rows of `speech devices --json`, or None when they cannot be read.
 pub fn device_rows(binary: &Path, environment: &Environment) -> Option<Vec<Value>> {
-    let (stdout, _) = run_devices(binary, environment, true)?;
-    let value: Value = serde_json::from_slice(&stdout).ok()?;
+    read_device_rows(start_devices(binary, environment, true)?, &|| false)
+}
+
+pub(crate) fn read_device_rows(query: Running, stopping: &dyn Fn() -> bool) -> Option<Vec<Value>> {
+    let output = query.wait(DEVICE_TIMEOUT, stopping).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&output.stdout.bytes).ok()?;
     Some(value.get("devices").and_then(Value::as_array).cloned().unwrap_or_default())
 }

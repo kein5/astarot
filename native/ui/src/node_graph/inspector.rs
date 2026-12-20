@@ -239,7 +239,7 @@ pub enum InspectorAction {
 /// Renders the node detail inspector in the right or bottom detail drawer.
 /// Order follows Report C §2: heading, safety/output summary, grouped Winc setting cards.
 #[allow(clippy::too_many_arguments)]
-pub fn show_inspector(
+pub(super) fn show_inspector(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     project: &Project,
@@ -249,6 +249,7 @@ pub fn show_inspector(
     compact: bool,
     emergency_stopped: bool,
     focus_first: &mut bool,
+    plugins: &mut super::plugin::Panel,
 ) -> Option<InspectorAction> {
     let mut action = None;
     let rows = InspectorRowLayout::new(theme, compact);
@@ -396,6 +397,9 @@ pub fn show_inspector(
                                     }
                                 }
 
+                                if meta.kind == "core.plugin" {
+                                    plugins.show(ui, &rows, project, meta, unlocked && is_editable_copy);
+                                }
                                 // Overview card: destination + read-only/duplicate guidance.
                                 rows.section(ui, &ng::SECTION_OVERVIEW.to_string(), |ui| {
                                     rows.info_row(

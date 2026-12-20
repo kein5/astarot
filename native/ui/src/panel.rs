@@ -637,6 +637,7 @@ impl ControlPanel {
                 plans::plan_switch(ui, theme, &mut self.stops, &mut on, &route, &route, copy && unlocked);
                 if on && item.needs_chatbox_consent(id) {
                     self.pending_consent = Some(PendingConsent {
+                        plugin: None,
                         route: Some(id),
                         node_id: "out.chatbox".into(),
                         node_kind: "core.chatbox".into(),
