@@ -61,8 +61,9 @@ fn jp_font_config() -> FontConfig {
         .parent()
         .and_then(std::path::Path::parent)
         .expect("repo root");
-    let fonts_dir = repo_root.join("fonts");
-    let strategy = FontStrategy::discover_bundled_in(&[fonts_dir.as_path()]);
+    // Discovery appends "fonts" itself. OS fallback changes Japanese line breaks.
+    let strategy = FontStrategy::discover_bundled_in(&[repo_root]);
+    assert!(strategy.font_file_path().is_some(), "missing bundled Japanese font");
     FontConfig { strategy, ..FontConfig::default() }
 }
 
@@ -1380,6 +1381,15 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         (1280., 720., 200, false, "four-scale200"),
         (860., 300., 200, true, "low-recording"),
     ] {
+        // Start each viewport with its own selection and scroll state. Keep the
+        // editable workflow's footer in the short-window cases.
+        host.view = NodeGraphView::new();
+        if h <= 320. {
+            host.view.restore_view_state(
+                GraphViewState { last_plan_id: 100, ..Default::default() },
+                &host.projects,
+            );
+        }
         if h <= 320. || shot == "four-scale200" {
             host.audience.active_routes = [
                 ng::sidebar::CHAT,
@@ -1467,7 +1477,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         let settings = button(&ng::COMMON_SETTINGS.to_string());
         assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1));
         assert!(resources.width() >= 24. && resources.height() >= 24.);
-        if shot == "sidebar-scale200" {
+        if scale == 200 {
+            assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
                 .nodes
                 .iter()
@@ -1475,10 +1486,10 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" · "))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() >= 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, 2);
+            assert_eq!(visible, if shot == "four-scale200" { 1 } else { 2 }, "{shot}");
         }
         if h <= 320. || shot == "four-scale200" {
             assert!(host.view.metrics.drawer_open);
