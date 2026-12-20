@@ -108,11 +108,29 @@ fn file_notices(files: &FileStatus) -> (Option<String>, Option<String>) {
     (progress, warning)
 }
 
+// An empty sample is not a stop acknowledgement. In particular, the desktop
+// may still be waiting for a reply that the VR worker cannot observe.
+fn observed_output(summary: &astarot_ui::node_graph::LiveAudienceSummary, active: [bool; 6], offline: bool) -> (usize, String) {
+    let running = summary.running_switches();
+    let count = running.iter().filter(|on| **on).count() + usize::from(summary.talk_live);
+    let starting = active.into_iter().zip(running).any(|(on, live)| on && !live);
+    let audience = if offline {
+        astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string()
+    } else if summary.any_live() {
+        summary.description()
+    } else if starting {
+        astarot_i18n::keys::cpui::realtime::PHASE_STARTING.to_string()
+    } else {
+        String::new()
+    };
+    (count, audience)
+}
+
 fn plan_heading(name: &str, count: usize, manual_chat_live: bool) -> String {
     use astarot_i18n::keys::io_flow as words;
     match (count, manual_chat_live) {
         (0, true) => words::PROCESSING_CHAT.to_string(),
-        (0, false) => astarot_i18n::tr!(words::IDLE_PLAN, name = name).to_string(),
+        (0, false) => astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string(),
         _ => astarot_i18n::tr!(words::RUNNING_PLAN, name = name, count = count).to_string(),
     }
 }
@@ -167,19 +185,13 @@ fn tick(
     let files = core.file_status();
     let mut audience_changed = false;
     if host.app().state_read.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
-        let switches = core.active_features().into_iter().filter(|on| *on).count();
-        host.app_mut().active_count = Some(switches + usize::from(core.talk_ai_active()));
+        let active = core.active_features();
         let project = core.active_project().unwrap_or_else(|| core.default_project());
         let summary = astarot_ui::node_graph::LiveAudienceSummary::read(controller, &project, files.active);
         // Match the output summary even if the send finishes between samples.
         host.app_mut().manual_chat_live = summary.manual_chat_live || core.manual_chat_active();
-        let audience = if controller.snapshot().backend_exit_code.is_some() {
-            astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string()
-        } else if stops.stop_notice().is_some() && !summary.any_live() {
-            String::new()
-        } else {
-            summary.description()
-        };
+        let (count, audience) = observed_output(&summary, active, controller.snapshot().backend_exit_code.is_some());
+        host.app_mut().active_count = Some(count);
         audience_changed = host.app().audience != audience;
         host.app_mut().audience = audience;
         host.app_mut().state_read = Some(std::time::Instant::now());
@@ -245,10 +257,24 @@ mod tests {
     }
 
     #[test]
+    fn vr_observation_distinguishes_pending_starts_from_running_and_empty_samples() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut sample = astarot_ui::node_graph::LiveAudienceSummary::default();
+        let tts = [false, false, false, false, true, false];
+        assert_eq!(observed_output(&sample, [false; 6], false), (0, String::new()));
+        assert_eq!(observed_output(&sample, tts, false), (0, "Starting".into()));
+        assert_eq!(observed_output(&sample, tts, true).1, astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string());
+        sample.tts_live = true;
+        assert_eq!(observed_output(&sample, tts, false).0, 1);
+        sample.recording_phrase = true;
+        assert_eq!(observed_output(&sample, tts, false).1, sample.description());
+    }
+
+    #[test]
     fn a_stopped_plan_does_not_imply_that_typed_chat_has_finished() {
         let _language = astarot_i18n::testing::use_language("en");
         assert_eq!(plan_heading("A", 0, true), "Processing typed chat");
-        assert_eq!(plan_heading("A", 0, false), "A · stopped");
+        assert_eq!(plan_heading("A", 0, false), "Selected plan · A");
         assert_eq!(plan_heading("A", 1, true), "A · 1 active");
     }
 
