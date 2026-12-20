@@ -4985,8 +4985,8 @@ cpui:
             foreground: "常に手前に表示"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
             preview_title: "プレビュー"
-            preview_heading: "会話ログと字幕の表示"
-            preview_sample: "こんにちは。VRChatの字幕と翻訳はこの大きさで表示されます。12:34"
+            preview_heading: "会話の例"
+            preview_sample: "12:34　こんにちは。噴水の前で会いませんか？"
             preview_pending_font: "再起動後に反映"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:

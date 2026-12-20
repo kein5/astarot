@@ -4443,7 +4443,7 @@ impl SettingsApp {
                     });
                     // The way back from a size too small or too large to work with.
                     let reset_resp = ui
-                        .button(tr!(text::display::SCALING_RESET))
+                        .button(tr!(text::display::SCALING_RESET)).ghost()
                         .small()
                         .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
                         .aria_description(desc)
@@ -4473,7 +4473,7 @@ impl SettingsApp {
                     .map(|(_, label)| label.as_str())
                     .unwrap_or(self.font_family.as_str());
                 // i18n-exempt: font family name joined with live scaling percentage
-                let meta_text = format!("{font_label} · {}%", self.ui_scaling);
+                let meta_text = format!("{font_label}  {}%", self.ui_scaling);
 
                 ui.column()
                     .w_fill()
@@ -4484,7 +4484,6 @@ impl SettingsApp {
                             .p(theme.spacing.medium)
                             .gap(theme.spacing.small)
                             .bg(p.rail)
-                            .border(1.0, p.border)
                             .rounded(theme.radii.control)
                             .children(|ui| {
                                 ui.row()
@@ -4507,7 +4506,6 @@ impl SettingsApp {
                                                     .px(theme.spacing.small)
                                                     .py(1.0)
                                                     .bg(segal_cpui::tint_over(p.warning_tint, p.surface))
-                                                    .border(1.0, p.state_warning)
                                                     .rounded(theme.radii.control)
                                                     .children(|ui| {
                                                         ui.text(tr!(text::display::PREVIEW_PENDING_FONT))
@@ -4522,8 +4520,6 @@ impl SettingsApp {
                                     .w_fill()
                                     .p(theme.spacing.small + 2.0)
                                     .gap(theme.spacing.xsmall)
-                                    .bg(p.surface)
-                                    .border(1.0, p.border)
                                     .rounded(theme.radii.control)
                                     .children(|ui| {
                                         ui.text(tr!(text::display::PREVIEW_HEADING))

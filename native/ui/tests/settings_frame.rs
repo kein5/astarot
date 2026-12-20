@@ -1432,8 +1432,8 @@ fn the_settings_layout_is_drawn_for_a_look() {
 #[test]
 fn appearance_display_preview_shows_font_and_live_scaling_percentage() {
     for (language, expected_sample) in [
-        ("ja", "こんにちは。VRChatの字幕と翻訳はこの大きさで表示されます。12:34"),
-        ("en", "Hello. VRChat captions and translations appear at this size. 12:34"),
+        ("ja", "12:34　こんにちは。噴水の前で会いませんか？"),
+        ("en", "12:34  Hello! Shall we meet by the fountain?"),
     ] {
         let _language = astarot_i18n::testing::use_language(language);
         let dir = tempfile::tempdir().expect("tempdir");
