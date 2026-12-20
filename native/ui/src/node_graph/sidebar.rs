@@ -844,6 +844,16 @@ impl NodeGraphViewState {
                             if let Some(reason) = self.preview_refusal {
                                 status_readout(ui, cx.theme, ReadoutTone::Warning, &preview_notice(reason));
                             }
+                            // Do not offer a dead link in builds without the resource page.
+                            if let Some(page) = PageId::from_id("resources") {
+                                let label = words::RESOURCE_SETTINGS.to_string();
+                                let open = ui.button(&label).ghost().icon(IconName::Settings).aria_label(&label).response();
+                                if open.clicked() && !blocked {
+                                    self.sidebar.page = Page::Graph;
+                                    self.sidebar.return_resources = true;
+                                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+                                }
+                            }
                             if ui.button(tr!(words::CATALOG)).ghost().clicked() && !blocked {
                                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
                             }

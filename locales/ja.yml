@@ -5135,6 +5135,7 @@ node_graph:
         cancel: "やめる"
         workflows: "ワークフロー"
         resources: "リソース"
+        resource_settings: "リソース設定を開く"
         unavailable: "GPU測定不可"
         gpu_insufficient: "GPUメモリの空きが6.5 GiB未満です"
         preview_skipped: "{{reason}}。逐次字幕のプレビューを開始できませんでした。"

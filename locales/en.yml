@@ -5150,6 +5150,7 @@ node_graph:
         cancel: "Cancel"
         workflows: "Workflows"
         resources: "Resources"
+        resource_settings: "Open resource settings"
         unavailable: "GPU memory measurement unavailable"
         gpu_insufficient: "Less than 6.5 GiB of GPU memory was free"
         preview_skipped: "{{reason}}. The live caption preview could not start."

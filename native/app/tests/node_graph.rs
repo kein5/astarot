@@ -3156,3 +3156,50 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
         run.shutdown();
     }
 }
+
+#[test]
+fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
+    use astarot_ui::settings_frame::PageId;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let resources = ng::sidebar::RESOURCES.to_string();
+    let link = ng::sidebar::RESOURCE_SETTINGS.to_string();
+    let back = ng::BACK_TO_GRAPH.to_string();
+    for keyboard in [false, true] {
+        click_access_node(&mut ctx, &mut target, &mut app, &resources);
+        let tree = ctx.accessibility();
+        let present = tree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&link));
+        assert_eq!(present, PageId::from_id("resources").is_some());
+        let activate = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str| {
+            if keyboard {
+                for _ in 0..80 {
+                    if focused_label(ctx) == name { break; }
+                    ctx.input.push_key(Key::Tab);
+                    step_frames(ctx, target, app, 2);
+                }
+                assert_eq!(focused_label(ctx), name);
+                ctx.input.push_key(Key::Enter);
+                step_frames(ctx, target, app, 5);
+            } else {
+                click_access_node(ctx, target, app, name);
+            }
+        };
+        if present {
+            save_offscreen_png(&target, "resources-from-graph.png");
+            activate(&mut ctx, &mut target, &mut app, &link);
+            assert!(!app.is_graph_workspace());
+            assert_eq!(app.settings_frame().page().id(), "resources");
+            save_offscreen_png(&target, "resources-settings.png");
+        }
+        activate(&mut ctx, &mut target, &mut app, &back);
+        assert!(app.is_graph_workspace());
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
+        save_offscreen_png(&target, "resources-return.png");
+    }
+    run.shutdown();
+}
