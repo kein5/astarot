@@ -428,6 +428,36 @@ fn a_switch_settings_paused_stays_off_once_settings_stopped_its_server() {
     }
 }
 
+/// Regression test: even when `SELECTED_TRANSCRIPTION_ENGINE` is unset, a session paused by
+/// Settings (`settings_pause`) whose bundled server Settings then stopped must still decline
+/// `settings_resume` cleanly with `200 false` rather than returning
+/// `400 TRANSCRIPTION_ENGINE_NOT_SELECTED`. A subsequent manual enable still returns `400`.
+#[test]
+fn settings_resume_after_stopped_server_declines_cleanly_even_when_engine_is_unselected() {
+    let run = Run::start("asr_mic", "");
+    run.ui.backend.core().config().write_json(astarot_core::config::keys::SELECTED_TRANSCRIPTION_ENGINE, Value::Null).unwrap();
+    run.ui.ok("/run/start_speech_server", Some(json!({ "profile": "asr", "generation": 0 })));
+    common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+    // Pause via Settings, then stop the bundled server while paused.
+    let paused = run.ui.request("/set/disable/transcription_send", Some(json!({ "reason": "settings_pause" })));
+    assert_eq!((paused["status"].clone(), paused["result"].clone()), (json!(200), json!(false)), "{paused}");
+    run.ui.ok("/run/stop_speech_server", Some(json!({ "profile": "asr" })));
+    common::net::eventually("the server stopped", || run.state()["asr"]["state"] == "stopped");
+    std::fs::remove_file(run.models.path().join("asr_mic.gguf.started")).unwrap();
+
+    // Closing Settings (`settings_resume`) declines cleanly with `200 false` and starts nothing.
+    let resumed = run.ui.request(MIC, Some(json!({ "reason": "settings_resume" })));
+    assert_eq!((resumed["status"].clone(), resumed["result"].clone()), (json!(200), json!(false)), "{resumed}");
+    assert!(!run.ran("asr_mic"), "declined resume must not restart the stopped server");
+
+    // A manual enable without a selected engine is still refused with 400 TRANSCRIPTION_ENGINE_NOT_SELECTED.
+    let manual = run.ui.request(MIC, None);
+    assert_eq!(manual["status"], 400, "{manual}");
+    assert_eq!(manual["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{manual}");
+    assert!(!run.ran("asr_mic"), "refused manual start must not launch the server");
+    run.ui.stop();
+}
+
 /// Points Mic input's model at `path` and saves the settings, as the Settings page does.
 fn use_mic_model(run: &Run, path: &str) {
     let mut settings = run.ui.ok("/get/data/speech_server_settings", None);

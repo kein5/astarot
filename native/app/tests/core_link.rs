@@ -686,7 +686,7 @@ fn starting_a_link_sends_nothing_and_turns_nothing_on() {
 
 #[test]
 fn routing_preserves_speech_settings_and_reports_a_refusal_on_its_row() {
-    use astarot_ui::core_link::voice_settings::Routing;
+    use astarot_ui::core_link::voice_settings::Routing::{External, Managed};
     use astarot_ui::setting_rows::Writes;
 
     let run = Run::start(json!({ "VOICE_SETTINGS": { "monitor_volume": "35" } }));
@@ -695,12 +695,62 @@ fn routing_preserves_speech_settings_and_reports_a_refusal_on_its_row() {
     let settings = || link.backend().core().config().get("VOICE_SETTINGS");
     assert_eq!(settings()["monitor_volume"], "35");
     let mut writes = Writes::new();
+    // The process log redacts voice settings. Count numbered replies on the link instead.
+    let replies = || {
+        run.lines
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| {
+                line["endpoint"] == "/set/data/voice_settings" && line.get("request_id").is_some()
+            })
+            .map(|line| line["status"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let status = |route| if route == Managed { 400 } else { 200 };
     // This stand-in runs the Windows route. Only the external choice is available.
-    for route in [Routing::Managed, Routing::External] {
-        assert!(route.write(link, &mut writes, "route"));
-        assert!(!route.write(link, &mut writes, "route"));
-        eventually("the route was answered", || writes.poll(link), || format!("{:?}", run.endpoints()));
-        assert_eq!(writes.refusal("route").is_some(), route == Routing::Managed);
+    // A third edit replaces the queued one, even when it restores the initial choice.
+    for (first, second, third) in [
+        (Managed, Managed, None),
+        (External, External, None),
+        (Managed, External, None),
+        (External, Managed, None),
+        (Managed, External, Some(Managed)),
+        (External, Managed, Some(External)),
+    ] {
+        let before = replies().len();
+        let deadline = Instant::now() + TIMEOUT;
+        let drained = || {
+            link.backend()
+                .dispatcher()
+                .wait_idle(deadline.saturating_duration_since(Instant::now()))
+        };
+        assert!(first.write(link, &mut writes, "route"));
+        assert!(writes.is_pending("route"));
+        assert!(second.write(link, &mut writes, "route"));
+        if let Some(last) = third {
+            assert!(last.write(link, &mut writes, "route"));
+        }
+        assert!(drained(), "the first route was not answered");
+        assert_eq!(&replies()[before..], [status(first)]);
+
+        // The first reply dispatches the last edit. Only the final reply ends the row.
+        assert!(writes.poll(link));
+        assert!(writes.is_pending("route"));
+        assert!(!writes.take_ended("route"));
+        assert!(writes.refusal("route").is_none());
+        assert!(drained(), "the final route was not answered");
+        assert!(writes.poll(link));
+        assert!(writes.take_ended("route"));
+        assert!(!writes.is_pending("route"));
+        let last = third.unwrap_or(second);
+        assert_eq!(&replies()[before..], [status(first), status(last)]);
+        let refused = last == Managed;
+        assert_eq!(writes.refusal("route").is_some(), refused);
+        assert_eq!(
+            writes.refusal_code("route"),
+            refused.then_some("VOICE_SETTINGS_INVALID")
+        );
         assert_eq!(settings()["monitor_volume"], "35");
         assert_eq!(settings()["routing"], "external");
     }

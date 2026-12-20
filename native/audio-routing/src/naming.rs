@@ -29,6 +29,12 @@ pub fn output_identity(host: &str, name: &str) -> String {
     format!("[{}, {}]", quote(host), quote(name))
 }
 
+/// Bind a WASAPI microphone to its native ID. Keep the display name in the usual
+/// position so feedback checks still recognize virtual cables.
+pub fn microphone_identity(id: &str, name: &str) -> String {
+    output_identity(&format!("{WASAPI_HOST}:{id}"), name)
+}
+
 /// The device name inside an identity, or the text itself if it is not one.
 pub fn device_name(identity: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(identity) {

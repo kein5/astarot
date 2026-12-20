@@ -77,8 +77,10 @@ impl Action {
     }
 }
 
-#[derive(Clone)]
+type OnDownload = Box<dyn FnOnce(&Model) + Send>;
+
 struct Job {
+    on_download: Option<OnDownload>,
     job_id: String,
     action: Action,
     phase: &'static str,
@@ -240,6 +242,7 @@ struct Inner {
     /// were found (#517, [`Downloads::mark_unreadable`]). A lock of its own that is never held
     /// while another is taken: the servers' starts mark files under locks of their own.
     unreadable: Mutex<Marks>,
+    generation: std::sync::atomic::AtomicU64,
     closing: AtomicBool,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
@@ -286,6 +289,7 @@ impl Downloads {
                 state: Mutex::new(State::default()),
                 cancel: Mutex::new(None),
                 unreadable: Mutex::new(Marks::default()),
+                generation: Default::default(),
                 closing: AtomicBool::new(false),
                 #[cfg(test)]
                 hooks: Mutex::new(TestHooks::default()),
@@ -411,6 +415,13 @@ impl Downloads {
     /// `consent_required`, `catalog_changed`, `model_download_restriction_unacknowledged`,
     /// `downloads_closed`, `download_busy`. A refused request writes nothing.
     pub fn start(&self, request: &serde_json::Value) -> Result<Json, Error> {
+        self.start_with(request, |_| {})
+    }
+
+    /// Like [Self::start], with a callback after verified publication and before
+    /// readers can observe the ready job. As for [Self::apply], the callback
+    /// runs under the state lock and must not call back into this manager.
+    pub fn start_with(&self, request: &serde_json::Value, published: impl FnOnce(&Model) + Send + 'static) -> Result<Json, Error> {
         const REQUIRED: [&str; 3] = ["id", "consent", "catalog_version"];
         let fields = request.as_object().filter(|o| REQUIRED.iter().all(|k| o.contains_key(*k)) && o.keys().all(|k| REQUIRED.contains(&k.as_str()) || k == "acknowledged"));
         let Some(fields) = fields else { return Err(Error::Code("download_request_invalid")) };
@@ -430,7 +441,7 @@ impl Downloads {
         if restrictions.iter().any(|kind| !acknowledged.contains(kind)) {
             return Err(Error::Code("model_download_restriction_unacknowledged"));
         }
-        self.begin(entry, Action::Download)
+        self.begin(entry, Action::Download, Some(Box::new(published)))
     }
 
     /// Checks an entry whose files are on the PC (#1263): their sizes and SHA-256, as a download
@@ -445,7 +456,7 @@ impl Downloads {
     /// nothing.
     pub fn check(&self, request: &serde_json::Value) -> Result<Json, Error> {
         let entry = self.on_the_pc(request)?;
-        self.begin(entry, Action::Check)
+        self.begin(entry, Action::Check, None)
     }
 
     /// Verifies the files of an entry on the PC when the user asks (#517): their sizes and SHA-256,
@@ -456,7 +467,7 @@ impl Downloads {
     /// asks for the consent. The request and the refusals are the check's.
     pub fn verify(&self, request: &serde_json::Value) -> Result<Json, Error> {
         let entry = self.on_the_pc(request)?;
-        self.begin(entry, Action::Verify)
+        self.begin(entry, Action::Verify, None)
     }
 
     /// The entry a check or a verification names: the request is exactly `{id, catalog_version}`,
@@ -477,7 +488,7 @@ impl Downloads {
     }
 
     /// Starts the job of an entry: a download, or a check or verification of its files on the PC.
-    fn begin(&self, entry: Model, action: Action) -> Result<Json, Error> {
+    fn begin(&self, entry: Model, action: Action, on_download: Option<OnDownload>) -> Result<Json, Error> {
         let mut state = self.inner.state.lock().unwrap();
         if state.closed || self.inner.closing.load(Ordering::SeqCst) {
             return Err(Error::Code("downloads_closed"));
@@ -485,11 +496,13 @@ impl Downloads {
         if state.busy() {
             return Err(Error::Code("download_busy"));
         }
-        let job = Job { job_id: uuid::Uuid::new_v4().simple().to_string(), action, phase: "queued", received_bytes: 0, total_bytes: entry.total_bytes(), paths: Vec::new(), error_code: None };
+        let job = Job { on_download, job_id: uuid::Uuid::new_v4().simple().to_string(), action, phase: "queued", received_bytes: 0, total_bytes: entry.total_bytes(), paths: Vec::new(), error_code: None };
         // A server's failure found from now on is newer than what this job verifies.
         let asked = self.inner.unreadable.lock().unwrap().next;
         let job_id = job.job_id.clone();
         let id = entry.id.clone();
+        // Invalidate an earlier stop before publishing a job or spawning a worker.
+        self.inner.generation.fetch_add(1, Ordering::Release);
         // What the new job replaces, put back if its thread cannot be started.
         let replaced = match state.job(&id) {
             Some(slot) => Some(std::mem::replace(slot, job)),
@@ -545,6 +558,36 @@ impl Downloads {
         thread::Builder::new().name("model-download".into()).spawn(work)
     }
 
+    pub fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Acquire)
+    }
+
+    pub fn idle(&self) -> Option<bool> {
+        self.inner.state.try_lock().ok().map(|state| !state.busy()
+            && state.worker.as_ref().is_none_or(|w| w.done.wait(Duration::ZERO))
+            && state.apply_done.as_ref().is_none_or(|done| done.wait(Duration::ZERO)))
+    }
+
+    /// Check the target under the same lock that publishes a new download or apply.
+    pub fn cancel_active(&self, generation: u64, current: impl FnOnce() -> bool) -> bool {
+        let mut state = self.inner.state.lock().unwrap();
+        if self.generation() != generation || !current() { return false; }
+        if state.busy() {
+            self.inner.signal_cancel();
+            for (_,job) in &mut state.jobs {
+                if ACTIVE.contains(&job.phase) { job.phase = "cancelling"; }
+            }
+            if let Some(response) = &state.response { response.abort(); }
+        }
+        let worker = state.worker.as_ref().map(|w| w.done.clone());
+        let apply = state.apply_done.clone();
+        drop(state);
+        worker.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && apply.is_none_or(|done| done.wait(Duration::from_secs(2)))
+            && !self.inner.state.lock().unwrap().busy()
+            && self.generation() == generation
+    }
+
     /// Cancels the job if it is still active. A job id that is not the entry's current one:
     /// `stale_job`.
     pub fn cancel(&self, id: &str, job_id: &str) -> Result<Json, Error> {
@@ -584,6 +627,7 @@ impl Downloads {
             let cancel = Arc::new(AtomicBool::new(false));
             let done = Arc::new(Flag::default());
             *inner.cancel.lock().unwrap() = Some(cancel.clone());
+            inner.generation.fetch_add(1, Ordering::Release);
             state.apply_done = Some(done.clone());
             state.checked_job(id, job_id)?.phase = "verifying";
             (entry, cancel, done)
@@ -818,6 +862,7 @@ impl Inner {
         // finished job never leaves staging behind.
         if let Some((phase, code)) = terminal {
             if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
+                job.on_download = None;
                 job.phase = phase;
                 job.paths.clear();
                 job.error_code = code;
@@ -945,6 +990,9 @@ impl Inner {
         state.damaged.remove(&entry.id);
         self.unreadable.lock().unwrap().clear(&entry.id, (!replaced).then_some(asked));
         if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
+            if let Some(published) = job.on_download.take() {
+                published(entry);
+            }
             job.received_bytes = job.total_bytes;
             if action == Action::Verify {
                 // Only said: the files match, and nothing waits to be applied.

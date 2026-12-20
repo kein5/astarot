@@ -765,6 +765,7 @@ impl UpdaterPage {
                         theme,
                         page,
                         ChoiceRow {
+                            blocked: None,
                             id: CHANNEL_SETTING,
                             label: page_text::release_channel::LABEL,
                             description: Some(page_text::release_channel::DESC),

@@ -76,6 +76,23 @@ fn handle(mut stream: TcpStream, mode: &str, diarization: bool) {
         if line.starts_with("GET /health ") {
             return respond(&mut stream, "200 OK", "application/json", "", br#"{"status":"ok"}"#);
         }
+        if mode.starts_with("haas") {
+            let preview = mode.ends_with("_preview");
+            let mut rows = vec![
+                serde_json::json!({"id":"vad","speech":{"task":"detection","device":"CPU"}}),
+                serde_json::json!({"id":"Haas-ja-v1.5","speech":{"task":"recognition","device":"Vulkan0"}}),
+            ];
+            if preview {
+                let chunk = if mode.starts_with("haas_mismatch") { 80 } else { 160 };
+                rows[1]["defaults"] = serde_json::json!({"chunk_size_ms":chunk});
+                rows[1]["speech"]["options"] = serde_json::json!([{"name":"right_context_ms","type":"int","default":640}]);
+            }
+            if diarization {
+                rows.push(serde_json::json!({"id":"who","speech":{"task":"diarization","device":"CPU"}}));
+            }
+            let body = serde_json::json!({"data": rows}).to_string();
+            return respond(&mut stream, "200 OK", "application/json", "", body.as_bytes());
+        }
         let mut tasks = if mode == "asr" { vec!["recognition", "detection"] } else { vec!["synthesis"] };
         if mode == "asr" && diarization {
             tasks.push("diarization");
@@ -156,6 +173,12 @@ fn main() {
     // JSON or as the text lines speech.cpp prints. Any other copy refuses it.
     if args.get(1).map(String::as_str) == Some("devices") {
         without_loader();
+        if let Some(hold) = beside("hold-devices") {
+            std::fs::write(hold.with_file_name("devices.pid"), std::process::id().to_string()).unwrap();
+            while hold.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let Some(rows) = beside("devices.json").and_then(|path| std::fs::read_to_string(path).ok()) else {
             std::process::exit(2);
         };
@@ -174,7 +197,16 @@ fn main() {
         std::process::exit(2);
     }
     without_loader();
-    let mode = stem(args.get(2));
+    let mut mode = stem(args.get(2));
+    if mode.starts_with("haas") {
+        let preview = args.iter().any(|arg| arg == "--asr.chunk-size-ms");
+        let name = if preview { "preview.args" } else { "regular.args" };
+        std::fs::write(Path::new(&args[2]).with_file_name(name), args.join(" ")).unwrap();
+        if preview {
+            if mode == "haas_fail" { std::process::exit(1); }
+            mode.push_str("_preview");
+        }
+    }
     if let Some(model) = args.get(2) {
         let _ = HELD.set(format!("{model}.held"));
     }
@@ -183,7 +215,7 @@ fn main() {
         eprint!("{message}{}", if newline { "\n" } else { "" });
         std::process::exit(1);
     };
-    // A VAD model cut short, in the words of speech.cpp 0.11.2 to 0.19.0 (#517).
+    // A VAD model cut short, in the words of speech.cpp 0.11.2 to 0.20.0 (#517).
     if stem(args.get(3)) == "vad_cut" {
         fail(&format!("speech: model_file: cannot read the tensor encoder.2.weight of {}; the file is shorter than its header says", args[3]), true);
     }
@@ -198,7 +230,7 @@ fn main() {
         "device_option" => fail("speech: device (--device): no device is named /private/Vulkan9", true),
         // A failure with no code of its own in the app: a file speech.cpp cannot open.
         "io" => fail("speech: io: cannot open /private/model.gguf; check the path and that the file can be read", true),
-        // The words of speech.cpp 0.11.2 to 0.19.0 for a model file that is not GGUF (#517).
+        // The words of speech.cpp 0.11.2 to 0.20.0 for a model file that is not GGUF (#517).
         "unreadable" => fail(&format!("speech: model_file: cannot read {} as a GGUF file; check that it is a model file and that the download is complete", args[2]), true),
         // The words of speech.cpp 0.15.0 for a file a later release reads and for a kind of model
         // it does not run (#2006).

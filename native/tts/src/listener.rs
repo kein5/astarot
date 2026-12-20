@@ -557,28 +557,22 @@ mod windows_table {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
-    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER};
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-
-    const MIB_TCP_STATE_LISTEN: u32 = 2;
-
-    /// A listening row. Some Windows systems report a listening socket's state
-    /// as 0 (seen on Windows 11 build 26220). Such a row without a remote peer
-    /// may be listening; counting it only makes absence harder to prove.
-    fn listening(state: u32, remote_port: u32) -> bool {
-        state == MIB_TCP_STATE_LISTEN || (!(1..=12).contains(&state) && remote_port & 0xffff == 0)
-    }
 
     fn port(value: u32) -> u16 {
         u16::from_be(value as u16)
     }
 
+    // Ask Windows for listeners only. In the all-connections table on Windows 11
+    // build 26320 a live listener's state varied between 0, 1, 2 and 6. Filtering
+    // on that field falsely cancelled speech while the server was still listening.
     fn table(family: u16) -> Option<Vec<u8>> {
         let mut size = 0u32;
         for _ in 0..4 {
             let mut buffer = vec![0u8; size as usize];
             // SAFETY: the buffer is `size` bytes; the call writes at most that and updates `size`.
-            let status = unsafe { GetExtendedTcpTable(if buffer.is_empty() { std::ptr::null_mut() } else { buffer.as_mut_ptr().cast() }, &mut size, 0, family as u32, TCP_TABLE_OWNER_PID_ALL, 0) };
+            let status = unsafe { GetExtendedTcpTable(if buffer.is_empty() { std::ptr::null_mut() } else { buffer.as_mut_ptr().cast() }, &mut size, 0, family as u32, TCP_TABLE_OWNER_PID_LISTENER, 0) };
             if status == NO_ERROR {
                 buffer.truncate(size as usize);
                 return Some(buffer);
@@ -611,14 +605,10 @@ mod windows_table {
     pub(super) fn query() -> Option<HashSet<(String, u16)>> {
         let mut endpoints = HashSet::new();
         for row in rows::<MIB_TCPROW_OWNER_PID>(&table(AF_INET)?) {
-            if listening(row.dwState, row.dwRemotePort) {
-                endpoints.insert((Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes()).to_string(), port(row.dwLocalPort)));
-            }
+            endpoints.insert((Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes()).to_string(), port(row.dwLocalPort)));
         }
         for row in rows::<MIB_TCP6ROW_OWNER_PID>(&table(AF_INET6)?) {
-            if listening(row.dwState, row.dwRemotePort) {
-                endpoints.insert((Ipv6Addr::from(row.ucLocalAddr).to_string(), port(row.dwLocalPort)));
-            }
+            endpoints.insert((Ipv6Addr::from(row.ucLocalAddr).to_string(), port(row.dwLocalPort)));
         }
         Some(endpoints)
     }
@@ -627,19 +617,8 @@ mod windows_table {
     mod tests {
         use super::*;
 
-        const ESTABLISHED: u32 = 5;
-
         #[test]
-        fn listening_rows_include_an_unknown_state_without_a_peer() {
-            // `test_tts_listener_monitor.py::test_listening_rows_include_unknown_state_without_a_peer`
-            // and the ESTABLISHED row of `test_windows_listener_table_requires_exact_port_and_listen_state`.
-            // The ports are in network byte order, as the table holds them.
-            let peer = u32::from(9u16.to_be());
-            assert!(listening(MIB_TCP_STATE_LISTEN, 0));
-            assert!(listening(0, 0), "a listening socket reported with state 0");
-            assert!(!listening(0, peer), "a state-0 row with a peer is a connection");
-            assert!(!listening(ESTABLISHED, peer));
-            assert!(!listening(ESTABLISHED, 0), "a known state other than LISTEN");
+        fn the_table_holds_ports_in_network_byte_order() {
             assert_eq!(port(u32::from(8080u16.to_be())), 8080);
         }
 
@@ -648,10 +627,20 @@ mod windows_table {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let client = std::net::TcpStream::connect(address).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            let endpoint = ("127.0.0.1".to_owned(), address.port());
+            let peer = ("127.0.0.1".to_owned(), client.local_addr().unwrap().port());
+            // A single false absence during playback can cancel the request.
+            for _ in 0..64 {
+                let rows = query().expect("the TCP table is readable");
+                assert!(rows.contains(&endpoint));
+                assert!(!rows.contains(&peer));
+            }
+            drop(listener);
             let rows = query().expect("the TCP table is readable");
-            assert!(rows.contains(&("127.0.0.1".to_owned(), address.port())));
-            // The client's own end is a connection, never a listener.
-            assert!(!rows.contains(&("127.0.0.1".to_owned(), client.local_addr().unwrap().port())));
+            assert!(!rows.contains(&endpoint), "an accepted connection is not a listener");
+            assert!(!rows.contains(&peer));
+            drop(accepted);
         }
     }
 }

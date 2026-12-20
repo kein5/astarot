@@ -738,7 +738,7 @@ fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
     let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
         "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
     assert_eq!(changed["status"], 200, "{changed}");
-    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
+    let tts = || common::readiness::request_readiness(&run.ui)["tts"].clone();
     let in_use = || {
         let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
         (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
@@ -1780,6 +1780,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     eventually("the monitor hears the converted voice", || {
         run.voice.played().iter().filter(|p| p.device == monitor).any(|p| p.bytes.as_chunks::<2>().0.iter().any(|s| *s != [0, 0]))
     });
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, true));
     for played in run.voice.played().into_iter().filter(|p| p.device == monitor || p.device == MANAGED_VC) {
         let samples: Vec<i16> = played.bytes.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s)).filter(|s| *s != 0).collect();
         assert!(samples.iter().all(|s| (s - 1) % 100 == 0), "{} got audio that was not the worker's answer", played.device);
@@ -1788,6 +1789,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     // Muted: the gate holds the VC input, the conversion goes on into it, the monitor stops.
     run.ui.ok("/run/mute_voice", None);
     eventually("the gate is closed", || *gate.source_muted.lock().unwrap());
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, false));
     // What the monitor had taken before the mute may still play out (at most 500 ms).
     std::thread::sleep(Duration::from_millis(700));
     let (heard, written) = (monitor_bytes(), converted());
@@ -3146,5 +3148,58 @@ fn saving_speech_is_explicit_and_a_lost_folder_does_not_interrupt_the_device() {
     eventually("each branch reports the gap", || core.incomplete_files().len() == 2);
     assert!(!core.saving_files());
     say(4);
+    run.ui.stop();
+}
+
+#[test]
+fn the_voice_changer_does_not_prefer_a_substitute_for_a_missing_manual_mic() {
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Headset"]));
+    voice.set_default_mic(Some("Headset"));
+    let saved = json!({"AUTO_MIC_SELECT":false, "SELECTED_MIC_HOST":"Windows WASAPI",
+        "SELECTED_MIC_DEVICE":"Headset", "SELECTED_MIC_DEVICE_ID":"mic:Windows WASAPI:{gone}"});
+    let run = start_with(saved, Platform::Windows, voice, FakeAudio::new(), false);
+    let sources = run.ui.ok("/get/data/direct_voice_sources", None);
+    assert_eq!(sources["sources"].as_array().unwrap().len(), 1);
+    assert!(sources["preferred"].is_null());
+    run.ui.stop();
+}
+
+#[test]
+fn the_voice_changer_binds_pipewire_manual_mic_to_live_serial_and_refuses_missing() {
+    use astarot_audio_routing::{graph::{Source as DirectSource, SourceId}, identity::Device, snapshot::RawLists};
+
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let voice = FakeVoice::new();
+    voice.set_pipewire_sources(vec![DirectSource {
+        id: SourceId {
+            cookie: "3648287801".into(),
+            serial: "478".into(),
+            name: solocast.into(),
+            media_class: "Audio/Source".into(),
+        },
+        label: "HyperX SoloCast Analog Stereo".into(),
+    }]);
+    let mut lists = RawLists::none();
+    lists.mic_devices.push((
+        "PipeWire".into(),
+        vec![Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some(solocast.into()),
+            object_serial: Some(70),
+            endpoint_id: Some(format!("3648287801:70:{solocast}")),
+            ..Device::default()
+        }],
+    ));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{solocast}"),
+    });
+    let run = start_with(saved, Platform::Linux, voice, FakeAudio::with(lists), false);
+    let sources = run.ui.ok("/get/data/direct_voice_sources", None);
+    assert_eq!(sources["preferred"]["name"], solocast, "live PipeWire source bound even when snapshot serial differs from live graph");
+    assert_eq!(sources["preferred"]["serial"], "478");
     run.ui.stop();
 }

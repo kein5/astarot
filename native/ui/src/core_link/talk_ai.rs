@@ -118,6 +118,9 @@ pub enum Consent<'a> {
         game: Option<&'a str>,
         stream: Option<&'a str>,
         confirmed: Vec<&'a str>,
+        bindings: &'a [Value],
+        microphone: &'a (String, String),
+        local: &'a [String],
         epoch: u64,
     },
     Audio {
@@ -141,6 +144,8 @@ enum Command {
 #[derive(Default)]
 pub(super) struct Session {
     view: Snapshot,
+    // Retain the consent target even after the request payload has been consumed.
+    direct_target: Option<(String, String)>,
     // No IPC until the main window has drawn this generation's band.
     consent: Option<(&'static str, Value)>,
     screen_consent: Option<String>,
@@ -156,6 +161,12 @@ pub(super) struct Session {
 }
 
 impl Session {
+    fn failure_for(&self, provider: &str, destination: &str) -> Option<&Snapshot> {
+        (self.view.phase == Phase::Failed && self.view.mode != Some(Mode::Proxy)
+            && self.direct_target.as_ref().is_some_and(|(p, d)| p == provider && d == destination))
+            .then_some(&self.view)
+    }
+
     fn confirm_screen(&mut self, generation: TalkTarget, destination: &str, source: &str) -> bool {
         if self.view.generation != generation || !self.view.can_share()
             || !matches!(source, "window" | "vr" | "monitor") || destination.is_empty() {
@@ -374,16 +385,17 @@ impl State {
             return false;
         }
         let (mode, provider, endpoint, data) = match consent {
-            Consent::Planned { provider, destination, game, stream, confirmed, epoch }
+            Consent::Planned { provider, destination, game, stream, confirmed, local, bindings, microphone, epoch }
                 if (game.is_some() || stream.is_some()) && game.into_iter().chain(stream)
-                    .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id))
-                    .eq(confirmed.iter().copied()) => (
-                Mode::Direct,
-                provider,
-                "/set/enable/talk_ai",
-                json!({"provider": provider, "destination": destination, "consent": {"audio": true,
-                    "answers": {"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch}}}),
-            ),
+                    .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id, local))
+                    .eq(confirmed.iter().copied()) => {
+                let mut answers = json!({"game": game, "stream": stream, "confirmed": confirmed, "epoch": epoch, "microphone": microphone});
+                if !bindings.is_empty() {
+                    answers["bindings"] = json!(bindings);
+                }
+                (Mode::Direct, provider, "/set/enable/talk_ai",
+                    json!({"provider": provider, "destination": destination, "consent": {"audio": true, "answers": answers}}))
+            }
             Consent::Audio { provider, destination } => (
                 Mode::Direct,
                 provider,
@@ -405,6 +417,9 @@ impl State {
         };
         let Some(generation) = TalkTarget::allocate() else { return false };
         self.reset_talk();
+        if mode == Mode::Direct {
+            self.talk.direct_target = Some((provider.to_owned(), data["destination"].as_str().unwrap_or_default().to_owned()));
+        }
         self.talk.consent = Some((endpoint, data));
         self.talk.view = Snapshot {
             generation,
@@ -504,6 +519,10 @@ impl State {
 impl CoreLink {
     pub fn talk_target(&self) -> TalkTarget {
         self.shared.lock().talk.view.generation
+    }
+
+    pub(crate) fn talk_failure_for(&self, provider: &str, destination: &str) -> Option<Snapshot> {
+        self.shared.lock().talk.failure_for(provider, destination).cloned()
     }
 
     pub fn talk_ai(&self) -> Snapshot {
@@ -908,6 +927,17 @@ mod tests {
         run.push(json!({"mode":"proxy","session_id":2,"phase":"idle","error":"talk_proxy_unattended"}));
         assert_eq!(run.view().error.as_deref(), Some("talk_proxy_unattended"));
         assert!(!run.view().allows(TalkAction::Resume));
+    }
+
+    #[test]
+    fn failed_start_belongs_to_the_confirmed_service_and_address() {
+        let run = Run::ready();
+        run.receive(Some(run.start()), 409, json!({"error_code":"talk_unreachable"}));
+        let state = run.0.lock();
+        let failure = state.talk.failure_for("openai", "test").unwrap();
+        assert_eq!(failure.error.as_deref(), Some("talk_unreachable"));
+        assert!(state.talk.failure_for("openai", "other").is_none());
+        assert!(state.talk.failure_for("gemini", "test").is_none());
     }
 
     #[test]

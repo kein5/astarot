@@ -57,30 +57,43 @@ impl Batch {
 
 // Keep only notification data after a worker exits. A later save must not
 // discard a path or gap the user has not yet reviewed.
+#[derive(Default)]
 struct Warnings {
     id: u64,
     gaps: Vec<(String, u64)>,
+    partial: Vec<String>,
+    finalize_failed: Vec<String>,
+    no_audio: Vec<String>,
     cleanup: Vec<String>,
     relocated: Vec<PathBuf>,
 }
 
 impl Warnings {
     fn read(batch: &Batch) -> Self {
-        let mut warnings = Self { id: batch.id, gaps: Vec::new(), cleanup: Vec::new(), relocated: Vec::new() };
-        for (_, progress) in &batch.workers {
-            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
-            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
-        }
+        let mut warnings = Self { id: batch.id, ..Self::default() };
         for (name, at) in &batch.results {
             let at = at.load(Relaxed);
             if at != GOOD {
                 warnings.gaps.push((name.clone(), at));
             }
         }
+        for (_, progress) in &batch.workers {
+            match &*progress.recording.lock().unwrap() {
+                Some(InterruptedRecording::FinalizeFailed(name)) => warnings.finalize_failed.push(name.clone()),
+                Some(InterruptedRecording::Playable(name)) => warnings.partial.push(name.clone()),
+                Some(InterruptedRecording::NoAudio(name)) => warnings.no_audio.push(name.clone()),
+                None => {}
+            }
+            warnings.cleanup.extend(progress.cleanup.lock().unwrap().iter().cloned());
+            warnings.relocated.extend(progress.relocated.lock().unwrap().iter().cloned());
+        }
         warnings
     }
 
     fn show(&self, status: &mut FileStatus) {
+        status.no_audio.extend(self.no_audio.iter().cloned());
+        status.finalize_failed.extend(self.finalize_failed.iter().cloned());
+        status.partial.extend(self.partial.iter().cloned());
         status.gaps.extend(self.gaps.iter().cloned());
         status.cleanup.extend(self.cleanup.iter().cloned());
         status.relocated.extend(self.relocated.iter().map(|path| (self.id, path.clone())));
@@ -94,7 +107,7 @@ impl State {
                 return true;
             }
             let result = Warnings::read(batch);
-            let complete = result.gaps.is_empty() && result.relocated.is_empty();
+            let complete = result.gaps.is_empty() && result.finalize_failed.is_empty() && result.relocated.is_empty();
             if complete {
                 self.finished.push(batch.id);
                 if self.finished.len() > 3 {
@@ -117,6 +130,9 @@ pub struct FileStatus {
     pub finished: Vec<u64>,
     pub warning_ids: Vec<u64>,
     pub gaps: Vec<(String, u64)>,
+    pub partial: Vec<String>,
+    pub finalize_failed: Vec<String>,
+    pub no_audio: Vec<String>,
     pub cleanup: Vec<String>,
     pub relocated: Vec<(u64, PathBuf)>,
 }
@@ -132,10 +148,18 @@ struct Output {
     tx: SyncSender<Packet>,
     progress: Arc<Progress>,
 }
+enum InterruptedRecording {
+    Playable(String),
+    FinalizeFailed(String),
+    NoAudio(String),
+}
+
 struct Progress {
     cleanup: Mutex<Vec<String>>,
     relocated: Mutex<Vec<PathBuf>>,
     missing: Arc<AtomicU64>,
+    interrupted: AtomicU64,
+    recording: Mutex<Option<InterruptedRecording>>,
     audio_us: AtomicU64,
 }
 struct Packet {
@@ -154,6 +178,8 @@ impl Progress {
             cleanup: Mutex::default(),
             relocated: Mutex::default(),
             missing: Arc::new(AtomicU64::new(GOOD)),
+            interrupted: AtomicU64::new(GOOD),
+            recording: Mutex::default(),
             audio_us: AtomicU64::new(0),
         }
     }
@@ -311,6 +337,12 @@ impl Core {
                 let progress = Arc::new(Progress::new());
                 batch.results.push((name, progress.missing.clone()));
                 let worker = progress.clone();
+                let branch = match kind {
+                    SRT => self.plugin_branch(project, source, "core.file.srt"),
+                    TXT => self.plugin_branch(project, source, "core.file.txt"),
+                    TRANSLATED => self.plugin_branch(project, source, "core.file.translated_srt"),
+                    _ => None,
+                };
                 match std::thread::Builder::new().name("plan-file".into()).spawn(move || {
                     let mut at = 0;
                     if !matches!(
@@ -321,7 +353,8 @@ impl Core {
                             rx,
                             &worker,
                             &mut at,
-                            create_part
+                            create_part,
+                            branch,
                         ))),
                         Ok(Ok(()))
                     ) {
@@ -360,7 +393,9 @@ impl Core {
         for out in run.outputs.iter().filter(|o| o.source == source && o.kind == WAV && o.progress.live()) {
             let at = run.start.elapsed().as_millis() as u64;
             let Some(frame) = frame else {
-                out.progress.fail(at);
+                // The producer stopped. Disconnect it, but let the writer drain
+                // queued PCM and publish just as it does on an explicit stop.
+                out.progress.interrupted.store(at, Relaxed);
                 continue;
             };
             let us = (frame.pcm().len() as u64 * 500_000)
@@ -371,8 +406,7 @@ impl Core {
             }
             out.send(Packet { at, end: at, data: Data::Audio(frame.clone(), us) });
         }
-        // Disconnect a failed branch even if the worker is waiting for its first packet.
-        run.outputs.retain(|out| out.progress.live());
+        run.outputs.retain(|out| out.progress.live() && out.progress.interrupted.load(Relaxed) == GOOD);
     }
 
     pub(crate) fn file_text(
@@ -383,6 +417,8 @@ impl Core {
         text: Option<&str>,
         translated: bool,
     ) -> Option<u64> {
+        #[cfg(test)]
+        self.received_by(if translated { "file_translation" } else { "file_original" });
         if !self.delivery.files.enabled.load(Relaxed) {
             return None;
         }
@@ -402,6 +438,8 @@ impl Core {
                 continue;
             }
             if let Some(text) = text.filter(|s| !s.trim().is_empty() && s.len() <= 65536) {
+                #[cfg(test)]
+                self.received_by(match out.kind { TXT => "txt", SRT => "srt", TRANSLATED => "translated_srt", _ => unreachable!() });
                 out.send(Packet { at, end: end.max(at + 1), data: Data::Text(text.replace(['\r', '\n'], " ")) });
             } else {
                 out.progress.fail(at)
@@ -442,10 +480,14 @@ fn publish(
     part: (&Path, File),
     sorted: Option<(&Path, File)>,
     progress: &Progress,
+    branch: Option<&crate::plugin::Branch>,
     remove: fn(&File, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let (source, file) = sorted.as_ref().unwrap_or(&part);
-    destination::link(file, source, target)?;
+    destination::link(file, source, target, || {
+        if let Some(branch) = branch { branch.check_publication()?; }
+        Ok(())
+    })?;
     if let Some(location) = folder.check_location(file, target) {
         progress.relocated.lock().unwrap().push(location);
     }
@@ -463,6 +505,7 @@ fn publish(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_stream(
     folder: &destination::Folder,
     path: PathBuf,
@@ -471,6 +514,7 @@ fn write_stream(
     progress: &Progress,
     at: &mut u64,
     open: fn(&Path) -> io::Result<File>,
+    branch: Option<crate::plugin::Branch>,
 ) -> io::Result<()> {
     let mut segment = 0;
     let mut packets = rx.into_iter().peekable();
@@ -502,8 +546,26 @@ fn write_stream(
             count += 1;
             match &packet.data {
                 Data::Text(text) => {
+                    let transformed;
+                    let _recording;
+                    let text = if let Some(branch) = &branch {
+                        transformed = branch.run(text).map_err(|_| io::ErrorKind::InvalidData)?.replace(['\r', '\n'], " ");
+                        #[cfg(test)]
+                        if let Some(hook) = &branch.before_file_write { hook(); }
+                        if !branch.accepts_output(&transformed) {
+                            return Err(io::ErrorKind::PermissionDenied.into());
+                        }
+                        _recording = branch.recording_guard().ok_or(io::ErrorKind::PermissionDenied)?;
+                        #[cfg(test)]
+                        if let Some(hook) = &branch.after_file_guard { hook(); }
+                        &transformed
+                    } else {
+                        text
+                    };
+                    let before = offset;
                     if kind == TXT {
-                        writeln!(file, "{text}")?
+                        writeln!(file, "{text}")?;
+                        offset += text.len() as u64 + 1;
                     } else {
                         let number = format!("{count}\n");
                         let body = format!("{} --> {}\n{text}\n\n", time(packet.at), time(packet.end));
@@ -512,6 +574,13 @@ fn write_stream(
                         offset += number.len() as u64;
                         cues.push((packet.at, offset, body.len() as u64));
                         offset += body.len() as u64;
+                    }
+                    // Only commit the provisional cue if the run is still live.
+                    // Stop never waits for disk I/O. If it won, discard the cue
+                    // even from the unfinished file and never publish the part.
+                    if let Some(branch) = &branch && branch.delivery_guard().is_none() {
+                        file.set_len(before)?;
+                        return Err(io::ErrorKind::Interrupted.into());
                     }
                 }
                 Data::Audio(frame, us) => {
@@ -548,9 +617,35 @@ fn write_stream(
         if !progress.live() {
             return Ok(());
         }
-        let _confirmed = folder.open()?;
-        publish(folder, &target, (&part, file), ordered, progress, destination::cleanup)?;
+        let result = folder.open().and_then(|_confirmed| {
+            #[cfg(test)]
+            if let Some(hook) = branch.as_ref().and_then(|b| b.before_publish.as_ref()) { hook(); }
+            let _permission = branch.as_ref().map(|b| b.publication_guard()).transpose()?;
+            publish(folder, &target, (&part, file), ordered, progress, branch.as_ref(), destination::cleanup)
+        });
+        // Only the last segment has drained the channel. Earlier failures
+        // leave queued audio unwritten and still need the gap warning.
+        if result.is_err() && kind == WAV && packets.peek().is_none() {
+            let name = part.file_name().unwrap().to_string_lossy().into_owned();
+            *progress.recording.lock().unwrap() = Some(InterruptedRecording::FinalizeFailed(name));
+            let interrupted = progress.interrupted.load(Relaxed);
+            if interrupted != GOOD {
+                progress.fail(interrupted);
+            }
+            return Ok(());
+        }
+        result?;
         segment += 1;
+    }
+    let interrupted = progress.interrupted.load(Relaxed);
+    if interrupted != GOOD {
+        let name = path.to_string_lossy().into_owned();
+        *progress.recording.lock().unwrap() = Some(if segment > 0 {
+            InterruptedRecording::Playable(name)
+        } else {
+            InterruptedRecording::NoAudio(name)
+        });
+        progress.fail(interrupted);
     }
     Ok(())
 }
@@ -656,13 +751,13 @@ mod tests {
         let _confirmed = folder.open().unwrap();
         fs::rename(&selected, &moved).unwrap();
         fs::create_dir(&selected).unwrap();
-        publish(&folder, &target, (&part, file), None, &progress, destination::cleanup).unwrap();
+        publish(&folder, &target, (&part, file), None, &progress, None, destination::cleanup).unwrap();
         // One WAV worker may publish more than one segment through the same handle.
         let next = folder.path(&directory).join("next.wav");
         let temp = folder.path(&parts).join("next.wav.part");
         let file = create_part(&temp).unwrap();
         file.sync_all().unwrap();
-        publish(&folder, &next, (&temp, file), None, &progress, destination::cleanup).unwrap();
+        publish(&folder, &next, (&temp, file), None, &progress, None, destination::cleanup).unwrap();
         let actual = moved.join("captions.srt");
         assert_eq!(fs::read(&actual).unwrap(), b"captions");
         assert!(!selected.join("captions.srt").exists());
@@ -696,7 +791,7 @@ mod tests {
             let source = if reordered { &sorted } else { &part };
             let ordered = reordered.then(|| (sorted.as_path(), File::open(&sorted).unwrap()));
             let folder = destination::Folder::select(dir.path()).unwrap();
-            publish(&folder, &target, (&part, File::open(&part).unwrap()), ordered, &progress, |_, _| {
+            publish(&folder, &target, (&part, File::open(&part).unwrap()), ordered, &progress, None, |_, _| {
                 Err(io::ErrorKind::PermissionDenied.into())
             })
             .unwrap();
@@ -704,6 +799,190 @@ mod tests {
             assert!(progress.live());
             assert_eq!(progress.cleanup.lock().unwrap().len(), if reordered { 2 } else { 1 });
         }
+    }
+
+    #[test]
+    fn plugin_disconnect_before_file_write_withholds_the_cue() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        branch.before_file_write = Some(Box::new(move || {
+            let mut draft = p.clone();
+            draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+            draft.sync_runtime_from_graph();
+            c.save_project(draft).unwrap();
+        }));
+        let (tx, rx) = sync_channel(1);
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let result = write_stream(&folder, "chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+        assert!(!dir.path().join("chat.srt").exists());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(at, 1234);
+    }
+
+    fn plugin_recording_case(action: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        assert!(c.select_project(p.clone(), c.delivery_epoch()));
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        match action {
+            "remove" => branch.before_file_write = Some(Box::new(move || c.remove_plugin(&entry).unwrap())),
+            "replace" => branch.before_file_write = Some(Box::new(move || { c.install_plugin(None, Some(&entry)).unwrap(); })),
+            "filter" => c.config().set("MIC_WORD_FILTER", serde_json::json!(["ASTAROT"])).map(drop).unwrap(),
+            "stop" => branch.after_file_guard = Some(Box::new(move || { c.revoke_delivery(); })),
+            _ => unreachable!(),
+        }
+        let (tx, rx) = sync_channel(1);
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let progress = Progress::new();
+        let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &progress, &mut at, create_part, Some(branch));
+        let path = dir.path().join("astarot-chat.srt");
+        assert!(!path.exists(), "{action}");
+        assert!(result.is_err());
+        let recovery = unfinished(dir.path()).unwrap();
+        assert_eq!(recovery.names.len(), 1);
+        assert!(fs::read(dir.path().join(&recovery.names[0])).unwrap().is_empty());
+        assert_eq!(at, 1234);
+    }
+
+    #[test]
+    fn plugin_remove_rejects_pending_cue() { plugin_recording_case("remove"); }
+    #[test]
+    fn plugin_replacement_rejects_pending_cue() { plugin_recording_case("replace"); }
+    #[test]
+    fn plugin_file_checks_current_filter_after_conversion() { plugin_recording_case("filter"); }
+    #[test]
+    fn plugin_stop_after_guard_discards_uncommitted_cue() { plugin_recording_case("stop"); }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum StopAt { BeforeGuard, BeforeCommit, AfterCommit }
+
+    fn stop_during_publication(when: StopAt, switch: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        assert!(c.select_project(p.clone(), c.delivery_epoch()));
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        let (done, stopped) = sync_channel(1);
+        let path = dir.path().join("astarot-chat.srt");
+        let target = path.clone();
+        let stop = move || {
+            assert!(!target.exists());
+            let epoch = c.revoke_delivery();
+            if switch {
+                assert!(c.select_project(c.default_project(), epoch));
+            }
+            assert!(!target.exists());
+            done.send(()).unwrap();
+        };
+        match when {
+            StopAt::BeforeGuard => branch.before_publish = Some(Box::new(stop)),
+            StopAt::BeforeCommit => destination::BEFORE_COMMIT.set(Some(Box::new(stop))),
+            StopAt::AfterCommit => destination::AFTER_COMMIT.set(Some(Box::new(stop))),
+        }
+        let (tx, rx) = sync_channel(1);
+        tx.send(Packet { at: 100, end: 500, data: Data::Text("committed".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+        stopped.try_recv().expect("stop returned while publication was paused");
+        if when == StopAt::AfterCommit {
+            result.unwrap();
+            assert!(fs::read_to_string(path).unwrap().contains("[ASTAROT] committed"));
+            assert!(unfinished(dir.path()).unwrap().names.is_empty());
+            return;
+        }
+        assert!(!path.exists(), "published after stop: {:?}", fs::read_to_string(&path));
+        assert!(result.is_err());
+        let recovery = unfinished(dir.path()).unwrap();
+        assert_eq!(recovery.names.len(), 1);
+        assert!(fs::read_to_string(dir.path().join(&recovery.names[0])).unwrap().contains("[ASTAROT] committed"));
+    }
+
+    #[test]
+    fn plugin_stop_before_publication_guard() { stop_during_publication(StopAt::BeforeGuard, false); }
+    #[test]
+    fn plugin_switch_before_publication_guard() { stop_during_publication(StopAt::BeforeGuard, true); }
+    #[test]
+    fn plugin_stop_after_publication_guard() { stop_during_publication(StopAt::BeforeCommit, false); }
+    #[test]
+    fn plugin_switch_after_publication_guard() { stop_during_publication(StopAt::BeforeCommit, true); }
+
+    #[test]
+    fn plugin_stop_after_commit_returns_before_link() { stop_during_publication(StopAt::AfterCommit, false); }
+
+    #[test]
+    fn plugin_retirement_after_sync_prevents_publication() {
+        for action in ["remove", "replace", "disconnect"] {
+            let dir = tempfile::tempdir().unwrap();
+            let c = core(dir.path(), Services::default());
+            let entry = c.install_plugin(None, None).unwrap();
+            let (p, id, out) = super::super::plugin_tests::approved(&c, &entry);
+            let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+            branch.before_publish = Some(Box::new(move || match action {
+                "remove" => c.remove_plugin(&entry).unwrap(),
+                "replace" => { c.install_plugin(None, Some(&entry)).unwrap(); }
+                _ => {
+                    let mut draft = p.clone();
+                    draft.graph.disconnect_edge(&id, "text", &out, "text").unwrap();
+                    draft.sync_runtime_from_graph();
+                    c.save_project(draft).unwrap();
+                }
+            }));
+            let (tx, rx) = sync_channel(2);
+            for at in [200, 100] {
+                tx.send(Packet { at, end: at + 50, data: Data::Text("pending".into()) }).unwrap();
+            }
+            drop(tx);
+            let folder = destination::Folder::select(dir.path()).unwrap();
+            let mut at = 0;
+            let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+            assert!(!dir.path().join("astarot-chat.srt").exists(), "{action}");
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(!unfinished(dir.path()).unwrap().names.is_empty());
+        }
+    }
+
+    #[test]
+    fn plugin_switch_never_delivers_a_pending_cue_to_the_new_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = core(dir.path(), Services::default());
+        let entry = c.install_plugin(None, None).unwrap();
+        let (p, _, _) = super::super::plugin_tests::approved(&c, &entry);
+        assert!(c.select_project(p.clone(), c.delivery_epoch()));
+        let mut branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        branch.after_exchange = Some(Box::new(move || {
+            if calls.fetch_add(1, Relaxed) == 1 {
+                assert!(c.select_project(c.default_project(), c.revoke_delivery()));
+            }
+        }));
+        let (tx, rx) = sync_channel(2);
+        tx.send(Packet { at: 100, end: 500, data: Data::Text("first".into()) }).unwrap();
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        drop(tx);
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let mut at = 0;
+        let result = write_stream(&folder, "astarot-chat.srt".into(), SRT, rx, &Progress::new(), &mut at, create_part, Some(branch));
+        assert!(result.is_err());
+        assert_eq!(at, 1234);
+        let recovery = unfinished(dir.path()).unwrap();
+        assert_eq!(recovery.names.len(), 1);
+        let saved = fs::read_to_string(dir.path().join(&recovery.names[0])).unwrap();
+        assert!(saved.contains("[ASTAROT] first"));
+        assert!(!saved.contains("pending"));
     }
 
     #[test]
@@ -727,6 +1006,7 @@ mod tests {
             &progress,
             &mut at,
             full,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::StorageFull);
@@ -876,6 +1156,86 @@ mod tests {
     }
 
     #[test]
+    fn a_wav_name_collision_keeps_all_samples_and_does_not_report_missing_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut p = core.default_project().duplicate("copy".into());
+        p.files[1] = WAV;
+        let p = core.save_project(p).unwrap();
+        assert!(core.select_project(p.clone(), core.delivery_epoch()));
+        let old = dir.path().join("astarot-old.wav.part");
+        fs::write(&old, b"untouched").unwrap();
+        core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+        let name = core.delivery.files.state.lock().unwrap().batches[0].results[0].0.clone();
+        let id = core.file_status().active;
+        let audio = AudioFrame::mono(vec![42; 14400], 24000).unwrap();
+        for _ in 0..3 {
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+        }
+        fs::create_dir(dir.path().join(&name)).unwrap();
+        core.stop_files();
+        core.finish_files();
+        let folder = destination::Folder::select(dir.path()).unwrap();
+        let parent = folder.open().unwrap();
+        let parts = folder.parts(&parent).unwrap();
+        let part = format!("{name}.part");
+        let wav = fs::read(folder.path(&parts).join(&part)).unwrap();
+        assert_eq!(&wav[44..], audio.pcm().repeat(3));
+        assert_eq!(wav.len(), 43244);
+        let status = core.file_status();
+        assert!(status.finished.is_empty());
+        assert!(status.gaps.is_empty(), "{:?}", status.gaps);
+        assert_eq!(status.finalize_failed, [part.clone()]);
+        assert_eq!(status.warning_ids, [id.unwrap()]);
+        core.acknowledge_file_warnings(&status.warning_ids);
+        assert!(core.file_status().warning_ids.is_empty());
+        assert_eq!(fs::read(&old).unwrap(), b"untouched");
+        assert_eq!(fs::read(folder.path(&parts).join(&part)).unwrap(), wav);
+    }
+
+    #[test]
+    fn interrupted_speech_publishes_only_the_received_pcm_and_keeps_text_live() {
+        for received in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path(), Services::default());
+            let mut p = core.default_project().duplicate("copy".into());
+            p.files[1] = TXT | WAV;
+            let p = core.save_project(p).unwrap();
+            assert!(core.select_project(p.clone(), core.delivery_epoch()));
+            core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
+            let id = core.file_status().active;
+            let audio = AudioFrame::mono(vec![42; 800], 8000).unwrap();
+            if received {
+                for _ in 0..3 {
+                    core.file_audio("chat", i64::MAX, id, Some(&audio));
+                }
+            }
+            core.file_audio("chat", i64::MAX, id, None);
+            core.file_audio("chat", i64::MAX, id, Some(&audio));
+            core.file_text("chat", Instant::now(), None, Some("next"), false);
+            core.stop_files();
+            core.finish_files();
+            let status = core.file_status();
+            assert_eq!(status.gaps.len(), 1);
+            assert!(status.finished.is_empty());
+            assert_eq!(status.partial.len(), usize::from(received));
+            assert_eq!(status.no_audio.len(), usize::from(!received));
+            assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");
+            assert!(unfinished(dir.path()).unwrap().names.is_empty());
+            if received {
+                assert_eq!(status.partial[0], status.gaps[0].0);
+                let wav = wait_for(dir.path(), "chat.wav");
+                assert_eq!(&wav[44..], audio.pcm().repeat(3));
+                assert_eq!(&wav[4..8], &2436u32.to_le_bytes());
+                assert_eq!(&wav[40..44], &2400u32.to_le_bytes());
+            } else {
+                assert_eq!(status.no_audio[0], status.gaps[0].0);
+                assert!(!dir.path().join(&status.gaps[0].0).exists());
+            }
+        }
+    }
+
+    #[test]
     fn an_audio_overflow_does_not_stop_text_or_change_the_selected_plan() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
@@ -887,6 +1247,7 @@ mod tests {
         core.file_audio("chat", i64::MAX, core.file_status().active, Some(&AudioFrame::mono(vec![0; 32002], 8000).unwrap()));
         assert!(core.saving_files());
         assert!(core.incomplete_files()[0].0.ends_with("chat.wav"));
+        assert!(core.file_status().no_audio.is_empty());
         core.process_message(&crate::controller::messages::CHAT, "next", None, None, None, None);
         core.stop_files();
         assert_eq!(wait_for(dir.path(), "chat.txt"), b"next\n");

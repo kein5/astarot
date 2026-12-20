@@ -138,6 +138,8 @@ struct State {
     id: u64,
     provider: Provider,
     answers: Option<super::messages::plan::conversation::Conversation>,
+    // Pin the microphone across the handshake, including manual starts without an answer plan.
+    reviewed_mic: Option<(String, String)>,
     /// The address the user consented to: the screen's consent names it again.
     destination: String,
     local: bool,
@@ -206,8 +208,8 @@ impl State {
             // The answer goes into the virtual microphone, where others hear it.
             "game_output": self.answers.as_ref().is_some_and(|plan| plan.game.is_some()),
             "stream_output": self.answers.as_ref().is_some_and(|plan| plan.stream.is_some()),
-            "game_shared": self.answers.as_ref().and_then(|p| p.game.as_deref()).is_some_and(super::messages::plan::conversation::shared_device),
-            "stream_shared": self.answers.as_ref().and_then(|p| p.stream.as_deref()).is_some_and(super::messages::plan::conversation::shared_device),
+            "game_shared": self.answers.as_ref().is_some_and(|p| p.game.as_deref().is_some_and(|id| p.shares(id))),
+            "stream_shared": self.answers.as_ref().is_some_and(|p| p.stream.as_deref().is_some_and(|id| p.shares(id))),
             "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output()),
             // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
             "manual_turns": self.local
@@ -248,6 +250,28 @@ fn invalid(code: &str) -> Reply {
 }
 
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
+    // Never wait for PipeWire while holding the delivery or session lock.
+    use super::messages::plan::conversation;
+    let graph = if data["consent"].get("answers").is_some() {
+        match core.services().audio.talk_graph() {
+            Ok(graph) => graph,
+            Err(_) => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
+        }
+    } else {
+        None
+    };
+    let local_outputs = match &graph {
+        Some(data) => conversation::local_outputs(data),
+        None => core.services().audio.local_playback(),
+    };
+    let reviewed = data["consent"]["answers"].get("microphone").is_some();
+    let manual = !core.config().read(keys::AUTO_MIC_SELECT);
+    let microphone = if reviewed || manual {
+        core.audio_devices().refresh();
+        core.audio_devices().review_microphone()
+    } else {
+        None
+    };
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() || !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
@@ -278,10 +302,20 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if data["indicator_visible"] != true {
         return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
-    let answers = match super::messages::plan::conversation::Conversation::resolve(data, core.delivery_epoch()) {
+    let answers = match super::messages::plan::conversation::Conversation::resolve(data, core.delivery_epoch(), &local_outputs) {
         Ok(plan) => plan,
         Err(code) => return invalid(code.as_str()),
     };
+    if let (Some(plan), Some(data)) = (&answers, &graph)
+        && let Err(code) = plan.check_graph(data)
+    {
+        return invalid(code.as_str());
+    }
+    if (reviewed || manual) && (microphone.is_none()
+        || (reviewed && answers.as_ref().and_then(|plan| plan.microphone.as_ref()) != microphone.as_ref()))
+    {
+        return invalid(UiErrorCode::TalkMicrophoneMissing.as_str());
+    }
     let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
     if is_gemini && model.is_empty() {
         return Reply::conflict(UiErrorCode::TalkModelRequired.as_str());
@@ -303,6 +337,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         review: review.clone(),
         id,
         answers,
+        reviewed_mic: microphone,
         provider: if local { VLLM_OMNI } else if is_gemini { GEMINI } else { OPENAI },
         destination: url.as_str().unwrap_or_default().to_owned(),
         local,

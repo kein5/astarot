@@ -757,9 +757,8 @@ impl VoiceSettings {
         Some((url, voice.clone(), language))
     }
 
-    /// The server, voice, language and text for the selected mode. Translated mode requires
-    /// a translation. `resolve_server` gives the running bundled server's URL for each role.
-    pub fn request_for(&self, event: &SpeechMessageEvent, resolve_server: Option<ServerResolver<'_>>) -> Result<SpeechRequest, TtsError> {
+    /// Select the same language for the request and its budget without starting a server.
+    pub(crate) fn speech_input<'a>(&self, event: &'a SpeechMessageEvent) -> Result<(&'a str, &'static str), TtsError> {
         let mode = if event.source == Source::Mic {
             if !matches!(self.mic_mode.as_str(), "original" | "translated") {
                 return Err(SettingsError("Microphone speech is disabled").into());
@@ -774,10 +773,17 @@ impl VoiceSettings {
             (Some(event.original_text.as_str()), event.source_language.as_deref())
         };
         let text = match text {
-            Some(text) if !is_blank(text) => text.to_owned(),
+            Some(text) if !is_blank(text) => text,
             _ => return Err(SettingsError("No text in the selected speech mode").into()),
         };
-        let language = language_tag(language.unwrap_or(""))?;
+        Ok((text, language_tag(language.unwrap_or(""))?))
+    }
+
+    /// The server, voice, language and text for the selected mode. Translated mode requires
+    /// a translation. `resolve_server` gives the running bundled server's URL for each role.
+    pub fn request_for(&self, event: &SpeechMessageEvent, resolve_server: Option<ServerResolver<'_>>) -> Result<SpeechRequest, TtsError> {
+        let (text, language) = self.speech_input(event)?;
+        let text = text.to_owned();
         let japanese = language == "ja";
         let engine = self.engine_for(language)?;
         if engine == VOICEVOX_CORE {

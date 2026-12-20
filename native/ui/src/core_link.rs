@@ -130,12 +130,13 @@ const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker
 /// meter, that the core stopped a volume check by itself, and whether VAD can be used. The last
 /// two are no `/run/…` lines, so they would not be kept at all; the first come too often to
 /// keep. A screen reads the newest of each with [`CoreLink::latest_push`].
-const NEWEST_ONLY: [&str; 5] = [
+const NEWEST_ONLY: [&str; 6] = [
     "/run/check_mic_volume",
     "/run/check_speaker_volume",
     "/set/disable/check_mic_threshold",
     "/set/disable/check_speaker_threshold",
     "/get/data/vad_available",
+    "/get/data/feature_readiness",
 ];
 
 /// How many of the lines the core sent by itself are kept for the screens to read.
@@ -271,6 +272,18 @@ impl CoreError {
     pub fn error_code(&self) -> Option<&str> {
         match self {
             Self::Refused { error_code, .. } => error_code.as_deref(),
+            Self::RunEnded { .. } => None,
+        }
+    }
+
+    /// The detailed refusal reason (`details.reason`), when the core gave one.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Refused { result, .. } => result
+                .get("details")
+                .and_then(|details| details.get("reason"))
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty()),
             Self::RunEnded { .. } => None,
         }
     }
@@ -1261,6 +1274,10 @@ impl Drop for RequestSlot {
 }
 
 #[cfg(test)]
+#[path = "../../core/tests/common/caption_cases.rs"]
+mod caption_cases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use astarot_core::protocol::{ReplyTo, response_line_for};
@@ -1303,6 +1320,32 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
         }));
         (shared, wakes)
+    }
+
+    #[test]
+    fn only_held_finals_enter_confirmation() {
+        use caption_cases::{CAPTION, CASES, Case, FINAL};
+        for &case in CASES {
+            let (shared, _) = counted(0);
+            let slices = Slices::default();
+            let mut generation = 0;
+            let mut additions = Vec::new();
+            for row in case.previews().into_iter().chain(case.finals()) {
+                generation += 1;
+                let partial = row["state"] == "partial";
+                let line = line(200, CAPTION, row, None);
+                shared.observe(&change(generation, Changed::NOTHING, &slices, Some(line)));
+                let held = std::mem::take(&mut shared.lock().held_mic);
+                if !held.is_empty() {
+                    additions.push(held);
+                }
+                if partial {
+                    assert!(additions.is_empty(), "{case:?}");
+                }
+            }
+            let expected = if case == Case::Confirm { vec![FINAL] } else { vec![] };
+            assert_eq!(additions, expected, "{case:?}");
+        }
     }
 
     #[test]

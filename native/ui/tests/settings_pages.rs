@@ -1245,6 +1245,68 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
 }
 // ------------------------------------------------------------------------- the Device page
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_missing_pipewire_speaker_shows_disconnected_while_same_node_name_stays_connected() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    let choice = "Speaker device: Device";
+    let warning = "Select a speaker again or turn on Auto select.";
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+
+    // A legacy beta.1 ephemeral ID matches the stable PipeWire node.name without disconnecting.
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.app.config.store_json(keys::SELECTED_SPEAKER_DEVICE, serde_json::json!("Headset"));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "speaker:PipeWire:7:11:usb".into()).unwrap();
+    stage.app.device.set_for_test(&["PipeWire"], &[], &[("pipewire:usb", "Headset")], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Headset"));
+    assert!(!stage.says(warning));
+
+    // A genuinely missing manual speaker stays disconnected with guidance until another is picked.
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "pipewire:gone".into()).unwrap();
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("Disconnected · Headset"));
+    assert!(stage.says(warning));
+    assert!(!stage.app.device.is_checking(Source::Speaker));
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "pipewire:usb".into()).unwrap();
+    stage.frames(3);
+    assert!(!stage.says(warning));
+}
+
+#[test]
+fn disconnected_manual_microphone_shows_guidance_and_legacy_pipewire_id_matches() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    let choice = "Microphone device: Device";
+    let guidance = "The selected microphone is not connected or could not be identified. Reconnect it, choose another microphone, or turn on Auto select.";
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    stage.app.config.write(keys::AUTO_MIC_SELECT, false).unwrap();
+    stage.app.config.store_json(keys::SELECTED_MIC_HOST, serde_json::json!("PipeWire"));
+    stage.app.config.store_json(keys::SELECTED_MIC_DEVICE, serde_json::json!("HyperX SoloCast Analog Stereo"));
+
+    // Legacy 0.10.0-beta.1 ID with old cookie/serial matches the stable option without disconnecting.
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, format!("mic:PipeWire:3648287801:70:{solocast}")).unwrap();
+    stage.app.device.set_for_test(&["PipeWire"], &[(format!("pipewire:{solocast}").as_str(), "HyperX SoloCast Analog Stereo")], &[], false, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("HyperX SoloCast Analog Stereo"));
+    assert!(!stage.says(guidance));
+
+    // A genuinely missing manual microphone shows both disconnected status and actionable guidance.
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, "pipewire:alsa_input.gone".into()).unwrap();
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("HyperX SoloCast Analog Stereo · Disconnected"));
+    assert!(stage.says(guidance));
+
+    // Japanese guidance also states both what happened and what the user can do next.
+    drop(_language);
+    let _ja = astarot_i18n::testing::use_language("ja");
+    stage.frames(3);
+    assert!(stage.says("選んだマイクが切断されているか特定できません。マイクをつなぎ直すか、別のマイクを選ぶか、「自動選択」をオンにしてください。"));
+}
+
 #[test]
 fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -1364,7 +1426,7 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device."));
+    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
@@ -1463,12 +1525,15 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     stage.frames(3);
     assert!(stage.says("Hotkeys are paused while this page is open."));
     assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
-    // The two keys that stop and mute, each with its keys or "Not set", and a Clear button.
+    // The two keys that stop and mute, plus Quick Chat (which carries the default key), are shown
+    // directly without opening "More settings".
     let stop = stage.node(Role::Button, "Stop speech: Not set");
     assert!(stop.is_disabled(), "no core: nothing can be changed");
     assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
     assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
-    // The keys of the window and the switches are behind "More settings".
+    assert!(stage.find(Role::Button, "Open quick chat: Not set").is_some());
+    assert!(stage.find(Role::Button, "Open input window").is_some());
+    // The keys of the window and the switches stay behind "More settings".
     assert!(stage.find(Role::Button, "Toggle Translation: Not set").is_none());
     stage.click(Role::Button, "More settings");
     for name in [
@@ -1886,15 +1951,17 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     stage.frames(2);
     assert!(stage.says("Choose an output device to read aloud."));
 
-    // An installed engine: its address and its check, which waits for the user.
+    // An installed engine: its address, check, and credit reminder.
     stage.app.config.update("VOICE_SETTINGS", |voice| {
         let mut voice = voice.clone();
         voice["japanese_engine"] = serde_json::json!("voicevox");
         voice
     });
     stage.frames(2);
+    assert_eq!(stage.node(Role::ComboBox, "Engine that reads Japanese").value(), Some("VOICEVOX (external)"));
     assert_eq!(stage.node(Role::TextInput, "Engine URL").value(), Some("http://127.0.0.1:50021"));
     assert!(stage.says("Press \"Check again\" to check the engine and list its voices."));
+    assert!(stage.says("In videos or streams, credit the voice as its terms say (for example VOICEVOX:ずんだもん)."));
     assert!(stage.find(Role::ComboBox, "Japanese server").is_none(), "the engine reads Japanese, not speech.cpp");
     assert!(stage.node(Role::Button, "VOICEVOX: Check again").is_disabled());
     stage.click(Role::Button, "VOICEVOX website");
@@ -2024,6 +2091,103 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 fn the_search_catalog_lists_every_experimental_switch() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
     assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+}
+
+#[test]
+fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_consent_details() {
+    use astarot_i18n::keys::config_page::experimental_features as text;
+    let theme = SegalTheme::dark_studio();
+    let strategy = segal_cpui::FontStrategy::discover_bundled_in(&[std::path::Path::new("../.."), std::path::Path::new(".")]);
+    let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for width in [870.0_f32, 600.0] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let config = open_config(dir.path());
+            config
+                .set(
+                    "EXPERIMENTAL_FEATURES",
+                    serde_json::json!({
+                        "saved_phrases": false,
+                        "talk_ai_conversation": true,
+                        "talk_ai_proxy": false,
+                        "avatar_parameters": false
+                    }),
+                )
+                .expect("saved");
+            let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-ui-test", true), segal_cpui::FontConfig::default())
+                .with_close_config_on_exit(false)
+                .with_bench_disabled();
+            app.settings_frame_mut().open_page(PageId::ExperimentalFeatures);
+            let mut target = Offscreen::with_fonts(width, 654.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let start = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(start + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            for (label, lead) in [
+                (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
+                (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
+                (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
+                (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+            ] {
+                let label_s = label.to_string();
+                let lead_s = lead.to_string();
+                let heading = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label_s.as_str()))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("{language} {width}: missing heading {label_s}"));
+                let sentence = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Label && n.value() == Some(lead_s.as_str()))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("{language} {width}: missing lead {lead_s}"));
+                let (_, switch) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(label_s.as_str()))
+                    .unwrap_or_else(|| panic!("{language} {width}: missing switch {label_s}"));
+                let switch_bounds = switch.bounds().expect("switch bounds");
+                assert!(
+                    heading.y1 - heading.y0 <= f64::from(theme.typography.body) * 1.8,
+                    "{language} {width}: heading wrapped: {label_s:?} {heading:?}"
+                );
+                assert!(
+                    sentence.y1 - sentence.y0 <= f64::from(theme.typography.description) * 1.9,
+                    "{language} {width}: lead wrapped: {lead_s:?} {sentence:?}"
+                );
+                assert!(
+                    switch_bounds.x0 > heading.x1 && switch_bounds.x1 <= f64::from(width),
+                    "{language} {width}: switch placement: {switch_bounds:?} vs {heading:?}"
+                );
+            }
+            // Talk AI switch's accessible description keeps service names, screen sharing, charges and no-auto-start.
+            let talk_label = text::items::talk_ai_conversation::LABEL.to_string();
+            let talk_desc = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(talk_label.as_str()))
+                .and_then(|(_, n)| n.description())
+                .expect("talk ai switch description");
+            for needle in ["OpenAI Realtime", "Gemini Live", "vLLM-Omni"] {
+                assert!(talk_desc.contains(needle), "{language}: Talk AI description missing {needle}: {talk_desc}");
+            }
+            let expected_safety = if language == "ja" {
+                ["画面", "料金", "確認"]
+            } else {
+                ["Screen", "charges", "confirm"]
+            };
+            for needle in expected_safety {
+                assert!(talk_desc.contains(needle), "{language}: Talk AI description missing {needle}: {talk_desc}");
+            }
+        }
+    }
 }
 // ------------------------------------------------------------------------- the Voice changer page
 
@@ -2181,4 +2345,147 @@ fn cpui_wording_on_tts_ocr_saved_phrases_and_experimental_matches_cpui_reality()
         }
         config.close();
     }
+}
+
+#[test]
+fn in_app_voicevox_shows_voices_credits_terms_restrictions_and_setup_only_when_offered() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Tts);
+
+    // Without the VOICEVOX runtime in the catalog, the in-app setup section is omitted.
+    stage.app.tts.runtimes_mut().set_for_test(&serde_json::json!({ "runtimes": [] }), &serde_json::json!({ "jobs": {}, "installed": {} }));
+    stage.frames(2);
+    assert!(!stage.says("VOICEVOX in the app"));
+
+    // With the worker shipped (runtime catalog includes "voicevox"), the setup section appears
+    // alongside its character-annotated voice pack cards.
+    stage.app.tts.runtimes_mut().set_for_test(
+        &serde_json::json!({
+            "runtimes": [{
+                "id": "voicevox",
+                "name": "VOICEVOX CORE",
+                "version": "0.17.1",
+                "license": "MIT",
+                "licenses": ["https://github.com/VOICEVOX/voicevox_core/blob/0.17.1/LICENSE"],
+                "notice": "voicevox",
+                "download_bytes": 30_000_000u64,
+                "disk_bytes": 120_000_000u64,
+                "destination": "vc_runtimes/voicevox"
+            }]
+        }),
+        &serde_json::json!({ "jobs": {}, "installed": { "voicevox": "vc_runtimes/voicevox" } }),
+    );
+    stage.app.tts.downloads_mut().set_for_test(
+        &serde_json::json!({
+            "catalog_version": "v1",
+            "models": [{
+                "id": "voicevox-vvm-15",
+                "name": "VOICEVOX 15.vvm",
+                "target": "voicevox",
+                "total_bytes": 67_000_000u64,
+                "license": "VOICEVOX 音声モデル 利用規約",
+                "restrictions": ["company_use_needs_permission", "no_audio_works"],
+                "voices": [
+                    { "name": "ずんだもん", "restrictions": [] },
+                    { "name": "もち子さん", "restrictions": ["company_use_needs_permission", "no_audio_works"] }
+                ]
+            }]
+        }),
+        &serde_json::json!({ "jobs": {}, "downloaded": {} }),
+    );
+    stage.app.tts.set_engine_result_for_test(
+        "voicevox_core",
+        "",
+        serde_json::json!({
+            "engine": "voicevox_core",
+            "connected": true,
+            "version": "0.17.1",
+            "error_code": null,
+            "runtime_ready": true,
+            "gpu_route": true,
+            "voicevox": { "state": "stopped" },
+            "voices": [
+                {
+                    "id": "10",
+                    "speaker": "雨晴はう",
+                    "style": "ノーマル",
+                    "speaker_uuid": "3474ee95-c274-47f9-aa1a-8322163d96f1",
+                    "credit": "VOICEVOX:雨晴はう",
+                    "terms": "https://amehau.com/?page_id=225",
+                    "restrictions": ["no_voice_conversion"]
+                },
+                {
+                    "id": "23",
+                    "speaker": "WhiteCUL",
+                    "style": "ノーマル",
+                    "speaker_uuid": "67d5d8da-acd7-4207-bb10-b5542d3a663b",
+                    "credit": "VOICEVOX:WhiteCUL",
+                    "terms": "https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline",
+                    "restrictions": []
+                }
+            ]
+        }),
+    );
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["japanese_engine"] = serde_json::json!("voicevox_core");
+        voice["engine_voice_id"] = serde_json::json!("10");
+        voice["engine_voice_speaker"] = serde_json::json!("雨晴はう");
+        voice["engine_voice_style"] = serde_json::json!("ノーマル");
+        voice["conversion"] = serde_json::json!("on");
+        voice
+    });
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Engine that reads Japanese").value(), Some("VOICEVOX (in the app)"));
+    assert_eq!(stage.node(Role::ComboBox, "Read on").value(), Some("GPU (DirectML)"));
+    assert_eq!(stage.node(Role::ComboBox, "Voice").value(), Some("雨晴はう (ノーマル)"));
+    assert!(stage.says("Ready (VOICEVOX CORE 0.17.1)"));
+    assert!(stage.says("Credit: VOICEVOX:雨晴はう"));
+    assert!(stage.says("雨晴はう's own terms forbid R18 use"));
+    assert!(stage.says("\"Speak through voice conversion\" is on, but this voice plays as itself"));
+    assert!(stage.says("VOICEVOX in the app"));
+    assert!(stage.says("Voices: ずんだもん, もち子さん"));
+    assert!(stage.says("Voices whose terms limit their use: もち子さん"));
+    assert!(stage.find(Role::TextInput, "Engine URL").is_none(), "in-app VOICEVOX has no external URL");
+
+    stage.click(Role::Button, "雨晴はう's terms");
+    assert_eq!(stage.app.urls.opened(), ["https://amehau.com/?page_id=225"]);
+
+    // Archived terms link (WhiteCUL) names its archive copy date.
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["engine_voice_id"] = serde_json::json!("23");
+        voice["engine_voice_speaker"] = serde_json::json!("WhiteCUL");
+        voice["engine_voice_style"] = serde_json::json!("ノーマル");
+        voice
+    });
+    stage.frames(2);
+    assert!(stage.find(Role::Button, "WhiteCUL's terms (copy of 2025-01-16)").is_some());
+}
+
+#[test]
+fn speechcpp_voice_uses_dropdown_when_bundled_server_lists_voices() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Tts);
+    assert!(stage.find(Role::TextInput, "Multilingual voice name").is_some(), "text field while server is stopped");
+
+    stage.app.tts.set_model_options_for_test(
+        "multilingual",
+        serde_json::json!({ "multilingual": { "state": "ready", "generation": 2, "base_url": "http://127.0.0.1:18081" } }),
+        serde_json::json!({
+            "role": "multilingual",
+            "server": "bundled",
+            "server_generation": 2,
+            "base_url": "http://127.0.0.1:18081",
+            "options": {
+                "voices": [
+                    { "name": "ono_anna", "language": "ja" },
+                    { "name": "ryan", "language": "en" }
+                ]
+            }
+        }),
+    );
+    stage.frames(2);
+    assert!(stage.find(Role::TextInput, "Multilingual voice name").is_none());
+    assert_eq!(stage.node(Role::ComboBox, "Multilingual voice name").value(), Some("ryan · en"));
 }

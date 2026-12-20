@@ -6,8 +6,9 @@
 //! - Domain layout shells (`setting_group`, `setting_row`, `status_readout`, `section_header`)
 //!   live here so ASTAROT's spacing, borders, and narrow-width stacking rules stay consistent.
 
-use std::cell::RefCell;
 
+
+use std::cell::RefCell;
 use cpui::accesskit::Role;
 use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
 
@@ -41,6 +42,8 @@ pub enum TrailingControl {
 const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
 const MAX_LABEL_WIDTH_AT_100: f32 = 380.0;
 const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+const COMPACT_CONTROL_MIN_WIDTH: f32 = 44.0;
+const COMPACT_CONTROL_WIDTH_AT_100: f32 = 48.0;
 const LABEL_WIDTH_RATIO: f32 = 0.48;
 
 const MIN_COMPACT_LABEL_AT_100: f32 = 160.0;
@@ -81,6 +84,23 @@ fn next_group_row_index() -> usize {
             0
         }
     })
+}
+
+/// Compact control slot width (`COMPACT_CONTROL_WIDTH_AT_100` scaled by UI scaling, floored at
+/// [`COMPACT_CONTROL_MIN_WIDTH`] so CPUI's unscaled switch never overflows at low UI scaling).
+fn compact_control_slot_width(theme: &SegalTheme) -> f32 {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    (COMPACT_CONTROL_WIDTH_AT_100 * scale)
+        .round()
+        .max(COMPACT_CONTROL_MIN_WIDTH)
+}
+
+/// Whether a toggle-only row with `available_width` can hold its label and compact switch
+/// side by side without squeezing the label below [`MIN_LABEL_WIDTH_AT_100`] (scaled).
+fn compact_row_fits_side_by_side(available_width: f32, theme: &SegalTheme) -> bool {
+    let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+    let min_label = (MIN_LABEL_WIDTH_AT_100 * scale).round();
+    available_width >= min_label + theme.spacing.medium + compact_control_slot_width(theme)
 }
 
 /// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
@@ -145,8 +165,8 @@ pub fn trailing_row_label_width(
     match kind {
         TrailingControl::Switch => {
             let min_label = (MIN_COMPACT_LABEL_AT_100 * scale).round();
-            let reserve = (SWITCH_RESERVE_AT_100 * scale).round();
-            if bounded < min_label + gap + reserve {
+            let reserve = (SWITCH_RESERVE_AT_100 * scale).round().max(compact_control_slot_width(theme));
+            if !compact_row_fits_side_by_side(available_width, theme) || bounded < min_label + gap + reserve {
                 return None;
             }
             Some((bounded - gap - reserve).round())
@@ -621,6 +641,16 @@ impl<'a> RowWords<'a> {
             Self::Lead { details, .. } => Some(details),
         }
     }
+}
+
+/// A switch row with a compact slot and the full label width.
+pub fn setting_toggle_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, description: Option<&str>, control: impl FnOnce(&mut Ui<'_>) -> bool) {
+    setting_row_trailing(ui, theme, label, description, TrailingControl::Switch, control, |_| {});
+}
+
+/// A compact switch row with a persistent lead and accessible details.
+pub fn setting_toggle_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, lead: &str, details: &str, control: impl FnOnce(&mut Ui<'_>) -> bool) {
+    setting_row_trailing_with_lead(ui, theme, label, lead, details, TrailingControl::Switch, control, |_| {});
 }
 
 fn render_setting_row(
@@ -1657,6 +1687,116 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn toggle_rows_keep_wide_labels_right_aligned_switches_and_stack_when_tight() {
+        use cpui::Key;
+        use cpui::accesskit::Role;
+        use std::time::{Duration, Instant};
+
+        const HEADING: &str = "アバターのパラメーターと連携する";
+        const LEAD: &str = "OSCでアバターへ状態を送り、アバターから操作できます。";
+        const DETAILS: &str = "アバターにASTAROT用のパラメーターが要ります。";
+
+        struct ToggleHarness {
+            theme: SegalTheme,
+            on: bool,
+            row_rect: Rect,
+        }
+
+        impl App for ToggleHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    setting_group(ui, &self.theme, "試せる機能", |ui| {
+                        let described = lead_description(LEAD, DETAILS);
+                        let (_, row) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_toggle_row_with_lead(ui, &self.theme, HEADING, LEAD, DETAILS, |ui| {
+                                ui.switch(&mut self.on, "")
+                                    .aria_label(HEADING)
+                                    .row_description(Some(&described))
+                                    .response()
+                                    .focused()
+                            });
+                        });
+                        self.row_rect = row.rect();
+                    });
+                });
+            }
+        }
+
+        let bounds = |ctx: &Context, role: Role, find: &dyn Fn(&cpui::accesskit::Node) -> bool| {
+            ctx.accessibility()
+                .nodes
+                .into_iter()
+                .find(|(_, n)| n.role() == role && find(n))
+                .and_then(|(_, n)| n.bounds())
+        };
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::dark_studio();
+        for &(width, expect_stacked) in &[(870.0_f32, false), (600.0, false), (280.0, true)] {
+            let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut app = ToggleHarness { theme, on: false, row_rect: Rect::default() };
+            let t0 = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+
+            let heading = bounds(&ctx, Role::Label, &|n| n.value() == Some(HEADING)).expect("heading");
+            let lead = bounds(&ctx, Role::Label, &|n| n.value() == Some(LEAD)).expect("lead");
+            let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
+            let row_right = f64::from(app.row_rect.x + app.row_rect.w);
+            assert!(switch.x1 <= row_right + 0.5, "{width}: switch overflowed row: {switch:?} vs row_right={row_right}");
+            assert!(switch.x1 <= f64::from(width), "{width}: switch overflowed viewport: {switch:?}");
+            if expect_stacked {
+                assert!(switch.y0 >= lead.y1 - 0.5, "{width}: switch should stack under lead: {switch:?} {lead:?}");
+            } else {
+                assert!(
+                    heading.y1 - heading.y0 <= f64::from(theme.typography.body) * 1.8,
+                    "{width}: heading wrapped unexpectedly: {heading:?}"
+                );
+                assert!(switch.x0 > heading.x1, "{width}: switch should sit to the right of heading: {switch:?} {heading:?}");
+                assert!(switch.x1 >= f64::from(width) - 48.0, "{width}: switch should align to row right: {switch:?}");
+            }
+
+            // Keyboard focus opens the details tooltip without covering the switch.
+            ctx.input.push_key(Key::Tab);
+            for step in 5..=6_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let (_, tip) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Tooltip).expect("focus tooltip");
+            assert_eq!(tip.value(), Some(DETAILS), "{width}");
+            let bubble = tip.bounds().expect("tooltip bounds");
+            if expect_stacked {
+                assert!(bubble.y1 <= switch.y0 + 0.5, "{width}: stacked tooltip covers switch: {bubble:?} {switch:?}");
+            } else {
+                assert!(bubble.x1 <= switch.x0 + 0.5, "{width}: tooltip overlaps switch: {bubble:?} {switch:?}");
+            }
+        }
+
+        // Below 75% UI scaling, CPUI's unscaled switch must still stay inside the row's right edge.
+        for scale in [40_i64, 60, 75, 100, 150] {
+            let scaled = SegalTheme::dark_studio().with_ui_scaling(scale);
+            assert!(compact_control_slot_width(&scaled) >= COMPACT_CONTROL_MIN_WIDTH);
+            let mut target = Offscreen::with_fonts(870.0, 400.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(scaled.to_cpui_theme());
+            let mut app = ToggleHarness { theme: scaled, on: false, row_rect: Rect::default() };
+            let t0 = Instant::now();
+            for step in 1..=4_u64 {
+                ctx.input.time = Some(t0 + Duration::from_millis(step * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(HEADING)).expect("switch");
+            let row_right = f64::from(app.row_rect.x + app.row_rect.w);
+            assert!(
+                switch.x1 <= row_right + 0.5,
+                "scale={scale}: switch overflowed row right edge: {switch:?} vs row_right={row_right}"
+            );
         }
     }
 }

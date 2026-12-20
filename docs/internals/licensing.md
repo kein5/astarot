@@ -11,7 +11,7 @@ On 2026-10-31, `v0.1.0-beta.1` (a prerelease) was published. The Linux release p
 |---|---|---|
 | VRCT code | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | Keep the MIT attribution |
 | Upstream OCR detection weights | [Model license](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | Excluded from the fork's artifacts. Also deleted from the repository in 0.2.0 (it remains in commits up to 0.1.0) |
-| speech.cpp | [MIT of the verified v0.19.0](https://github.com/nyosegawa/speech.cpp/blob/v0.19.0/LICENSE) | After approval on 2026-10-29, the release component with the pinned CPU/Vulkan executables and the dependency notices was built and verified. It is bundled in the Linux release packages and was published in 0.1.0-beta.1. Updated to 0.11.0 on 2026-11-15, to 0.11.2 on 2026-11-22, to 0.11.4 on 2026-12-03, to 0.15.0 on 2026-12-09, to 0.16.0 on 2026-12-11, to 0.18.0 on 2026-12-14, to 0.18.1 on 2026-12-15 and to 0.19.0 on 2026-12-18. See the additions below |
+| speech.cpp | [MIT of the verified v0.20.0](https://github.com/nyosegawa/speech.cpp/blob/v0.20.0/LICENSE) | After approval on 2026-10-29, the release component with the pinned CPU/Vulkan executables and the dependency notices was built and verified. It is bundled in the Linux release packages and was published in 0.1.0-beta.1. Updated to 0.11.0 on 2026-11-15, to 0.11.2 on 2026-11-22, to 0.11.4 on 2026-12-03, to 0.15.0 on 2026-12-09, to 0.16.0 on 2026-12-11, to 0.18.0 on 2026-12-14, to 0.18.1 on 2026-12-15, to 0.19.0 on 2026-12-18 and to 0.20.0 on 2026-12-20. See the additions below |
 | Irodori-TTS v4.1 Small MF | [Model card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | Japanese only. Besides the MIT notice, checked the statements that the person whose voice is used must give explicit consent and that impersonation and misinformation are prohibited. Only voices that the user manages are used |
 | Irodori-TTS Large | [Model description](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Do not confuse its conditions with those of Small. Not bundled or verified this time |
 | Qwen3-TTS | [Model description](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | Record the conditions and hash of the weights the user chooses when they are installed on a real machine. No models downloaded |
@@ -659,6 +659,12 @@ On 2026-12-09, the model cards at the pinned revisions and the Hugging Face API 
 
 Each Cohere model has five entries, one per type of speech.cpp's catalog, with the sizes and SHA-256 that speech.cpp 0.15.0 lists. Irodori-TTS v5 has only the Q8_0 file that the name fetches (1,658,369,632 bytes, SHA-256 `b7e32a22…`), as the other Irodori entries offer one or two types, and the v4.1 entries stay. Aratako publishes v5 only as v5-Small: `Aratako/Irodori-TTS-v5` does not exist on Hugging Face, so there was no larger v5 to review. None of the three is chosen by default or recommended in place of another model; that is left to a decision (the pull request of this update). `haru-122b-preview` was not reviewed, as ADR-018 records.
 
+## speech.cpp 0.20.0 (2026-12-20)
+
+The decision on 2026-12-20 waived the 14-day wait for [speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0) alone (commit `f1e4765a8d2d4c73f5393df331561af8be32b3f4`). The SHA-256 hashes of all three ZIPs matched the release checksums. The MIT license, vendored libraries and GGML revision are unchanged from 0.19.0, but all twelve Windows GGML DLLs have new hashes. The app offers no new models.
+
+Third Intelligence released Haas-ja v1.5 under Apache-2.0. The [license review](../../licenses/speechcpp-models/NOTICE.md) covers all five GGUF files and records the unresolved training data terms for ReDimNet2-B6. Ordinary recognition does not use that network.
+
 ## speech.cpp 0.19.0 (2026-12-18)
 
 DeNA's Irodori-TTS v5 Small PDD4 and PDD2, their codec and both distilled decoders use MIT. The codec base uses Apache-2.0. Only Q8_0 of the [reviewed GGUF revisions](../../licenses/speechcpp-models/NOTICE.md) is offered, without login and by download only. The providers prohibit impersonation without permission and misleading synthetic speech.
@@ -946,6 +952,8 @@ On 2026-12-15 ASTAROT copied that revision's source, test data and MIT license i
 
 On 2026-12-18 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.0. All three still use Apache-2.0. The renderer now also uses x11rb 0.13.2, already in the lockfile.
 
+On 2026-12-21 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.2 (Apache-2.0). The X11 input method uses zed-xim 0.4.0-zed. Two of its dependencies, xim-ctext 0.3.0 and xim-parser 0.2.2, omit the MIT license text from their packages. The [license register](../../licenses/rust/supplements.json) links to the text at each published revision. The build also uses tiny-keccak 2.0.2 (CC0-1.0) through const-random-macro.
+
 ## Rust licenses by app (2026-12-13)
 
 `tools/rust_licenses.py` collects the license texts for the app the package carries and for both workers. The default is CPUI. When building the older Tauri app, `tools/build_linux.py --app tauri` and `tools/build.bat --tauri` pass `--app tauri` to the collector. This replaces the combined list described above. A missing license text still stops the build.
@@ -975,7 +983,7 @@ The desktop executable renders a local VRM in a child process with Bevy 0.20.0, 
 |---|---|---|
 | VRCTコード | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | MIT帰属を維持 |
 | upstream OCR検出重み | [モデルライセンス](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | fork成果物から除外。0.2.0でリポジトリからも削除（0.1.0までのコミットには残る） |
-| speech.cpp | [検証済みv0.19.0のMIT](https://github.com/nyosegawa/speech.cpp/blob/v0.19.0/LICENSE) | 2026-10-29承認後、固定CPU/Vulkan実行ファイルと依存通知の配布部品を作成・検証。Linux配布物に同梱し、0.1.0-beta.1で公開。2026-11-15に0.11.0、2026-11-22に0.11.2へ、2026-12-03に0.11.4へ、2026-12-09に0.15.0へ、2026-12-11に0.16.0へ、2026-12-14に0.18.0へ、2026-12-15に0.18.1へ、2026-12-18に0.19.0へ更新。下記追記参照 |
+| speech.cpp | [検証済みv0.20.0のMIT](https://github.com/nyosegawa/speech.cpp/blob/v0.20.0/LICENSE) | 2026-10-29承認後、固定CPU/Vulkan実行ファイルと依存通知の配布部品を作成・検証。Linux配布物に同梱し、0.1.0-beta.1で公開。2026-11-15に0.11.0、2026-11-22に0.11.2へ、2026-12-03に0.11.4へ、2026-12-09に0.15.0へ、2026-12-11に0.16.0へ、2026-12-14に0.18.0へ、2026-12-15に0.18.1へ、2026-12-18に0.19.0へ、2026-12-20に0.20.0へ更新。下記追記参照 |
 | Irodori-TTS v4.1 Small MF | [モデルカード](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | 日本語のみ。MIT表示に加え、声の本人の明示同意・なりすまし/誤情報禁止の記載を確認。ユーザー管理のvoiceだけ利用 |
 | Irodori-TTS Large | [モデル説明](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Smallと条件を混同しない。今回は同梱・検証なし |
 | Qwen3-TTS | [モデル説明](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | ユーザーが選んだ重みの条件・hashを実機導入時に記録。モデル取得なし |
@@ -1622,6 +1630,12 @@ speech.cpp 0.15.0への更新にあわせて、そのカタログに増えたモ
 
 Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き、大きさとSHA-256はspeech.cpp 0.15.0の示す値である。Irodori-TTS v5は、ほかのIrodoriの項目が1〜2種類であるのに合わせて、名前が取得するQ8_0のファイル（1,658,369,632バイト、SHA-256は`b7e32a22…`）だけを置き、v4.1の項目は残す。Aratakoがv5を公開しているのはv5-Smallだけで、Hugging Faceに`Aratako/Irodori-TTS-v5`はないので、大きいv5は審査の対象がなかった。3つとも既定にはせず、ほかのモデルの代わりにも勧めない。それはこの更新のプルリクエストで判断を待つ。`haru-122b-preview`は、ADR-018にあるとおり審査していない。
 
+## speech.cpp 0.20.0（2026-12-20）
+
+2026-12-20の決定により、[speech.cpp 0.20.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.0)（コミット`f1e4765a8d2d4c73f5393df331561af8be32b3f4`）に限り、公開から14日を待たずに採用した。3種類のZIPのSHA-256は公式のチェックサムと一致した。MITライセンス、ソースに含まれるライブラリ、GGMLのリビジョンは0.19.0と同じだが、Windows用のGGMLのDLLは12本ともハッシュが変わった。アプリで取得できるモデルに変更はない。
+
+Third IntelligenceはHaas-ja v1.5をApache-2.0で公開した。GGUF全5種類を[台帳](../../licenses/speechcpp-models/NOTICE.md)に載せた。通常の認識では話者網ReDimNet2-B6を使わない。学習データの条件は未確認と記録した。
+
 ## speech.cpp 0.19.0（2026-12-18）
 
 DeNAのIrodori-TTS v5 Small PDD4とPDD2、codec、同梱の蒸留デコーダー2種類はMIT、codecの基盤はApache-2.0。取得するのは[確認した版のGGUF](../../licenses/speechcpp-models/NOTICE.md)のQ8_0だけで、アプリには同梱しない。どちらもログインは不要。本人の許可を得ない声の模倣と人を欺く音声の生成を提供者が禁じている。
@@ -1908,6 +1922,8 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 2026-12-15に同じ版のソース、テストデータ、MITライセンスを`native/segal-cpui`に取り込みました。ライセンスとCPUIの依存指定はワークスペースから引き継ぎます。パスで参照するようになっても配布物にSegalのライセンスを同梱します。CPUI、cpui-icons、cpui-renderの0.3.0は引き続きApache-2.0です。
 
 2026-12-18にcpui、cpui-icons、cpui-renderを0.4.0に更新しました。3つとも引き続きApache-2.0です。描画を担うcpui-renderも、すでにロックファイルにあるx11rb 0.13.2を使うようになりました。
+
+2026-12-21にcpui、cpui-icons、cpui-renderを0.4.2に更新しました。3つともApache-2.0です。X11の文字入力にはzed-xim 0.4.0-zedを使います。依存先のxim-ctext 0.3.0とxim-parser 0.2.2にはMITライセンスの本文が入っていないため、[台帳](../../licenses/rust/supplements.json)に各公開版の原文へのリンクを記録しました。ビルド時にはconst-random-macroを通じてtiny-keccak 2.0.2（CC0-1.0）も使います。
 
 ## アプリごとのRustのライセンス（2026-12-13）
 

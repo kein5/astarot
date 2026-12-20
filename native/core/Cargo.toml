@@ -20,6 +20,7 @@ pipewire = ["astarot-audio-routing/pipewire", "astarot-transcription/pipewire"]
 onnx-translation = ["dep:astarot-translate-onnx"]
 
 [dependencies]
+sha2 = { workspace = true }
 astarot-platform = { path = "../platform" }
 astarot-talk-ai = { path = "../talk-ai" }
 image = { workspace = true, features = ["jpeg"] }
@@ -115,6 +116,7 @@ windows = { workspace = true, features = [
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+astarot-transcription = { path = "../transcription", features = ["test-worker-slot"] }
 # Property-based tests of the pure parts (#550): the normalizers of the saved settings.
 proptest = { workspace = true, features = ["std"] }
 # Certificates for the WebSocket TLS settings are made at test time; no key is committed.

@@ -17,6 +17,7 @@ use astarot_core::config::{Config, MessageAffixes, MessageFormat, Setting, Setti
 use astarot_core::controller::messages::format_message;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::others::{self as text, message_format_common as format_text};
+use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, IconName, Rect, Sizing, Style, Ui};
 use segal_cpui::{SegalTheme, fold, group, separator};
@@ -517,6 +518,7 @@ impl FormatEditor {
                             ui.text(&name).text_size(small).text_color(quiet);
                             let response = ui
                                 .text_input(value)
+                                .placeholder(tr!(placeholder_text::MESSAGE_FORMAT_NOTHING))
                                 .w_fill()
                                 .disabled(disabled)
                                 .aria_label(&name)

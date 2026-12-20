@@ -595,3 +595,28 @@ fn real_tracker_change_reaches_the_default_speaker() {
     assert_eq!(manager.default_speaker_device().endpoint_id.as_deref(), Some("b"));
     shutdown(&manager);
 }
+
+#[test]
+fn the_first_pass_reports_only_the_current_lists_once() {
+    for replacement in [None, Some("original"), Some("replacement")] {
+        let backend = Arc::new(FakeBackend::new(true));
+        let lists = |id: &str| one_device_lists(&Device { name: "USB".into(), endpoint_id: Some(id.into()), ..Device::default() });
+        backend.set_enumerate(move || lists("original"));
+        let manager = DeviceManager::new(backend.clone(), Arc::new(Quiet::default()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let calls = seen.clone();
+        let weak = Arc::downgrade(&manager);
+        manager.update_callbacks(|callbacks| {
+            callbacks.speaker_device_list = Some(Arc::new(move || {
+                lock(&calls).push(weak.upgrade().unwrap().speaker_devices()[0].endpoint_id.clone());
+            }));
+        });
+        backend.set_enumerate(move || replacement.map_or_else(RawLists::none, lists));
+        for _ in 0..2 {
+            manager.update();
+            manager.apply_device_diffs();
+            manager.notice_update_devices();
+        }
+        assert_eq!(*lock(&seen), [replacement.map(str::to_owned)]);
+    }
+}
