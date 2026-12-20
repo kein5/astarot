@@ -22,12 +22,14 @@ mod color;
 #[cfg(test)]
 mod rules;
 pub mod components;
+pub mod setting_surface;
 pub mod fonts;
 pub mod node_card;
 pub mod themes;
 pub mod title_bar;
 pub mod tokens;
 pub mod widgets;
+pub mod compact_text;
 
 pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, RowDescription, lead_description, restart_offer, section_header, setting_group,

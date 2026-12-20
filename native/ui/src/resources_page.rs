@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::readiness::Feature as CoreFeature;
-use astarot_core::controller::resource_budget::{CpuLoad, Load, Outlook, Resource, SafeModeHoldRecord};
+use astarot_core::controller::resource_budget::{
+    CpuLoad, Load, Outlook, Resource, SafeModeHoldRecord,
+};
 use astarot_core::gpu_memory::AppUsage;
 use astarot_core::process_usage::CpuShare;
 use astarot_i18n::keys::config_page::advanced_settings as adv_text;
@@ -24,7 +26,8 @@ use astarot_i18n::keys::{resource_forecast as forecast_text, resource_usage as u
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, separator, setting_group, status_readout, tint_over};
+use segal_cpui::setting_surface::{setting_group, setting_surface};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout, tint_over};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -38,9 +41,6 @@ use crate::settings_frame::{PageId, PageUi, sections};
 /// Strictly longer than `astarot_core::controller::gpu_memory::REFRESH` (1500 ms) so each tick
 /// starts at most one background OS/GPU reading and keeps polling overhead negligible.
 pub const POLL_EVERY: Duration = Duration::from_millis(2000);
-
-/// Faster re-check while the first measurement or hardware size read is still in flight.
-const MEASURING_POLL_EVERY: Duration = Duration::from_millis(250);
 
 /// Valid reserve deductions in GiB (0..=8), matching `advanced_page.rs`.
 const BUDGET_DEDUCTIONS_GIB: [i64; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -123,7 +123,15 @@ impl UsageReading {
             Some("nearly_full") => Some(UsageLevel::NearlyFull),
             _ => None,
         };
-        Self { state, age_ms, gpu_name, vram, ram, cpu, level }
+        Self {
+            state,
+            age_ms,
+            gpu_name,
+            vram,
+            ram,
+            cpu,
+            level,
+        }
     }
 }
 
@@ -211,7 +219,7 @@ impl ResourcesPage {
     }
 
     /// Called while the page is visible. Polls `/get/data/resource_usage` at most once per
-    /// [`POLL_EVERY`] (or [`MEASURING_POLL_EVERY`] before the first sample finishes) and returns
+    /// [`POLL_EVERY`] and returns
     /// how long until the next poll is due.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         if self.test_snapshot.is_some() {
@@ -221,26 +229,34 @@ impl ResourcesPage {
         if !link.is_ready() {
             return None;
         }
-        if let Some(reply) = self.usage_read.poll(link)
-            && let Ok(value) = reply.outcome
-        {
-            self.usage = UsageReading::parse(&value);
+        if let Some(reply) = self.usage_read.poll(link) {
+            self.usage = match reply.outcome {
+                Ok(value) => UsageReading::parse(&value),
+                Err(_) => UsageReading {
+                    state: UsageState::Failed,
+                    ..Default::default()
+                },
+            };
         }
-        let measuring = self.usage.state == UsageState::Measuring || link.backend().core().cached_memory_sizes().is_none();
-        let every = if measuring { MEASURING_POLL_EVERY } else { POLL_EVERY };
-        let due = self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every);
+        let every = POLL_EVERY;
+        let due = self
+            .asked
+            .is_none_or(|asked| now.saturating_duration_since(asked) >= every);
         if due && !self.usage_read.is_pending() {
             self.asked = Some(now);
-            self.usage_read.send(link, &endpoint::get_data("resource_usage"), None);
+            self.usage_read
+                .send(link, &endpoint::get_data("resource_usage"), None);
         }
         if self.usage_read.is_pending() && due {
             return Some(every);
         }
-        Some(self.asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now)))
+        Some(self.asked.map_or(Duration::ZERO, |asked| {
+            (asked + every).saturating_duration_since(now)
+        }))
     }
 
     /// Called when the user navigates away from the Resources page, hides the window to tray, or
-    /// minimizes it. Cancels any pending request so zero measurements run in the background.
+    /// minimizes it. Drops the pending reply and stops scheduling new measurements.
     pub fn left(&mut self) {
         self.usage_read.cancel();
         self.asked = None;
@@ -254,7 +270,12 @@ impl ResourcesPage {
         let safe_mode = config.read(keys::SAFE_MODE);
         let deduction_gib = config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
         let Some(link) = link.filter(|link| link.is_ready()) else {
-            return ResourcesSnapshot { safe_mode, deduction_gib, usage: self.usage.clone(), ..ResourcesSnapshot::default() };
+            return ResourcesSnapshot {
+                safe_mode,
+                deduction_gib,
+                usage: self.usage.clone(),
+                ..ResourcesSnapshot::default()
+            };
         };
         let core = link.backend().core();
         let outlook = core.resource_outlook();
@@ -290,7 +311,9 @@ impl ResourcesPage {
 
         // Clear stale preview if that feature was turned on meanwhile.
         if let Some(preview) = self.preview
-            && snap.outlook.is_some_and(|outlook| outlook.on[feature_index(preview)])
+            && snap
+                .outlook
+                .is_some_and(|outlook| outlook.on[feature_index(preview)])
         {
             self.preview = None;
         }
@@ -301,42 +324,57 @@ impl ResourcesPage {
         page.section(ui, sections::RESOURCES_SAFE_MODE, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_SAFE_MODE).to_string(), |ui| {
                 show_status_strip(ui, theme, &snap);
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::SAFE_MODE,
-                        label: adv_text::safe_mode::LABEL,
-                        description: Some(adv_text::safe_mode::DESC),
-                        on: snap.safe_mode,
-                        name: "safe_mode",
-                        blocked: None,
-                    },
-                );
+                if snap.safe_mode {
+                    ui.text(tr!(text::BUDGET_RULE))
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.text);
+                }
+                setting_surface(ui, theme, |ui| {
+                    switch_row(
+                        ui,
+                        theme,
+                        page,
+                        &mut self.writes,
+                        link,
+                        SwitchRow {
+                            id: rows::SAFE_MODE,
+                            label: adv_text::safe_mode::LABEL,
+                            description: Some(adv_text::safe_mode::DESC),
+                            on: snap.safe_mode,
+                            name: "safe_mode",
+                            blocked: None,
+                        },
+                    );
+                });
                 let options: Vec<(String, String)> = BUDGET_DEDUCTIONS_GIB
                     .iter()
-                    .map(|&gib| (gib.to_string(), tr!(adv_text::resource_budget_deduction::OPTION, gib = gib).to_string()))
+                    .map(|&gib| {
+                        (
+                            gib.to_string(),
+                            tr!(adv_text::resource_budget_deduction::OPTION, gib = gib).to_string(),
+                        )
+                    })
                     .collect();
                 let saved_str = snap.deduction_gib.to_string();
-                if let Some(chosen) = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow {
-                        id: rows::BUDGET_DEDUCTION,
-                        label: adv_text::resource_budget_deduction::LABEL,
-                        description: Some(adv_text::resource_budget_deduction::DESC),
-                        value: &saved_str,
-                        options: &options,
-                        disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
-                        refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
-                    },
-                ) {
-                    deduction_chosen = chosen.parse::<i64>().ok();
-                }
+                setting_surface(ui, theme, |ui| {
+                    if let Some(chosen) = choice_row(
+                        ui,
+                        theme,
+                        page,
+                        ChoiceRow {
+                            id: rows::BUDGET_DEDUCTION,
+                            label: adv_text::resource_budget_deduction::LABEL,
+                            description: Some(adv_text::resource_budget_deduction::DESC),
+                            value: &saved_str,
+                            options: &options,
+                            disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
+                            refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
+                            blocked: None,
+                        },
+                    ) {
+                        deduction_chosen = chosen.parse::<i64>().ok();
+                    }
+                });
             });
         });
 
@@ -390,9 +428,21 @@ impl ResourcesPage {
 /// Top summary bar: overall budget health pill, GPU name, CPU share, and live-poll note tooltip.
 fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
     let (tone, badge_text, note_text) = match snap.usage.state {
-        UsageState::Measuring => (ReadoutTone::Info, usage_text::state::MEASURING.to_string(), None),
-        UsageState::Unsupported => (ReadoutTone::Warning, usage_text::state::UNSUPPORTED.to_string(), None),
-        UsageState::Failed => (ReadoutTone::Failed, usage_text::state::FAILED.to_string(), None),
+        UsageState::Measuring => (
+            ReadoutTone::Info,
+            usage_text::state::MEASURING.to_string(),
+            None,
+        ),
+        UsageState::Unsupported => (
+            ReadoutTone::Warning,
+            usage_text::state::UNSUPPORTED.to_string(),
+            None,
+        ),
+        UsageState::Failed => (
+            ReadoutTone::Failed,
+            usage_text::state::FAILED.to_string(),
+            None,
+        ),
         UsageState::Ready => match snap.usage.level {
             Some(UsageLevel::NearlyFull) => (
                 ReadoutTone::Failed,
@@ -404,7 +454,15 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
                 usage_text::level::OVER_LINE.to_string(),
                 Some(usage_text::level_note::OVER_LINE.to_string()),
             ),
-            _ => (
+            _ if snap.usage.vram.as_ref().and_then(|m| m.used).is_none() => {
+                (ReadoutTone::Warning, text::GPU_UNKNOWN.to_string(), None)
+            }
+            None => (
+                ReadoutTone::Info,
+                usage_text::state::MEASURING.to_string(),
+                None,
+            ),
+            Some(UsageLevel::Within) => (
                 ReadoutTone::Info,
                 usage_text::level::WITHIN.to_string(),
                 Some(usage_text::level_note::WITHIN.to_string()),
@@ -413,90 +471,103 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
     };
 
     let (fg, bg) = match tone {
-        ReadoutTone::Info | ReadoutTone::Active => (theme.palette.state_active, tint_over(theme.palette.highlight_tint, theme.palette.surface)),
-        ReadoutTone::Warning => (theme.palette.state_warning, tint_over(theme.palette.warning_tint, theme.palette.surface)),
-        ReadoutTone::Failed => (theme.palette.state_failed, tint_over(theme.palette.failed_tint, theme.palette.surface)),
+        ReadoutTone::Info | ReadoutTone::Active => {
+            (theme.palette.secondary_text, theme.palette.surface)
+        }
+        ReadoutTone::Warning => (
+            theme.palette.state_warning,
+            tint_over(theme.palette.warning_tint, theme.palette.surface),
+        ),
+        ReadoutTone::Failed => (
+            theme.palette.state_failed,
+            tint_over(theme.palette.failed_tint, theme.palette.surface),
+        ),
     };
 
-    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-        ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let (_, badge) = ui
-                .row()
-                .bg(bg)
-                .border(1.0, fg.alpha(0.45))
-                .rounded(theme.radii.small)
-                .px(theme.spacing.small)
-                .py(theme.spacing.xsmall)
-                .gap(theme.spacing.xsmall)
+    ui.row()
+        .w_fill()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.small)
+        .children(|ui| {
+            ui.row()
+                .flex_wrap()
                 .items_center()
-                .children_with_response(|ui| {
-                    let icon = match tone {
-                        ReadoutTone::Info | ReadoutTone::Active => IconName::ShieldCheck,
-                        ReadoutTone::Warning | ReadoutTone::Failed => IconName::Warning,
-                    };
-                    ui.icon(icon).size(theme.typography.description).text_color(fg);
-                    ui.text(&badge_text)
-                        .text_size(theme.typography.description)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg);
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    let (_, badge) = ui
+                        .row()
+                        .bg(bg)
+                        .rounded(theme.radii.small)
+                        .px(theme.spacing.small)
+                        .py(theme.spacing.xsmall)
+                        .gap(theme.spacing.xsmall)
+                        .items_center()
+                        .children_with_response(|ui| {
+                            let icon = match tone {
+                                ReadoutTone::Info | ReadoutTone::Active => IconName::ShieldCheck,
+                                ReadoutTone::Warning | ReadoutTone::Failed => IconName::Warning,
+                            };
+                            ui.icon(icon)
+                                .size(theme.typography.description)
+                                .text_color(fg);
+                            ui.text(&badge_text)
+                                .text_size(theme.typography.description)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg);
+                        });
+                    if let Some(note) = &note_text {
+                        ui.tooltip(&badge, note);
+                    }
+                    if !snap.safe_mode {
+                        let (_, pill) = ui
+                            .row()
+                            .bg(theme.palette.surface_elevated)
+                            .rounded(theme.radii.small)
+                            .px(theme.spacing.small)
+                            .py(theme.spacing.xsmall)
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui.text(tr!(text::SAFE_MODE_OFF))
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text);
+                            });
+                        ui.tooltip(&pill, tr!(text::HOLDS_OFF_NOTE));
+                    }
                 });
-            if let Some(note) = &note_text {
-                ui.tooltip(&badge, note);
-            }
-            if !snap.safe_mode {
-                let (_, pill) = ui
-                    .row()
-                    .bg(theme.palette.surface_elevated)
-                    .border(1.0, theme.palette.border)
-                    .rounded(theme.radii.small)
-                    .px(theme.spacing.small)
-                    .py(theme.spacing.xsmall)
-                    .items_center()
-                    .children_with_response(|ui| {
-                        ui.text(tr!(text::SAFE_MODE_OFF))
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                    });
-                ui.tooltip(&pill, tr!(text::HOLDS_OFF_NOTE));
-            }
-        });
 
-        ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            if let Some(gpu) = &snap.usage.gpu_name {
-                ui.text(gpu)
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-            }
-            let cpu_words = match snap.usage.cpu {
-                Some(cpu) => tr!(text::CPU_SUMMARY, percent = format!("{:.1}", cpu.total())).to_string(),
-                None => text::CPU_WAITING.to_string(),
-            };
-            let cpu_resp = ui
-                .text(&cpu_words)
-                .mono()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text)
-                .response();
-            if let Some(cpu) = snap.usage.cpu {
-                let breakdown = tr!(
-                    text::CPU_BREAKDOWN,
-                    speech = format!("{:.1}", cpu.speech),
-                    conversion = format!("{:.1}", cpu.conversion),
-                    other = format!("{:.1}", cpu.other)
-                )
-                .to_string();
-                ui.tooltip(&cpu_resp, &breakdown);
-            }
-            let info_resp = ui
-                .canvas(16.0, 16.0)
-                .aria_role(Role::Label)
-                .aria_label(tr!(text::LIVE_HINT))
-                .paint(|p| {
-                    p.icon(IconName::Info, Rect::new(0.0, 0.0, 16.0, 16.0), theme.palette.description_text);
+            ui.row()
+                .flex_wrap()
+                .items_center()
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    if let Some(gpu) = &snap.usage.gpu_name {
+                        let width = ui.available_width().clamp(140., 260.);
+                        ui.column().w(width).children(|ui| {
+                            segal_cpui::compact_text::identifier_label(
+                                ui,
+                                "gpu-name",
+                                gpu,
+                                Font::ui(theme.typography.description),
+                                theme.palette.secondary_text,
+                            );
+                        });
+                    }
+                    let info_resp = ui
+                        .canvas(16.0, 16.0)
+                        .aria_role(Role::Label)
+                        .aria_label(tr!(text::LIVE_HINT))
+                        .paint(|p| {
+                            p.icon(
+                                IconName::Info,
+                                Rect::new(0.0, 0.0, 16.0, 16.0),
+                                theme.palette.description_text,
+                            );
+                        });
+                    ui.tooltip(&info_resp, tr!(text::LIVE_HINT));
                 });
-            ui.tooltip(&info_resp, tr!(text::LIVE_HINT));
         });
-    });
 }
 
 /// Safe mode holds (live) + session hold history fold.
@@ -512,130 +583,177 @@ fn show_holds_section(
     let quiet = theme.palette.secondary_text;
 
     if !snap.safe_mode {
-        status_readout(ui, theme, ReadoutTone::Info, &text::HOLDS_OFF_NOTE.to_string());
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Info,
+            &text::HOLDS_OFF_NOTE.to_string(),
+        );
     } else if snap.held.is_empty() {
-        status_readout(ui, theme, ReadoutTone::Info, &text::HOLDS_NONE.to_string());
+        ui.text(tr!(text::HOLDS_NONE))
+            .text_size(small)
+            .text_color(quiet);
     } else {
         let active_names = active_feature_names(snap.outlook.as_ref());
-        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            for held in &snap.held {
-                let is_previewed = *preview == Some(held.feature);
-                let reason = match held.resource {
-                    Resource::Vram => tr!(
-                        text::HOLD_REASON_VRAM,
-                        predicted = format_bytes(Some(held.predicted_bytes)),
-                        limit = format_bytes(Some(held.limit_bytes))
-                    )
-                    .to_string(),
-                    Resource::Ram => tr!(
-                        text::HOLD_REASON_RAM,
-                        predicted = format_bytes(Some(held.predicted_bytes)),
-                        limit = format_bytes(Some(held.limit_bytes))
-                    )
-                    .to_string(),
-                };
-                let bg = tint_over(theme.palette.warning_tint, theme.palette.surface);
-                ui.column()
-                    .w_fill()
-                    .bg(bg)
-                    .border(1.0, theme.palette.state_warning.alpha(0.45))
-                    .rounded(theme.radii.control)
-                    .p(theme.spacing.small)
-                    .gap(theme.spacing.xsmall)
-                    .children(|ui| {
-                        ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-                            ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                                ui.icon(IconName::Warning)
-                                    .size(theme.typography.body)
-                                    .text_color(theme.palette.state_warning);
-                                ui.text(held.feature.label().to_string())
-                                    .text_size(theme.typography.body)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.palette.text);
-                                ui.text(tr!(text::HOLD_ADDS, amount = format_bytes(Some(held.adds_bytes))))
-                                    .mono()
-                                    .text_size(small)
-                                    .text_color(theme.palette.state_warning);
-                            });
-                            ui.row().flex_wrap().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                                let mut pressed = is_previewed;
-                                let label = if is_previewed { text::HOLD_PREVIEW_ON.to_string() } else { text::HOLD_PREVIEW_OFF.to_string() };
-                                let toggle = ui
-                                    .key(("hold-preview", held.feature.id()), |ui| {
-                                        ui.toggle(&mut pressed, &label).small().outline().response()
-                                    });
-                                page.tab_stop(&toggle);
-                                if toggle.clicked() {
-                                    *preview = if pressed { Some(held.feature) } else { None };
-                                }
-                                let open_btn = ui
-                                    .key(("hold-open", held.feature.id()), |ui| {
-                                        ui.button(tr!(text::HOLD_OPEN_SETTINGS)).small().outline().response()
-                                    });
-                                page.tab_stop(&open_btn);
-                                if open_btn.clicked() {
-                                    *action = Some(ResourcesAction::OpenPage(held.feature.page()));
-                                }
-                            });
-                        });
-                        ui.text(&reason).text_size(small).text_color(theme.palette.text);
-                        if !active_names.is_empty() {
-                            ui.text(tr!(text::HOLD_ACTIVE_ON, features = active_names.join(&usage_text::SEPARATOR.to_string())))
+        ui.column()
+            .w_fill()
+            .gap(theme.spacing.small)
+            .children(|ui| {
+                for held in &snap.held {
+                    let is_previewed = *preview == Some(held.feature);
+                    let reason = match held.resource {
+                        Resource::Vram => tr!(
+                            text::HOLD_REASON_VRAM,
+                            predicted = format_bytes(Some(held.predicted_bytes)),
+                            limit = format_bytes(Some(held.limit_bytes))
+                        )
+                        .to_string(),
+                        Resource::Ram => tr!(
+                            text::HOLD_REASON_RAM,
+                            predicted = format_bytes(Some(held.predicted_bytes)),
+                            limit = format_bytes(Some(held.limit_bytes))
+                        )
+                        .to_string(),
+                    };
+                    let bg = tint_over(theme.palette.warning_tint, theme.palette.surface);
+                    ui.column()
+                        .w_fill()
+                        .bg(bg)
+                        .rounded(theme.radii.control)
+                        .p(theme.spacing.small)
+                        .gap(theme.spacing.xsmall)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(theme.spacing.small)
+                                .children(|ui| {
+                                    ui.row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(theme.spacing.small)
+                                        .children(|ui| {
+                                            ui.icon(IconName::Warning)
+                                                .size(theme.typography.body)
+                                                .text_color(theme.palette.state_warning);
+                                            ui.text(held.feature.label().to_string())
+                                                .text_size(theme.typography.body)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.palette.text);
+                                            ui.text(tr!(
+                                                text::HOLD_ADDS,
+                                                amount = format_bytes(Some(held.adds_bytes))
+                                            ))
+                                            .mono()
+                                            .text_size(small)
+                                            .text_color(theme.palette.state_warning);
+                                        });
+                                    ui.row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(theme.spacing.xsmall)
+                                        .children(|ui| {
+                                            let mut pressed = is_previewed;
+                                            let label = if is_previewed {
+                                                text::HOLD_PREVIEW_ON.to_string()
+                                            } else {
+                                                text::HOLD_PREVIEW_OFF.to_string()
+                                            };
+                                            let toggle =
+                                                ui.key(("hold-preview", held.feature.id()), |ui| {
+                                                    ui.toggle(&mut pressed, &label)
+                                                        .small()
+                                                        .response()
+                                                });
+                                            page.tab_stop(&toggle);
+                                            if toggle.clicked() {
+                                                *preview =
+                                                    if pressed { Some(held.feature) } else { None };
+                                            }
+                                            let open_btn =
+                                                ui.key(("hold-open", held.feature.id()), |ui| {
+                                                    ui.button(tr!(text::HOLD_OPEN_SETTINGS))
+                                                        .ghost()
+                                                        .small()
+                                                        .response()
+                                                });
+                                            page.tab_stop(&open_btn);
+                                            if open_btn.clicked() {
+                                                *action = Some(ResourcesAction::OpenPage(
+                                                    held.feature.page(),
+                                                ));
+                                            }
+                                        });
+                                });
+                            ui.text(&reason)
+                                .text_size(small)
+                                .text_color(theme.palette.text);
+                            if !active_names.is_empty() {
+                                ui.text(tr!(
+                                    text::HOLD_ACTIVE_ON,
+                                    features =
+                                        active_names.join(&usage_text::SEPARATOR.to_string())
+                                ))
                                 .text_size(small)
                                 .text_color(quiet);
-                        }
-                    });
-            }
-        });
+                            }
+                        });
+                }
+            });
     }
 
     if !snap.hold_history.is_empty() {
         let count = snap.hold_history.len();
         let heading = tr!(text::HISTORY_FOLD, count = count).to_string();
         page.fold(ui, "safe_mode_hold_history", &heading, |ui, _page| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                for (idx, record) in snap.hold_history.iter().rev().enumerate() {
-                    if idx > 0 {
-                        separator(ui, theme);
+            ui.column()
+                .w_fill()
+                .gap(theme.spacing.xsmall)
+                .children(|ui| {
+                    for record in snap.hold_history.iter().rev() {
+                        let feature = from_core_feature(record.feature);
+                        let line = match record.resource {
+                            Resource::Vram => tr!(
+                                text::HISTORY_ITEM_VRAM,
+                                feature = feature.label().to_string(),
+                                predicted = format_bytes(Some(record.predicted_bytes)),
+                                limit = format_bytes(Some(record.limit_bytes)),
+                                reserve = record.deduction_gib
+                            )
+                            .to_string(),
+                            Resource::Ram => tr!(
+                                text::HISTORY_ITEM_RAM,
+                                feature = feature.label().to_string(),
+                                predicted = format_bytes(Some(record.predicted_bytes)),
+                                limit = format_bytes(Some(record.limit_bytes)),
+                                reserve = record.deduction_gib
+                            )
+                            .to_string(),
+                        };
+                        let measured_line =
+                            match (record.measured_app_bytes, record.measured_whole_bytes) {
+                                (Some(app), whole) => tr!(
+                                    text::HISTORY_MEASURED,
+                                    app = format_bytes(Some(app)),
+                                    whole = format_bytes(whole)
+                                )
+                                .to_string(),
+                                _ => text::HISTORY_MEASURED_NONE.to_string(),
+                            };
+                        ui.column()
+                            .w_fill()
+                            .py(theme.spacing.xsmall)
+                            .gap(2.0)
+                            .children(|ui| {
+                                ui.text(&line)
+                                    .text_size(small)
+                                    .text_color(theme.palette.text);
+                                ui.text(&measured_line).text_size(small).text_color(quiet);
+                            });
                     }
-                    let feature = from_core_feature(record.feature);
-                    let line = match record.resource {
-                        Resource::Vram => tr!(
-                            text::HISTORY_ITEM_VRAM,
-                            feature = feature.label().to_string(),
-                            predicted = format_bytes(Some(record.predicted_bytes)),
-                            limit = format_bytes(Some(record.limit_bytes)),
-                            reserve = record.deduction_gib
-                        )
-                        .to_string(),
-                        Resource::Ram => tr!(
-                            text::HISTORY_ITEM_RAM,
-                            feature = feature.label().to_string(),
-                            predicted = format_bytes(Some(record.predicted_bytes)),
-                            limit = format_bytes(Some(record.limit_bytes)),
-                            reserve = record.deduction_gib
-                        )
-                        .to_string(),
-                    };
-                    let measured_line = match (record.measured_app_bytes, record.measured_whole_bytes) {
-                        (Some(app), whole) => tr!(
-                            text::HISTORY_MEASURED,
-                            app = format_bytes(Some(app)),
-                            whole = format_bytes(whole)
-                        )
-                        .to_string(),
-                        _ => text::HISTORY_MEASURED_NONE.to_string(),
-                    };
-                    ui.column()
-                        .w_fill()
-                        .py(theme.spacing.xsmall)
-                        .gap(2.0)
-                        .children(|ui| {
-                            ui.text(&line).text_size(small).text_color(theme.palette.text);
-                            ui.text(&measured_line).text_size(small).text_color(quiet);
-                        });
-                }
-            });
+                });
         });
     }
 }
@@ -689,8 +807,13 @@ pub(crate) fn build_memory_graph(
         (Some(o), Resource::Ram) => (o.machine.ram, o.ram_limit),
         (None, _) => (None, None),
     };
-    let size = measured.and_then(|m| m.size).or(outlook_size).filter(|&s| s > 0)?;
-    let deduction_bytes = u64::try_from(snap.deduction_gib).unwrap_or(0).saturating_mul(GIB);
+    let size = measured
+        .and_then(|m| m.size)
+        .or(outlook_size)
+        .filter(|&s| s > 0)?;
+    let deduction_bytes = u64::try_from(snap.deduction_gib)
+        .unwrap_or(0)
+        .saturating_mul(GIB);
     let limit = measured
         .and_then(|m| m.line)
         .or(outlook_limit)
@@ -762,7 +885,10 @@ pub(crate) fn build_memory_graph(
                 estimate_has_unmeasured = true;
             }
             if !outlook.recognition_apart
-                && matches!(core_feature, CoreFeature::TranscriptionSend | CoreFeature::TranscriptionReceive)
+                && matches!(
+                    core_feature,
+                    CoreFeature::TranscriptionSend | CoreFeature::TranscriptionReceive
+                )
             {
                 if recognition_counted {
                     continue;
@@ -799,9 +925,14 @@ pub(crate) fn build_memory_graph(
                     let projected = estimate_total.saturating_add(adds);
                     preview_over_limit = projected > limit;
                     preview_segment = Some(BarSegment {
-                        label: tr!(text::PREVIEW_SEGMENT, name = feature.label().to_string()).to_string(),
+                        label: tr!(text::PREVIEW_SEGMENT, name = feature.label().to_string())
+                            .to_string(),
                         bytes: adds,
-                        color: if preview_over_limit { theme.palette.state_failed } else { theme.palette.primary_hover },
+                        color: if preview_over_limit {
+                            theme.palette.state_failed
+                        } else {
+                            theme.palette.primary_hover
+                        },
                         style: SegmentStyle::DashedPreview,
                     });
                 }
@@ -843,9 +974,22 @@ fn show_memory_graph(
     let Some(data) = build_memory_graph(snap, theme, resource, preview) else {
         if resource == Resource::Vram {
             if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
-                status_readout(ui, theme, ReadoutTone::Info, &usage_text::state::MEASURING.to_string());
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Info,
+                    &usage_text::state::MEASURING.to_string(),
+                );
+            } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none())
+                && snap.usage.gpu_name.is_none()
+            {
+                ui.text(tr!(text::NO_SEPARATE_GPU))
+                    .text_size(small)
+                    .text_color(quiet);
             } else {
-                status_readout(ui, theme, ReadoutTone::Info, &text::NO_SEPARATE_GPU.to_string());
+                ui.text(tr!(text::GPU_UNKNOWN))
+                    .text_size(small)
+                    .text_color(quiet);
             }
         } else {
             let msg = match snap.usage.state {
@@ -859,57 +1003,85 @@ fn show_memory_graph(
     };
 
     // Scale header: limit / total + badges for reloading (#2118) or unmeasured models.
-    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-        ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let scale_label = tr!(
-                text::BAR_SCALE,
-                limit = format_bytes(Some(data.limit)),
-                total = format_bytes(Some(data.size))
-            )
-            .to_string();
-            let scale_resp = ui.text(&scale_label).mono().text_size(small).text_color(theme.palette.text).response();
-            let scale_hint = tr!(text::BAR_SCALE_HINT, reserve = format_bytes(Some(data.reserve))).to_string();
-            ui.tooltip(&scale_resp, &scale_hint);
+    ui.row()
+        .w_fill()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.small)
+        .children(|ui| {
+            ui.row()
+                .flex_wrap()
+                .items_center()
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    let scale_label = tr!(
+                        text::BAR_SCALE,
+                        limit = format_bytes(Some(data.limit)),
+                        total = format_bytes(Some(data.size))
+                    )
+                    .to_string();
+                    let scale_resp = ui
+                        .text(&scale_label)
+                        .mono()
+                        .text_size(small)
+                        .text_color(theme.palette.text)
+                        .response();
+                    let scale_hint = tr!(
+                        text::BAR_SCALE_HINT,
+                        reserve = format_bytes(Some(data.reserve))
+                    )
+                    .to_string();
+                    ui.tooltip(&scale_resp, &scale_hint);
 
-            if data.reloading {
-                let (_, badge) = ui
-                    .row()
-                    .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
-                    .border(1.0, theme.palette.state_warning.alpha(0.5))
-                    .rounded(theme.radii.small)
-                    .px(6.0)
-                    .py(2.0)
-                    .items_center()
-                    .children_with_response(|ui| {
-                        ui.text(tr!(text::RELOADING_BADGE))
-                            .text_size(small)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.palette.state_warning);
-                    });
-                ui.tooltip(&badge, tr!(text::RELOADING_HINT));
-            }
-            if data.estimate_has_unmeasured {
-                let (_, badge) = ui
-                    .row()
-                    .bg(theme.palette.surface_elevated)
-                    .border(1.0, theme.palette.field_border.alpha(0.55))
-                    .rounded(theme.radii.small)
-                    .px(6.0)
-                    .py(2.0)
-                    .items_center()
-                    .children_with_response(|ui| {
-                        ui.text(tr!(text::UNMEASURED_BADGE)).text_size(small).text_color(quiet);
-                    });
-                ui.tooltip(&badge, tr!(text::UNMEASURED_HINT));
-            }
+                    if data.reloading {
+                        let (_, badge) = ui
+                            .row()
+                            .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
+                            .rounded(theme.radii.small)
+                            .px(6.0)
+                            .py(2.0)
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui.text(tr!(text::RELOADING_BADGE))
+                                    .text_size(small)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.palette.state_warning);
+                            });
+                        ui.tooltip(&badge, tr!(text::RELOADING_HINT));
+                    }
+                    if data.estimate_has_unmeasured {
+                        let (_, badge) = ui
+                            .row()
+                            .bg(theme.palette.surface_elevated)
+                            .rounded(theme.radii.small)
+                            .px(6.0)
+                            .py(2.0)
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui.text(tr!(text::UNMEASURED_BADGE))
+                                    .text_size(small)
+                                    .text_color(quiet);
+                            });
+                        ui.tooltip(&badge, tr!(text::UNMEASURED_HINT));
+                    }
+                });
+
+            let reserve_label =
+                tr!(text::BAR_RESERVE, amount = format_bytes(Some(data.reserve))).to_string();
+            ui.text(&reserve_label)
+                .mono()
+                .text_size(small)
+                .text_color(theme.palette.description_text);
         });
 
-        let reserve_label = tr!(text::BAR_RESERVE, amount = format_bytes(Some(data.reserve))).to_string();
-        ui.text(&reserve_label).mono().text_size(small).text_color(theme.palette.description_text);
-    });
-
-    if !data.actual_available && matches!(snap.usage.state, UsageState::Unsupported | UsageState::Failed) {
-        status_readout(ui, theme, ReadoutTone::Warning, &text::ACTUAL_UNAVAILABLE_NOTE.to_string());
+    if !data.actual_available && snap.usage.state != UsageState::Measuring {
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Warning,
+            &text::ACTUAL_UNAVAILABLE_NOTE.to_string(),
+        );
     }
 
     // Dual-track horizontal stacked bar canvas on a single shared 0 .. data.size scale.
@@ -926,8 +1098,8 @@ fn show_memory_graph(
     let canvas_aria = tr!(
         text::BAR_ARIA,
         memory = memory_name,
-        actual = actual_text,
-        estimate = estimate_text,
+        actual = actual_text.clone(),
+        estimate = estimate_text.clone(),
         limit = format_bytes(Some(data.limit)),
         total = format_bytes(Some(data.size))
     )
@@ -970,33 +1142,65 @@ fn show_memory_graph(
 
             // Track labels on left gutter (sans, aligned vertically).
             let label_font = Font::ui((11.5 * scale).round());
-            p.text(label_font, (0.0, y_actual + 3.0), &label_actual, theme.palette.text);
-            p.text(label_font, (0.0, y_estimate + 3.0), &label_estimate, theme.palette.secondary_text);
+            p.text(
+                label_font,
+                (0.0, y_actual + 3.0),
+                &label_actual,
+                theme.palette.text,
+            );
+            p.text(
+                label_font,
+                (0.0, y_estimate + 3.0),
+                &label_estimate,
+                theme.palette.secondary_text,
+            );
 
             // Track grooves + reserved tail hatching.
             for &y in &[y_actual, y_estimate] {
-                p.rounded(Rect::new(bar_x, y, bar_w, track_h), radius, theme.palette.track);
+                p.rounded(
+                    Rect::new(bar_x, y, bar_w, track_h),
+                    radius,
+                    theme.palette.track,
+                );
                 let reserve_w = (bar_x + bar_w - limit_x).max(0.0);
                 if reserve_w > 1.0 {
                     let reserve_rect = Rect::new(limit_x, y, reserve_w, track_h);
-                    p.rect(reserve_rect, theme.palette.state_warning.alpha(0.10));
-                    draw_hatch(p, reserve_rect, 8.0, theme.palette.state_warning.alpha(0.24));
+                    p.rect(reserve_rect, theme.palette.secondary_text.alpha(0.08));
+                    draw_hatch(
+                        p,
+                        reserve_rect,
+                        8.0,
+                        theme.palette.secondary_text.alpha(0.22),
+                    );
                 }
             }
 
             // Track 1: Actual measured segments.
             if data.actual_available {
-                draw_stacked_segments(p, bar_x, y_actual, bar_w, track_h, size_f, &data.actual_segments, theme.palette.canvas);
+                draw_stacked_segments(
+                    p,
+                    bar_x,
+                    y_actual,
+                    bar_w,
+                    track_h,
+                    size_f,
+                    &data.actual_segments,
+                    theme.palette.canvas,
+                );
                 if data.actual_app_total > data.limit {
                     let over_w = (to_w(data.actual_app_total) - (limit_x - bar_x)).max(2.0);
                     let over_x = limit_x.min(bar_x + bar_w - 2.0);
                     let clamped_w = over_w.min((bar_x + bar_w - over_x).max(0.0));
-                    p.rect(Rect::new(over_x, y_actual, clamped_w, 3.0), theme.palette.state_warning);
+                    p.rect(
+                        Rect::new(over_x, y_actual, clamped_w, 3.0),
+                        theme.palette.state_warning,
+                    );
                 }
             } else {
                 // Honest empty/unavailable track: subtle dashed outline, never faked 0 MB bar.
                 let mut border = Path::new();
-                border.move_to(bar_x + 1.0, y_actual + 1.0)
+                border
+                    .move_to(bar_x + 1.0, y_actual + 1.0)
                     .line_to(bar_x + bar_w - 1.0, y_actual + 1.0)
                     .line_to(bar_x + bar_w - 1.0, y_actual + track_h - 1.0)
                     .line_to(bar_x + 1.0, y_actual + track_h - 1.0)
@@ -1023,7 +1227,9 @@ fn show_memory_graph(
             if let Some(preview_seg) = &data.preview_segment {
                 let raw_w = to_w(preview_seg.bytes);
                 let avail_w = (bar_x + bar_w - est_end_x).max(0.0);
-                let seg_w = raw_w.min(avail_w).max(if avail_w >= 4.0 { 4.0 } else { avail_w });
+                let seg_w = raw_w
+                    .min(avail_w)
+                    .max(if avail_w >= 4.0 { 4.0 } else { avail_w });
                 if seg_w > 0.5 {
                     let rect = Rect::new(est_end_x, y_estimate, seg_w, track_h);
                     p.rect(rect, preview_seg.color.alpha(0.32));
@@ -1047,17 +1253,23 @@ fn show_memory_graph(
             let line_color = if data.preview_over_limit || data.actual_app_total > data.limit {
                 theme.palette.state_failed
             } else {
-                theme.palette.state_warning
+                theme.palette.secondary_text
             };
             let mut rule = Path::new();
-            rule.move_to(limit_x, top_ruler_h - 4.0).line_to(limit_x, y_estimate + track_h + 3.0);
+            rule.move_to(limit_x, top_ruler_h - 4.0)
+                .line_to(limit_x, y_estimate + track_h + 3.0);
             let dash = [4.0, 3.0];
-            p.stroke_path(&rule, StrokeStyle::new(2.0).cap(LineCap::Butt).dash(&dash, 0.0), line_color);
+            p.stroke_path(
+                &rule,
+                StrokeStyle::new(2.0).cap(LineCap::Butt).dash(&dash, 0.0),
+                line_color,
+            );
 
             // Budget limit label at top ruler, clamped inside canvas bounds.
             let ruler_font = Font::mono((11.0 * scale).round());
             let approx_w = (limit_tag.chars().count() as f32) * (6.8 * scale);
-            let tag_x = (limit_x - approx_w * 0.5).clamp(bar_x, (bar_x + bar_w - approx_w).max(bar_x));
+            let tag_x =
+                (limit_x - approx_w * 0.5).clamp(bar_x, (bar_x + bar_w - approx_w).max(bar_x));
             p.text(ruler_font, (tag_x, 2.0), &limit_tag, line_color);
 
             // Hit-test pointer against segments for precise hover tooltip.
@@ -1069,7 +1281,13 @@ fn show_memory_graph(
                 let ly = py - rect.y;
                 if lx >= bar_x && lx <= bar_x + bar_w {
                     if ly >= y_actual && ly <= y_actual + track_h && data.actual_available {
-                        hover_tip = hit_test_segment(lx - bar_x, bar_w, size_f, &data.actual_segments, data.size);
+                        hover_tip = hit_test_segment(
+                            lx - bar_x,
+                            bar_w,
+                            size_f,
+                            &data.actual_segments,
+                            data.size,
+                        );
                         if hover_tip.is_none()
                             && let Some(whole) = data.actual_whole_used
                         {
@@ -1091,7 +1309,8 @@ fn show_memory_graph(
                         if let Some(prev) = &data.preview_segment {
                             combined.push(prev.clone());
                         }
-                        hover_tip = hit_test_segment(lx - bar_x, bar_w, size_f, &combined, data.size);
+                        hover_tip =
+                            hit_test_segment(lx - bar_x, bar_w, size_f, &combined, data.size);
                     }
                 }
             }
@@ -1109,7 +1328,22 @@ fn show_memory_graph(
     }
 
     // Accessible wrapping legend & breakdown (visible without hover, readable by keyboard/AT).
-    show_memory_legend(ui, theme, &data);
+    let label = tr!(
+        text::BREAKDOWN,
+        actual = actual_text,
+        estimate = estimate_text
+    )
+    .to_string();
+    page.fold(
+        ui,
+        if resource == Resource::Vram {
+            "vram_detail"
+        } else {
+            "ram_detail"
+        },
+        &label,
+        |ui, _| show_memory_legend(ui, theme, &data),
+    );
 }
 
 fn draw_stacked_segments(
@@ -1130,7 +1364,9 @@ fn draw_stacked_segments(
         if remain <= 0.5 || raw_w <= 0.0 {
             break;
         }
-        let seg_w = raw_w.min(remain).max(if remain >= 2.0 { 2.0 } else { remain });
+        let seg_w = raw_w
+            .min(remain)
+            .max(if remain >= 2.0 { 2.0 } else { remain });
         let rect = Rect::new(cursor, y, seg_w, track_h);
         match seg.style {
             SegmentStyle::Solid => p.rect(rect, seg.color),
@@ -1162,7 +1398,13 @@ fn draw_hatch(p: &mut cpui::Painter<'_>, rect: Rect, step: f32, color: Color) {
     }
 }
 
-fn hit_test_segment(rel_x: f32, bar_w: f32, size_f: f64, segments: &[BarSegment], total: u64) -> Option<String> {
+fn hit_test_segment(
+    rel_x: f32,
+    bar_w: f32,
+    size_f: f64,
+    segments: &[BarSegment],
+    total: u64,
+) -> Option<String> {
     let mut cursor = 0.0f32;
     for seg in segments {
         let raw_w = ((seg.bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
@@ -1190,94 +1432,133 @@ fn show_memory_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphDat
     let small = theme.typography.description;
     let quiet = theme.palette.secondary_text;
 
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        // Actual breakdown chips.
-        ui.row().w_fill().flex_wrap().items_center().gap_x(theme.spacing.medium).gap_y(theme.spacing.xsmall).children(|ui| {
-            let actual_head = ui
-                .text(tr!(text::TRACK_ACTUAL))
-                .text_size(small)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.palette.text)
-                .response();
-            ui.tooltip(&actual_head, tr!(text::TRACK_ACTUAL_HINT));
-
-            if data.actual_available {
-                ui.row().items_center().gap(4.0).children(|ui| {
-                    ui.text(tr!(text::ASTAROT_TOTAL))
-                        .text_size(small)
-                        .text_color(theme.palette.secondary_text);
-                    ui.text(format_bytes(Some(data.actual_app_total)))
-                        .mono()
+    ui.column()
+        .w_fill()
+        .gap(theme.spacing.xsmall)
+        .children(|ui| {
+            // Actual breakdown chips.
+            ui.row()
+                .w_fill()
+                .flex_wrap()
+                .items_center()
+                .gap_x(theme.spacing.medium)
+                .gap_y(theme.spacing.xsmall)
+                .children(|ui| {
+                    let actual_head = ui
+                        .text(tr!(text::TRACK_ACTUAL))
                         .text_size(small)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.palette.text);
+                        .text_color(theme.palette.text)
+                        .response();
+                    ui.tooltip(&actual_head, tr!(text::TRACK_ACTUAL_HINT));
+
+                    if data.actual_available {
+                        ui.row().items_center().gap(4.0).children(|ui| {
+                            ui.text(tr!(text::ASTAROT_TOTAL))
+                                .text_size(small)
+                                .text_color(theme.palette.secondary_text);
+                            ui.text(format_bytes(Some(data.actual_app_total)))
+                                .mono()
+                                .text_size(small)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.palette.text);
+                        });
+                        for seg in &data.actual_segments {
+                            let hint = (seg.label == text::PART_OTHER.to_string())
+                                .then(|| text::PART_OTHER_HINT.to_string());
+                            let kind = match seg.style {
+                                SegmentStyle::Solid => SwatchKind::Solid,
+                                SegmentStyle::Hatched => SwatchKind::Hatched,
+                                SegmentStyle::DashedPreview => SwatchKind::Dashed,
+                            };
+                            legend_item(
+                                ui,
+                                theme,
+                                seg.color,
+                                kind,
+                                &seg.label,
+                                &format_bytes(Some(seg.bytes)),
+                                hint.as_deref(),
+                            );
+                        }
+                        if let Some(whole) = data.actual_whole_used {
+                            let free = data.size.saturating_sub(whole);
+                            legend_item(
+                                ui,
+                                theme,
+                                theme.palette.track,
+                                SwatchKind::Solid,
+                                &text::FREE_MEMORY.to_string(),
+                                &format_bytes(Some(free)),
+                                None,
+                            );
+                        }
+                    } else {
+                        ui.text("—").mono().text_size(small).text_color(quiet);
+                    }
+                    legend_item(
+                        ui,
+                        theme,
+                        theme.palette.state_warning,
+                        SwatchKind::Rule,
+                        &text::RESERVED_ZONE.to_string(),
+                        &format_bytes(Some(data.reserve)),
+                        None,
+                    );
                 });
-                for seg in &data.actual_segments {
-                    let hint = (seg.label == text::PART_OTHER.to_string()).then(|| text::PART_OTHER_HINT.to_string());
-                    let kind = match seg.style {
-                        SegmentStyle::Solid => SwatchKind::Solid,
-                        SegmentStyle::Hatched => SwatchKind::Hatched,
-                        SegmentStyle::DashedPreview => SwatchKind::Dashed,
-                    };
-                    legend_item(ui, theme, seg.color, kind, &seg.label, &format_bytes(Some(seg.bytes)), hint.as_deref());
-                }
-                if let Some(whole) = data.actual_whole_used {
-                    let free = data.size.saturating_sub(whole);
-                    legend_item(
-                        ui,
-                        theme,
-                        theme.palette.track,
-                        SwatchKind::Solid,
-                        &text::FREE_MEMORY.to_string(),
-                        &format_bytes(Some(free)),
-                        None,
-                    );
-                }
-            } else {
-                ui.text("—").mono().text_size(small).text_color(quiet);
-            }
-            legend_item(
-                ui,
-                theme,
-                theme.palette.state_warning,
-                SwatchKind::Rule,
-                &text::RESERVED_ZONE.to_string(),
-                &format_bytes(Some(data.reserve)),
-                None,
-            );
-        });
 
-        // Estimate breakdown chips.
-        ui.row().w_fill().flex_wrap().items_center().gap_x(theme.spacing.medium).gap_y(theme.spacing.xsmall).children(|ui| {
-            let est_head = ui
-                .text(tr!(text::TRACK_ESTIMATE))
-                .text_size(small)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(quiet)
-                .response();
-            ui.tooltip(&est_head, tr!(text::TRACK_ESTIMATE_HINT));
+            // Estimate breakdown chips.
+            ui.row()
+                .w_fill()
+                .flex_wrap()
+                .items_center()
+                .gap_x(theme.spacing.medium)
+                .gap_y(theme.spacing.xsmall)
+                .children(|ui| {
+                    let est_head = ui
+                        .text(tr!(text::TRACK_ESTIMATE))
+                        .text_size(small)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(quiet)
+                        .response();
+                    ui.tooltip(&est_head, tr!(text::TRACK_ESTIMATE_HINT));
 
-            if data.estimate_segments.is_empty() && data.preview_segment.is_none() {
-                ui.text(format_bytes(Some(0))).mono().text_size(small).text_color(quiet);
-            } else {
-                for seg in &data.estimate_segments {
-                    let kind = if seg.style == SegmentStyle::Hatched { SwatchKind::Hatched } else { SwatchKind::Solid };
-                    legend_item(ui, theme, seg.color, kind, &seg.label, &format_bytes(Some(seg.bytes)), None);
-                }
-                if let Some(prev) = &data.preview_segment {
-                    legend_item(
-                        ui,
-                        theme,
-                        prev.color,
-                        SwatchKind::Dashed,
-                        &prev.label,
-                        &format_bytes(Some(prev.bytes)),
-                        None,
-                    );
-                }
-            }
+                    if data.estimate_segments.is_empty() && data.preview_segment.is_none() {
+                        ui.text(format_bytes(Some(0)))
+                            .mono()
+                            .text_size(small)
+                            .text_color(quiet);
+                    } else {
+                        for seg in &data.estimate_segments {
+                            let kind = if seg.style == SegmentStyle::Hatched {
+                                SwatchKind::Hatched
+                            } else {
+                                SwatchKind::Solid
+                            };
+                            legend_item(
+                                ui,
+                                theme,
+                                seg.color,
+                                kind,
+                                &seg.label,
+                                &format_bytes(Some(seg.bytes)),
+                                None,
+                            );
+                        }
+                        if let Some(prev) = &data.preview_segment {
+                            legend_item(
+                                ui,
+                                theme,
+                                prev.color,
+                                SwatchKind::Dashed,
+                                &prev.label,
+                                &format_bytes(Some(prev.bytes)),
+                                None,
+                            );
+                        }
+                    }
+                });
         });
-    });
 }
 
 #[derive(Clone, Copy)]
@@ -1298,30 +1579,44 @@ fn legend_item(
     hint: Option<&str>,
 ) {
     let small = theme.typography.description;
-    let (_, resp) = ui.row().items_center().gap(5.0).children_with_response(|ui| {
-        ui.canvas(10.0, 10.0).paint(|p| match kind {
-            SwatchKind::Solid => {
-                p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
-            }
-            SwatchKind::Hatched => {
-                let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
-                p.rect(rect, color.alpha(0.32));
-                draw_hatch(p, rect, 4.0, color.alpha(0.85));
-            }
-            SwatchKind::Dashed => {
-                p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.28));
-                let mut border = Path::new();
-                border.move_to(1.0, 1.0).line_to(9.0, 1.0).line_to(9.0, 9.0).line_to(1.0, 9.0).close();
-                let dash = [3.0, 2.0];
-                p.stroke_path(&border, StrokeStyle::new(1.5).dash(&dash, 0.0), color);
-            }
-            SwatchKind::Rule => {
-                p.line((5.0, 0.0), (5.0, 10.0), 2.0, color);
-            }
+    let (_, resp) = ui
+        .row()
+        .items_center()
+        .gap(5.0)
+        .children_with_response(|ui| {
+            ui.canvas(10.0, 10.0).paint(|p| match kind {
+                SwatchKind::Solid => {
+                    p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
+                }
+                SwatchKind::Hatched => {
+                    let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+                    p.rect(rect, color.alpha(0.32));
+                    draw_hatch(p, rect, 4.0, color.alpha(0.85));
+                }
+                SwatchKind::Dashed => {
+                    p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.28));
+                    let mut border = Path::new();
+                    border
+                        .move_to(1.0, 1.0)
+                        .line_to(9.0, 1.0)
+                        .line_to(9.0, 9.0)
+                        .line_to(1.0, 9.0)
+                        .close();
+                    let dash = [3.0, 2.0];
+                    p.stroke_path(&border, StrokeStyle::new(1.5).dash(&dash, 0.0), color);
+                }
+                SwatchKind::Rule => {
+                    p.line((5.0, 0.0), (5.0, 10.0), 2.0, color);
+                }
+            });
+            ui.text(label)
+                .text_size(small)
+                .text_color(theme.palette.secondary_text);
+            ui.text(amount)
+                .mono()
+                .text_size(small)
+                .text_color(theme.palette.text);
         });
-        ui.text(label).text_size(small).text_color(theme.palette.secondary_text);
-        ui.text(amount).mono().text_size(small).text_color(theme.palette.text);
-    });
     if let Some(tip) = hint {
         ui.tooltip(&resp, tip);
     }
@@ -1340,33 +1635,50 @@ fn show_feature_breakdown(
     let quiet = theme.palette.secondary_text;
 
     let Some(outlook) = snap.outlook else {
-        status_readout(ui, theme, ReadoutTone::Info, &usage_text::state::MEASURING.to_string());
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Info,
+            &usage_text::state::MEASURING.to_string(),
+        );
         return;
     };
 
     let budget = outlook.budget();
     let any_active = outlook.on.iter().any(|&on| on);
     if !any_active && preview.is_none() {
-        ui.text(tr!(text::NO_ACTIVE_FEATURES)).text_size(small).text_color(quiet);
+        ui.text(tr!(text::NO_ACTIVE_FEATURES))
+            .text_size(small)
+            .text_color(quiet);
     }
     if let Some(active_preview) = *preview {
-        ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-            ui.text(tr!(text::PREVIEW_ACTIVE, feature = active_preview.label().to_string()))
+        ui.row()
+            .w_fill()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(theme.spacing.small)
+            .children(|ui| {
+                ui.text(tr!(
+                    text::PREVIEW_ACTIVE,
+                    feature = active_preview.label().to_string()
+                ))
                 .text_size(small)
                 .text_color(theme.palette.state_active);
-            let clear = ui.button(tr!(text::PREVIEW_CLEAR)).small().outline().response();
-            page.tab_stop(&clear);
-            if clear.clicked() {
-                *preview = None;
-            }
-        });
+                let clear = ui
+                    .button(tr!(text::PREVIEW_CLEAR))
+                    .ghost()
+                    .small()
+                    .response();
+                page.tab_stop(&clear);
+                if clear.clicked() {
+                    *preview = None;
+                }
+            });
     }
 
     ui.column().w_fill().gap(0.0).children(|ui| {
         for (idx, feature) in Feature::ALL.into_iter().enumerate() {
-            if idx > 0 {
-                separator(ui, theme);
-            }
             let core_feature = to_core_feature(feature);
             let on = outlook.on[idx];
             let pred = outlook.predictions[idx];
@@ -1407,7 +1719,9 @@ fn show_feature_breakdown(
                 format_bytes(Some(displayed_load.ram))
             };
             let cpu_str = cpu_level_words(pred.cpu);
-            let model_str = snap.model_labels[idx].clone().unwrap_or_else(|| text::MODEL_UNSET.to_string());
+            let model_str = snap.model_labels[idx]
+                .clone()
+                .unwrap_or_else(|| text::MODEL_UNSET.to_string());
             let selected = *preview == Some(feature);
             let color = feature_color(theme, feature);
 
@@ -1432,87 +1746,121 @@ fn show_feature_breakdown(
                 .py(theme.spacing.small)
                 .gap(theme.spacing.small);
             let row = if selected {
-                row.bg(tint_over(theme.palette.highlight_tint, theme.palette.surface))
-                    .border(1.0, theme.palette.primary.alpha(0.55))
+                row.bg(tint_over(
+                    theme.palette.highlight_tint,
+                    theme.palette.surface,
+                ))
             } else {
                 row
             };
 
-            row.children(|ui| {
-                // Left: swatch + feature name + model label + state tag.
-                ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                    ui.canvas(10.0, 10.0).paint(|p| {
-                        if on {
-                            p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
-                        } else {
-                            p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.25));
-                            let mut b = Path::new();
-                            b.move_to(1.0, 1.0).line_to(9.0, 1.0).line_to(9.0, 9.0).line_to(1.0, 9.0).close();
-                            let dash = [3.0, 2.0];
-                            p.stroke_path(&b, StrokeStyle::new(1.5).dash(&dash, 0.0), color);
-                        }
-                    });
-                    ui.text(feature.label().to_string())
-                        .text_size(theme.typography.body)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.palette.text);
-                    ui.text(&model_str).text_size(small).text_color(theme.palette.description_text);
-                    ui.text(&state_label).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(state_color);
-                });
+            row.hover(|s| s.bg(theme.palette.secondary_hover))
+                .focus_within(|s| s.bg(theme.palette.selected))
+                .children(|ui| {
+                    // Left: swatch + feature name + model label + state tag.
+                    ui.row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.spacing.small)
+                        .children(|ui| {
+                            ui.canvas(10.0, 10.0).paint(|p| {
+                                if on {
+                                    p.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, color);
+                                } else {
+                                    p.rect(Rect::new(0.0, 0.0, 10.0, 10.0), color.alpha(0.25));
+                                    let mut b = Path::new();
+                                    b.move_to(1.0, 1.0)
+                                        .line_to(9.0, 1.0)
+                                        .line_to(9.0, 9.0)
+                                        .line_to(1.0, 9.0)
+                                        .close();
+                                    let dash = [3.0, 2.0];
+                                    p.stroke_path(
+                                        &b,
+                                        StrokeStyle::new(1.5).dash(&dash, 0.0),
+                                        color,
+                                    );
+                                }
+                            });
+                            ui.text(feature.label().to_string())
+                                .text_size(theme.typography.body)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.palette.text);
+                            let width = (ui.available_width() * 0.35).clamp(100., 260.);
+                            ui.column().w(width).children(|ui| {
+                                segal_cpui::compact_text::identifier_label(
+                                    ui,
+                                    feature.id(),
+                                    &model_str,
+                                    Font::ui(small),
+                                    theme.palette.description_text,
+                                );
+                            });
+                            ui.text(&state_label)
+                                .text_size(small)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(state_color);
+                        });
 
-                // Right: tabular VRAM / RAM / CPU figures + keyboard action (preview if adds > 0, else open settings).
-                ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                    ui.text(format!("{} {vram_str}", usage_text::short::VRAM))
-                        .mono()
-                        .text_size(small)
-                        .text_color(theme.palette.text);
-                    ui.text(format!("{} {ram_str}", usage_text::short::RAM))
-                        .mono()
-                        .text_size(small)
-                        .text_color(theme.palette.text);
-                    ui.text(tr!(forecast_text::CPU, level = cpu_str.clone()))
-                        .text_size(small)
-                        .text_color(quiet);
-                    if can_preview {
-                        let mut pressed = selected;
-                        let btn_label = if selected { text::HOLD_PREVIEW_ON.to_string() } else { text::HOLD_PREVIEW_OFF.to_string() };
-                        let toggle = ui.key(("feature-preview", feature.id()), |ui| {
-                            ui.toggle(&mut pressed, &btn_label)
-                                .small()
-                                .outline()
-                                .aria_label(&aria)
-                                .response()
+                    // Right: tabular VRAM / RAM / CPU figures + keyboard action (preview if adds > 0, else open settings).
+                    ui.row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.spacing.small)
+                        .children(|ui| {
+                            ui.text(format!("{} {vram_str}", usage_text::short::VRAM))
+                                .mono()
+                                .text_size(small)
+                                .text_color(theme.palette.text);
+                            ui.text(format!("{} {ram_str}", usage_text::short::RAM))
+                                .mono()
+                                .text_size(small)
+                                .text_color(theme.palette.text);
+                            ui.text(tr!(forecast_text::CPU, level = cpu_str.clone()))
+                                .text_size(small)
+                                .text_color(quiet);
+                            if can_preview {
+                                let mut pressed = selected;
+                                let btn_label = if selected {
+                                    text::HOLD_PREVIEW_ON.to_string()
+                                } else {
+                                    text::HOLD_PREVIEW_OFF.to_string()
+                                };
+                                let toggle = ui.key(("feature-preview", feature.id()), |ui| {
+                                    ui.toggle(&mut pressed, &btn_label)
+                                        .small()
+                                        .aria_label(&aria)
+                                        .response()
+                                });
+                                page.tab_stop(&toggle);
+                                if toggle.clicked() {
+                                    *preview = if pressed { Some(feature) } else { None };
+                                }
+                            } else if !on && shared {
+                                let mut pressed = false;
+                                let toggle = ui.key(("feature-preview", feature.id()), |ui| {
+                                    ui.toggle(&mut pressed, tr!(text::HOLD_PREVIEW_OFF))
+                                        .small()
+                                        .disabled(true)
+                                        .aria_label(&aria)
+                                        .response()
+                                });
+                                let _ = toggle;
+                            } else {
+                                let open_btn = ui.key(("feature-open", feature.id()), |ui| {
+                                    ui.button(tr!(text::HOLD_OPEN_SETTINGS))
+                                        .ghost()
+                                        .small()
+                                        .aria_label(&aria)
+                                        .response()
+                                });
+                                page.tab_stop(&open_btn);
+                                if open_btn.clicked() {
+                                    *action = Some(ResourcesAction::OpenPage(feature.page()));
+                                }
+                            }
                         });
-                        page.tab_stop(&toggle);
-                        if toggle.clicked() {
-                            *preview = if pressed { Some(feature) } else { None };
-                        }
-                    } else if !on && shared {
-                        let mut pressed = false;
-                        let toggle = ui.key(("feature-preview", feature.id()), |ui| {
-                            ui.toggle(&mut pressed, tr!(text::HOLD_PREVIEW_OFF))
-                                .small()
-                                .outline()
-                                .disabled(true)
-                                .aria_label(&aria)
-                                .response()
-                        });
-                        let _ = toggle;
-                    } else {
-                        let open_btn = ui.key(("feature-open", feature.id()), |ui| {
-                            ui.button(tr!(text::HOLD_OPEN_SETTINGS))
-                                .small()
-                                .outline()
-                                .aria_label(&aria)
-                                .response()
-                        });
-                        page.tab_stop(&open_btn);
-                        if open_btn.clicked() {
-                            *action = Some(ResourcesAction::OpenPage(feature.page()));
-                        }
-                    }
                 });
-            });
         }
     });
 }
@@ -1522,7 +1870,9 @@ fn show_cpu_group(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot)
     setting_group(ui, theme, &tr!(text::SECTION_CPU).to_string(), |ui| {
         let small = theme.typography.description;
         let Some(cpu) = snap.usage.cpu else {
-            ui.text(tr!(usage_text::state::MEASURING)).text_size(small).text_color(theme.palette.secondary_text);
+            ui.text(tr!(usage_text::state::MEASURING))
+                .text_size(small)
+                .text_color(theme.palette.secondary_text);
             return;
         };
         let total = cpu.total().clamp(0.0, 100.0);
@@ -1534,10 +1884,21 @@ fn show_cpu_group(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot)
             other = format!("{:.1}", cpu.other)
         )
         .to_string();
-        ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-            ui.text(&summary).mono().text_size(small).text_color(theme.palette.text);
-            ui.text(&detail).text_size(small).text_color(theme.palette.secondary_text);
-        });
+        ui.row()
+            .w_fill()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(theme.spacing.small)
+            .children(|ui| {
+                ui.text(&summary)
+                    .mono()
+                    .text_size(small)
+                    .text_color(theme.palette.text);
+                ui.text(&detail)
+                    .text_size(small)
+                    .text_color(theme.palette.secondary_text);
+            });
         ui.canvas(Sizing::FILL, 8.0)
             .aria_role(Role::Meter)
             .aria_label(&summary)
@@ -1571,7 +1932,10 @@ fn feature_color(theme: &SegalTheme, feature: Feature) -> Color {
 }
 
 fn feature_index(feature: Feature) -> usize {
-    Feature::ALL.iter().position(|&f| f == feature).expect("every feature is listed")
+    Feature::ALL
+        .iter()
+        .position(|&f| f == feature)
+        .expect("every feature is listed")
 }
 
 fn to_core_feature(feature: Feature) -> CoreFeature {
@@ -1605,7 +1969,9 @@ fn cpu_level_words(level: CpuLoad) -> String {
 }
 
 fn active_feature_names(outlook: Option<&Outlook>) -> Vec<String> {
-    let Some(outlook) = outlook else { return Vec::new() };
+    let Some(outlook) = outlook else {
+        return Vec::new();
+    };
     Feature::ALL
         .into_iter()
         .enumerate()
@@ -1617,13 +1983,21 @@ fn parse_held_features(readiness: &Value, outlook: Option<&Outlook>) -> Vec<Held
     let budget = outlook.map(Outlook::budget);
     let mut held = Vec::new();
     for feature in Feature::ALL {
-        let Some(entry) = readiness.get(feature.id()) else { continue };
-        let Some(block) = Block::parse(entry) else { continue };
+        let Some(entry) = readiness.get(feature.id()) else {
+            continue;
+        };
+        let Some(block) = Block::parse(entry) else {
+            continue;
+        };
         if block.reason != "resource_budget" {
             continue;
         }
         let Some(b) = block.budget else { continue };
-        let resource = if b.vram { Resource::Vram } else { Resource::Ram };
+        let resource = if b.vram {
+            Resource::Vram
+        } else {
+            Resource::Ram
+        };
         let adds_bytes = budget.map_or(0, |budget| {
             let added = budget.added(to_core_feature(feature));
             if b.vram { added.vram } else { added.ram }
@@ -1659,7 +2033,10 @@ mod tests {
         let parsed = UsageReading::parse(&payload);
         assert_eq!(parsed.state, UsageState::Ready);
         assert_eq!(parsed.gpu_name.as_deref(), Some("Test GPU"));
-        assert_eq!(parsed.vram.as_ref().unwrap().app.total(), 2 * GIB + 256 * MIB);
+        assert_eq!(
+            parsed.vram.as_ref().unwrap().app.total(),
+            2 * GIB + 256 * MIB
+        );
         assert_eq!(parsed.ram.as_ref().unwrap().line, Some(28 * GIB));
         assert_eq!(parsed.level, Some(UsageLevel::Within));
         assert!((parsed.cpu.unwrap().total() - 3.5).abs() < 1e-6);
@@ -1669,15 +2046,60 @@ mod tests {
     fn builds_separate_actual_and_estimate_tracks_on_one_scale() {
         let _lang = astarot_i18n::testing::use_language("en");
         let theme = SegalTheme::default();
-        let machine = Machine { gpu: Some(8 * GIB), ram: Some(32 * GIB) };
+        let machine = Machine {
+            gpu: Some(8 * GIB),
+            ram: Some(32 * GIB),
+        };
         let (vram_limit, ram_limit) = Budget::limits(machine, 4);
         let predictions = [
-            Prediction { load: Load { vram: 0, ram: 674 * MIB }, measured: true, cpu: CpuLoad::Medium },
-            Prediction { load: Load { vram: 1007 * MIB, ram: 168 * MIB }, measured: true, cpu: CpuLoad::Light },
-            Prediction { load: Load { vram: 1007 * MIB, ram: 168 * MIB }, measured: true, cpu: CpuLoad::Light },
-            Prediction { load: Load { vram: 0, ram: 56 * MIB }, measured: true, cpu: CpuLoad::Medium },
-            Prediction { load: Load { vram: 2888 * MIB, ram: 219 * MIB }, measured: true, cpu: CpuLoad::Light },
-            Prediction { load: Load { vram: 1341 * MIB, ram: 1019 * MIB }, measured: true, cpu: CpuLoad::Medium },
+            Prediction {
+                load: Load {
+                    vram: 0,
+                    ram: 674 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Medium,
+            },
+            Prediction {
+                load: Load {
+                    vram: 1007 * MIB,
+                    ram: 168 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Light,
+            },
+            Prediction {
+                load: Load {
+                    vram: 1007 * MIB,
+                    ram: 168 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Light,
+            },
+            Prediction {
+                load: Load {
+                    vram: 0,
+                    ram: 56 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Medium,
+            },
+            Prediction {
+                load: Load {
+                    vram: 2888 * MIB,
+                    ram: 219 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Light,
+            },
+            Prediction {
+                load: Load {
+                    vram: 1341 * MIB,
+                    ram: 1019 * MIB,
+                },
+                measured: true,
+                cpu: CpuLoad::Medium,
+            },
         ];
         let outlook = Outlook {
             machine,
@@ -1694,13 +2116,21 @@ mod tests {
                 state: UsageState::Ready,
                 gpu_name: Some("RTX Test".into()),
                 vram: Some(MeasuredMemory {
-                    app: AppUsage { speech: 3 * GIB, conversion: 0, other: 128 * MIB },
+                    app: AppUsage {
+                        speech: 3 * GIB,
+                        conversion: 0,
+                        other: 128 * MIB,
+                    },
                     size: Some(8 * GIB),
                     used: Some(5 * GIB),
                     line: Some(4 * GIB),
                 }),
                 ram: Some(MeasuredMemory {
-                    app: AppUsage { speech: 400 * MIB, conversion: 0, other: 300 * MIB },
+                    app: AppUsage {
+                        speech: 400 * MIB,
+                        conversion: 0,
+                        other: 300 * MIB,
+                    },
                     size: Some(32 * GIB),
                     used: Some(12 * GIB),
                     line: Some(28 * GIB),
@@ -1724,12 +2154,28 @@ mod tests {
         assert_eq!(vram.reserve, 4 * GIB);
         assert_eq!(vram.actual_app_total, 3 * GIB + 128 * MIB);
         assert_eq!(vram.estimate_total, (1007 + 2888) * MIB);
-        assert!(vram.preview_over_limit, "adding RVC (1341 MiB) crosses the 4 GiB line");
-        assert!(!vram.reloading, "local CPU translation reload flag marks RAM estimate");
+        assert!(
+            vram.preview_over_limit,
+            "adding RVC (1341 MiB) crosses the 4 GiB line"
+        );
+        assert!(
+            !vram.reloading,
+            "local CPU translation reload flag marks RAM estimate"
+        );
 
         let ram = build_memory_graph(&snap, &theme, Resource::Ram, None).unwrap();
         assert!(ram.reloading);
         assert_eq!(ram.limit, 28 * GIB);
+    }
+
+    #[test]
+    fn leaving_discards_the_scheduled_read() {
+        let mut page = ResourcesPage {
+            asked: Some(Instant::now()),
+            ..Default::default()
+        };
+        page.left();
+        assert!(page.asked.is_none());
     }
 
     #[test]

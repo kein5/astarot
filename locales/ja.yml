@@ -5098,6 +5098,9 @@ cpui:
     # リソースと安全モードの予算グラフページ（native/ui/src/resources_page.rs）。
     resources:
         section_safe_mode: "安全モードと予算"
+        gpu_unknown: "GPUの使用量を測れません"
+        budget_rule: "上限を超える見込みの機能は開始しません。使用中の機能は止めません。"
+        breakdown: "内訳　実測 {{actual}}　見込み {{estimate}}"
         section_holds: "安全モードの制限"
         section_vram: "GPUメモリ（VRAM）"
         section_ram: "メインメモリ（RAM）"
@@ -5132,7 +5135,7 @@ cpui:
         reloading_hint: "ローカル翻訳モデルを読み込み直しています。完了までは直前のモデルの見込みを表示します。"
         unmeasured_badge: "未計測を含む"
         unmeasured_hint: "一部の有効なモデルに計測値がありません。実際の使用量は見込みより多くなることがあります。"
-        no_separate_gpu: "1 GB以上の専用GPUが見つかりません。ローカルモデルはメインメモリ（RAM）を使います。"
+        no_separate_gpu: "測定結果に1 GB以上の専用GPUが見つかりません。空き容量は不明です。"
         actual_unavailable_note: "実測は取得できませんでした。下の安全モード見込みは引き続き確認できます。"
         bar_aria: "{{memory}}グラフ：実測{{actual}}、見込み{{estimate}}、上限{{limit}}、全体{{total}}"
         holds_none: "現在、安全モードで止めている機能はありません。"

@@ -5113,6 +5113,9 @@ cpui:
     # The Resources and safe-mode budget graph page (native/ui/src/resources_page.rs).
     resources:
         section_safe_mode: "Safe mode and budget"
+        gpu_unknown: "GPU usage unavailable"
+        budget_rule: "Safe mode blocks a feature from starting if it would exceed the limit. Features already running stay on."
+        breakdown: "Details   Measured {{actual}}   Estimated {{estimate}}"
         section_holds: "Held by safe mode"
         section_vram: "GPU memory (VRAM)"
         section_ram: "Main memory (RAM)"
@@ -5147,7 +5150,7 @@ cpui:
         reloading_hint: "A local translation model is loading. The estimate briefly keeps the previous model until loading finishes."
         unmeasured_badge: "Includes unmeasured"
         unmeasured_hint: "Some active models have no benchmark figure yet. Actual use can be higher than the estimate."
-        no_separate_gpu: "No separate GPU with 1 GB or more of VRAM was found. Local models run in main memory (RAM)."
+        no_separate_gpu: "The reading shows no separate GPU with at least 1 GB of VRAM. Free VRAM is unknown."
         actual_unavailable_note: "Live measurement is unavailable; the safe-mode estimate stays visible below."
         bar_aria: "{{memory}} graph: actual {{actual}}, estimate {{estimate}}, limit {{limit}}, total {{total}}"
         holds_none: "Safe mode is not holding any feature off right now."

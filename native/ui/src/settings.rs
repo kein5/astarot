@@ -2127,6 +2127,7 @@ impl App for SettingsApp {
             self.downloads.set_catalog_visible(false);
             self.device.left(&self.config, self.core_link.as_deref());
             self.experimental.left(&self.config, self.core_link.as_deref());
+            self.resources.left();
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             ui.column()
@@ -2771,6 +2772,7 @@ impl App for SettingsApp {
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused || self.graph_workspace {
+            self.resources.left();
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
@@ -4624,7 +4626,8 @@ impl SettingsApp {
             page.id() == PageId::Resources && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
         if resources_visible {
             let link = self.core_link.clone();
-            if let Some(link) = &link
+            if self.main_focused && !self.graph_workspace
+                && let Some(link) = &link
                 && let Some(wait) = self.resources.poll(link, Instant::now())
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
