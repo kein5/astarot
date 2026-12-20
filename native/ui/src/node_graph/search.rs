@@ -290,6 +290,8 @@ pub struct SearchPanel {
     pub query: String,
     pub highlight: usize,
     focus_input: bool,
+    input_focused: bool,
+    last_layout: Option<(f32, f32, f32)>,
 }
 
 impl SearchPanel {
@@ -298,6 +300,7 @@ impl SearchPanel {
     }
 
     pub fn clear(&mut self) {
+        self.last_layout = None;
         self.query.clear();
         self.highlight = 0;
     }
@@ -326,6 +329,8 @@ impl SearchPanel {
         let condensed = inline && rect.w < 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else if rect.h < 150. * scale { theme.spacing.xsmall } else { theme.spacing.small };
+        let layout = (rect.w, rect.h, scale);
+        let resized = self.last_layout.replace(layout).is_some_and(|old| old != layout);
         let mut action = None;
         let mut matches = filter_catalog(catalog, &self.query);
         if matches.is_empty() {
@@ -389,9 +394,10 @@ impl SearchPanel {
                     ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
                 }
                 let previous = self.highlight;
-                if std::mem::take(&mut self.focus_input) {
+                if std::mem::take(&mut self.focus_input) || (resized && self.input_focused) {
                     ui.focus(&field);
                 }
+                self.input_focused = field.focused();
                 if field.changed() {
                     self.highlight = 0;
                     matches = filter_catalog(catalog, &self.query);
@@ -407,7 +413,7 @@ impl SearchPanel {
                         action = Some(SearchAction::Close);
                     }
                 }
-                let submit = field.submitted() && ui.input().preedit.is_empty();
+                let submit = !resized && field.submitted() && ui.input().preedit.is_empty();
 
                 // Ordered result list.
                 if matches.is_empty() {
@@ -534,7 +540,7 @@ impl SearchPanel {
                     if let Some((idx, row)) = candidate {
                         let r = row.rect();
                         let view = area.rect();
-                        if !field.changed() && r.h > 0. && r.w > 0.
+                        if !resized && !field.changed() && r.h > 0. && r.w > 0.
                             && r.y >= view.y && r.y + r.h <= view.y + view.h
                             && r.y >= rect.y && r.y + r.h <= rect.y + rect.h
                         {
@@ -544,7 +550,7 @@ impl SearchPanel {
                             ui.scroll_into_view(&row);
                         }
                     }
-                    if field.changed() || (field.focused() && self.highlight != previous) {
+                    if resized || field.changed() || (field.focused() && self.highlight != previous) {
                         // Each result is followed by a one-pixel divider.
                         ui.set_scroll_offset(&area, (row_height + 1.) * self.highlight as f32);
                     }
@@ -664,4 +670,56 @@ mod tests {
             "Enter on the visible match must jump to the first filtered translation node, not in.mic"
         );
     }
+    #[test]
+    fn resizing_reveals_the_highlight_without_moving_it_or_submitting_stale_bounds() {
+        use cpui::{App, Context, Key, Offscreen, accesskit::Role};
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host {
+            panel: SearchPanel,
+            catalog: Vec<NodeMeta>,
+            height: f32,
+            action: Option<SearchAction>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let rect = cpui::Rect::new(0., 0., 540., self.height);
+                ui.column().w(rect.w).h(rect.h).children(|ui| {
+                    if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
+                        self.action = Some(action);
+                    }
+                });
+            }
+        }
+        let mut host = Host {
+            panel: SearchPanel::default(), catalog: build_node_catalog(&sample_project()),
+            height: 128., action: None,
+        };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540., 360., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        for _ in 0..10 {
+            ctx.input.push_key(Key::Down);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert_eq!(host.panel.highlight, 10);
+        for height in [320., 128.] {
+            host.height = height;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert!(host.action.is_none());
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            assert_eq!(host.panel.highlight, 10);
+            let tree = ctx.accessibility();
+            let bounds = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label()?.starts_with("11 ")).then(|| n.bounds()).flatten()
+            }).expect("highlighted result");
+            assert!(bounds.y0 >= 30. && bounds.y1 <= f64::from(height), "{bounds:?} in {height}");
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+        }
+    }
+
 }
