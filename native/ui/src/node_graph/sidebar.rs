@@ -230,15 +230,28 @@ impl NodeGraphViewState {
                     navigation(ui);
                 }
                 if let Some(id) = cx.audience.recording_files {
-                    if ui
-                        .button(tr!(flow_text::FILE_STOP))
+                    let label = flow_text::FILE_STOP.to_string();
+                    let mut controls = ui.theme();
+                    if compact {
+                        controls.control_height_sm = 40.;
+                        controls.font_size_sm = 14.;
+                        controls.spacing = 2.;
+                    }
+                    let stop_files = ui.with_theme(controls, |ui| {
+                        ui.button(if compact {
+                            words::STOP.to_string()
+                        } else {
+                            label.clone()
+                        })
+                        .when(compact, |b| b.icon(IconName::File))
+                        .aria_label(&label)
+                        .tooltip(&label)
                         .small()
                         .outline()
                         .w_fill()
-                        .response()
                         .clicked()
-                        && !blocked
-                    {
+                    });
+                    if stop_files && !blocked {
                         actions.push(NodeGraphAction::StopFiles(id));
                     }
                 }
@@ -254,13 +267,18 @@ impl NodeGraphViewState {
     ) -> bool {
         let t = cx.theme;
         let pending = self.stop_pending || cx.projects.stopping;
-        let failed = self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok);
+        let failed = self.sidebar.unconfirmed
+            || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
+            || self.sidebar.report.is_some_and(|report| !report.complete());
         let report = self.sidebar.report.filter(|_| !pending);
         let mut open = false;
         let mut bar = ui.theme();
         bar.control_height = 44.;
         bar.control_height_sm = 40.;
         bar.font_size_sm = t.typography.description.max(13.);
+        if failed && cx.width < 800. {
+            bar.font_size_sm = bar.font_size_sm.min(16.);
+        }
         bar.spacing = 4.;
         ui.with_theme(bar, |ui| {
             ui.row()
@@ -296,24 +314,9 @@ impl NodeGraphViewState {
                             });
                     }
                     if report.is_some() || (failed && !pending) {
-                        let targets = report
-                            .into_iter()
-                            .flat_map(report_items)
-                            .filter(|(_, state)| *state != StopState::Stopped)
-                            .map(|(key, _)| key.to_string())
-                            .collect::<Vec<_>>()
-                            .join(&flow_text::LIST_SEPARATOR.to_string());
-                        let caption = if targets.is_empty() {
-                            words::REPORT.to_string()
-                        } else {
-                            format!("{} · {targets}", words::REPORT)
-                        };
+                        let (summary, caption) = report_caption(report);
                         if ui
-                            .button(if cx.width > 960. && targets.chars().count() <= 16 {
-                                caption.clone()
-                            } else {
-                                words::REPORT.to_string()
-                            })
+                            .button(summary)
                             .small()
                             .outline()
                             .aria_label(tr!(words::REPORT))
@@ -651,6 +654,7 @@ impl NodeGraphViewState {
     }
 
     fn route_icons(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
+        let text_size = ui.theme().font_size_sm;
         let a = cx.audience;
         let tone = if a.has_external_audience {
             cx.theme.palette.state_warning
@@ -687,7 +691,7 @@ impl NodeGraphViewState {
                 ui.text(route)
                     .aria_role(Role::Status)
                     .aria_label(route)
-                    .text_size(cx.theme.typography.description)
+                    .text_size(text_size)
                     .text_color(tone);
             } else {
                 let icon = ui
@@ -701,14 +705,14 @@ impl NodeGraphViewState {
         if a.recording_phrase || a.recording_files.is_some() || a.active_routes.is_empty() {
             let label = if a.recording_phrase {
                 flow_text::RECORDING_NOW
+            } else if a.recording_files.is_some() && cx.width < 800. {
+                flow_text::FILE_LIVE
             } else if a.recording_files.is_some() {
                 ng::LIVE_AUDIENCE_RECORDING
             } else {
                 words::UNKNOWN_SHORT
             };
-            ui.text(label.to_string())
-                .text_size(cx.theme.typography.description)
-                .truncate();
+            ui.text(label.to_string()).text_size(text_size).truncate();
         }
     }
 
@@ -1227,6 +1231,31 @@ impl NodeGraphViewState {
     }
 }
 
+/// Keep the first unresolved target visible even on the compact rail.
+/// The description and the result page retain every affected target.
+fn report_caption(report: Option<StopReport>) -> (String, String) {
+    let targets: Vec<_> = report
+        .into_iter()
+        .flat_map(report_items)
+        .filter(|(_, state)| *state != StopState::Stopped)
+        .map(|(key, _)| key.to_string())
+        .collect();
+    let label = words::REPORT.to_string();
+    let Some(first) = targets.first() else {
+        return (label.clone(), label);
+    };
+    let full = format!(
+        "{label} · {}",
+        targets.join(&flow_text::LIST_SEPARATOR.to_string())
+    );
+    let summary = if targets.len() > 1 {
+        format!("{label} · {first} +{}", targets.len() - 1)
+    } else {
+        full.clone()
+    };
+    (summary, full)
+}
+
 fn report_items(report: StopReport) -> [(astarot_i18n::Key, StopState); 5] {
     [
         (words::ROUTES, report.routes),
@@ -1449,6 +1478,11 @@ mod stop_results {
             connections: Unconfirmed,
         };
         assert!(!report.complete());
+        let (summary, description) = report_caption(Some(report));
+        assert!(summary.contains(&words::DOWNLOADS.to_string()) && summary.ends_with("+2"));
+        for key in [words::DOWNLOADS, words::SERVERS, words::CONNECTIONS] {
+            assert!(description.contains(&key.to_string()));
+        }
         assert_eq!(
             report_items(report).map(|(_, state)| state_label(state)),
             [
@@ -1459,5 +1493,88 @@ mod stop_results {
                 words::UNKNOWN_RETRY
             ]
         );
+    }
+
+    #[test]
+    fn mixed_results_keep_all_targets_and_the_stop_button_at_double_scale() {
+        use cpui::{App, Context, Offscreen};
+        use segal_cpui::{FontConfig, FontStrategy};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        struct Bar {
+            view: NodeGraphView,
+            projects: Projects,
+            theme: SegalTheme,
+            width: f32,
+        }
+        impl App for Bar {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &self.theme,
+                    projects: &self.projects,
+                    voice: &VoiceState::default(),
+                    voice_ready: true,
+                    audience: &LiveAudienceSummary {
+                        active_routes: [words::CHAT, words::VOICE, words::CAPTIONS, words::SPEAKER]
+                            .map(|key| key.to_string())
+                            .to_vec(),
+                        recording_files: Some(7),
+                        ..Default::default()
+                    },
+                    width: self.width,
+                    height: 300.,
+                };
+                self.view.status_bar(ui, &cx, false, &mut Vec::new());
+            }
+        }
+        let mut host = Bar {
+            view: NodeGraphView::new(),
+            projects: super::super::tests::sample_projects(),
+            theme: SegalTheme::dark_studio().with_ui_scaling(200),
+            width: 860.,
+        };
+        host.view.guidance(
+            None,
+            Some(StopReport {
+                routes: StopState::Stopped,
+                downloads: StopState::StillRunning,
+                speech_servers: StopState::Unconfirmed,
+                translation: StopState::Stopped,
+                connections: StopState::Unconfirmed,
+            }),
+        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let fonts = FontConfig {
+            strategy: FontStrategy::discover_bundled_in(&[root]),
+            ..Default::default()
+        }
+        .to_cpui_font_set();
+        for width in [860., 640.] {
+            host.width = width;
+            let mut ctx = Context::new(host.theme.to_cpui_theme());
+            let mut target = Offscreen::with_fonts(width, BAR_HEIGHT, 1., &fonts).unwrap();
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tree = ctx.accessibility();
+            let find = |key: astarot_i18n::Key| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(&key.to_string()))
+                    .unwrap()
+            };
+            let result = &find(words::REPORT).1;
+            let detail = result.description().unwrap();
+            for key in [words::DOWNLOADS, words::SERVERS, words::CONNECTIONS] {
+                assert!(detail.contains(&key.to_string()));
+            }
+            let stop = find(flow_text::STOP_ALL).1.bounds().unwrap();
+            assert_eq!(stop.x1, width as f64);
+            assert!(find(words::SPEAKER).1.bounds().unwrap().x1 <= stop.x0);
+            assert!(find(words::UNCONFIRMED).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
+        }
     }
 }
