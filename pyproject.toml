@@ -49,7 +49,7 @@ installer-test = [
 # Legacy browser fixtures for 0.8.0, unused by CPUI.
 voice-ui-test = [
     {include-group = "voice-test"},
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "python-osc==1.10.3",
 ]
 
