@@ -5240,7 +5240,7 @@ node_graph:
     live_strip_active: "Active: {{routes}}"
     emergency_stopped_badge: "Routes stopped"
     emergency_stopped_banner: "Stopped"
-    stop_scope: "Stop workflow routes, translation, speech servers started by ASTAROT, and model and runtime downloads. Disconnect from external servers without stopping them."
+    stop_scope: "Stop workflow routes, translation, speech servers started by ASTAROT, and model and runtime downloads.\nDisconnect from external servers without stopping them."
     apply_route: "Apply this route"
     switch_route: "Stop and switch"
     save_first: "Save before applying"

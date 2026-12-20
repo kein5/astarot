@@ -5225,7 +5225,7 @@ node_graph:
     live_strip_active: "稼働中：{{routes}}"
     emergency_stopped_badge: "経路を停止しました"
     emergency_stopped_banner: "停止済み"
-    stop_scope: "経路と翻訳を止め、モデルと実行環境のダウンロードを中止します。停止する音声サーバーはASTAROTが起動したものだけです。外部サーバーとの接続は切りますがサーバー自体は止めません。"
+    stop_scope: "経路と翻訳を止め、モデルと実行環境のダウンロードを中止します。\n音声サーバーはASTAROTが起動したものだけ止めます。外部サーバーとは接続だけを切ります。"
     apply_route: "この経路を適用"
     switch_route: "停止して切り替える"
     save_first: "保存すると適用できます"

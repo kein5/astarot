@@ -270,6 +270,8 @@ fn title_bar(
                         .text_size(title_size)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(resting)
+                        .aria_label(config.title)
+                        .tooltip(config.title)
                         .truncate();
                 });
             for button in TitleBarButton::ALL {

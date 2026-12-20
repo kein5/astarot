@@ -6,10 +6,9 @@
 //! define the canonical row and layout grammar for ASTAROT:
 //! 1. **Single right-aligned control column**: toggles, segmented groups, buttons, and
 //!    read-only values all flush to the same right edge inside each section card.
-//! 2. **Single-line item names**: labels never wrap to two lines (`.truncate()` with
-//!    clean horizontal space allocation).
-//! 3. **Single-line descriptions**: optional muted subtitle capped to one line; safety
-//!    and consent notices stay visible at the top and are never hidden in tooltips.
+//! 2. **Item names**: labels can wrap inside the space left by the control.
+//! 3. **Descriptions**: secondary text can wrap. Safety and consent notices
+//!    stay visible at the top and are never hidden in tooltips.
 //! 4. **Readable max-width**: bottom/wide drawers cap content to [`INSPECTOR_MAX_CONTENT_WIDTH`]
 //!    while contracting cleanly to narrow and VR overlay widths.
 //! 5. **Consistent button & input placement**: row-level standalone buttons and button
