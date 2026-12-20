@@ -6,7 +6,12 @@ use crate::settings::is_named_gpu;
 
 // After loading the ordinary model allow space for its working buffers as well as the
 // second model and its buffers. This admission check cannot reserve memory on the GPU.
-const MIN_FREE: u64 = 5 << 30;
+// Measured 2026-12-20 with speech.cpp 0.20.0 and Haas-ja v1.5 Q8_0: the two processes
+// peaked together at 5,562 MiB, and the whole GPU grew by 4,855 MiB from just after the
+// ordinary model was ready. Freeing exactly 5 GiB would have left 265 MiB, and combining
+// the maxima of separate runs came up about 770 MiB short, so the line is 6.5 GiB. Below
+// it the preview never starts and the ordinary recognizer keeps showing its own partials.
+const MIN_FREE: u64 = 13 << 29;
 const MODEL: &str = "Haas-ja-v1.5";
 
 /// The exclusive microphone owner's handle. Dropping it requests shutdown even on
