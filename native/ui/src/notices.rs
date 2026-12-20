@@ -450,6 +450,7 @@ mod tests {
 
     #[test]
     fn the_same_notice_is_not_stacked_and_a_recovery_puts_the_failure_away() {
+        let _language = astarot_i18n::testing::use_language("en");
         let mut notices = Notices::new();
         let failure = |reason: &str| notice_of(&push(200, "/run/config_save_failed", json!({ "reason": reason, "path": "c" }))).unwrap();
         notices.add(failure("disk_full"));
