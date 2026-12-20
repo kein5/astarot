@@ -683,6 +683,25 @@ fn the_hub_gives_the_failed_runs_file_and_no_other_runs() {
 }
 
 #[test]
+fn stop_all_waits_for_the_owned_child_and_allows_a_new_start() {
+    let folder = Folder::new();
+    let hub = SpeechServers::new(launch(SECOND), None);
+    let profile = Profile::Japanese;
+    for _ in 0..2 {
+        hub.start(profile, options(&folder, "tts", profile, None), hub.profile_state(profile).generation).unwrap();
+        wait_for(|| hub.profile_state(profile).health.state == State::Ready);
+        let limit = hub.next_owner();
+        assert!(hub.stop_before(limit - 1, SECOND, || true, |_, _| panic!()));
+        assert!(hub.binding(profile).is_ok());
+        assert!(!hub.stop_before(limit, SECOND, || false, |_, _| panic!()));
+        assert!(hub.binding(profile).is_ok());
+        assert!(hub.stop_before(limit, SECOND, || true, |_, _| {}));
+        assert_eq!(hub.profile_state(profile).health.state, State::Stopped);
+        assert_eq!(hub.binding(profile).err(), Some(Code::SpeechServerNotReady));
+    }
+}
+
+#[test]
 fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
     let folder = Folder::new();
     let ends = Arc::new(Mutex::new(Vec::new()));

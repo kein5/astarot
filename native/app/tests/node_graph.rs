@@ -244,8 +244,8 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
     assert!(graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())));
     assert!(tree.nodes.iter().any(|(_, n)| {
-        n.label().is_some_and(|l| l.contains("すべて停止中"))
-            || n.value().is_some_and(|v| v.contains("すべて停止中"))
+        n.label().is_some_and(|l| l.contains("この画面で動作中の経路はありません。"))
+            || n.value().is_some_and(|v| v.contains("この画面で動作中の経路はありません。"))
     }));
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
@@ -549,10 +549,32 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         after_kb.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"),
         "keyboard wiring must connect the glossary to Chatbox"
     );
-    assert_eq!(app.node_graph().pending_consent.as_ref().unwrap().node_id, "out.chatbox");
+    // Wiring preserves the duplicate's explicit OFF. Turn it on in the inspector.
     assert!(!after_kb.routes.get("chat_chatbox").on);
+    assert!(app.node_graph().pending_consent.is_none());
+    let chatbox = after_kb.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap();
+    let camera = app.node_graph().canvas.camera;
+    app.node_graph_mut().canvas.camera.center_on(chatbox, vp.w, vp.h, true);
+    app.node_graph_mut().selected_node = Some(chatbox.id.clone());
+    app.node_graph_mut().drawer = DetailDrawer::Node(chatbox.id.clone());
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "chatbox-consent.png");
+    let title = ng::stage2::KIND_VRCHAT_CHAT.to_string();
+    let toggle = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Switch && n.label() == Some(title.as_str())).then(|| n.bounds()).flatten()
+    }).expect("Chatbox switch");
+    click_at(
+        &mut ctx,
+        &mut target,
+        &mut app,
+        ((toggle.x0 + toggle.x1) * 0.5) as f32,
+        ((toggle.y0 + toggle.y1) * 0.5) as f32,
+    );
+    assert_eq!(app.node_graph().pending_consent.as_ref().unwrap().node_id, "out.chatbox");
+    assert!(!app.node_graph().current_project(&base_projects).routes.get("chat_chatbox").on);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::CONSENT_CANCEL.to_string());
     assert!(app.node_graph().pending_consent.is_none());
+    app.node_graph_mut().canvas.camera = camera;
     let cancelled = app.node_graph().current_project(&base_projects);
     assert!(!cancelled.routes.get("chat_chatbox").on);
     assert!(cancelled.graph.edges.iter().any(|e| e.from[0] == glossary_id && e.to[0] == "out.chatbox"));
@@ -630,7 +652,7 @@ fn idle_emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_sa
 
     // Trigger Emergency Stop via the always-visible top-bar button (no confirmation dialog).
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
-    assert!(app.node_graph().is_emergency_stopped());
+    assert!(app.node_graph().has_stop_receipt());
     assert!(app.node_graph().has_pre_stop_snapshot());
     let captured_ids = app
         .node_graph()
@@ -771,7 +793,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     assert!(!config.read(keys::ENABLE_TRANSLATION));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_FAILED);
-    assert!(app.node_graph().has_pre_stop_snapshot() && app.node_graph().is_emergency_stopped());
+    assert!(app.node_graph().has_pre_stop_snapshot() && app.node_graph().has_stop_receipt());
     save_offscreen_png(&target, "failed.png");
     if ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("OK")) {
         click_access_node(&mut ctx, &mut target, &mut app, "OK");
@@ -804,7 +826,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     assert!(config.read(keys::ENABLE_TRANSLATION), "translation must resume before another frame");
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_DONE);
     assert!(config.read(keys::ENABLE_TRANSLATION));
-    assert!(!app.node_graph().is_emergency_stopped());
+    assert!(!app.node_graph().has_stop_receipt());
     save_offscreen_png(&target, "resumed.png");
 
     // The panel must see the restored switch and stop it with the same snapshot semantics.
@@ -1318,7 +1340,7 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
 
     // 5. Emergency Stop triggers red Emergency Stopped banner + inspector status, captured at 1280x720.
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
-    assert!(app.node_graph().emergency_stopped);
+    assert!(app.node_graph().has_stop_receipt());
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     let em_tree = ctx.accessibility();
     assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
@@ -1441,5 +1463,52 @@ fn vertical_mode_first_frame_opens_overlay_and_chatbox_off_hides_public_audience
         "chatbox off must not advertise public chatbox audience"
     );
 
+    run.shutdown();
+}
+
+#[test]
+fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
+    use astarot_platform::{AppCommand, HotkeyId};
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    assert_eq!(core.config().hotkeys().hotkeys.get("stop_all"), Some(&serde_json::Value::Null));
+    let saved = core.save_project(core.default_project().duplicate("Local".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let mut target = offscreen_with_jp_fonts(860.0, 600.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let epoch = core.delivery_epoch();
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    assert_ne!(epoch, core.delivery_epoch());
+    let stopping = core.delivery_epoch();
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    assert_eq!(core.delivery_epoch(), stopping);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(core.running_workflow().is_none());
+    assert_eq!(core.active_project(), Some(saved));
+    assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
+
+#[test]
+fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation() {
+    use astarot_core::config::keys;
+    use astarot_platform::{AppCommand, HotkeyId};
+
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    config.write(keys::ENABLE_TRANSLATION, true).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
+    assert!(app.node_graph().has_stop_receipt());
+    assert!(app.node_graph().has_pre_stop_snapshot());
+    assert!(!config.read(keys::ENABLE_TRANSLATION));
     run.shutdown();
 }

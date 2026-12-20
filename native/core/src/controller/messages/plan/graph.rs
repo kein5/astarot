@@ -347,9 +347,10 @@ impl Library<'_> {
                 .rev()
                 .find(|&id| id != 0 && !self.summary(id).broken)
                 .unwrap_or(0);
-            p.id = self.next_id_after(last)?;
+            p.id = self.next_id_after(last.max(super::workflow::highest(self.directory)?))?;
         }
         p.sync_graph();
+        p.enforce_consent(false);
         p.revision = p.revision.checked_add(1).ok_or(RevisionConflict)?;
         let path = self.path(p.id);
         let data = p.checked()?.encode();

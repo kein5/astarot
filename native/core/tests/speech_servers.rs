@@ -702,3 +702,23 @@ fn unavailable_device_probe_is_not_cached_and_retries_on_next_request() {
     assert_eq!(device_probe_count(&bundle), 2, "ready result is now cached");
     ui.stop();
 }
+#[test]
+fn a_new_owned_server_invalidates_the_stop_result_and_survives_a_late_stop() {
+    use astarot_core::controller::messages::plan::workflow::StopState;
+    let models = Models::new();
+    let ui = Ui::with(Setup { services: fake_services(), ..Setup::default() });
+    ui.ready();
+    let core = ui.backend.core();
+    ui.ok("/set/data/speech_server_settings", Some(models.settings("tts_gate", "asr")));
+    let targets = core.workflow_stop_targets(None);
+    let mut report = core.stop_workflow_targets(targets);
+    assert_eq!(report.speech_servers, StopState::Stopped);
+    let generation = state(&ui)["japanese"]["generation"].clone();
+    assert_eq!(start(&ui, "japanese", &generation)["status"], 200);
+    core.recheck_workflow_stop(targets, &mut report);
+    assert_eq!(report.speech_servers, StopState::StillRunning);
+    assert_eq!(core.stop_workflow_targets(targets).speech_servers, StopState::StillRunning);
+    assert_eq!(state(&ui)["japanese"]["state"], "preparing");
+    assert_eq!(core.stop_workflow_resources().speech_servers, StopState::Stopped);
+    ui.stop();
+}
