@@ -1700,10 +1700,20 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" · "))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 + 64. <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, 4, "{shot}");
+            assert_eq!(visible, 2, "{shot}");
+            let first = button("1 / 101  ");
+            let second = button("2 / 101  ");
+            assert_eq!(second.y0 - first.y0, 168.);
+            assert!(second.width() >= 280.);
+        }
+        if shot == "search-scale200" {
+            let last = button("101 / 101  ");
+            let menu = button(&format!("{} 配信中の字幕を日本語と英語で表示するワークフロー 100", ng::sidebar::MENU));
+            assert!(last.y0 >= 0. && menu.y0 >= last.y1 && menu.y1 <= resources.y0,
+                "selected row and its own controls must be visible: {last:?} {menu:?}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
@@ -1747,6 +1757,28 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             assert_eq!(host.view.drawer, DetailDrawer::Closed);
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
+        }
+        if shot == "sidebar-scale200" {
+            host.view.create_workflow_from_template("配信用の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tree = ctx.accessibility();
+            let selected = tree.nodes.iter().find_map(|(_, n)| {
+                let label = n.label()?;
+                (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
+                    .then(|| n.bounds()).flatten()
+            }).expect("new draft in the viewport");
+            assert!(selected.y0 >= 0. && selected.y1 + 64. <= resources.y0, "{selected:?}");
+            save_offscreen_png(&target, "draft-102.png");
+            host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+                n.label().is_some_and(|s| s.starts_with("103 / 103  二つ目の字幕"))
+                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 + 64. <= resources.y0)
+            }));
         }
         if shot == "sidebar-live" {
             for _ in 0..5 {

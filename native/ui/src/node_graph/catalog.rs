@@ -1021,7 +1021,8 @@ impl TemplateDialog {
                         }
                         let can_create =
                             !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
-                        ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                        // Keep a second press away from the setup and workflow switches underneath.
+                        ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
                             let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
                             if cancel.clicked() {
                                 action = Some(TemplateDialogAction::Close);

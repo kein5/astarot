@@ -102,38 +102,27 @@ impl NodeGraphViewState {
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
-            let available = (cx.width - 960.).max(270.);
+            let available = (cx.width * 0.25).max(270.);
             // Make room for scaled row controls without crowding the canvas.
             (270. * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
         };
         let short = cx.height < 380.;
-        // With large type or several warnings even a zero-height list cannot make
-        // room for the stop controls. Scroll navigation and keep the exits pinned.
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let alert = self.sidebar.unconfirmed
-            || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
-            || self.sidebar.offline
-            || cx
-                .audience
-                .active_routes
-                .contains(&words::UNCERTAIN.to_string());
-        let reserved = 310.
-            + if alert { 80. } else { 0. }
+        let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
+        let setup = match (self.sidebar.setup.is_some(), created) {
+            (false, _) => 0.,
+            (true, true) => 76.,
+            (true, false) => 440.,
+        };
+        // Leave space for a complete row, including its controls.
+        let reserved = 192.
+            + setup
             + if cx.audience.recording_files.is_some() {
-                72.
+                44.
             } else {
                 0.
             };
-        let extra = if self.sidebar.setup.is_some() {
-            440.
-        } else {
-            0.
-        } + if self.sidebar.report.is_some() {
-            46.
-        } else {
-            0.
-        };
-        let tight = cx.height < (reserved + extra) * scale;
+        let tight = cx.height < reserved * scale;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -220,7 +209,7 @@ impl NodeGraphViewState {
                         if tight {
                             ui.column()
                                 .w_fill()
-                                .h(104. * scale)
+                                .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
                                 .children(|ui| self.workflow_list(ui, cx, blocked, actions));
                         } else {
                             self.workflow_list(ui, cx, blocked, actions);
@@ -229,7 +218,7 @@ impl NodeGraphViewState {
                     if compact {
                         self.plus(ui, cx, blocked);
                     }
-                    self.setup_card(ui, t, compact, blocked, actions);
+                    self.setup_card(ui, t, compact, created, blocked, actions);
                     self.page_buttons(ui, t, compact, blocked, actions);
                 };
                 if tight {
@@ -557,6 +546,9 @@ impl NodeGraphViewState {
                 } else {
                     tr!(words::OFF, count = count).to_string()
                 };
+                if draft.is_some() && t.ui_scaling_percent >= 150 {
+                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running);
+                }
                 let title = if draft.is_some() {
                     format!("{} · {name}", ng::STATE_DRAFT)
                 } else {
@@ -1274,6 +1266,7 @@ impl NodeGraphViewState {
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         compact: bool,
+        created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -1324,7 +1317,37 @@ impl NodeGraphViewState {
             action_icon: IconName::List,
             destructive: false,
         };
-        if card
+        if created && !compact {
+            ui.row().w_fill().gap(4.).children(|ui| {
+                if ui
+                    .button(format!("{} / {}", progress.completed, progress.total))
+                    .small()
+                    .outline()
+                    .icon(IconName::List)
+                    .w_fill()
+                    .aria_label(tr!(words::CHECKLIST))
+                    .aria_description(&title)
+                    .tooltip(&title)
+                    .clicked()
+                    && !blocked
+                {
+                    actions.push(NodeGraphAction::Checklist);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::ChevronDown)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .aria_label(tr!(words::CLOSE_SETUP))
+                    .tooltip(tr!(words::CLOSE_SETUP))
+                    .clicked()
+                    && !blocked
+                {
+                    actions.push(NodeGraphAction::SetupCard(true));
+                }
+            });
+        } else if card
             .show(ui, theme, compact, |p, i, r, c| p.icon(i, r, c))
             .is_some()
             && !blocked
@@ -1336,13 +1359,16 @@ impl NodeGraphViewState {
                 .features
                 .iter()
                 .filter(|f| f.status != StepStatus::Ready)
+                .take(if created { 1 } else { usize::MAX })
             {
                 let why = crate::first_run::feature_status_words(item)
                     .unwrap_or_else(|| crate::first_run::step_status_label(item.status));
                 let label = format!("{} · {}", item.feature.label(), why);
-                ui.text(&why)
-                    .w_fill()
-                    .text_size(theme.typography.description);
+                if !created {
+                    ui.text(&why)
+                        .w_fill()
+                        .text_size(theme.typography.description);
+                }
                 if ui
                     .button(item.feature.label().to_string())
                     .aria_label(&label)
@@ -1366,26 +1392,40 @@ impl NodeGraphViewState {
                     actions.push(target);
                 }
             }
+            if created
+                && progress
+                    .features
+                    .iter()
+                    .any(|f| f.status != StepStatus::Ready)
+            {
+                return;
+            }
             for step in &progress.steps[1..] {
-                if step.status != StepStatus::Ready
-                    && ui
-                        .button(step.id.default_page().label().to_string())
-                        .small()
-                        .w_fill()
-                        .clicked()
+                if step.status == StepStatus::Ready {
+                    continue;
+                }
+                if ui
+                    .button(step.id.default_page().label().to_string())
+                    .small()
+                    .w_fill()
+                    .clicked()
                     && !blocked
                 {
                     actions.push(NodeGraphAction::OpenCommonSettings(Some(
                         step.id.default_page(),
                     )));
                 }
+                if created {
+                    return;
+                }
             }
-            if ui
-                .button(tr!(words::CLOSE_SETUP))
-                .small()
-                .ghost()
-                .w_fill()
-                .clicked()
+            if !created
+                && ui
+                    .button(tr!(words::CLOSE_SETUP))
+                    .small()
+                    .ghost()
+                    .w_fill()
+                    .clicked()
                 && !blocked
             {
                 actions.push(NodeGraphAction::SetupCard(true));

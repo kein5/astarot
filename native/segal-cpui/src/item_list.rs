@@ -10,6 +10,10 @@ fn scale(theme: &SegalTheme) -> f32 {
     (theme.ui_scaling_percent as f32 / 100.).max(1.)
 }
 
+fn row_height(scale: f32) -> f32 {
+    scale * if scale >= 1.5 { 84. } else { 52. }
+}
+
 /// Width in logical pixels at 100% scaling, given the available application width.
 pub fn item_sidebar_width(width: f32) -> f32 {
     if width < 680. {
@@ -85,6 +89,7 @@ enum Part {
 
 /// Keep one state per list. The caller owns order, selection and confirmation.
 pub struct ItemList<Id> {
+    viewport: Option<(f32, f32, f32)>,
     page: usize,
     drag: Option<cpui::Id>,
     pending: Vec<Id>,
@@ -98,6 +103,7 @@ pub struct ItemList<Id> {
 impl<Id> Default for ItemList<Id> {
     fn default() -> Self {
         Self {
+            viewport: None,
             page: 1,
             drag: None,
             pending: vec![],
@@ -174,7 +180,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.focus = None;
         let mut event = None;
         let scale = scale(theme);
-        let height = 52. * scale;
+        let height = row_height(scale);
         let last = rows.len().saturating_sub(1);
         let moving = self.moving.and_then(|(id, to)| Some((index(id)?, to.min(last))));
         if moving.is_none() {
@@ -275,7 +281,15 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 }
             });
         if let Some(metrics) = ui.scroll_metrics(&list) {
+            // Template creation can resize the list after selection has changed.
+            // The previous extent cannot include a newly appended last row.
+            let layout = (metrics.viewport, metrics.extent, height);
+            if self.viewport.replace(layout) != Some(layout) && moving.is_none() {
+                reveal = reveal.or_else(|| selected.and_then(index));
+            }
             self.page = (metrics.viewport / height).floor().max(1.) as usize;
+        } else {
+            self.viewport = None;
         }
         if let Some(&Drag(id, key)) = ui.drag_payload::<Drag<Id>>()
             && self.drag == Some(key)
@@ -322,60 +336,76 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             full.push_str(state);
         }
         let scale = scale(theme);
-        let height = 52. * scale;
-        ui.row().w_fill().h(height).items_center().gap(4. * scale).children(|ui| {
-            let name = ui
-                .canvas(Sizing::FILL, height)
-                .rounded(6.)
-                .keys(&[
-                    Key::Enter,
-                    Key::Space,
-                    Key::Up,
-                    Key::Down,
-                    Key::Home,
-                    Key::End,
-                    Key::PageUp,
-                    Key::PageDown,
-                    Key::Escape,
-                ])
-                .aria_role(Role::Button)
-                .aria_label(&full)
-                .paint(|p| paint_name(p, theme, i, row, active, picked));
-            if !ui.is_dragging() {
-                let mut hint = format!("{} · {}", row.name, detail);
-                for extra in [reason, picked.then_some(labels.moving)].into_iter().flatten() {
-                    hint.push_str(" · ");
-                    hint.push_str(extra);
+        let height = row_height(scale);
+        let split = scale >= 1.5;
+        (if split { ui.column() } else { ui.row() })
+            .w_fill()
+            .h(height)
+            .items_center()
+            .gap(if split { 0. } else { 4. * scale })
+            .children(|ui| {
+                let name = ui
+                    .canvas(Sizing::FILL, 52. * scale)
+                    .rounded(6.)
+                    .keys(&[
+                        Key::Enter,
+                        Key::Space,
+                        Key::Up,
+                        Key::Down,
+                        Key::Home,
+                        Key::End,
+                        Key::PageUp,
+                        Key::PageDown,
+                        Key::Escape,
+                    ])
+                    .aria_role(Role::Button)
+                    .aria_label(&full)
+                    .paint(|p| paint_name(p, theme, i, row, active, picked));
+                if !ui.is_dragging() {
+                    let mut hint = format!("{} · {}", row.name, detail);
+                    for extra in [reason, picked.then_some(labels.moving)].into_iter().flatten() {
+                        hint.push_str(" · ");
+                        hint.push_str(extra);
+                    }
+                    ui.tooltip(&name, hint);
                 }
-                ui.tooltip(&name, hint);
-            }
-            // CPUI settles input with a second pass before drawing.
-            // Discard the proposal and pass the committed value again.
-            let mut value = row.on;
-            let switch = scaled_switch(
-                ui,
-                theme,
-                &mut value,
-                "",
-                SwitchOptions {
-                    disabled,
-                    name: Some(row.name),
-                    description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
-                    at_row_end: true,
-                },
-            );
-            let menu = ui
-                .button("")
-                .small()
-                .ghost()
-                .icon(IconName::More)
-                .icon_only()
-                .aria_label(format!("{} {}", labels.menu, row.name))
-                .tooltip(labels.menu)
-                .response();
+                // CPUI settles input with a second pass before drawing.
+                // Discard the proposal and pass the committed value again.
+                let buttons = |ui: &mut Ui| {
+                    let mut value = row.on;
+                    let switch = scaled_switch(
+                        ui,
+                        theme,
+                        &mut value,
+                        "",
+                        SwitchOptions {
+                            disabled,
+                            name: Some(row.name),
+                            description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
+                            at_row_end: true,
+                        },
+                    );
+                    let menu = ui
+                        .button("")
+                        .small()
+                        .ghost()
+                        .icon(IconName::More)
+                        .icon_only()
+                        .aria_label(format!("{} {}", labels.menu, row.name))
+                        .tooltip(labels.menu)
+                        .response();
 
-            (name, switch, menu)
-        })
+                    (switch, menu)
+                };
+                let (switch, menu) = if split {
+                    ui.row().w_fill().gap(4. * scale).items_center().justify_center()
+                        .when(active, |row| row.bg(theme.palette.selected))
+                        .children(buttons)
+                } else {
+                    buttons(ui)
+                };
+                (name, switch, menu)
+            })
     }
 }
 
