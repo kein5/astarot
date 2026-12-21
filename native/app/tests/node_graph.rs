@@ -2546,6 +2546,74 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
 }
 
 #[test]
+fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
+    use astarot_platform::{AppCommand, HotkeyId};
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+
+    // Invalidate the acknowledgement before the app can consume it.
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    core.revoke_delivery();
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::sidebar::UNCONFIRMED);
+    let has = |ctx: &Context, key: astarot_i18n::Key| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
+    };
+    assert!(has(&ctx, ng::sidebar::REPORT));
+
+    // CPUI can run several layout passes per frame. Invalidate the request
+    // after the key is handled, before a second pass can poll its replies.
+    struct Start {
+        app: SettingsApp,
+        epoch: u64,
+        invalidate: bool,
+    }
+    impl App for Start {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.app.ui(ui);
+            let core = self.app.realtime().unwrap().backend().core();
+            if self.invalidate && core.delivery_epoch() != self.epoch {
+                core.revoke_delivery();
+                self.invalidate = false;
+            }
+        }
+    }
+    for invalidate in [true, false] {
+        for _ in 0..70 {
+            if focused_label(&ctx) == saved.name { break; }
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(focused_label(&ctx), saved.name);
+        assert!(has(&ctx, ng::sidebar::UNCONFIRMED));
+        let epoch = core.delivery_epoch();
+        ctx.input.push_key(Key::Space);
+        let mut start = Start { app, epoch, invalidate };
+        let _ = ctx.frame(&mut target, &mut start);
+        app = start.app;
+        assert_ne!(core.delivery_epoch(), epoch);
+        let deadline = Instant::now() + TIMEOUT;
+        while app.poll_project_switch().is_some() {
+            assert!(Instant::now() < deadline, "workflow switch did not finish");
+            std::thread::yield_now();
+        }
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(has(&ctx, ng::sidebar::UNCONFIRMED), invalidate);
+        assert_eq!(has(&ctx, ng::sidebar::REPORT), invalidate);
+        assert!(!app.node_graph().has_stop_receipt());
+        assert!(!has(&ctx, ng::RESTORE_PREVIOUS));
+        assert_eq!(core.running_workflow().as_ref(), (!invalidate).then_some(&saved));
+    }
+    run.shutdown();
+}
+
+#[test]
 fn running_workflow_row_stops_delivery_in_the_same_frame() {
     let _lang = astarot_i18n::testing::use_language("en");
     let run = TestRealtime::start();

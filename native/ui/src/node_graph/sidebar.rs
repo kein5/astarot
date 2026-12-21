@@ -1490,7 +1490,7 @@ mod stop_results {
     fn open_details_track_disconnect_and_pending_retry() {
         use cpui::{App, Context, Offscreen};
         let _lang = astarot_i18n::testing::use_language("en");
-        struct Details(NodeGraphView, Projects);
+        struct Details(NodeGraphView, Projects, LiveAudienceSummary);
         impl App for Details {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 let cx = NodeGraphContext {
@@ -1498,14 +1498,14 @@ mod stop_results {
                     projects: &self.1,
                     voice: &VoiceState::default(),
                     voice_ready: true,
-                    audience: &LiveAudienceSummary::default(),
+                    audience: &self.2,
                     width: 800.,
                     height: 600.,
                 };
                 self.0.sidebar_page(ui, &cx, false, false, &mut Vec::new());
             }
         }
-        let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects());
+        let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects(), LiveAudienceSummary::default());
         let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
         let mut target = Offscreen::new(800., 600., 1.).unwrap();
         let has = |ctx: &Context, key: astarot_i18n::Key| {
@@ -1514,11 +1514,20 @@ mod stop_results {
         app.0.sidebar.page = Page::Audience;
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, ng::LIVE_STRIP_IDLE));
+        app.2.active_routes.push(words::VOICE.to_string());
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, words::VOICE));
+        assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
         app.0.sidebar_memory(None, false);
+        app.2 = LiveAudienceSummary::default();
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, words::UNKNOWN));
         assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
         app.0.sidebar_memory(None, true);
+        app.2.active_routes.push(words::CHAT.to_string());
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, words::CHAT));
+        assert!(!has(&ctx, words::UNKNOWN));
         app.0.sidebar.page = Page::Report;
         app.1.last_stop = Some((1, false));
         app.1.stopping = true;
