@@ -956,6 +956,7 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
 }
 
 struct LargeGraphHost {
+    voice_actions: Vec<NodeGraphAction>,
     stops: usize,
     theme: SegalTheme,
     view: NodeGraphView,
@@ -977,7 +978,13 @@ impl App for LargeGraphHost {
             width: self.width,
             height: self.height,
         };
-        self.stops += self.view.show(ui, &cx).iter().filter(|action| **action == NodeGraphAction::StopAll).count();
+        for action in self.view.show(ui, &cx) {
+            match action {
+                NodeGraphAction::StopAll => self.stops += 1,
+                NodeGraphAction::ToggleMute | NodeGraphAction::StopSpeech => self.voice_actions.push(action),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1147,6 +1154,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
         view.restore_view_state(vs, &projects);
         let mut host = LargeGraphHost {
+            voice_actions: Vec::new(),
             stops: 0,
             theme,
             view,
@@ -1543,6 +1551,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     };
 
     let mut host = LargeGraphHost {
+        voice_actions: Vec::new(),
         stops: 0,
         theme: SegalTheme::dark_studio(),
         view: NodeGraphView::new(),
@@ -1569,12 +1578,14 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         (860., 320., 100, false, "low-panel"),
         (640., 320., 100, false, "low-rail"),
         (1280., 720., 200, false, "four-scale200"),
+        (860., 250., 100, true, "short-search"),
         (860., 300., 200, true, "low-recording"),
     ] {
         // Start each viewport with its own selection and scroll state. Keep the
         // editable workflow's footer in the short-window and saved search cases.
         host.audience = two_routes.clone();
         host.stops = 0;
+        host.voice_actions.clear();
         host.view = NodeGraphView::new();
         if h <= 320. || shot == "search-scale200" {
             host.view.restore_view_state(
@@ -1603,6 +1614,9 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         host.height = h;
         host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
         host.projects.last_stop = failed.then_some((1, false));
+        let short_search = matches!(shot, "short-search" | "low-recording");
+        host.projects.notice = short_search.then_some(flow_text::STOP_FAILED);
+        host.voice.apply_status(&json!({"active": short_search}));
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(w, h, 1.);
@@ -1632,19 +1646,32 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 })
                 .unwrap()
         };
-        if shot == "low-recording" {
+        if short_search {
             let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
             let field = tree.nodes.iter().find_map(|(_, node)| {
                 (node.role() == Role::TextInput && node.label()? == ng::SEARCH_LIST.to_string())
                     .then(|| node.bounds()).flatten()
-            }).expect("search field at 200%");
+            }).expect("short-window search field");
+            let mut controls = Vec::new();
+            for name in [voice_ui::MUTE_ROW.to_string(), host.voice.stop_name(), flow_text::STOP_FAILED.to_string()] {
+                let bounds = tree.nodes.iter().find_map(|(_, node)| {
+                    (node.label()? == name).then(|| node.bounds()).flatten()
+                }).unwrap_or_else(|| panic!("missing during search: {name}"));
+                controls.push(bounds);
+                assert!(bounds.x0 >= 0. && bounds.x1 <= w as f64 && bounds.y0 >= 0.
+                    && bounds.y1 <= panel.y as f64, "{name} {bounds:?} {panel:?}");
+            }
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), 68.);
+            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), 44.);
+            click_graph_control(&mut ctx, &mut target, &mut host, controls[0]);
+            click_graph_control(&mut ctx, &mut target, &mut host, controls[1]);
+            assert_eq!(host.voice_actions, [NodeGraphAction::ToggleMute, NodeGraphAction::StopSpeech]);
+            assert!(matches!(host.view.drawer, DetailDrawer::Search));
             assert!(
                 tree.nodes
                     .iter()
@@ -2368,6 +2395,37 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Enter);
     assert_eq!(core.saved_projects().into_iter().find(|p|p.id==b.id).unwrap().name,"字幕B");
     assert_ne!(core.running_workflow().map(|p|p.id),Some(b.id));
+    run.shutdown();
+}
+
+#[test]
+fn running_workflow_row_stops_delivery_in_the_same_frame() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    for _ in 0..70 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        if focused_label(&ctx) == saved.name {
+            break;
+        }
+    }
+    assert_eq!(focused_label(&ctx), saved.name);
+    assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+    let epoch = core.delivery_epoch();
+    ctx.input.push_key(Key::Space);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
+    assert_eq!(core.active_project(), Some(saved));
+    assert!(!core.active_features().contains(&true));
     run.shutdown();
 }
 

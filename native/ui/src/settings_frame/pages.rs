@@ -64,6 +64,7 @@ pub enum PageId {
     Appearance,
     Hotkeys,
     Updater,
+    Resources,
     AdvancedSettings,
     ExperimentalFeatures,
     AboutVrct,
@@ -91,7 +92,7 @@ const fn page(id: PageId, group: PageGroup, always: bool) -> PageSpec {
 }
 
 /// Every page, in the menu's order (`SETTINGS_PAGES` of the Tauri UI's catalog).
-pub const PAGES: [PageSpec; 16] = [
+pub const PAGES: [PageSpec; 17] = [
     page(PageId::Translation, PageGroup::Conversation, false),
     page(PageId::Transcription, PageGroup::Conversation, false),
     page(PageId::Vrchat, PageGroup::Conversation, false),
@@ -105,6 +106,7 @@ pub const PAGES: [PageSpec; 16] = [
     page(PageId::Appearance, PageGroup::Comfort, true),
     page(PageId::Hotkeys, PageGroup::Comfort, true),
     page(PageId::Updater, PageGroup::App, true),
+    page(PageId::Resources, PageGroup::App, true),
     PageSpec { tucked: true, ..page(PageId::AdvancedSettings, PageGroup::App, true) },
     PageSpec { tucked: true, ..page(PageId::ExperimentalFeatures, PageGroup::App, true) },
     page(PageId::AboutVrct, PageGroup::App, true),
@@ -127,6 +129,7 @@ impl PageId {
             PageId::Appearance => "appearance",
             PageId::Hotkeys => "hotkeys",
             PageId::Updater => "updater",
+            PageId::Resources => "resources",
             PageId::AdvancedSettings => "advanced_settings",
             PageId::ExperimentalFeatures => "experimental_features",
             PageId::AboutVrct => "about_vrct",
@@ -164,6 +167,7 @@ impl PageId {
             PageId::Appearance => side_menu_labels::APPEARANCE,
             PageId::Hotkeys => side_menu_labels::HOTKEYS,
             PageId::Updater => side_menu_labels::UPDATER,
+            PageId::Resources => side_menu_labels::RESOURCES,
             PageId::AdvancedSettings => side_menu_labels::ADVANCED_SETTINGS,
             PageId::ExperimentalFeatures => side_menu_labels::EXPERIMENTAL_FEATURES,
             PageId::AboutVrct => side_menu_labels::ABOUT_VRCT,
@@ -187,6 +191,7 @@ impl PageId {
             PageId::Appearance => IconName::Palette,
             PageId::Hotkeys => IconName::Keyboard,
             PageId::Updater => IconName::Refresh,
+            PageId::Resources => IconName::Cpu,
             PageId::AdvancedSettings => IconName::Code,
             PageId::ExperimentalFeatures => IconName::Lightbulb,
             PageId::AboutVrct => IconName::Info,
@@ -225,7 +230,7 @@ mod tests {
     #[test]
     fn the_first_page_is_the_first_of_the_menu() {
         assert_eq!(PageId::default(), PAGES[0].id);
-        assert_eq!(PageId::all().count(), 16);
+        assert_eq!(PageId::all().count(), 17);
         for page in PageId::all() {
             assert_eq!(PageId::from_id(page.id()), Some(page));
         }
@@ -239,7 +244,7 @@ mod tests {
         let mut runs = groups.clone();
         runs.dedup();
         assert_eq!(runs, PageGroup::ALL);
-        assert_eq!(PageGroup::ALL.iter().map(|group| group.pages().count()).collect::<Vec<_>>(), [6, 3, 3, 4]);
+        assert_eq!(PageGroup::ALL.iter().map(|group| group.pages().count()).collect::<Vec<_>>(), [6, 3, 3, 5]);
     }
 
     #[test]

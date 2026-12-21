@@ -14,7 +14,7 @@ name = "astarot_vr_overlay"
 astarot-app-identity = { path = "../app-identity" }
 ab_glyph = "=0.2.32"
 serde_json = { workspace = true }
-unicode-segmentation = "=1.13.3"
+unicode-segmentation.workspace = true
 # The process's one OpenVR connection, shared with the OCR capture. openvr_api is loaded
 # when SteamVR runs, not linked: the build needs no OpenVR SDK.
 astarot-openvr-client = { path = "../openvr-client" }

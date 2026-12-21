@@ -98,6 +98,13 @@
       null
     ],
     [
+      "resources",
+      "app",
+      true,
+      false,
+      null
+    ],
+    [
       "advanced_settings",
       "app",
       true,
@@ -159,6 +166,7 @@
       "appearance",
       "hotkeys",
       "updater",
+      "resources",
       "advanced_settings",
       "experimental_features",
       "about_vrct"
