@@ -239,6 +239,8 @@ The settings have a window of their own beside the main window (#1236). It is dr
 
 ## Roles in settings
 
+In native desktop settings, cap the body at 800 logical pixels at 100% and scale the cap with the text. Use spacing between groups. Hover and keyboard focus cover the whole row through the switch. Keep consent, failure reasons and restart or credential instructions visible. Ordinary automatic saving is explained on the heading.
+
 Settings pages use four roles, and each must be recognizable without reading it. The maintainer approved these on 2026-11-01.
 
 | Role | Look | Use |
@@ -498,6 +500,8 @@ CPUIでは主画面と設定を同じウィンドウに表示します。おし�
 設定はメインのウィンドウの横に専用のウィンドウを持ちます（#1236）。メインのウィンドウと同じくアプリのタイトルバーで描き、タイトルバーには「ASTAROTの設定」と出します。閉じるボタンはこのウィンドウだけを閉じ、何も聞きません。設定は自動で保存されるからです（#1111）。ウィンドウは最大で1つです。設定のボタン、設定を開くボタン、トレイ（メニュー、コントロールパネル、六芒星のメニュー）がこのウィンドウを開くか、求められたページで手前に出します。メインのウィンドウはその横で見えたまま使えます。設定のウィンドウを開いている間も、何も止めません（2026-11-26 の決定）。機能は動いたままで、Quick Chat も開き、ホットキーも働きます。ただし、ホットキーのページか定型文のページ（#445）にフォーカスがある間はホットキーを止めます。そこで押すキーは記録するためのものだからです。フォーカスが別のウィンドウへ移ると保存済みの割り当てを再開するため、別のウィンドウ上でショートカットが使えます。設定のウィンドウには「戻る」がありません。閉じるボタンで閉じます。エンジンの実行が終わると、設定のウィンドウは残り、ページは操作できなくなります。その上に、エンジンとの接続が切れたことを警告の表示で示し、メインのウィンドウでエンジンが起動すると、またつながります。設定のウィンドウは自分の位置と大きさを覚えます。初めて開くときは、メインのウィンドウがあるモニターの中央に、メインのウィンドウの最初の大きさで開きます。ブラウザー（開発、結合テスト）では、設定はこれまでどおりメインのウィンドウの中のページです。
 
 ## 設定画面の役割
+
+デスクトップのネイティブ設定画面は100%で本文の幅を最大800論理ピクセルにし、文字の倍率に合わせます。グループは余白で分け、ホバーとキーボードフォーカスの地色はスイッチまで延ばします。同意文、失敗理由、再起動や認証情報の保存方法はその場に残し、通常の自動保存は見出しで説明します。
 
 設定のページは4つの役割を使い、どれも読まずに見分けられなければなりません。保守担当者は2026-11-01にこの役割を承認しました。
 

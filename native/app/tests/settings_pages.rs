@@ -2939,8 +2939,17 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     stage.type_text("Talk AI");
     let results = stage.labels(Role::ListBoxOption);
     assert!(results.contains(&talk));
-    assert!(!results.contains(&proxy));
-    assert!(!results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()));
+    // Locked settings remain discoverable. Visiting one only focuses its prerequisite.
+    assert!(results.contains(&proxy), "{results:?}");
+    assert!(results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()), "{results:?}");
+    let before = features(&stage);
+    stage.type_text(proxy.strip_prefix("Talk AI").unwrap());
+    stage.frames(3);
+    stage.click(Role::ListBoxOption, &proxy);
+    stage.frames(4);
+    assert_eq!(stage.focused(), Some((Role::Switch, talk.clone())));
+    assert_eq!(features(&stage), before);
+    assert!(stage.find(Role::Switch, &proxy).is_none());
     stage.key(Key::Escape);
     stage.tab_to(Role::Switch, &talk);
     stage.key(Key::Space);

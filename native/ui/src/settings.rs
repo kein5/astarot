@@ -32,8 +32,8 @@ use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
-    packaged_font, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
+    TitleBarState, TrailingControl, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
+    packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, lead_description,
     ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -4026,7 +4026,7 @@ impl SettingsApp {
                         );
                         if let Some(target) = snap.last_error_page.filter(|target| *target != page.id()) {
                             let open = tr!(main_page::feature_settings::OPEN_PAGE, page = target.label().to_string()).to_string();
-                            let button = ui.button(open).small().outline().response();
+                            let button = ui.button(open).small().ghost().response();
                             page.tab_stop(&button);
                             if button.clicked() {
                                 realtime_actions.open_page = Some(target);
@@ -4098,7 +4098,7 @@ impl SettingsApp {
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
                                 let start = ui.button(tr!(text::voice_route::START));
-                                let start_resp = (if can_start { start.primary() } else { start.outline() })
+                                let start_resp = (if can_start { start.primary() } else { start.ghost() })
                                     .tooltip(desc)
                                     .disabled(!can_start)
                                     .aria_description(desc)
@@ -4112,7 +4112,7 @@ impl SettingsApp {
                                 let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
                                     .button(tr!(text::voice_route::STOP))
-                                    .outline()
+                                    .ghost()
                                     .disabled(!can_stop)
                                     .aria_description(desc)
                                     .response());
@@ -4465,14 +4465,28 @@ impl SettingsApp {
             let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
-                setting_row_with_focus(ui, theme, &row_label(id, &label), desc.as_deref(), |ui| {
-                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() });
-                    page.reveal_target(ui, id, &response);
-                    if response.changed() {
-                        *changed = true;
-                    }
-                    response.focused()
-                });
+                setting_row_trailing(
+                    ui,
+                    theme,
+                    &row_label(id, &label),
+                    desc.as_deref(),
+                    TrailingControl::Switch,
+                    |ui| {
+                        let response = scaled_switch(
+                            ui,
+                            theme,
+                            value,
+                            "",
+                            SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
+                        );
+                        page.reveal_target(ui, id, &response);
+                        if response.changed() {
+                            *changed = true;
+                        }
+                        response.focused()
+                    },
+                    |_| {},
+                );
             };
             switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
@@ -4731,11 +4745,23 @@ impl SettingsApp {
                     let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
                     let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
                     let described = lead_description(lead, details);
-                    setting_row_with_lead(ui, theme, label, lead, details, |ui| {
-                        // The switch is a stop of Tab also where it has scrolled out of view,
-                        // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), &described, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
-                    });
+                    setting_row_trailing_with_lead(
+                        ui,
+                        theme,
+                        label,
+                        lead,
+                        details,
+                        TrailingControl::Switch,
+                        |ui| {
+                            // The switch is a stop of Tab also where it has scrolled out of view,
+                            // and what a search result leads to.
+                            self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
+                                page.reveal_target(ui, "usage_data.send", switch);
+                            })
+                        },
+                        |_| {},
+                    );
+                    self.telemetry.show_setting_details(ui, theme, link.as_deref());
                 });
             });
         }
@@ -4988,7 +5014,7 @@ fn render_voice_actions(
         let stop = ui.with_theme(scoped, |ui| {
             ui.button(voice.stop_words())
                 .small()
-                .outline()
+                .ghost()
                 .aria_label(voice.stop_name())
                 .when(idle, |button| button.aria_value(&stop_scope))
                 .tooltip(&stop_scope)
@@ -5010,7 +5036,6 @@ fn render_voice_actions(
         let mute = ui
             .toggle(&mut pressed, words)
             .small()
-            .outline()
             .disabled(!voice_ready || voice.resume_blocked())
             .aria_label(&mute_name)
             .tooltip(&mute_scope)
@@ -5046,8 +5071,13 @@ fn render_settings_top_bar(
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                ui.heading(page_heading)
-                    .text_size(theme.typography.heading)
+                let immediate = !waits_for_restart && !matches!(current_page,
+                    PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi);
+                let heading = ui.heading(page_heading);
+                let heading = if immediate {
+                    heading.tooltip(tr!(voice_ui::APPLIES_NOW)).aria_description(tr!(voice_ui::APPLIES_NOW))
+                } else { heading };
+                heading.text_size(theme.typography.heading)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.text);
 
@@ -5056,7 +5086,7 @@ fn render_settings_top_bar(
                 let graph_btn = ui
                     .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
                     .small()
-                    .outline()
+                    .ghost()
                     .response();
                 if graph_btn.clicked() {
                     *open_graph_clicked = true;
@@ -5065,7 +5095,7 @@ fn render_settings_top_bar(
                 let setup_btn = ui
                     .button(tr!(studio::SETUP_FIRST_RUN_OPEN))
                     .small()
-                    .outline()
+                    .ghost()
                     .tooltip(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)
                     .response();
                 if setup_btn.clicked() {
@@ -5073,16 +5103,14 @@ fn render_settings_top_bar(
                 }
 
                 // Keep the credential exception visible even when a restart is pending.
-                if waits_for_restart || current_page != PageId::AboutVrct {
+                if waits_for_restart || (!immediate && current_page != PageId::AboutVrct) {
                     let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
                     let notice = if waits_for_restart && keys {
                         astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
                     } else if waits_for_restart {
                         tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
-                    } else if keys {
-                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     } else {
-                        tr!(voice_ui::APPLIES_NOW).to_string()
+                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     };
                     let color = if waits_for_restart {
                         theme.palette.state_warning
