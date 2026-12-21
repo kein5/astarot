@@ -1654,6 +1654,11 @@ fn render_node_widget(
         .collect();
 
     let title = meta.title.clone();
+    let short = if node.custom_name().is_none() {
+        super::catalog::short_card_name(&node.kind)
+    } else {
+        None
+    };
     let level = meta.level;
     let status_line = meta.status_line.clone();
     let card_state = meta.card_state;
@@ -1705,8 +1710,14 @@ fn render_node_widget(
                     })
                     .collect();
 
+                let font = cpui::Font::ui(theme_copy.typography.subheading).weight(cpui::FontWeight::SEMIBOLD);
+                let label = if p.measure(font, &title) > super::card_frame::TITLE_W {
+                    short.as_deref().unwrap_or(&title)
+                } else {
+                    &title
+                };
                 let spec = CardFrameSpec {
-                    title: &title,
+                    title: label,
                     icon_color,
                     needs_confirm_badge: needs_confirm,
                     toggle_on,

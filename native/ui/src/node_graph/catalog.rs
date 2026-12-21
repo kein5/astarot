@@ -118,6 +118,35 @@ pub fn display_kind_name(kind: &str) -> String {
     }
 }
 
+/// Only the painted card may use this label. Search and assistive technology
+/// use the full title, including any name chosen by the user.
+pub(super) fn short_card_name(kind: &str) -> Option<String> {
+    use ng::card_name as short;
+    let key = match kind {
+        "core.speaker" => short::SPEAKER,
+        "core.chat" => short::CHAT,
+        "core.ocr" => short::OCR,
+        "core.asr" => short::ASR,
+        "core.translate" => short::TRANSLATE,
+        "core.glossary" => short::GLOSSARY,
+        "core.rvc" => short::RVC,
+        "core.talk_ai" => short::TALK_AI,
+        "core.tts" => short::TTS,
+        "core.tts.voicevox" => short::TTS_VOICEVOX,
+        "core.tts.irodori" => short::TTS_IRODORI,
+        "core.caption" => short::CAPTION,
+        "core.chatbox" => short::CHATBOX,
+        "core.output" => short::OUTPUT,
+        "core.speaker_output" => short::SPEAKER_OUTPUT,
+        "core.file.srt" => short::FILE_SRT,
+        "core.file.translated_srt" => short::FILE_TRANSLATED_SRT,
+        "core.file.txt" => short::FILE_TXT,
+        "core.file.wav" => short::FILE_WAV,
+        _ => return None,
+    };
+    Some(key.to_string())
+}
+
 /// One-line description of a node kind for the Add Node dialog and detail panel.
 pub fn kind_description(kind: &str) -> String {
     match kind {
