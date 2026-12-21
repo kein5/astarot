@@ -154,7 +154,7 @@ impl NodeGraphViewState {
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 // Both widths share a hit target. Keep it outside scrolling content.
-                if cx.width >= COMPACT_BREAKPOINT {
+                if !short && cx.width >= COMPACT_BREAKPOINT {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let mut controls = ui.theme();
                     controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);

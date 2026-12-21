@@ -875,7 +875,7 @@ impl NodeGraphViewState {
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
-        let compact = self.sidebar.collapsed || cx.width < COMPACT_BREAKPOINT;
+        let compact = self.sidebar.collapsed || cx.width < COMPACT_BREAKPOINT || cx.height < 380.;
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
@@ -978,8 +978,10 @@ impl NodeGraphViewState {
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and draft.
-                    let focus_drawer = matches!(self.drawer, DetailDrawer::Search) && project_snapshot.unresolved.is_empty()
-                        && cx.height < 270. * (theme.ui_scaling_percent as f32 / 100.);
+                    let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+                    let shallow = cx.height < 270. * scale;
+                    let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
+                        && (shallow || (!right_drawer && cx.height < 420. * scale));
                     if focus_drawer {
                         ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
                             Self::voice_actions(ui, cx, &mut actions);
@@ -997,26 +999,21 @@ impl NodeGraphViewState {
                             });
                         }
                     } else {
-                        self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
-
-                        self.render_recovery(ui, cx, &mut actions);
-
-                        // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
-                        self.render_canvas_toolbar(
-                            ui,
-                            theme,
-                            compact,
-                            &project_snapshot,
-                            &catalog,
-                            unlocked,
-                            &mut actions,
-                        );
-
-                        // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
+                        let mut controls = |ui: &mut Ui<'_>| {
+                            self.render_top_bar(ui, cx, shallow, unlocked, &project_snapshot, &mut actions);
+                            self.render_recovery(ui, cx, &mut actions);
+                            self.render_canvas_toolbar(ui, theme, shallow, compact, &project_snapshot, &catalog, unlocked, &mut actions);
+                            if shallow {
+                                self.render_bottom_bar(ui, cx, shallow, dirty, unlocked, &mut actions);
+                            }
+                        };
+                        if shallow {
+                            // Keep one row of controls reachable by Tab and leave space for the canvas.
+                            ui.scroll().flex_row().w_fill().h(48. * scale).gap(theme.spacing.small).children(controls);
+                        } else {
+                            controls(ui);
+                        }
                         self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
-
-                        // 4. Central area: canvas always gets 100% of the workspace width/height.
-                        // Detail and Search panels float as overlays and never push the graph by even 1px.
                     }
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
@@ -1182,8 +1179,8 @@ impl NodeGraphViewState {
                     }
 
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
-                    if !focus_drawer {
-                        self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                    if !focus_drawer && !shallow {
+                        self.render_bottom_bar(ui, cx, shallow, dirty, unlocked, &mut actions);
                     }
                 });
             });
@@ -1265,13 +1262,13 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        shallow: bool,
         unlocked: bool,
         project: &Project,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        ui.flow()
-            .w_fill()
+        if shallow { ui.row() } else { ui.flow().w_fill() }
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
@@ -1376,6 +1373,7 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        shallow: bool,
         compact: bool,
         project: &Project,
         catalog: &[NodeMeta],
@@ -1393,8 +1391,7 @@ impl NodeGraphViewState {
         let has_selection = self.selected_node_id().is_some();
         let can_add = unlocked && project.unresolved.is_empty();
 
-        ui.flow()
-            .w_fill()
+        if shallow { ui.row() } else { ui.flow().w_fill() }
             .gap(theme.spacing.xsmall)
             .items_center()
             .children(|ui| {
@@ -1749,6 +1746,7 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        shallow: bool,
         dirty: bool,
         unlocked: bool,
         actions: &mut Vec<NodeGraphAction>,
@@ -1773,7 +1771,7 @@ impl NodeGraphViewState {
             ng::STATE_RUNNING
         };
 
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.column().when(!shallow, |c| c.w_fill()).gap(theme.spacing.xsmall).children(|ui| {
             if let Some((tone, message)) = self.project_notice(cx) {
                 status_readout(ui, theme, tone, &message);
             }
@@ -1781,8 +1779,7 @@ impl NodeGraphViewState {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
             }
 
-            ui.flow()
-                .w_fill()
+            if shallow { ui.row() } else { ui.flow().w_fill() }
                 .gap(theme.spacing.small)
                 .items_center()
                 .children(|ui| {
