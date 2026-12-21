@@ -959,6 +959,7 @@ fn unresolved_plan_shows_read_only_warning_and_disables_save_and_apply() {
 }
 
 struct LargeGraphHost {
+    voice_actions: Vec<NodeGraphAction>,
     stops: usize,
     theme: SegalTheme,
     view: NodeGraphView,
@@ -980,7 +981,13 @@ impl App for LargeGraphHost {
             width: self.width,
             height: self.height,
         };
-        self.stops += self.view.show(ui, &cx).iter().filter(|action| **action == NodeGraphAction::StopAll).count();
+        for action in self.view.show(ui, &cx) {
+            match action {
+                NodeGraphAction::StopAll => self.stops += 1,
+                NodeGraphAction::ToggleMute | NodeGraphAction::StopSpeech => self.voice_actions.push(action),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1150,6 +1157,7 @@ fn measure_50_node_80_edge_pan_zoom_wiring_animation_and_audio_jitter() {
         vs.set_viewport(99, SavedViewport { zoom: zoom_val, pan: [20.0, 20.0] });
         view.restore_view_state(vs, &projects);
         let mut host = LargeGraphHost {
+            voice_actions: Vec::new(),
             stops: 0,
             theme,
             view,
@@ -1554,6 +1562,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     };
 
     let mut host = LargeGraphHost {
+        voice_actions: Vec::new(),
         stops: 0,
         theme: SegalTheme::dark_studio(),
         view: NodeGraphView::new(),
@@ -1581,12 +1590,14 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         (860., 320., 100, false, "low-panel"),
         (640., 320., 100, false, "low-rail"),
         (1280., 720., 200, false, "four-scale200"),
+        (860., 250., 100, true, "short-search"),
         (860., 300., 200, true, "low-recording"),
     ] {
         // Start each viewport with its own selection and scroll state. Keep the
         // editable workflow's footer in the short-window and saved search cases.
         host.audience = two_routes.clone();
         host.stops = 0;
+        host.voice_actions.clear();
         host.view = NodeGraphView::new();
         if h <= 320. || shot == "search-scale200" {
             host.view.restore_view_state(
@@ -1615,6 +1626,9 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         host.height = h;
         host.theme = SegalTheme::dark_studio().with_ui_scaling(scale);
         host.projects.last_stop = failed.then_some((1, false));
+        let short_search = matches!(shot, "short-search" | "low-recording");
+        host.projects.notice = short_search.then_some(flow_text::STOP_FAILED);
+        host.voice.apply_status(&json!({"active": short_search}));
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = offscreen_with_jp_fonts(w, h, 1.);
@@ -1652,25 +1666,45 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         if shot == "low-recording" {
             let file_stop = button(&flow_text::FILE_STOP.to_string());
             assert!(file_stop.x0 >= 0. && file_stop.x1 <= 70. && file_stop.y1 <= h as f64 - 52.);
+        }
+        if short_search {
             let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
             let field = tree.nodes.iter().find_map(|(_, node)| {
                 (node.role() == Role::TextInput && node.label()? == ng::SEARCH_LIST.to_string())
                     .then(|| node.bounds()).flatten()
-            }).expect("search field at 200%");
+            }).expect("short-window search field");
+            let mut controls = Vec::new();
+            for name in [voice_ui::MUTE_ROW.to_string(), host.voice.stop_name()] {
+                let bounds = tree.nodes.iter().find_map(|(_, node)| {
+                    (node.label()? == name).then(|| node.bounds()).flatten()
+                }).unwrap_or_else(|| panic!("missing during search: {name}"));
+                controls.push(bounds);
+                assert!(bounds.x0 >= 0. && bounds.x1 <= w as f64 && bounds.y0 >= 0.
+                    && bounds.y1 <= panel.y as f64, "{name} {bounds:?} {panel:?}");
+            }
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), 68.);
+            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), 44.);
-            assert!(
-                tree.nodes
-                    .iter()
-                    .any(|(_, n)| n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()))
-            );
+            click_graph_control(&mut ctx, &mut target, &mut host, controls[0]);
+            click_graph_control(&mut ctx, &mut target, &mut host, controls[1]);
+            assert_eq!(host.voice_actions, [NodeGraphAction::ToggleMute, NodeGraphAction::StopSpeech]);
+            assert!(matches!(host.view.drawer, DetailDrawer::Search));
+            let mut warnings = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Status
+                && n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()));
+            let warning = &warnings.next().expect("stop failure in the footer").1;
+            assert!(warnings.next().is_none());
+            assert_eq!(warning.description(), Some(flow_text::STOP_FAILED.to_string().as_str()));
+            let bounds = warning.bounds().unwrap();
+            assert!(bounds.x0 >= 0. && bounds.x1 <= stop.x0 && bounds.y0 >= f64::from(panel.y + panel.h)
+                && bounds.y1 <= h as f64, "{bounds:?} {panel:?}");
             click_graph_control(&mut ctx, &mut target, &mut host, stop);
             assert_eq!(host.stops, 1);
+            click_graph_control(&mut ctx, &mut target, &mut host, stop);
+            assert_eq!(host.stops, 1, "a second click while stopping must not send another request");
             host.projects.last_stop = Some((2, false));
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut host);
@@ -2279,6 +2313,26 @@ fn enter_shows_the_full_custom_plugin_name_at_double_scale() {
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
+    // The part beyond the painted card must still be searchable at 200%.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::SEARCH_LIST.to_string());
+    assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
+    ctx.input.text = "日本語と英語".into();
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    let panel = app.node_graph().metrics.panel_rect.unwrap();
+    let tree = ctx.accessibility();
+    let row = tree.nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label()?.starts_with(&format!("01  {name}")))
+            .then(|| n.bounds()).flatten()
+    }).expect("search result with the full custom name");
+    assert!(row.y0 >= panel.y as f64 && row.y1 <= (panel.y + panel.h) as f64 && row.height() > 0.);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert_eq!(app.node_graph().drawer, DetailDrawer::Node(id));
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+        n.role() == Role::Label && (n.label() == Some(name) || n.value() == Some(name))
+    }));
     run.shutdown();
 }
 
@@ -2605,6 +2659,105 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
 }
 
 #[test]
+fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
+    use astarot_platform::{AppCommand, HotkeyId};
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+
+    // Invalidate the acknowledgement before the app can consume it.
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    core.revoke_delivery();
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::sidebar::UNCONFIRMED);
+    let has = |ctx: &Context, key: astarot_i18n::Key| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
+    };
+    assert!(has(&ctx, ng::sidebar::REPORT));
+
+    // CPUI can run several layout passes per frame. Invalidate the request
+    // after the key is handled, before a second pass can poll its replies.
+    struct Start {
+        app: SettingsApp,
+        epoch: u64,
+        invalidate: bool,
+    }
+    impl App for Start {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.app.ui(ui);
+            let core = self.app.realtime().unwrap().backend().core();
+            if self.invalidate && core.delivery_epoch() != self.epoch {
+                core.revoke_delivery();
+                self.invalidate = false;
+            }
+        }
+    }
+    for invalidate in [true, false] {
+        for _ in 0..70 {
+            if focused_label(&ctx) == saved.name { break; }
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(focused_label(&ctx), saved.name);
+        assert!(has(&ctx, ng::sidebar::UNCONFIRMED));
+        let epoch = core.delivery_epoch();
+        ctx.input.push_key(Key::Space);
+        let mut start = Start { app, epoch, invalidate };
+        let _ = ctx.frame(&mut target, &mut start);
+        app = start.app;
+        assert_ne!(core.delivery_epoch(), epoch);
+        let deadline = Instant::now() + TIMEOUT;
+        while app.poll_project_switch().is_some() {
+            assert!(Instant::now() < deadline, "workflow switch did not finish");
+            std::thread::yield_now();
+        }
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(has(&ctx, ng::sidebar::UNCONFIRMED), invalidate);
+        assert_eq!(has(&ctx, ng::sidebar::REPORT), invalidate);
+        assert!(!app.node_graph().has_stop_receipt());
+        assert!(!has(&ctx, ng::RESTORE_PREVIOUS));
+        assert_eq!(core.running_workflow().as_ref(), (!invalidate).then_some(&saved));
+    }
+    run.shutdown();
+}
+
+#[test]
+fn running_workflow_row_stops_delivery_in_the_same_frame() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    for _ in 0..70 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        if focused_label(&ctx) == saved.name {
+            break;
+        }
+    }
+    assert_eq!(focused_label(&ctx), saved.name);
+    assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+    let epoch = core.delivery_epoch();
+    ctx.input.push_key(Key::Space);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
+    assert_eq!(core.active_project(), Some(saved));
+    assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
+
+#[test]
 fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     use astarot_core::config::keys;
     use astarot_ui::setup_progress::ReadinessSource;
@@ -2658,7 +2811,19 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
         save_offscreen_png(&target,&format!("setup-{name}.png"));
         assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.label()==Some(&ng::sidebar::CHECKLIST.to_string())));
     }
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CLOSE_SETUP.to_string());
+    // After creation the wide summary owns its close button. On the rail
+    // the same action must still be reachable without a second copy.
+    let close = ng::sidebar::CLOSE_SETUP.to_string();
+    let close_count = |ctx: &Context| ctx.accessibility().nodes.iter().filter(|(_, n)| {
+        n.role() == Role::Button && n.label() == Some(&close)
+    }).count();
+    assert_eq!(close_count(&ctx), 1);
+    let mut narrow = offscreen_with_jp_fonts(640., 720., 1.);
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    assert_eq!(close_count(&ctx), 1);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(close_count(&ctx), 1);
+    click_access_node(&mut ctx, &mut target, &mut app, &close);
     assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target,"resource-links.png");
@@ -2678,6 +2843,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     ctx.input.push_key(Key::Enter);
     step_frames(&mut ctx, &mut target, &mut app, 5);
     save_offscreen_png(&target, "setup-dialog.png");
+    assert!(app.first_run_mut().is_open());
     assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx, &mut target, &mut app, 4);
@@ -2694,6 +2860,11 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
     assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
     save_offscreen_png(&target,"model-catalog.png");
+    app.open_graph_workspace();
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    click_access_node(&mut ctx, &mut narrow, &mut app, &close);
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    assert_eq!(close_count(&ctx), 0);
     run.shutdown();
 }
 
@@ -2768,5 +2939,74 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert_eq!(core.saved_projects(),[b,a]);
     assert_eq!(app.node_graph().current_plan_id(),0);
     assert!(core.running_workflow().is_none());
+    run.shutdown();
+}
+
+#[test]
+fn setup_card_round_trips_without_a_realtime_controller() {
+    use astarot_core::config::keys;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let config = run.realtime.config();
+    for (width, linked) in [(1280., false), (640., true), (640., false)] {
+        let mut app = SettingsApp::new(config.clone(), Platform::noop("0.10.0-test", true), jp_font_config())
+            .with_graph_workspace(true)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        if linked {
+            app = app.with_core_link(run.realtime.link().clone());
+        }
+        assert!(app.realtime().is_none());
+        assert_eq!(app.core_link().is_some(), linked);
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 12);
+        if app.first_run_mut().is_open() {
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }
+        let close = ng::sidebar::CLOSE_SETUP.to_string();
+        let has_close = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some(&close)
+        });
+        assert!(has_close(&ctx), "no close button at {width}");
+        save_offscreen_png(&target, &format!("setup-close-{width}.png"));
+        if linked {
+            for _ in 0..24 {
+                if focused_label(&ctx) == close {
+                    break;
+                }
+                ctx.input.push_key(Key::Tab);
+                step_frames(&mut ctx, &mut target, &mut app, 1);
+            }
+            assert_eq!(focused_label(&ctx), close);
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        } else {
+            click_access_node(&mut ctx, &mut target, &mut app, &close);
+        }
+        assert!(config.read(keys::WORKFLOW_CARD_DISMISSED), "not saved at {width}, linked={linked}");
+        assert!(!has_close(&ctx));
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+        let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
+        }).expect("settings search");
+        click_at(&mut ctx, &mut target, &mut app, field.x0 as f32 + 14., field.y0 as f32 + 12.);
+        ctx.input.text = "セットアップ".into();
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+        ctx.input.text.clear();
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        let result = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::ListBoxOption && n.label()? == astarot_i18n::keys::first_run_setup::TITLE.to_string())
+                .then(|| n.bounds()).flatten()
+        }).expect("setup result");
+        click_at(&mut ctx, &mut target, &mut app, result.x0 as f32 + 12., result.y0 as f32 + 12.);
+        assert!(app.first_run_mut().is_open());
+        assert!(config.read(keys::WORKFLOW_CARD_DISMISSED));
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
+        assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
+        assert!(has_close(&ctx));
+    }
     run.shutdown();
 }

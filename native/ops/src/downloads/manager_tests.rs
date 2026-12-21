@@ -1410,3 +1410,24 @@ fn stop_all_interrupts_the_body_and_allows_another_download() {
     start(&s.manager).unwrap();
     assert_eq!(phase(&finish(&s.manager)), "ready");
 }
+
+#[test]
+fn applying_a_missing_model_does_not_block_downloading_it_again() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let first = finish(&s.manager);
+    let path = model_path(&first);
+    let folder = path.parent().unwrap();
+    fs::remove_dir_all(folder).unwrap();
+
+    let error = s.manager.apply("test-model", text(&first, "job_id"), |_, _| panic!("applied missing model")).unwrap_err();
+    assert!(matches!(error, Error::Io(e) if e.kind() == io::ErrorKind::NotFound));
+    assert!(!folder.try_exists().unwrap());
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+
+    start(&s.manager).unwrap();
+    let retry = finish(&s.manager);
+    assert_eq!(phase(&retry), "ready");
+    assert_eq!(fs::read(path).unwrap(), CONTENT);
+    assert!(unreadable(&s.manager).is_empty());
+}

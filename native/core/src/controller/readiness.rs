@@ -431,7 +431,9 @@ impl Core {
 
     /// `/get/data/feature_readiness`.
     pub fn feature_readiness(&self) -> Value {
-        answer(&blocks(&self.readiness_inputs()))
+        let computed = blocks(&self.readiness_inputs());
+        self.record_safe_mode_holds(&computed);
+        answer(&computed)
     }
 
     /// The local translation model the selected translator needs, if it is missing.

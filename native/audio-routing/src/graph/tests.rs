@@ -533,3 +533,20 @@ fn external_software_source_is_allowed_unless_fed_by_own_route() {
         assert_eq!(select_source(&bad, "external.mic.source").unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource), "{key}");
     }
 }
+
+#[test]
+fn microphone_default_ignores_metadata_for_individual_nodes() {
+    let mut data = graph();
+    data.push(node(12, "usb.mic", "Audio/Source", json!(112), json!({})));
+    for key in ["default.audio.source", "default.configured.audio.source"] {
+        let input = with_default(
+            data.clone(),
+            json!([
+                {"subject": 0, "key": key, "value": {"name": "usb.mic"}},
+                {"subject": 10, "key": key, "value": {"name": "external.source"}}
+            ]),
+        );
+        let (_, default) = microphone_devices(&input);
+        assert_eq!(default.unwrap().node_name.as_deref(), Some("usb.mic"), "{key}");
+    }
+}
