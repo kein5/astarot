@@ -202,6 +202,8 @@ pub struct FakeGate {
     pub resuming: AtomicBool,
     /// The next preparation retires the units of the route's old names (ADR-014, 2.8).
     pub retires: AtomicBool,
+    /// Runs in that preparation once the old units have stopped, before it makes the new ones.
+    pub old_units_stopped: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl FakeGate {
@@ -217,8 +219,14 @@ impl FakeGate {
 }
 
 impl Gate for FakeGate {
-    fn retired_legacy(&self) -> bool {
-        self.retires.swap(false, Ordering::SeqCst)
+    fn prepare(&self, retired: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
+        if self.retires.swap(false, Ordering::SeqCst) {
+            retired();
+            if let Some(stopped) = self.old_units_stopped.lock().unwrap().as_ref() {
+                stopped();
+            }
+        }
+        Ok(())
     }
     fn inspect_pair(&self) -> Result<GatePair> {
         self.check()?;

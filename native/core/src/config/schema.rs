@@ -1205,7 +1205,7 @@ pub fn keys() -> Vec<Key> {
         key("VIRTUAL_MIC_NOTICE_PENDING", b()),
         // The Linux virtual microphone took its ASTAROT name and VRChat has to be pointed at it
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
-        key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
+        immediate("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
         // The first-run setup opens by itself once, on a new install, after the usage data notice
         // (#1572, decision ★6 (a)): true until then. An update keeps it off

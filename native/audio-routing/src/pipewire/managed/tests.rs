@@ -63,6 +63,8 @@ struct Fixture {
     state: Arc<Mutex<Machine>>,
     setup: ManagedMicrophone,
     retired: Arc<Mutex<usize>>,
+    /// The host operations made by the time the stop of the old units was last told.
+    told_after: Arc<Mutex<Vec<String>>>,
 }
 
 impl Drop for Fixture {
@@ -135,15 +137,17 @@ fn fixture(name: &str) -> Fixture {
         }
     });
     let env = ProcessEnv::from_pairs([("XDG_CONFIG_HOME", root.join("config").into_os_string()), ("XDG_RUNTIME_DIR", root.join("run").into_os_string()), ("PATH", bin.into_os_string())]);
-    let retired = Arc::new(Mutex::new(0));
-    let told = retired.clone();
-    let mut setup =
-        ManagedMicrophone::with_systemctl(Box::new(move || Ok(lock(&graph_state).graph.clone())), env, systemctl).on_retired(Box::new(move || *lock(&told) += 1));
+    let (retired, told_after) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::new())));
+    let (told, after, made) = (retired.clone(), told_after.clone(), state.clone());
+    let mut setup = ManagedMicrophone::with_systemctl(Box::new(move || Ok(lock(&graph_state).graph.clone())), env, systemctl).on_retired(Box::new(move || {
+        *lock(&told) += 1;
+        *lock(&after) = lock(&made).calls.iter().map(|c| c[0].clone()).filter(|v| v != "show").collect();
+    }));
     setup.timeout = Duration::from_millis(30);
     // The period of the old names is the build's; these tests say which they mean.
     setup.reads_legacy = true;
     setup.retires_legacy = true;
-    Fixture { root, state, setup, retired }
+    Fixture { root, state, setup, retired, told_after }
 }
 
 fn unit_dir(f: &Fixture) -> PathBuf {
@@ -393,6 +397,7 @@ fn the_old_units_are_retired_and_the_route_is_made_under_the_new_names() {
     place_legacy_units(&f, "/usr/bin/pw-loopback");
     assert_eq!(f.setup.ensure().unwrap(), Prepared::Created);
     assert_eq!(*lock(&f.retired), 1);
+    assert_eq!(*lock(&f.told_after), ["disable"], "told once the old units have stopped, before the new ones are made");
     assert_eq!(unit_files(&f).keys().map(String::as_str).collect::<Vec<_>>(), SERVICE_NAMES, "only the new units are left");
     let machine = lock(&f.state);
     let disabled: Vec<&Vec<String>> = machine.calls.iter().filter(|c| c[0] == "disable").collect();

@@ -44,6 +44,10 @@ fn start_with(saved: Value, platform: Platform, voice: FakeVoice, audio: FakeAud
 fn start_route(saved: Value, platform: Platform, voice: FakeVoice, audio: FakeAudio, launch: bool, planned: Option<bool>) -> Run {
     let mut setup = Setup { saved: Some(saved), platform, ..Setup::default() };
     if let Some(planned) = planned { setup.services.transcription.caption_plan = planned; }
+    start_setup(setup, voice, audio, launch)
+}
+
+fn start_setup(mut setup: Setup, voice: FakeVoice, audio: FakeAudio, launch: bool) -> Run {
     setup.services.voice = voice.platform();
     setup.services.audio = audio.platform();
     if launch {
@@ -602,20 +606,32 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
     let voice = FakeVoice::new();
     let gate = voice.gate();
     gate.retires.store(true, Ordering::SeqCst);
-    let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, voice, FakeAudio::new(), false);
+    // What `config.json` holds once the old units have stopped, while the new ones are still to
+    // be made: an end of the app from then on finds no old units at the next start.
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.json");
+    let saved_at_the_stop = Arc::new(Mutex::new(Value::Null));
+    let seen = saved_at_the_stop.clone();
+    *gate.old_units_stopped.lock().unwrap() = Some(Box::new(move || {
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        *seen.lock().unwrap() = saved["MANAGED_ROUTE_RENAME_NOTICE_PENDING"].clone();
+    }));
+    let saved = json!({ "VOICE_SETTINGS": { "routing": "managed" } });
+    let setup = Setup { saved: Some(saved), platform: Platform::Linux, dir: Some(dir.path().to_path_buf()), ..Setup::default() };
+    let run = start_setup(setup, voice, FakeAudio::new(), false);
     eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    assert_eq!(*saved_at_the_stop.lock().unwrap(), true, "the notice is kept for the next start before the new units are made");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!(route["notice"], "managed_route_renamed", "{route}");
     assert_eq!(route["requested_muted"], true);
     assert!(*gate.source_muted.lock().unwrap());
-    eventually("the notice is kept for the next start", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == true);
     assert!(run.process_log().contains("[voice] the managed route retired its legacy units"));
     // Closing it answers with the route, without the notice, and saves that.
     let closed = run.ui.ok("/set/disable/managed_route_rename_notice", None);
     assert!(closed.get("notice").is_none(), "{closed}");
     assert_eq!(closed["managed"], true);
     assert!(run.ui.ok("/get/data/voice_route", None).get("notice").is_none());
-    eventually("the closed notice is saved", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == false);
+    assert_eq!(run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"], false, "the closed notice is saved before the answer");
     run.ui.stop();
 }
 
