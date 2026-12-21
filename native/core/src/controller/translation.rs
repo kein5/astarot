@@ -651,12 +651,14 @@ impl Translators {
         self.clients.lock().unwrap().get(&provider).cloned()
     }
 
-    /// Puts in a session, marked `since` ([`Live::since`]).
+    /// Puts in a session, marked `since` ([`Live::since`]), after its models. A read of the model
+    /// list needs the session and keeps the list it reads, so a read through this session keeps
+    /// its newer list after this one (AR-05 in `docs/spec/atomicity.md`, #2095).
     fn commit(&self, provider: Provider, connected: &Connected, since: u64) {
-        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
+        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         self.changed(provider);
     }
 
@@ -2497,6 +2499,35 @@ mod tests {
         assert_eq!(seen.as_deref(), Some("newer"), "the choice was stored before the session with the model came in");
         assert_eq!(reply.status, 200);
         assert_eq!(core.config().read_json(keys::SELECTED_GROQ_MODEL), json!("newer"));
+    }
+
+    // #2095, AR-05 in `docs/spec/atomicity.md`: start-up put in a local server's session before
+    // it kept the server's model list. The model list's read needs only the session and keeps its
+    // own list outside `credential_lock`, so it could run between the two. Start-up's list, a few
+    // milliseconds older, then replaced the read's, and the model choice checked against it for
+    // up to 30 s (`RECENT`). The session is held back here until the list is kept.
+    #[test]
+    fn a_local_server_s_models_are_kept_before_its_session_comes_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let provider = Provider::LmStudio;
+        let listed = vec!["listed".to_string()];
+        let kept = || core.translation.recent.lock().unwrap().get(&provider).map(|(_, models)| models.clone());
+        let kept_without_session = std::thread::scope(|scope| {
+            let sessions = core.translation.clients.lock().unwrap();
+            let start_up = scope.spawn(|| core.keep_local_server(provider, "http://127.0.0.1:9", Some(&listed)));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while kept().is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let kept = kept();
+            assert!(!sessions.contains_key(&provider));
+            drop(sessions);
+            start_up.join().unwrap();
+            kept
+        });
+        assert_eq!(kept_without_session.as_ref(), Some(&listed), "the session came in before its models were kept");
+        assert!(core.translation.session(provider).is_some());
     }
 
     /// A message of the conversation history, as it went to the server before.
