@@ -83,6 +83,10 @@ impl TestRealtime {
     }
 
     fn with_options(setup: impl FnOnce(&mut CoreOptions)) -> Self {
+        Self::isolated(true,setup)
+    }
+
+    fn isolated(seed_settings: bool, setup: impl FnOnce(&mut CoreOptions)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Seed safe headless test config: no first-run modal, no OSC/update traffic.
         let seed = json!({
@@ -91,7 +95,7 @@ impl TestRealtime {
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
         });
-        std::fs::write(dir.path().join("config.json"), seed.to_string()).expect("write seed config");
+        if seed_settings { std::fs::write(dir.path().join("config.json"), seed.to_string()).expect("write seed config"); }
         let env = Environment {
             version: "0.10.0-test".to_owned(),
             state_dir: dir.path().to_path_buf(),
@@ -2422,5 +2426,199 @@ fn running_workflow_row_stops_delivery_in_the_same_frame() {
     assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
     assert_eq!(core.active_project(), Some(saved));
     assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
+
+#[test]
+fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
+    use astarot_core::config::keys;
+    use astarot_ui::setup_progress::ReadinessSource;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let core = run.realtime.backend().core();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx,&mut target,&mut app,12);
+    save_offscreen_png(&target,"fresh.png");
+    if app.first_run_mut().is_open() {
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx,&mut target,&mut app,4);
+    }
+    assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    save_offscreen_png(&target,"setup-card.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::NEW_WORKFLOW.to_string());
+    save_offscreen_png(&target,"caption-template.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
+    save_offscreen_png(&target,"caption-draft.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&flow_text::SAVE_PLAN.to_string());
+    assert_eq!(core.saved_projects().len(),1);
+    save_offscreen_png(&target,"caption-saved.png");
+    assert!(!core.active_features().contains(&true));
+    click_access_node(&mut ctx,&mut target,&mut app,"音声認識エンジン");
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    save_offscreen_png(&target,"caption-engine.png");
+    assert_eq!(app.settings_frame().revealed_setting().map(|entry|entry.id),Some("transcription.engine"));
+    let tree = ctx.accessibility();
+    if tree.nodes.iter().any(|(id,n)| *id==tree.focus && n.role()==Role::ComboBox) {
+        ctx.input.push_key(Key::Down);
+        step_frames(&mut ctx,&mut target,&mut app,12);
+        save_offscreen_png(&target,"caption-local.png");
+    }
+    eprintln!("caption setup engine selected = {}, active = {:?}",core.config().transcription().engine.is_some(),core.active_features());
+    assert!(!core.active_features().contains(&true));
+    // Isolated rendering probes after the end of the UI-only walkthrough.
+    app.open_graph_workspace();
+    for (name,state) in [
+        ("waiting",ReadinessSource::Waiting),
+        ("failed",ReadinessSource::Failed),
+        ("missing",ReadinessSource::Loaded(json!({"transcription_send":{"ready":false,"reason":"asr_models"}}))),
+        ("engine",ReadinessSource::Loaded(json!({"transcription_send":{"ready":false,"reason":"asr_engine"}}))),
+        ("downloading",ReadinessSource::Loaded(json!({"translation":{"ready":false,"reason":"translation_downloading"}}))),
+    ] {
+        app.setup_monitor_mut().set_for_test(state,None);
+        step_frames(&mut ctx,&mut target,&mut app,4);
+        save_offscreen_png(&target,&format!("setup-{name}.png"));
+        assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.label()==Some(&ng::sidebar::CHECKLIST.to_string())));
+    }
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CLOSE_SETUP.to_string());
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::RESOURCES.to_string());
+    save_offscreen_png(&target,"resource-links.png");
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::SHOW_SETUP.to_string());
+    assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
+    assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
+    save_offscreen_png(&target,"model-catalog.png");
+    run.shutdown();
+}
+
+
+#[test]
+fn stop_report_lists_all_five_results() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    click_access_node(&mut ctx,&mut target,&mut app,&flow_text::STOP_ALL.to_string());
+    wait_for_graph(&mut ctx,&mut target,&mut app,ng::sidebar::REPORT);
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::REPORT.to_string());
+    save_offscreen_png(&target,"stop-report.png");
+    let tree=ctx.accessibility();
+    for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
+        assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
+    }
+    run.shutdown();
+}
+
+#[test]
+fn narrow_sidebar_reaches_settings_search_and_the_engine() {
+    let _lang=astarot_i18n::testing::use_language("ja");
+    let run=TestRealtime::start();
+    let mut app=run.build_app();
+    let mut ctx=Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target=offscreen_with_jp_fonts(640.,740.,1.);
+    step_frames(&mut ctx,&mut target,&mut app,5);
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::COMMON_SETTINGS.to_string());
+    let field=ctx.accessibility().nodes.iter().find_map(|(_,n)|{
+        (n.role()==Role::TextInput && n.label()?.contains("設定を検索")).then(||n.bounds()).flatten()
+    }).unwrap();
+    assert!(field.x0>=0. && field.x1<=640. && field.y0>=0. && field.y1<=740.);
+    click_at(&mut ctx,&mut target,&mut app,field.x0 as f32+14.,field.y0 as f32+12.);
+    ctx.input.text="音声認識で使用するエンジン".into();
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx,&mut target,&mut app,3);
+    save_offscreen_png(&target,"settings-search-640.png");
+    ctx.input.push_key(Key::Down);
+    step_frames(&mut ctx,&mut target,&mut app,2);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("transcription.engine"));
+    run.shutdown();
+}
+
+#[test]
+fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = |name: &str| core.save_project(core.default_project().duplicate(name.into())).unwrap();
+    let a = saved("字幕A");
+    let b = saved("字幕B");
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    let tree=ctx.accessibility();
+    let center=|row: &str| {
+        let r=tree.nodes.iter().find_map(|(_,n)|n.label()?.starts_with(row).then(||n.bounds()).flatten()).unwrap();
+        ((r.x0+r.x1) as f32/2.,(r.y0+r.y1) as f32/2.)
+    };
+    drag_between(&mut ctx,&mut target,&mut app,center("3 / 3"),center("2 / 3"));
+    assert_eq!(core.saved_projects(),[b,a]);
+    assert_eq!(app.node_graph().current_plan_id(),0);
+    assert!(core.running_workflow().is_none());
+    run.shutdown();
+}
+
+#[test]
+fn setup_card_round_trips_without_a_realtime_controller() {
+    use astarot_core::config::keys;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let config = run.realtime.config();
+    for (width, linked) in [(1280., false), (640., true), (640., false)] {
+        let mut app = SettingsApp::new(config.clone(), Platform::noop("0.10.0-test", true), jp_font_config())
+            .with_graph_workspace(true)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        if linked {
+            app = app.with_core_link(run.realtime.link().clone());
+        }
+        assert!(app.realtime().is_none());
+        assert_eq!(app.core_link().is_some(), linked);
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 12);
+        if app.first_run_mut().is_open() {
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }
+        let close = ng::sidebar::CLOSE_SETUP.to_string();
+        let has_close = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some(&close)
+        });
+        assert!(has_close(&ctx), "no close button at {width}");
+        save_offscreen_png(&target, &format!("setup-close-{width}.png"));
+        if linked {
+            for _ in 0..24 {
+                if focused_label(&ctx) == close {
+                    break;
+                }
+                ctx.input.push_key(Key::Tab);
+                step_frames(&mut ctx, &mut target, &mut app, 1);
+            }
+            assert_eq!(focused_label(&ctx), close);
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        } else {
+            click_access_node(&mut ctx, &mut target, &mut app, &close);
+        }
+        assert!(config.read(keys::WORKFLOW_CARD_DISMISSED), "not saved at {width}, linked={linked}");
+        assert!(!has_close(&ctx));
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
+        assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
+        assert!(has_close(&ctx));
+    }
     run.shutdown();
 }
