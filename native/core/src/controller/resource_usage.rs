@@ -115,7 +115,33 @@ fn tenths(share: CpuShare) -> CpuShare {
     CpuShare { speech, conversion, other }
 }
 
+/// Latest cached memory totals read without starting a new OS/GPU measurement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CachedMemoryTotals {
+    pub vram_app_bytes: Option<u64>,
+    pub vram_used_bytes: Option<u64>,
+    pub ram_app_bytes: Option<u64>,
+    pub ram_used_bytes: Option<u64>,
+}
+
+/// Live readings older than this must not be presented as current measurements.
+pub const MAX_READING_AGE: Duration = Duration::from_secs(12);
+
+pub(super) fn current_sample(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) <= MAX_READING_AGE
+}
+
 impl ResourceUsage {
+    /// Latest cached process RAM totals, without triggering a new reading.
+    pub(super) fn cached_ram(&self, now: Instant) -> (Option<u64>, Option<u64>) {
+        let state = self.state.lock().unwrap();
+        state
+            .latest
+            .as_ref()
+            .filter(|(at, _)| current_sample(*at, now))
+            .map_or((None, None), |(_, sample)| (Some(sample.ram.total()), sample.ram_used))
+    }
+
     /// Starts the next reading of the processes when the latest is `every` old.
     fn refresh(&self, reader: &Reader, every: Duration) {
         let due = self.state.lock().unwrap().measured.is_none_or(|at| at.elapsed() >= every);
@@ -186,6 +212,17 @@ impl ResourceUsage {
 }
 
 impl Core {
+    /// Latest cached measured memory totals, without triggering a new OS or GPU read.
+    pub(crate) fn cached_memory_totals(&self, now: Instant) -> CachedMemoryTotals {
+        let (ram_app_bytes, ram_used_bytes) = self.resource_usage.cached_ram(now);
+        let (vram_app_bytes, vram_used_bytes) = self
+            .gpu_memory
+            .cached_gpus(now)
+            .and_then(|gpus| largest_separate(&gpus).map(|gpu| (Some(gpu.app.total()), gpu.used)))
+            .unwrap_or((None, None));
+        CachedMemoryTotals { vram_app_bytes, vram_used_bytes, ram_app_bytes, ram_used_bytes }
+    }
+
     pub fn resource_usage(&self) -> Value {
         let services = self.services();
         let gpus = self.gpu_memory.latest_gpus(&services.gpu_memory);
@@ -248,5 +285,16 @@ mod tests {
         assert_eq!(parts(tenths(share(12.34, 0.06, 87.61))), [12.3, 0.1, 87.6]);
         // A whole 100% stays whole.
         assert_eq!(parts(tenths(share(0.0, 0.0, 100.0))), [0.0, 0.0, 100.0]);
+    }
+
+    #[test]
+    fn cached_ram_is_missing_after_the_live_reading_cutoff() {
+        let usage = ResourceUsage::default();
+        let at = Instant::now();
+        let sample = Sample { ram_used: Some(123), ..Default::default() };
+        usage.state.lock().unwrap().latest = Some((at, sample));
+        let now = at + MAX_READING_AGE;
+        assert_eq!(usage.cached_ram(now), (Some(0), Some(123)));
+        assert_eq!(usage.cached_ram(now + Duration::from_millis(1)), (None, None));
     }
 }

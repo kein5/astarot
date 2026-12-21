@@ -22,23 +22,31 @@ mod color;
 #[cfg(test)]
 mod rules;
 pub mod components;
+pub mod setting_surface;
 pub mod fonts;
 // From kein5/segal#236, fb545fbc20cc4cec9231d023d8b0e8e6ad471e3f.
 pub mod item_list;
+pub mod theme_preview;
 pub mod node_card;
 pub mod themes;
 pub mod title_bar;
 pub mod tokens;
 pub mod widgets;
+pub mod compact_text;
 
 pub use components::{
-    NARROW_BREAKPOINT, ReadoutTone, RowDescription, lead_description, restart_offer, section_header, setting_group,
-    setting_row, setting_row_label_width, setting_row_with_focus, setting_row_with_lead, setting_toggle_row,
-    setting_toggle_row_with_lead, status_readout,
+    NARROW_BREAKPOINT, ReadoutTone, RowDescription, SETTING_CONTENT_MAX_WIDTH_BASE, TrailingControl,
+    lead_description, restart_offer, section_header, setting_content_max_width, setting_group, setting_row,
+    setting_row_label_width, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus,
+    setting_row_with_lead, setting_toggle_row, setting_toggle_row_with_lead, status_readout, trailing_row_label_width,
 };
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, chosen_family, packaged_font,
+};
+pub use theme_preview::{
+    THEME_CARD_WIDTH_BASE, THEME_PREVIEW_HEIGHT_BASE, ThemeCardResponse, ThemePreviewCard,
+    paint_theme_preview, theme_preview_card,
 };
 pub use themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors, ThemePreset};
 pub use title_bar::{

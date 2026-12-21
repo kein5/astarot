@@ -19,7 +19,10 @@ use astarot_i18n::keys::cpui::settings::translation as feedback;
 use astarot_i18n::keys::{cpui::settings::placeholders as placeholder_text, voice_ui};
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_row_with_focus, setting_row_with_lead, status_readout};
+use segal_cpui::{
+    ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, lead_description, scaled_switch,
+    setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, status_readout,
+};
 use serde_json::Value;
 
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
@@ -352,7 +355,7 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
     draw_switch_row(ui, theme, page, writes, link, row, words);
 }
 
-/// Draws a row with a switch and a sentence under its name ([`setting_row_with_lead`]). The
+/// Draws a row with a switch and a sentence under its name ([`setting_row_trailing_with_lead`]). The
 /// switch is described by the sentence, then the details. A press asks the core for the other
 /// value.
 pub fn switch_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: LeadSwitchRow<'_>) {
@@ -375,21 +378,30 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
     if writes.is_pending(row.id) { ui.request_repaint_after(Duration::from_millis(100)); }
     let current = writes.switch_value(row.id, row.on);
     let mut pressed = false;
+    let refusal = writes.refusal(row.id).map(str::to_owned);
     let control = |ui: &mut Ui<'_>| {
-        let mut focused = false;
-        ui.column().w_fill().items_end().gap(theme.spacing.xsmall).children(|ui| {
-            let mut shown = current;
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), ..SwitchOptions::default() });
-            land(ui, page, row.id, &response, disabled);
-            pressed = response.changed();
-            focused = response.focused();
-            said_under(ui, theme, row.blocked, writes.refusal(row.id));
-        });
-        focused
+        let mut shown = current;
+        let response = scaled_switch(
+            ui,
+            theme,
+            &mut shown,
+            "",
+            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true },
+        );
+        land(ui, page, row.id, &response, disabled);
+        pressed = response.changed();
+        response.focused()
+    };
+    let under = |ui: &mut Ui<'_>| {
+        said_under(ui, theme, row.blocked, refusal.as_deref());
     };
     match &words {
-        SwitchWords::Hint(description) => setting_row_with_focus(ui, theme, &label, description.as_deref(), control),
-        SwitchWords::Lead { lead, details } => setting_row_with_lead(ui, theme, &label, lead, details, control),
+        SwitchWords::Hint(description) => {
+            setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Switch, control, under);
+        }
+        SwitchWords::Lead { lead, details } => {
+            setting_row_trailing_with_lead(ui, theme, &label, lead, details, TrailingControl::Switch, control, under);
+        }
     }
     if pressed
         && !disabled
@@ -406,6 +418,12 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
     if !disabled {
         page.reveal_target(ui, id, control);
     }
+}
+
+/// Rows already named by their page or disclosure do not need a second heading.
+pub(crate) fn page_rows(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
+    ui.column().w_fill().px(theme.spacing.medium).py(theme.spacing.small)
+        .gap(theme.spacing.xsmall).children(body);
 }
 
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last
@@ -440,20 +458,25 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
     let description = row.description.map(|key| key.to_string());
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
     let mut pressed = false;
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-        let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+    setting_row_trailing(
+        ui,
+        theme,
+        &label,
+        description.as_deref(),
+        TrailingControl::Button,
+        |ui| {
             // The button's own words say what it does; its name adds what it does it to.
             let words = row.button.to_string();
             let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+            let response = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
             land(ui, page, row.id, &response, disabled);
             pressed = response.clicked() && !disabled;
-            focused = response.focused();
+            response.focused()
+        },
+        |ui| {
             said_under(ui, theme, row.blocked, writes.refusal(row.id));
-        });
-        focused
-    });
+        },
+    );
     pressed
 }
 
@@ -461,14 +484,22 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
 /// opens it. Answers whether the button was pressed.
 pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, label: &str, description: Option<&str>, action: &str) -> bool {
     let mut pressed = false;
-    setting_row_with_focus(ui, theme, label, description, |ui| {
-        // The button says where it leads; its row says what is set there.
-        let said = [label, action].join(": ");
-        let response = ui.button(action).small().outline().aria_label(&said).row_description(description).response();
-        page.tab_stop(&response);
-        pressed = response.clicked();
-        response.focused()
-    });
+    setting_row_trailing(
+        ui,
+        theme,
+        label,
+        description,
+        TrailingControl::Button,
+        |ui| {
+            // The button says where it leads; its row says what is set there.
+            let said = [label, action].join(": ");
+            let response = ui.button(action).small().ghost().aria_label(&said).row_description(description).response();
+            page.tab_stop(&response);
+            pressed = response.clicked();
+            response.focused()
+        },
+        |_| {},
+    );
     pressed
 }
 
@@ -756,7 +787,7 @@ impl Texts {
     pub(crate) fn delete_key(&mut self, ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &'static str, label: &str, words: &str, off: bool) -> (bool, bool) {
         if self.confirming == Some(id) && (off || ui.key_pressed(cpui::Key::Escape)) { self.confirming = None; }
         let mut button = |ui: &mut Ui<'_>, words: &str| {
-            let response = ui.button(words).small().outline().disabled(off).aria_label(format!("{label}: {words}")).response();
+            let response = ui.button(words).small().ghost().disabled(off).aria_label(format!("{label}: {words}")).response();
             if !off { page.tab_stop(&response); }
             response
         };
@@ -1046,7 +1077,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                     // Short on the button, so that it fits a narrow window; whole for
                     // assistive technology.
                     let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).row_description(row.description).response();
+                    let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
                     page.tab_stop(&button);
                     get_key = button.clicked();
                     focused |= button.focused();
