@@ -235,6 +235,7 @@ impl Default for SetupInputs {
 /// Evaluated setup progress consumed by the first-run dialog and future Plan C sidebar card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupProgress {
+    pub original_captions: bool,
     pub readiness_status: StepStatus,
     pub steps: [SetupStep; 4],
     pub features: Vec<FeatureProgress>,
@@ -250,10 +251,10 @@ impl SetupProgress {
 
     /// Returns the first step that is not [`StepStatus::Ready`], in user task order.
     pub fn next_step(&self) -> Option<&SetupStep> {
-        self.steps.iter().find(|step| step.status != StepStatus::Ready)
+        self.steps.iter().find(|step| (!self.original_captions || step.id != SetupStepId::Vrchat) && step.status != StepStatus::Ready)
     }
 
-    /// Returns `true` when all four checklist steps are [`StepStatus::Ready`].
+    /// Returns `true` when all required checklist steps are [`StepStatus::Ready`].
     pub fn all_ready(&self) -> bool {
         self.completed == self.total
     }
@@ -378,12 +379,39 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
     };
 
     SetupProgress {
+        original_captions: false,
         readiness_status,
         steps,
         features,
         completed,
         total,
     }
+}
+
+/// Only the direct mic → ASR → caption route. An edited copy with additional
+/// destinations or enabled translation needs the general checklist again.
+pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core::controller::messages::plan::Project>) -> SetupProgress {
+    let Some(project) = active else { return evaluate(&inputs) };
+    let graph = &project.graph;
+    if !graph.nodes.iter().all(|n| match n.kind.as_str() {
+        "core.mic" | "core.asr" | "core.caption" => true,
+        "core.translate" => !graph.node_is_enabled_in_graph(&n.id),
+        _ => false,
+    }) {
+        return evaluate(&inputs);
+    }
+    let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str());
+    let mic_asr = graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false);
+    if !graph.edges.iter().any(|edge| edge.is_enabled() && mic_asr.contains(&edge.from[0])
+        && kind(&edge.from[0]) == Some("core.asr") && kind(&edge.to[0]) == Some("core.caption")) {
+        return evaluate(&inputs);
+    }
+    inputs.focus = Focus { recognition: true, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
+    let mut progress = evaluate(&inputs);
+    progress.original_captions = true;
+    progress.total -= 1;
+    progress.completed -= usize::from(progress.step(SetupStepId::Vrchat).status == StepStatus::Ready);
+    progress
 }
 
 fn needed_features(focus: Focus) -> Vec<Feature> {
@@ -585,6 +613,23 @@ mod tests {
             "tts": { "ready": true },
             "rvc": { "ready": true },
         })
+    }
+
+    #[test]
+    fn original_captions_need_only_recognition_device_and_captions() {
+        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+        let mut project = crate::node_graph::tests::sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let inputs = SetupInputs {
+            readiness: ReadinessSource::Loaded(serde_json::json!({"transcription_send":{"ready":true}})),
+            mic: Some("mic".into()), desktop_captions: Some(true), ..Default::default()
+        };
+        let progress = for_workflow(inputs.clone(), Some(&project));
+        assert_eq!((progress.completed, progress.total), (3, 3));
+        assert!(progress.next_step().is_none());
+        assert_eq!(progress.features.len(), 1);
+        project.graph.set_node_enabled("tpl.tx", true).unwrap();
+        assert!(!for_workflow(inputs, Some(&project)).original_captions);
     }
 
     #[test]

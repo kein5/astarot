@@ -178,6 +178,7 @@ fn quiet(ms: u64) -> Sound {
 #[derive(Clone, Default)]
 struct FakeCapture {
     refuse_open: bool,
+    connected: Arc<AtomicBool>,
     script: Arc<Mutex<VecDeque<Sound>>>,
     opened: Arc<Mutex<Vec<(CaptureSource, String)>>>,
     endpoints: Arc<Mutex<Vec<(Endpoint, String)>>>,
@@ -247,6 +248,8 @@ impl CapturePlatform for FakeCapture {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let script = Arc::clone(&self.script);
+        let connected = self.connected.clone();
+        connected.store(true, Ordering::SeqCst);
         let thread = std::thread::spawn(move || {
             let rate = 48_000_u32;
             let channels = 2_u16;
@@ -290,6 +293,7 @@ impl CapturePlatform for FakeCapture {
                     break;
                 }
             }
+            connected.store(false, Ordering::SeqCst);
         });
         Ok(Box::new(RunningCapture {
             stop,
@@ -1125,6 +1129,32 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         assert!(!st.open.contains_key(&OverlayKind::Caption));
         assert!(st.closed_kinds.contains(&OverlayKind::Caption));
     }
+
+    // Start again and stop from behind the template dialog. Check the
+    // capture producer itself, not just the controller flag.
+    realtime.start_mic_pipeline();
+    wait_until(Duration::from_secs(5), "second capture", || {
+        realtime.snapshot().mic_active && fake_capture.connected.load(Ordering::SeqCst)
+    });
+    app.open_graph_workspace();
+    ctx.set_window_focused(true);
+    app.node_graph_mut().template_dialog.open_dialog();
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(app.node_graph().template_dialog.open);
+    let stop = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+    let bounds = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.label() == Some(stop.as_str())).then(|| n.bounds()).flatten()
+    }).expect("Stop stays visible");
+    ctx.input.pointer = Some(((bounds.x0 + bounds.x1) as f32 / 2., (bounds.y0 + bounds.y1) as f32 / 2.));
+    ctx.input.pressed = true;
+    ctx.input.down = true;
+    let _ = ctx.frame(&mut target, &mut app);
+    wait_until(Duration::from_secs(5), "modal stop disconnects capture", || {
+        let _ = ctx.frame(&mut target, &mut app);
+        !fake_capture.connected.load(Ordering::SeqCst) && !realtime.snapshot().mic_active && !app.node_graph().stop_pending
+    });
 
     // A newer delivery epoch invalidates the switch even if its stops already replied.
     apply(&mut plans, saved);

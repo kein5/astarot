@@ -370,12 +370,16 @@ impl NodeGraphViewState {
                         Some((short, flow_text::STOPPING))
                     } else if failed {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
+                    } else if cx.audience.mic_live {
+                        Some((ng::CAPTURING, ng::CAPTURING))
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
                     } else if let Some(left) = self.sidebar.fallback_at
                         .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
                         ui.request_repaint_after(left);
                         Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
+                    } else if self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
+                        Some((ng::MIC_IDLE, ng::MIC_IDLE))
                     } else if !cx.audience.any_live() {
                         // Keep the idle state in the accessibility tree without painting a label.
                         ui.canvas(1., 1.).aria_role(Role::Status)
@@ -518,7 +522,11 @@ impl NodeGraphViewState {
                             .disabled(pending || self.sidebar.offline)
                             .response()
                     });
-                    if stop.clicked() && !pending && !self.sidebar.offline && !blocked {
+                    // Modal focus scopes consume ordinary widget clicks. Keep only
+                    // Stop reachable across scopes, using the rendered button bounds.
+                    let input = ui.input();
+                    let pressed = input.pressed && input.pointer.is_some_and(|(x, y)| stop.rect().contains(x, y));
+                    if (pressed || (stop.clicked() && !input.released)) && !pending && !self.sidebar.offline {
                         self.request_stop(cx, actions);
                     }
                 });
@@ -579,6 +587,12 @@ impl NodeGraphViewState {
         self.sidebar.page = Page::Graph;
     }
 
+    pub(crate) fn open_templates(&mut self) {
+        self.close_sidebar_page();
+        self.template_dialog.open_dialog();
+        self.sidebar.return_plus = true;
+    }
+
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
             && self.missing_draft_ids(cx.projects).is_empty()
@@ -600,8 +614,7 @@ impl NodeGraphViewState {
             self.sidebar.return_plus = false;
         }
         if add.clicked() && !blocked && !cx.projects.busy {
-            self.template_dialog.open_dialog();
-            self.sidebar.return_plus = true;
+            self.open_templates();
         }
     }
 
@@ -660,14 +673,16 @@ impl NodeGraphViewState {
                 } else {
                     None
                 };
-                let explain = exception.is_some() || draft.is_some();
+                let mic_route = running && applied && super::has_mic_recognition(active);
+                let explain = exception.is_some() || draft.is_some() || mic_route;
                 let detail = exception.unwrap_or_else(|| if running {
-                    tr!(
-                        words::LIVE,
-                        live = live.len(),
-                        count = active.graph.nodes.len()
-                    )
-                    .to_string()
+                    let nodes = tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string();
+                    if mic_route {
+                        let capture = if cx.audience.mic_live { ng::CAPTURING } else { ng::MIC_IDLE };
+                        format!("{capture}  {nodes}")
+                    } else {
+                        nodes
+                    }
                 } else {
                     tr!(words::OFF, count = count).to_string()
                 });
@@ -718,7 +733,7 @@ impl NodeGraphViewState {
                 name,
                 detail,
                 on: *on,
-                busy: blocked || projects.busy || projects.stopping,
+                busy: projects.busy || projects.stopping,
                 toggle_disabled_reason: if self.sidebar.offline {
                     Some(unknown.as_str())
                 } else if !*on && missing.binary_search(&id).is_ok() {
@@ -974,6 +989,10 @@ impl LiveAudienceSummary {
         let enabled = |id: &str| route_enabled(&default, project, id);
         let mic_chatbox_route_on = enabled("mic_chatbox");
         summary.mic_live = mic_on;
+        summary.mic_captions_live = mic_on && {
+            let snap = controller.snapshot();
+            snap.caption_overlay_available && snap.caption_overlay_enabled && snap.caption_overlay_note.is_none()
+        };
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
         summary.manual_chat_live =
@@ -1001,14 +1020,14 @@ impl LiveAudienceSummary {
         // A live processor with no confirmed output is not evidence of privacy.
         if ((tts_on || rvc_on) && !summary.local_speaker_live && !summary.virtual_mic_live)
             || summary.talk_live
-            || (mic_on && !mic_chatbox_live)
+            || (mic_on && !mic_chatbox_live && !summary.mic_captions_live)
         {
             summary.active_routes.push(words::UNCERTAIN.to_string());
             summary.has_external_audience = true;
         }
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
-        if captions_live(&default, project, listening_on, ocr_on) {
+        if summary.mic_captions_live || captions_live(&default, project, listening_on, ocr_on) {
             summary.active_routes.push(words::CAPTIONS.to_string());
         }
         summary

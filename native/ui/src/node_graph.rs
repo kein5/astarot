@@ -86,6 +86,7 @@ pub struct LiveAudienceSummary {
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
     pub mic_chatbox_live: bool,
     pub mic_live: bool,
+    pub mic_captions_live: bool,
     pub translation_live: bool,
     pub manual_chat_live: bool,
     pub talk_live: bool,
@@ -948,6 +949,9 @@ impl NodeGraphViewState {
             &holds,
             &live_nodes,
         );
+        if displayed_is_active && cx.audience.mic_live {
+            mark_independent_capture(&project_snapshot, &mut catalog, cx.audience);
+        }
         self.plugins.decorate(&project_snapshot, &mut catalog);
         for card in &mut catalog {
             if displayed_is_active && !live_nodes.contains(&card.id)
@@ -1673,6 +1677,12 @@ impl NodeGraphViewState {
                             .text_size(theme.typography.description)
                             .text_color(if dirty { theme.palette.state_warning } else { theme.palette.secondary_text });
 
+                    }
+                    if is_applied && !dirty && !cx.audience.mic_live && project.unresolved.is_empty()
+                        && has_mic_recognition(&project)
+                        && ui.button(tr!(ng::OPEN_START)).small().primary().disabled(!unlocked || self.canvas.input_blocked).clicked()
+                    {
+                        actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
                     }
                     if self.current_plan_id != 0 && project.unresolved.is_empty() {
                         let mut next_name = self
@@ -2674,6 +2684,12 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
             live.insert(node.id.clone());
         }
     }
+    if audience.mic_live {
+        live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], true));
+        if audience.mic_captions_live {
+            live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], true));
+        }
+    }
     if audience.mic_chatbox_live {
         live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.chatbox"], true));
     }
@@ -2714,7 +2730,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 
     // A path can pass through an idle processor, e.g. TTS through bypassed RVC.
     for node in &project.graph.nodes {
-        if (node.kind == "core.translate" && !catalog::translation_enabled(node, project))
+        if (node.kind == "core.translate" && (!catalog::translation_enabled(node, project) || (audience.mic_captions_live && !audience.translation_live)))
             || (node.kind == "core.rvc" && !audience.rvc_live)
             || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
         {
@@ -2722,6 +2738,27 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         }
     }
     live
+}
+
+fn has_mic_recognition(project: &Project) -> bool {
+    !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
+}
+
+// The ASR page can capture independently of the graph. Never change
+// saved switches or light up an inactive wire to represent that capture.
+fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {
+    let path = project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false);
+    let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
+    for card in cards {
+        if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
+            card.attention = Some(format!("{}  {}", ng::OUTSIDE_CAPTURE, card.summary));
+            card.status_line = format!("{}  {}", ng::OUTSIDE_CAPTURE, card.status_line);
+        } else if card.kind == "core.caption" && audience.mic_captions_live && captions.contains(&card.id)
+            && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
+            card.attention = Some(ng::sidebar::CAPTIONS.to_string());
+            card.status_line = format!("{}  {}", ng::sidebar::CAPTIONS, card.status_line);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3658,6 +3695,27 @@ pub(crate) mod tests {
         assert!(!live.contains("tx.mic") && !live.contains(&talk));
         let ai = LiveAudienceSummary { talk_live: true, ..Default::default() };
         assert_eq!(compute_live_node_ids(&project, &ai), BTreeSet::from([talk]));
+    }
+
+    #[test]
+    fn caption_cards_separate_host_capture_from_saved_switches() {
+        let mut project = sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        let mut cards = search::build_node_catalog(&project);
+        mark_independent_capture(&project, &mut cards, &audience);
+        assert!(compute_live_node_ids(&project, &audience).is_empty());
+        for id in ["tpl.mic", "tpl.asr"] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert!(!card.enabled);
+            assert!(card.face().1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
+        }
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        assert!(compute_live_node_ids(&project, &LiveAudienceSummary::default()).is_empty());
+        assert_eq!(compute_live_node_ids(&project, &audience),
+            BTreeSet::from(["tpl.mic".into(), "tpl.asr".into(), "tpl.caption".into()]));
     }
 
     #[test]

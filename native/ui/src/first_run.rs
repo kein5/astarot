@@ -126,6 +126,7 @@ pub struct Found {
 pub struct Outcome {
     /// Show the dismissed workflow card only on explicit request.
     pub restore_setup_card: bool,
+    pub create_workflow: bool,
     /// Open this page: the setup was closed for it.
     pub open_page: Option<PageId>,
     /// Open the virtual microphone's guide: the setup was closed for it.
@@ -468,6 +469,16 @@ impl FirstRun {
         let small = theme.typography.description;
         let mut first_focus: Option<cpui::Response> = None;
 
+        if !progress.original_captions {
+            let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).primary().response();
+            first_focus = Some(create);
+            if create.clicked() {
+                outcome.create_workflow = true;
+                *close = true;
+            }
+            ui.text(tr!(astarot_i18n::keys::node_graph::TEMPLATE_HINT)).w_fill().text_size(small);
+        }
+
         // Overall progress summary.
         let progress_tone = if progress.readiness_status == StepStatus::Failed {
             ReadoutTone::Failed
@@ -542,14 +553,16 @@ impl FirstRun {
         }
 
         // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
-        let vrchat = progress.step(SetupStepId::Vrchat);
-        step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
-        if let StepDetail::Vrchat { presence } = vrchat.detail {
-            status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
-            let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
-            first_focus.get_or_insert(open_vrchat);
-            if open_vrchat.clicked() {
-                outcome.open_page = Some(PageId::Vrchat);
+        if !progress.original_captions {
+            let vrchat = progress.step(SetupStepId::Vrchat);
+            step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
+            if let StepDetail::Vrchat { presence } = vrchat.detail {
+                status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
+                let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
+                first_focus.get_or_insert(open_vrchat);
+                if open_vrchat.clicked() {
+                    outcome.open_page = Some(PageId::Vrchat);
+                }
             }
         }
 

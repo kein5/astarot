@@ -2518,3 +2518,26 @@ fn stale_follow_device_choice_does_not_stop_new_owner_after_off_on() {
     assert!(run.ui.on(mark, "/set/enable/transcription_send").is_empty(), "no spurious failure");
     run.ui.stop();
 }
+
+#[test]
+fn the_first_mic_start_after_switching_models_uses_the_new_languages() {
+    let run = start(Platform::Linux, json!({}), true);
+    let select = |model: &str, languages: &[&str]| {
+        *run.asr.behaviour.models.lock().unwrap() =
+            json!({ "data": [recognition_model(model, languages, false, &[])] });
+        let mut value = settings(&run.asr);
+        value["model"] = json!(model);
+        value["mic"]["language"] = json!("ja");
+        run.ui.ok("/set/data/realtime_asr_settings", Some(value));
+    };
+    select("parakeet", &["en"]);
+    let endpoint = "/set/enable/transcription_send";
+    let answer = run.ui.request(endpoint, None);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_language_unsupported");
+    assert!(run.capture.opened().is_empty());
+
+    select("qwen3-asr", &["ja", "en"]);
+    assert_eq!(run.ui.ok(endpoint, None), true);
+    eventually("the first start opens the microphone", || run.capture.running(Source::Mic) == 1);
+    run.ui.stop();
+}

@@ -3495,3 +3495,42 @@ fn setup_card_round_trips_without_a_realtime_controller() {
     }
     run.shutdown();
 }
+
+#[test]
+fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    app.first_run_mut().open_checklist();
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(focused_label(&ctx), ng::sidebar::EMPTY.to_string());
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(app.node_graph().template_dialog.open);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::APPLY_ROUTE.to_string());
+    let deadline = Instant::now() + TIMEOUT;
+    while app.poll_project_switch().is_some() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(app.setup_progress().total, 3);
+    for _ in 0..70 {
+        if focused_label(&ctx) == ng::OPEN_START.to_string() { break; }
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert_eq!(focused_label(&ctx), ng::OPEN_START.to_string());
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(app.settings_frame().revealed_setting().map(|e| e.id), Some("voice_route.start_stop"));
+    assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
