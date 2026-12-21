@@ -1124,6 +1124,7 @@ mod tests {
 
     #[test]
     fn list_states_and_disconnection_are_specific_to_the_row() {
+        let _language = astarot_i18n::testing::use_language("en");
         let mut writes = Writes::new();
         writes.hold_for_test("provider");
         assert_eq!(writes.list_state("provider", false, false), feedback::LOADING);
