@@ -15,5 +15,10 @@
   },
   "devDependencies": {
     "@rspress/core": "2.1.6"
+  },
+  "overrides": {
+    "unhead": {
+      "parse5": "8.1.1"
+    }
   }
 }
