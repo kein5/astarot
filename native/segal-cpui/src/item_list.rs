@@ -776,13 +776,15 @@ mod tests {
         busy: bool,
         /// Why the second row's switch cannot be used.
         reason: Option<&'static str>,
+        /// Every change the list asked for, taken or not.
+        asked: u32,
         changes: u32,
     }
 
     impl Rows {
         fn new(theme: SegalTheme) -> Self {
             let list = ItemList::default();
-            Self { theme, list, on: [true, false], locked: false, busy: false, reason: None, changes: 0 }
+            Self { theme, list, on: [true, false], locked: false, busy: false, reason: None, asked: 0, changes: 0 }
         }
     }
 
@@ -803,12 +805,13 @@ mod tests {
             self.list.lock_switches(self.locked);
             ui.column().fill().children(|ui| {
                 let event = self.list.show(ui, &theme, &rows, Some(0), false, labels);
-                if let Some(ItemEvent::Toggle { id, on }) = event
-                    && !self.locked
-                {
-                    self.on[id] = on;
-                    self.list.finish_toggle(id);
-                    self.changes += 1;
+                if let Some(ItemEvent::Toggle { id, on }) = event {
+                    self.asked += 1;
+                    if !self.locked {
+                        self.on[id] = on;
+                        self.list.finish_toggle(id);
+                        self.changes += 1;
+                    }
                 }
             });
         }
@@ -860,13 +863,14 @@ mod tests {
         assert_eq!(locked.1, free.1);
         assert_eq!(locked.0.iter().map(|s| s.1).collect::<Vec<_>>(), free.0.iter().map(|s| s.1).collect::<Vec<_>>());
         assert_eq!(press(&mut app, locked.0[0].1), locked);
-        assert_eq!((app.on, app.changes), ([true, false], 0));
+        // The list asks for nothing: a caller that still took its events would change nothing either.
+        assert_eq!((app.on, app.asked, app.changes), ([true, false], 0, 0));
 
         // Unlocked, the press that was ignored is not owed: the switch is free, and takes the next one.
         app.locked = false;
         assert_eq!(press(&mut app, far), free);
         press(&mut app, free.0[0].1);
-        assert_eq!((app.on, app.changes), ([false, false], 1));
+        assert_eq!((app.on, app.asked, app.changes), ([false, false], 1, 1));
     }
 
     #[test]
