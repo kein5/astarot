@@ -1158,6 +1158,9 @@ pub fn keys() -> Vec<Key> {
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
+        // Sending the user's own messages to VRChat's chatbox. Off until the user turns it on:
+        // nothing leaves for VRChat from settings that say nothing about it. A saved value is
+        // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
         // The VR panel's route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
@@ -1465,7 +1468,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_VR_TOOLTIP", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
-        ("SEND_MESSAGE_TO_VRC", json!(true)),
+        ("SEND_MESSAGE_TO_VRC", json!(false)),
         ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),

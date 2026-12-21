@@ -124,7 +124,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OVERLAY_FONT_FAMILY` | `String` | str, custom validation | `""` | batched after 2 seconds | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `SEND_MESSAGE_TO_VRC` | `bool` | bool | `true` | batched after 2 seconds |  |
+| `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `ROUTE_SWITCHES` | `RouteSwitches` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | batched after 2 seconds | The conversation log. |
@@ -391,7 +391,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OVERLAY_FONT_FAMILY` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `SEND_MESSAGE_TO_VRC` | `bool` | bool | `true` | 2秒後にまとめて |  |
+| `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `ROUTE_SWITCHES` | `RouteSwitches` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | 2秒後にまとめて | The conversation log. |

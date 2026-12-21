@@ -189,6 +189,8 @@ fn the_core_s_own_time_from_a_final_to_the_chatbox_and_to_audible_speech() {
         "AUTH_KEYS": { "DeepL_API": key },
         "OSC_IP_ADDRESS": "127.0.0.2",
         "OSC_PORT": socket.local_addr().unwrap().port(),
+        // The user has turned "Send message to VRChat" on: the time to the chatbox is measured.
+        "SEND_MESSAGE_TO_VRC": true,
         "REALTIME_ASR_SETTINGS": {
             "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
             "mic": { "language": "ja", "endpoint": null, "follow_default": true },

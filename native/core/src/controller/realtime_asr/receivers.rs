@@ -135,6 +135,8 @@ fn check_case(case: Case, mode: PreviewMode) {
     let saved = json!({
         "AUTH_KEYS": {"DeepL_API": key},
         "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": chatbox.local_addr().unwrap().port(),
+        // The user has turned sending to the chatbox on.
+        "SEND_MESSAGE_TO_VRC": true,
         "MIC_CONFIRM_BEFORE_SEND": matches!(case, Confirm | Filter | Quiet),
         "MIC_WORD_FILTER": if case == Filter { vec!["ちは"] } else { vec![] },
         "ENABLE_CLIPBOARD": true, "LOGGER_FEATURE": true,
