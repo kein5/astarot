@@ -756,8 +756,9 @@ impl IoFlow {
         let deadline = Instant::now() + ProjectStop::TIMEOUT;
         let targets = matches!(action, ProjectAction::StopAll)
             .then(|| controller.backend().core().workflow_stop_targets(Some(deadline)));
+        // Apply also stops routes, but never produces a five-target StopAll report.
+        self.stop_report = None;
         let resources = targets.map(|targets| {
-            self.stop_report = None;
             let (tx, rx) = std::sync::mpsc::channel();
             let core = controller.backend().core().clone();
             let _ = std::thread::Builder::new().name("workflow-stop".into()).spawn(move || {
@@ -832,6 +833,9 @@ impl IoFlow {
                     self.last_stop = Some((self.stop_seq, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
+                    // A confirmed switch supersedes the old warning. It must not
+                    // acknowledge a StopAll or authorize recovery.
+                    self.last_stop = None;
                     if core.activate_workflow(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
                     self.stop_seq = self.stop_seq.wrapping_add(1);
@@ -1143,6 +1147,26 @@ mod tests {
         assert!(flow.stop_notice() == Some(text::STOP_FAILED));
         assert_eq!(flow.last_stop, Some((1, false)));
         assert!(flow.switching.is_none());
+
+        // Switching only stops routes. Never reuse a previous five-target report,
+        // even if this switch also fails before committing the project.
+        let apply = || ProjectAction::Apply(Box::new(controller.backend().core().default_project()));
+        assert!(flow.stop_report.is_some());
+        flow.begin_switch(&controller, apply());
+        assert!(flow.stop_report.is_none());
+        flow.switching.as_mut().unwrap().deadline = Instant::now();
+        assert!(!flow.finish_switch(&controller));
+        assert_eq!(flow.last_stop, Some((2, false)));
+        assert!(flow.stop_report.is_none());
+
+        flow.begin_switch(&controller, apply());
+        while flow.finish_switch(&controller) {
+            std::thread::yield_now();
+        }
+        assert!(flow.notice == Some(text::APPLIED));
+        assert_eq!(flow.last_stop, None);
+        assert!(flow.stop_report.is_none());
+        assert_eq!(flow.stop_seq, 2, "Apply cannot acknowledge StopAll");
         controller.shutdown();
     }
 

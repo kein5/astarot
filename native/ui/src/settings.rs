@@ -2156,7 +2156,7 @@ impl App for SettingsApp {
                         voice_ready,
                         audience: &graph_audience,
                         width: win_w,
-                        height: (win_h - 24.0).max(200.0),
+                        height: (win_h - 24.0).max(1.0),
                     };
                     if let Some(controller) = &self.realtime { self.node_graph.sync_workflows(controller); }
                     let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
@@ -3151,7 +3151,11 @@ impl SettingsApp {
     /// Advance a project change without drawing a window. Returns the next timer delay.
     pub fn poll_project_switch(&mut self) -> Option<Duration> {
         let controller = self.realtime.as_ref()?;
+        let had_stop_result = self.io_flow.last_stop().is_some();
         let switching = self.io_flow.finish_switch(controller);
+        if had_stop_result && self.io_flow.last_stop().is_none() {
+            self.node_graph.retire_stop_result();
+        }
         self.poll_recovery();
         if switching {
             Some(Duration::from_millis(30))

@@ -606,6 +606,11 @@ impl NodeGraphViewState {
         self.confirmed_stop = None;
     }
 
+    pub(crate) fn retire_stop_result(&mut self) {
+        self.sidebar.unconfirmed = false;
+        self.confirmed_stop = None;
+    }
+
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
         let any_live = audience.any_live();
         if self.stop_pending {
@@ -969,7 +974,7 @@ impl NodeGraphViewState {
         let workspace = NodeGraphContext { height: (cx.height - sidebar::BAR_HEIGHT).max(1.), ..*cx };
         let cx = &workspace;
         ui.column().fill().children(|ui| {
-        ui.stack().fill().children(|ui| {
+        ui.stack().fill().max_h(cx.height).children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
                 self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
                 if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
@@ -3697,6 +3702,9 @@ pub(crate) mod tests {
             graph.observe_stop(false, result, &LiveAudienceSummary::default());
             assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
             assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+            graph.retire_stop_result();
+            assert!(!graph.sidebar.unconfirmed);
+            assert!(!graph.has_stop_receipt());
         }
     }
 
