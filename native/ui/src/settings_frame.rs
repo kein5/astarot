@@ -85,8 +85,8 @@ use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Ui, Widget};
 use segal_cpui::{
-    ReadoutTone, SegalTheme, SidebarEntry, fold, sidebar_action, sidebar_compact_width, sidebar_entry,
-    sidebar_group, sidebar_group_rule, sidebar_width, status_readout,
+    ReadoutTone, SegalTheme, SidebarEntry, fold, setting_content_max_width, sidebar_action, sidebar_compact_width,
+    sidebar_entry, sidebar_group_rule, sidebar_width, status_readout,
 };
 
 use crate::core_link::{CoreLink, Watch};
@@ -274,7 +274,7 @@ impl SettingsFrame {
 
     fn open_result(&mut self, result: SearchResult) {
         match result {
-            SearchResult::Setting(entry) => self.reveal_entry(entry),
+            SearchResult::Setting { entry, required } => self.reveal_entry(required.unwrap_or(entry)),
             SearchResult::Setup => {
                 self.query.clear();
                 self.results_open = false;
@@ -477,10 +477,13 @@ impl SettingsFrame {
         let absent = &self.absent_sections;
         let voice = cx.config.get("VOICE_SETTINGS");
         let settings = search::search(&self.query, astarot_i18n::language(), |entry| {
-            (entry.id != "experimental_features.talk_ai_proxy" || usage.has_page(PageId::TalkAi))
-                && usage.has_page(entry.page) && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice)
+            prerequisite(entry, usage).is_some() || (usage.has_page(entry.page)
+                && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice))
         });
-        let mut results: Vec<_> = settings.into_iter().map(SearchResult::Setting).collect();
+        let mut results: Vec<_> = settings.into_iter().map(|entry| SearchResult::Setting {
+            entry,
+            required: prerequisite(entry, usage),
+        }).collect();
         if matches_setup(&self.query) {
             results.push(SearchResult::Setup);
         }
@@ -533,7 +536,6 @@ impl SettingsFrame {
             .overlay(Place::Below(anchor))
             .w(width)
             .bg(theme.palette.surface_elevated)
-            .border(1.0, theme.palette.border)
             .rounded(theme.radii.control)
             .shadow(16.0, 4.0, theme.palette.shadow)
             .children_with_response(|ui| {
@@ -565,7 +567,11 @@ impl SettingsFrame {
                 // Announce the active result to assistive technology while keyboard focus stays
                 // in the search field (CPUI's public API does not expose aria-selected).
                 if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id() == id)) {
-                    let active = entry.label_text();
+                    let mut active = entry.label_text();
+                    if let SearchResult::Setting { required: Some(required), .. } = entry {
+                        active.push(' ');
+                        active.push_str(&tr!(search_text::REQUIRES, name = required.label_text()).to_string());
+                    }
                     ui.canvas(Sizing::FILL, 0.0).aria_role(Role::Status).aria_label(&active).paint(|_| {});
                 }
             });
@@ -651,6 +657,8 @@ impl SettingsFrame {
         let shown = usage.menu_pages(self.page, self.more_pages);
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
+        let mut muted = *theme;
+        muted.palette.text = theme.palette.secondary_text;
         let mut open_row: Option<Response> = None;
         let mut current = self.page;
         let mut toggle_more = false;
@@ -671,7 +679,8 @@ impl SettingsFrame {
                         // tooltip and the accessible name.
                         let (label, _) = split_feature_label(&full);
                         let entry = SidebarEntry { label, name: &full, icon: Some(page.icon()), compact };
-                        let row = ui.key(page.id(), |ui| sidebar_entry(ui, theme, &mut current, *page, entry));
+                        let colors = if *page == open { theme } else { &muted };
+                        let row = ui.key(page.id(), |ui| sidebar_entry(ui, colors, &mut current, *page, entry));
                         stops.push(row);
                         if *page == open {
                             open_row = Some(row);
@@ -681,7 +690,15 @@ impl SettingsFrame {
                 if compact {
                     sidebar_group_rule(ui, theme, &heading, &mut entries);
                 } else {
-                    sidebar_group(ui, theme, &heading, &mut entries);
+                    block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::Group, &heading, |ui| {
+                        ui.row().w_fill().min_h((24. * scale(theme)).round()).px(8.).items_center().children(|ui| {
+                            ui.text(&heading)
+                                .text_size((theme.typography.description - scale(theme)).max(12. * scale(theme)))
+                                .text_color(theme.palette.description_text)
+                                .truncate();
+                        });
+                        entries(ui);
+                    });
                 }
             }
             if tucked > 0 {
@@ -901,6 +918,7 @@ impl SettingsFrame {
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
+        let last_page_w = self.layout.page.w;
         self.anchor_reset = to_top;
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {
@@ -910,7 +928,6 @@ impl SettingsFrame {
                     .p(theme.spacing.small)
                     .gap(theme.spacing.small)
                     .bg(theme.palette.surface)
-                    .border(1.0, theme.palette.border)
                     .rounded(theme.radii.group)
                     .children(|ui| {
                         ui.text(tr!(usage_presets::TITLE))
@@ -960,12 +977,39 @@ impl SettingsFrame {
                 self.reveal = None;
             }
         };
+        let max_w = setting_content_max_width(theme);
+        let side = if usage_in_page || cx.width <= NARROW_WIDTH_BASE * scale(theme) {
+            sidebar_compact_width(theme)
+        } else {
+            sidebar_width(theme)
+        };
+        let estimated_page_w = (cx.width - side - theme.spacing.small - 24.0).max(0.0);
+        let page_w = if last_page_w > 0.0 {
+            last_page_w.min(estimated_page_w)
+        } else {
+            estimated_page_w
+        };
+        let centered_pad = if page_w > max_w + 2.0 * theme.spacing.medium {
+            ((page_w - max_w) * 0.5).floor()
+        } else {
+            0.0
+        };
         if cx.in_scroll {
-            let (_, response) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(&mut body);
+            let mut col = ui.column().w_fill().gap(theme.spacing.medium);
+            if centered_pad > 0.0 {
+                col = col.pl(centered_pad).pr(centered_pad);
+            }
+            let (_, response) = col.children_with_response(&mut body);
             return response.rect();
         }
         let (area, outer) = ui.column().fill().children_with_response(|ui| {
-            ui.scroll().fill().gap(theme.spacing.small).children_with_response(&mut body).1
+            ui.scroll().fill().children_with_response(|ui| {
+                let mut col = ui.column().w_fill().gap(theme.spacing.medium);
+                if centered_pad > 0.0 {
+                    col = col.pl(centered_pad).pr(centered_pad).py(theme.spacing.small);
+                }
+                col.children(&mut body);
+            }).1
         });
         self.page_stops.end_in(ui, &area);
         let reset = std::mem::take(&mut self.anchor_reset);
@@ -1049,7 +1093,7 @@ impl<'f> PageUi<'f> {
         let (result, response) = ui.key(("settings-section", name), |ui| {
             let container = ui.column().w_fill();
             let container = if marked {
-                container.rounded(theme.radii.group).ring(2.0, theme.palette.focus)
+                container.p(theme.spacing.xsmall).rounded(theme.radii.group).ring(2.0, theme.palette.focus)
             } else {
                 container
             };
@@ -1136,7 +1180,9 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let title = tr!(common_text::ADVANCED_SECTION).to_string();
         let mut open = self.advanced_open.contains(&self.id);
-        let result = fold(ui, &theme, &title, &mut open, |ui| body(ui, self));
+        let result = fold(ui, &theme, &title, &mut open, |ui| {
+            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
+        });
         if open {
             self.advanced_open.insert(self.id);
         } else {
@@ -1158,7 +1204,11 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let place = (self.id, key);
         let mut open = self.folds_open.contains(&place);
-        let result = ui.key(("settings-fold", key), |ui| fold(ui, &theme, title, &mut open, |ui| body(ui, self)));
+        let result = ui.key(("settings-fold", key), |ui| {
+            fold(ui, &theme, title, &mut open, |ui| {
+                ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
+            })
+        });
         if open {
             self.folds_open.insert(place);
         } else {
@@ -1223,21 +1273,24 @@ fn list_title(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str) {
 #[derive(Clone, Copy)]
 enum SearchResult {
     Setup,
-    Setting(&'static SettingEntry),
+    Setting {
+        entry: &'static SettingEntry,
+        required: Option<&'static SettingEntry>,
+    },
 }
 
 impl SearchResult {
     fn id(self) -> &'static str {
         match self {
             Self::Setup => "first_run_setup",
-            Self::Setting(entry) => entry.id,
+            Self::Setting { entry, .. } => entry.id,
         }
     }
 
     fn label_text(self) -> String {
         match self {
             Self::Setup => astarot_i18n::keys::first_run_setup::TITLE.to_string(),
-            Self::Setting(entry) => entry.label_text(),
+            Self::Setting { entry, .. } => entry.label_text(),
         }
     }
 }
@@ -1248,6 +1301,20 @@ fn matches_setup(query: &str) -> bool {
     [first_run_setup::TITLE, first_run::SETUP_SEARCH_TERMS, sidebar::SHOW_SETUP]
         .iter()
         .any(|key| search::searchable(&key.to_string()).contains(&query) || search::searchable(key.reference_text()).contains(&query))
+}
+
+// A locked result leads to the prerequisite, never toggling it on the user's behalf.
+fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingEntry> {
+    if (entry.page == PageId::TalkAi || entry.id == "experimental_features.talk_ai_proxy"
+        || matches!(entry.section, sections::HOTKEYS_TALK | sections::HOTKEYS_PROXY)) && !usage.has_page(PageId::TalkAi) {
+        SettingEntry::find("experimental_features.talk_ai_conversation")
+    } else if entry.section == sections::HOTKEYS_PROXY && usage.features["talk_ai_proxy"] != true {
+        SettingEntry::find("experimental_features.talk_ai_proxy")
+    } else if entry.page == PageId::SavedPhrases && !usage.has_page(PageId::SavedPhrases) {
+        SettingEntry::find("experimental_features.saved_phrases")
+    } else {
+        None
+    }
 }
 
 /// One result of the search: its page, the setting's name with the words found marked, what it
@@ -1262,7 +1329,7 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: 
         .rounded(theme.radii.small)
         .bg(if selected { theme.palette.secondary_hover } else { theme.palette.secondary_hover.alpha(0.0) });
     let (_, response) = block(ui, style, Role::ListBoxOption, &label, |ui| {
-        let SearchResult::Setting(entry) = entry else {
+        let SearchResult::Setting { entry, required } = *entry else {
             marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
             ui.text(tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)).w_fill().text_size(theme.typography.description);
             return;
@@ -1274,7 +1341,7 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: 
                     .text_color(theme.palette.secondary_text);
             });
             marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
-            if let Some(parent) = entry.parent() {
+            if let Some(parent) = required.or_else(|| entry.parent()) {
                 ui.text(tr!(search_text::REQUIRES, name = parent.label_text()))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.state_warning);

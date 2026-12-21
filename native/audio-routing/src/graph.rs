@@ -239,15 +239,15 @@ pub fn microphone_names(sources: &[Source]) -> Vec<String> {
     sources.iter().map(|item| if sources.iter().filter(|other| other.label == item.label).count() == 1 { item.label.clone() } else { format!("{} ({})", item.label, item.id.name) }).collect()
 }
 
-/// The `default` metadata entries whose value names a node, by key.
-fn default_names(graph: &[Value], subject_zero_only: bool) -> Vec<(String, String)> {
+/// Session-wide `default` metadata entries whose value names a node, by key.
+fn default_names(graph: &[Value]) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for item in graph {
         if kind(item) != Some(METADATA) || item.get("props").and_then(|p| p.get("metadata.name")).and_then(Value::as_str) != Some("default") {
             continue;
         }
         for entry in item.get("metadata").and_then(Value::as_array).into_iter().flatten() {
-            if subject_zero_only && entry.get("subject").and_then(as_int) != Some(0) {
+            if entry.get("subject").and_then(as_int) != Some(0) {
                 continue;
             }
             let Some(key) = entry.get("key").and_then(Value::as_str) else { continue };
@@ -289,7 +289,7 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
             endpoint_id: Some(format!("{}:{}:{}", item.id.cookie, item.id.serial, item.id.name)),
             ..Device::default()
         }).collect();
-    let defaults = default_names(graph, false);
+    let defaults = default_names(graph);
     for key in ["default.audio.source", "default.configured.audio.source"] {
         let wanted = default_for(&defaults, key);
         if let Some(device) = devices.iter().find(|d| wanted.is_some() && d.node_name == wanted) {
@@ -302,14 +302,14 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
 
 /// Consent needs one effective default. A configured preference may be offline.
 pub fn current_sink(graph: &[Value]) -> Option<String> {
-    let mut defaults = default_names(graph, true).into_iter().filter(|(key, _)| key == "default.audio.sink");
+    let mut defaults = default_names(graph).into_iter().filter(|(key, _)| key == "default.audio.sink");
     let (_, name) = defaults.next()?;
     (defaults.next().is_none() && !name.is_empty()).then_some(name)
 }
 
 /// The session's default sink name. For the monitor only: speech never uses a default.
 pub fn default_output(graph: &[Value]) -> Result<String> {
-    let defaults = default_names(graph, true);
+    let defaults = default_names(graph);
     for key in ["default.audio.sink", "default.configured.audio.sink"] {
         if let Some(name) = default_for(&defaults, key).filter(|n| !n.is_empty()) {
             return Ok(name);
@@ -376,7 +376,7 @@ pub fn speaker_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     // A different virtual default must not send a meter to an unrelated physical sink.
     let default = default_output(graph).ok().and_then(|name| {
         let wanted = if is_own_name(&name) || node(graph, &name).is_ok_and(|item| props(item).is_some_and(has_route_marker)) {
-            default_for(&default_names(graph, true), "default.configured.audio.sink")?
+            default_for(&default_names(graph), "default.configured.audio.sink")?
         } else {
             name
         };
