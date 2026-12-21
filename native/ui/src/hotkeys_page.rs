@@ -275,7 +275,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
         ShortcutStatus::Empty => {}
         ShortcutStatus::Pending => status_readout(ui, theme, ReadoutTone::Info, &own_text::DESKTOP_PENDING.to_string()),
         ShortcutStatus::Active { configurable: true, .. } => {
-            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().outline().response();
+            let configure = ui.button(own_text::DESKTOP_CONFIGURE.to_string()).small().ghost().response();
             page.tab_stop(&configure);
             if configure.clicked() { desktop.configure(); }
         }
@@ -287,7 +287,7 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
                 _ => own_text::DESKTOP_FAILED.to_string(),
             };
             status_readout(ui, theme, ReadoutTone::Warning, &words);
-            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().outline().response();
+            let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().ghost().response();
             page.tab_stop(&retry);
             if retry.clicked() { desktop.retry(); }
         }
@@ -495,7 +495,7 @@ impl HotkeysPage {
                 self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
-                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
+                let open = ui.button(quick_chat::OPEN.to_string()).small().ghost().response();
                 page.tab_stop(&open);
                 if open.clicked() {
                     self.open_quick_chat = true;
@@ -563,7 +563,7 @@ impl HotkeysPage {
                         keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
                     };
                     let said = [label.as_str(), words.as_str()].join(": ");
-                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+                    let field = ui.button(&words).small().ghost().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
                     land(ui, page, id, &field, disabled);
                     focused |= field.focused();
                     if recording {
@@ -587,7 +587,7 @@ impl HotkeysPage {
                     // A saved value this screen cannot read is still keys to clear: only an
                     // action with none saved has nothing to clear.
                     let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
-                    let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).row_description(description.as_deref()).response();
+                    let clear = ui.button(own_text::CLEAR.to_string()).small().ghost().disabled(cannot_clear).aria_label(&clear_words).row_description(description.as_deref()).response();
                     if !cannot_clear {
                         page.tab_stop(&clear);
                     }

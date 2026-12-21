@@ -264,7 +264,7 @@ impl NodeGraphViewState {
         bar.control_height = 44.;
         bar.control_height_sm = 40.;
         bar.font_size_sm = t.typography.description.max(13.);
-        if failed && cx.width < 800. {
+        if cx.width < 800. {
             bar.font_size_sm = bar.font_size_sm.min(16.);
         }
         bar.spacing = 4.;
@@ -280,7 +280,8 @@ impl NodeGraphViewState {
                     let status = if self.sidebar.offline {
                         Some((words::UNKNOWN_SHORT, words::UNKNOWN))
                     } else if pending {
-                        Some((flow_text::STOPPING, flow_text::STOPPING))
+                        let short = if cx.width < 800. { astarot_i18n::keys::voice_ui::TOPBAR_STOPPING } else { flow_text::STOPPING };
+                        Some((short, flow_text::STOPPING))
                     } else if failed {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
                     } else if self.has_stop_receipt() {
@@ -297,6 +298,7 @@ impl NodeGraphViewState {
                         ui.text(short.to_string())
                             .aria_role(Role::Status)
                             .aria_label(full.to_string())
+                            .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
                             .text_size(bar.font_size_sm)
                             .text_color(if warning {
                                 t.palette.state_warning
@@ -307,7 +309,8 @@ impl NodeGraphViewState {
                     if report.is_some() || (failed && !pending) {
                         let (summary, caption) = report_caption(report);
                         if ui
-                            .button(summary)
+                            .button(if cx.width < 640. { "" } else { &summary })
+                            .when(cx.width < 640., |b| b.icon(IconName::List).icon_only())
                             .small()
                             .outline()
                             .aria_label(tr!(words::REPORT))
@@ -696,11 +699,12 @@ impl NodeGraphViewState {
                     .text_size(text_size)
                     .text_color(tone);
             } else {
+                let size = if cx.width < 640. { 22. } else { 28. };
                 let icon = ui
-                    .canvas(28., 28.)
+                    .canvas(size, size)
                     .aria_label(route)
                     .aria_role(Role::Status)
-                    .paint(move |p| draw_kind_icon(p, glyph, (14., 14.), tone));
+                    .paint(move |p| draw_kind_icon(p, glyph, (size / 2., size / 2.), tone));
                 ui.tooltip(&icon, route);
             }
         }
@@ -758,7 +762,9 @@ impl NodeGraphViewState {
                             .w_fill()
                             .gap(cx.theme.spacing.small)
                             .children(|ui| {
-                                if let Some(report) = self.sidebar.report {
+                                if self.stop_pending || cx.projects.stopping {
+                                    ui.text(tr!(flow_text::STOPPING)).w_fill();
+                                } else if let Some(report) = self.sidebar.report {
                                     for (key, state) in report_items(report) {
                                         let text = format!("{}　{}", key, state_label(state));
                                         let tone = if state == StopState::Stopped {
@@ -768,8 +774,10 @@ impl NodeGraphViewState {
                                         };
                                         status_readout(ui, cx.theme, tone, &text);
                                     }
+                                } else if self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok) {
+                                    ui.text(tr!(flow_text::STOP_FAILED)).w_fill();
                                 } else {
-                                    ui.text(tr!(flow_text::STOP_FAILED));
+                                    self.sidebar.page = Page::Graph;
                                 }
                             });
                     });
@@ -808,7 +816,8 @@ impl NodeGraphViewState {
                 Page::Audience => {
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(4.).children(|ui| {
-                            ui.text(cx.audience.description()).w_fill();
+                            let detail = if self.sidebar.offline { words::UNKNOWN.to_string() } else { cx.audience.description() };
+                            ui.text(detail).w_fill();
                         });
                     });
                 }
@@ -951,7 +960,7 @@ mod tests {
 
     #[test]
     fn phrase_recording_never_reads_as_idle_in_the_vr_log() {
-        let _language = astarot_i18n::testing::use_language("ja");
+        let _lang = astarot_i18n::testing::use_language("ja");
         let summary = LiveAudienceSummary {
             recording_phrase: true,
             ..Default::default()
@@ -962,7 +971,7 @@ mod tests {
 
     #[test]
     fn active_voice_without_a_confirmed_destination_never_reads_as_idle() {
-        let _language = astarot_i18n::testing::use_language("ja");
+        let _lang = astarot_i18n::testing::use_language("en");
         let summary = LiveAudienceSummary {
             tts_live: true,
             ..Default::default()
@@ -1395,6 +1404,7 @@ impl NodeGraphViewState {
                     .ghost()
                     .aria_label(tr!(words::CLOSE_SETUP))
                     .tooltip(tr!(words::CLOSE_SETUP))
+                    .disabled(blocked)
                     .clicked()
                     && !blocked
                 {
@@ -1473,17 +1483,24 @@ impl NodeGraphViewState {
                     return;
                 }
             }
-            if !created
-                && ui
-                    .button(tr!(words::CLOSE_SETUP))
-                    .small()
-                    .ghost()
-                    .w_fill()
-                    .clicked()
-                && !blocked
-            {
-                actions.push(NodeGraphAction::SetupCard(true));
+            // The collapsed setup summary already has its own close button.
+            if created {
+                return;
             }
+        }
+        let close = words::CLOSE_SETUP.to_string();
+        if ui
+            .button(if compact { "" } else { &close })
+            .when(compact, |b| b.icon(IconName::Close).tooltip(&close))
+            .aria_label(&close)
+            .small()
+            .ghost()
+            .w_fill()
+            .disabled(blocked)
+            .clicked()
+            && !blocked
+        {
+            actions.push(NodeGraphAction::SetupCard(true));
         }
     }
 }
@@ -1522,15 +1539,68 @@ mod stop_results {
     }
 
     #[test]
+    fn open_details_track_disconnect_and_pending_retry() {
+        use cpui::{App, Context, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Details(NodeGraphView, Projects, LiveAudienceSummary);
+        impl App for Details {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let cx = NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(),
+                    projects: &self.1,
+                    voice: &VoiceState::default(),
+                    voice_ready: true,
+                    audience: &self.2,
+                    width: 800.,
+                    height: 600.,
+                };
+                self.0.sidebar_page(ui, &cx, false, false, &mut Vec::new());
+            }
+        }
+        let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects(), LiveAudienceSummary::default());
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(800., 600., 1.).unwrap();
+        let has = |ctx: &Context, key: astarot_i18n::Key| {
+            ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or_else(|| n.value()) == Some(&key.to_string()))
+        };
+        app.0.sidebar.page = Page::Audience;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, ng::LIVE_STRIP_IDLE));
+        app.2.active_routes.push(words::VOICE.to_string());
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, words::VOICE));
+        assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
+        app.0.sidebar_memory(None, false);
+        app.2 = LiveAudienceSummary::default();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, words::UNKNOWN));
+        assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
+        app.0.sidebar_memory(None, true);
+        app.2.active_routes.push(words::CHAT.to_string());
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, words::CHAT));
+        assert!(!has(&ctx, words::UNKNOWN));
+        app.0.sidebar.page = Page::Report;
+        app.1.last_stop = Some((1, false));
+        app.1.stopping = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, flow_text::STOPPING));
+        assert!(!has(&ctx, flow_text::STOP_FAILED));
+        app.1.stopping = false;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, flow_text::STOP_FAILED));
+    }
+
+    #[test]
     fn mixed_results_keep_all_targets_and_the_stop_button_at_double_scale() {
         use cpui::{App, Context, Offscreen};
         use segal_cpui::{FontConfig, FontStrategy};
-        let _lang = astarot_i18n::testing::use_language("ja");
         struct Bar {
             view: NodeGraphView,
             projects: Projects,
             theme: SegalTheme,
             width: f32,
+            stops: usize,
         }
         impl App for Bar {
             fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -1547,27 +1617,17 @@ mod stop_results {
                         ..Default::default()
                     },
                     width: self.width,
-                    height: 300.,
+                    height: 176., // 200 px window minus the two 12 px insets.
                 };
-                self.view.status_bar(ui, &cx, false, &mut Vec::new());
+                let mut actions = Vec::new();
+                if self.width == 400. {
+                    ui.column().fill().p(12.).children(|ui| actions = self.view.show(ui, &cx));
+                } else {
+                    self.view.status_bar(ui, &cx, false, &mut actions);
+                }
+                self.stops += actions.iter().filter(|a| matches!(a, NodeGraphAction::StopAll)).count();
             }
         }
-        let mut host = Bar {
-            view: NodeGraphView::new(),
-            projects: super::super::tests::sample_projects(),
-            theme: SegalTheme::dark_studio().with_ui_scaling(200),
-            width: 860.,
-        };
-        host.view.guidance(
-            None,
-            Some(StopReport {
-                routes: StopState::Stopped,
-                downloads: StopState::StillRunning,
-                speech_servers: StopState::Unconfirmed,
-                translation: StopState::Stopped,
-                connections: StopState::Unconfirmed,
-            }),
-        );
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -1578,10 +1638,29 @@ mod stop_results {
             ..Default::default()
         }
         .to_cpui_font_set();
-        for width in [860., 640.] {
-            host.width = width;
+        for (width, lang) in [(860., "ja"), (640., "ja"), (400., "ja"), (400., "en")] {
+            let _lang = astarot_i18n::testing::use_language(lang);
+            let mut host = Bar {
+                view: NodeGraphView::new(),
+                projects: super::super::tests::sample_projects(),
+                theme: SegalTheme::dark_studio().with_ui_scaling(200),
+                width,
+                stops: 0,
+            };
+            host.view.guidance(
+                None,
+                Some(StopReport {
+                    routes: StopState::Stopped,
+                    downloads: StopState::StillRunning,
+                    speech_servers: StopState::Unconfirmed,
+                    translation: StopState::Stopped,
+                    connections: StopState::Unconfirmed,
+                }),
+            );
             let mut ctx = Context::new(host.theme.to_cpui_theme());
-            let mut target = Offscreen::with_fonts(width, BAR_HEIGHT, 1., &fonts).unwrap();
+            let height = if width == 400. { 200. } else { BAR_HEIGHT };
+            let mut target = Offscreen::with_fonts(width, height, 1., &fonts).unwrap();
+            ctx.set_window_focused(true);
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut host);
             }
@@ -1598,9 +1677,26 @@ mod stop_results {
                 assert!(detail.contains(&key.to_string()));
             }
             let stop = find(flow_text::STOP_ALL).1.bounds().unwrap();
-            assert_eq!(stop.x1, width as f64);
+            assert_eq!(stop.x1, if width == 400. { 388. } else { width as f64 });
+            assert_eq!((stop.width(), stop.height()), (44., 44.));
+            assert!(result.bounds().unwrap().x1 <= find(words::AUDIENCE).1.bounds().unwrap().x0);
             assert!(find(words::SPEAKER).1.bounds().unwrap().x1 <= stop.x0);
             assert!(find(words::UNCONFIRMED).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
+            if width == 400. {
+                assert!(stop.y0 >= 0. && stop.y1 <= 188., "{lang} {stop:?}");
+                ctx.input.pointer = Some(((stop.x0 + 22.) as f32, (stop.y0 + 22.) as f32));
+                let _ = ctx.frame(&mut target, &mut host);
+                (ctx.input.pressed, ctx.input.down) = (true, true);
+                let _ = ctx.frame(&mut target, &mut host);
+                (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+                let _ = ctx.frame(&mut target, &mut host);
+                assert_eq!(host.stops, 1);
+                let _ = ctx.frame(&mut target, &mut host);
+                let pending = ctx.accessibility();
+                let stop_again = pending.nodes.iter().find(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())).unwrap();
+                assert!(stop_again.1.is_disabled());
+                assert_eq!(stop_again.1.bounds(), Some(stop));
+            }
         }
     }
 }

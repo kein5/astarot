@@ -262,6 +262,8 @@ pub struct Core {
     capacity: Arc<resource_budget::Capacity>,
     /// The starts of the main switches under way, which safe mode counts as on ([`resource_budget`]).
     budget_starts: resource_budget::Starts,
+    /// Recent safe-mode holds observed during this session, for the resources page.
+    safe_mode_holds: resource_budget::SafeModeHoldLog,
     /// The term dictionaries, kept until the vocabulary changes ([`terms`], #2049).
     terms: terms::TermCache,
 }
@@ -317,6 +319,7 @@ impl Core {
             readiness: readiness::Watch::new(),
             capacity: Arc::default(),
             budget_starts: resource_budget::Starts::default(),
+            safe_mode_holds: resource_budget::SafeModeHoldLog::default(),
             terms: terms::TermCache::default(),
         })
     }
