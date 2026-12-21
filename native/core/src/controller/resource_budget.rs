@@ -302,7 +302,7 @@ impl Budget {
     }
 
     /// What turning `feature` on adds: nothing when the server it shares is already on.
-    pub(crate) fn added(&self, feature: Feature) -> Load {
+    pub fn added(&self, feature: Feature) -> Load {
         if self.shares(feature) && Feature::ALL.iter().any(|other| *other != feature && self.shares(*other) && self.switch(*other).on) {
             return Load::default();
         }
@@ -663,6 +663,55 @@ pub fn left_running(running: &Running, gpu_present: bool) -> Load {
     running.voicevox_left.iter().fold(Load::default(), |total, left| total.add(voicevox_worker(left.on_gpu, gpu_present).load))
 }
 
+/// One recorded instance where safe mode held a switch off, kept in memory for the current
+/// session so the resources page can explain what was held and what the budget and usage were
+/// at that moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SafeModeHoldRecord {
+    pub feature: Feature,
+    pub resource: Resource,
+    pub predicted_bytes: u64,
+    pub limit_bytes: u64,
+    pub deduction_gib: i64,
+    pub active_features: Vec<Feature>,
+    pub measured_app_bytes: Option<u64>,
+    pub measured_whole_bytes: Option<u64>,
+    pub recorded_at: std::time::Instant,
+}
+
+const MAX_HOLD_RECORDS: usize = 8;
+
+/// Bounded in-memory log of safe-mode holds observed during this session.
+#[derive(Default)]
+pub(crate) struct SafeModeHoldLog {
+    records: std::sync::Mutex<Vec<SafeModeHoldRecord>>,
+}
+
+impl SafeModeHoldLog {
+    pub(crate) fn record(&self, entry: SafeModeHoldRecord) {
+        let mut records = self.records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let duplicate = records.iter().rev().find(|existing| existing.feature == entry.feature).is_some_and(|last| {
+            last.resource == entry.resource
+                && last.predicted_bytes == entry.predicted_bytes
+                && last.limit_bytes == entry.limit_bytes
+                && last.deduction_gib == entry.deduction_gib
+                && last.active_features == entry.active_features
+        });
+        if duplicate {
+            return;
+        }
+        records.push(entry);
+        if records.len() > MAX_HOLD_RECORDS {
+            let overflow = records.len() - MAX_HOLD_RECORDS;
+            records.drain(..overflow);
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<SafeModeHoldRecord> {
+        self.records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
 /// The sizes of this PC's memories, read once per run off the request thread.
 #[derive(Default)]
 pub(crate) struct Capacity {
@@ -769,6 +818,134 @@ impl Core {
             }
         }
         capacity.machine.get().copied()
+    }
+
+    /// Recent safe-mode holds recorded in this session, oldest first (up to 8 entries).
+    pub fn safe_mode_hold_history(&self) -> Vec<SafeModeHoldRecord> {
+        self.safe_mode_holds.snapshot()
+    }
+
+    /// Records any safe-mode budget holds present in `blocks`, using only already-cached
+    /// measurements so readiness checks never start an OS or GPU read.
+    pub(crate) fn record_safe_mode_holds(&self, blocks: &BTreeMap<Feature, super::readiness::Block>) {
+        let mut has_budget_hold = false;
+        for block in blocks.values() {
+            if block.reason == super::readiness::Reason::ResourceBudget && block.over_budget.is_some() {
+                has_budget_hold = true;
+                break;
+            }
+        }
+        if !has_budget_hold {
+            return;
+        }
+        let deduction_gib = self.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
+        let active = self.active_features();
+        let active_features: Vec<Feature> =
+            Feature::ALL.into_iter().zip(active).filter_map(|(feature, on)| on.then_some(feature)).collect();
+        let now = std::time::Instant::now();
+        let measured = self.cached_memory_totals(now);
+        for (&feature, block) in blocks {
+            if block.reason != super::readiness::Reason::ResourceBudget {
+                continue;
+            }
+            let Some(over) = block.over_budget else { continue };
+            let (measured_app_bytes, measured_whole_bytes) = match over.resource {
+                Resource::Vram => (measured.vram_app_bytes, measured.vram_used_bytes),
+                Resource::Ram => (measured.ram_app_bytes, measured.ram_used_bytes),
+            };
+            self.safe_mode_holds.record(SafeModeHoldRecord {
+                feature,
+                resource: over.resource,
+                predicted_bytes: over.predicted_bytes,
+                limit_bytes: over.limit_bytes,
+                deduction_gib,
+                active_features: active_features.clone(),
+                measured_app_bytes,
+                measured_whole_bytes,
+                recorded_at: now,
+            });
+        }
+    }
+
+    /// Short human-readable label of the model or engine configured for each switch in
+    /// [`Feature::ALL`] order, for the resources breakdown display.
+    pub fn configured_model_labels(&self) -> [Option<String>; 6] {
+        let config = self.config();
+        let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
+        let voice = config.read(keys::VOICE_SETTINGS);
+        let direct = config.read(keys::DIRECT_VOICE_SETTINGS);
+        let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
+        let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
+        let models_root_resolved = resolved(&models_root);
+        let roots = [models_root.as_path(), models_root_resolved.as_deref().unwrap_or(models_root.as_path())];
+
+        let speech_name = |path: &str, table: &[(&'static str, Load)]| -> Option<String> {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Some(id) = catalog_id(trimmed, &roots, table.iter().map(|(id, _)| *id)) {
+                return Some(id.to_owned());
+            }
+            Path::new(trimmed).file_name().and_then(|name| name.to_str()).map(str::to_owned)
+        };
+
+        let translation_label = if self.translation_loads_local() {
+            let weight = self.local_translation_on_cpu().unwrap_or_else(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE));
+            let trimmed = weight.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        } else {
+            None
+        };
+
+        let local_asr = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
+        let asr = speech_servers.profile(Profile::Asr);
+        let mic_label = if realtime.bundled() && (local_asr || config.read(keys::MIC_ENABLE_VAD)) {
+            speech_name(&asr.model, &ASR_LOADS)
+        } else {
+            None
+        };
+        let listening_label = if realtime.bundled() && (local_asr || config.read(keys::SPEAKER_ENABLE_VAD)) {
+            if asr.listening_apart() {
+                speech_name(&asr.listening_model, &ASR_LOADS)
+            } else {
+                speech_name(&asr.model, &ASR_LOADS)
+            }
+        } else {
+            None
+        };
+
+        let ocr_label = Some("PP-OCRv6".to_owned());
+
+        let mut tts_parts: Vec<String> = Vec::new();
+        if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
+            tts_parts.push("VOICEVOX".to_owned());
+        } else if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
+            if let Some(name) = speech_name(&speech_servers.profile(Profile::Japanese).model, &TTS_LOADS) {
+                tts_parts.push(name);
+            }
+        }
+        if voice.multilingual_server == "bundled" {
+            if let Some(name) = speech_name(&speech_servers.profile(Profile::Multilingual).model, &TTS_LOADS) {
+                if !tts_parts.contains(&name) {
+                    tts_parts.push(name);
+                }
+            }
+        }
+        let tts_label = (!tts_parts.is_empty()).then(|| tts_parts.join(" + "));
+
+        let rvc_label = if direct.mode == DirectMode::Converted && direct.engine == "rvc" {
+            let trimmed = direct.rvc_model.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Path::new(trimmed).file_name().and_then(|name| name.to_str()).map(str::to_owned)
+            }
+        } else {
+            None
+        };
+
+        [translation_label, mic_label, listening_label, ocr_label, tts_label, rvc_label]
     }
 
     /// What the gate reads, or `None` while safe mode is off or the sizes are not known yet:
@@ -1584,5 +1761,29 @@ mod tests {
         drop(realtime);
         assert!(!core.realtime_session_counted(Source::Speaker), "a start of the switch alone is not a session");
         assert_eq!(on()[2], true);
+    }
+
+    #[test]
+    fn safe_mode_hold_log_deduplicates_consecutive_entries_and_caps_at_eight() {
+        let log = SafeModeHoldLog::default();
+        let make = |feature, limit_gib: u64| SafeModeHoldRecord {
+            feature,
+            resource: Resource::Vram,
+            predicted_bytes: 5 * GIB,
+            limit_bytes: limit_gib * GIB,
+            deduction_gib: 4,
+            active_features: vec![Feature::Tts],
+            measured_app_bytes: Some(3 * GIB),
+            measured_whole_bytes: Some(5 * GIB),
+            recorded_at: std::time::Instant::now(),
+        };
+        log.record(make(Feature::Rvc, 4));
+        log.record(make(Feature::Rvc, 4));
+        assert_eq!(log.snapshot().len(), 1, "identical consecutive hold is deduplicated");
+        for i in 0..10 {
+            log.record(make(Feature::Rvc, i));
+        }
+        assert_eq!(log.snapshot().len(), MAX_HOLD_RECORDS, "history stays bounded");
+        assert_eq!(log.snapshot().last().unwrap().limit_bytes, 9 * GIB);
     }
 }

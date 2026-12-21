@@ -515,6 +515,23 @@ pub(crate) struct Translators {
     /// What the resource budget last saw loaded, and where it runs (#1971): kept for the times
     /// a translation holds the model, which the budget does not wait for.
     budget_seen: Mutex<Option<(LocalSetup, Option<Placement>)>>,
+    /// True while a local translation model load/reload is in flight (#2118).
+    local_reloading: AtomicBool,
+}
+
+struct ReloadGuard<'a>(&'a AtomicBool);
+
+impl<'a> ReloadGuard<'a> {
+    fn enter(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for ReloadGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Translators {
@@ -534,6 +551,7 @@ impl Translators {
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
             budget_seen: Mutex::new(None),
+            local_reloading: AtomicBool::new(false),
         }
     }
 
@@ -1274,6 +1292,7 @@ impl Core {
 
     fn load_local(&self) -> Result<(), LocalError> {
         let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
         let loaded = self.translation.local.load(&self.local_setup());
         self.record_local_for_budget();
         loaded
@@ -1484,6 +1503,7 @@ impl Core {
             if setup.weight != weight {
                 // The message's weight, even if a newer one is selected already.
                 setup.weight = weight.to_string();
+                let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
                 let loaded = self.translation.local.load(&setup);
                 self.record_local_for_budget();
                 if loaded.is_err() {
@@ -1613,6 +1633,7 @@ impl Core {
             let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.translation.local.loaded().is_none() {
                 let setup = self.local_setup();
+                let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
                 let _ = self.translation.local.load(&setup);
                 self.record_local_for_budget();
             }
@@ -2924,6 +2945,12 @@ impl Core {
     /// measured (#1925).
     pub(crate) fn local_translation_off_cpu(&self) -> bool {
         self.local_loaded_now().is_some_and(|(loaded, placement)| placement.map_or(loaded.device.device != "cpu", |placement| placement.device != "cpu"))
+    }
+
+    /// True while the local translation model is loading or switching weights (#2118): the
+    /// resource budget briefly keeps the previous model's estimate until loading finishes.
+    pub fn local_translation_reloading(&self) -> bool {
+        self.translation.local_reloading.load(Ordering::SeqCst)
     }
 
     /// What is loaded now and where it runs, without waiting for a translation in progress

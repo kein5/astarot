@@ -308,6 +308,7 @@ impl NodeGraphViewState {
                         ui.text(short.to_string())
                             .aria_role(Role::Status)
                             .aria_label(full.to_string())
+                            .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
                             .text_size(bar.font_size_sm)
                             .text_color(if warning {
                                 t.palette.state_warning
@@ -951,7 +952,7 @@ mod tests {
 
     #[test]
     fn phrase_recording_never_reads_as_idle_in_the_vr_log() {
-        let _language = astarot_i18n::testing::use_language("ja");
+        let _lang = astarot_i18n::testing::use_language("ja");
         let summary = LiveAudienceSummary {
             recording_phrase: true,
             ..Default::default()
@@ -962,7 +963,7 @@ mod tests {
 
     #[test]
     fn active_voice_without_a_confirmed_destination_never_reads_as_idle() {
-        let _language = astarot_i18n::testing::use_language("ja");
+        let _lang = astarot_i18n::testing::use_language("en");
         let summary = LiveAudienceSummary {
             tts_live: true,
             ..Default::default()
@@ -1426,16 +1427,20 @@ impl NodeGraphViewState {
                     )));
                 }
             }
-            if ui
-                .button(tr!(words::CLOSE_SETUP))
-                .small()
-                .ghost()
-                .w_fill()
-                .clicked()
-                && !blocked
-            {
-                actions.push(NodeGraphAction::SetupCard(true));
-            }
+        }
+        let close = words::CLOSE_SETUP.to_string();
+        if ui
+            .button(if compact { "" } else { &close })
+            .when(compact, |b| b.icon(IconName::Close).tooltip(&close))
+            .aria_label(&close)
+            .small()
+            .ghost()
+            .w_fill()
+            .disabled(blocked)
+            .clicked()
+            && !blocked
+        {
+            actions.push(NodeGraphAction::SetupCard(true));
         }
     }
 }

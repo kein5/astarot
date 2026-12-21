@@ -327,15 +327,15 @@ impl FirstRun {
         ui.text(tr!(text::uses::HEADING)).text_size(theme.typography.subheading);
         ui.text(tr!(text::uses::LEAD)).text_size(small);
 
-        let ready = link.is_some_and(CoreLink::is_ready);
+        // The host saves card visibility locally, even without a core link.
         if config.read(keys::WORKFLOW_CARD_DISMISSED) {
             outcome.restore_setup_card = ui
                 .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
                 .outline()
-                .disabled(!ready)
                 .clicked();
         }
 
+        let ready = link.is_some_and(CoreLink::is_ready);
         // The language of the screen, in each language's own name: the label is in both on
         // purpose, so that it is found whichever language the screen is in.
         let saved: String = config.read(keys::UI_LANGUAGE);

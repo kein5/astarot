@@ -221,7 +221,7 @@ impl Stage {
         let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
+        let target = Offscreen::new(900.0, 3200.0, 1.0).expect("offscreen");
         let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, clipboard: None, _dir: dir };
         stage.frames(3);
         stage
@@ -412,6 +412,12 @@ fn a_message_format_shows_its_preview_and_its_texts() {
     // The preview of the default format: the original, then its translation on the next line.
     assert!(stage.says("Original + translation"));
     assert!(stage.says("Hello") && stage.says("こんにちは"));
+    let key = astarot_i18n::keys::config_page::others::message_format_common::example_view::AFFIXES.to_string();
+    assert!(!stage.says(&key));
+    stage.click(Role::Button, "Preview color key");
+    assert!(stage.says(&key));
+    stage.click(Role::Button, "Preview color key");
+    assert!(!stage.says(&key));
     // The examples kept for later are behind their own fold, for the format that is sent:
     // not shown until it is opened.
     assert!(!stage.says("Translation only (multi-language)"));
@@ -1459,9 +1465,13 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
 fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
-    // The language of the screen and the theme, as they are saved.
+    assert!(stage.find(Role::Button, "Midnight").is_none());
+    stage.click(Role::Button, "Theme  Dark Plum");
+    // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
-    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Dark Plum"));
+    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));
     assert!(stage.find(Role::TextInput, "Base").is_none(), "the user's own colors are shown with the custom theme only");
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
     assert!(stage.find(Role::Button, &restart_now).is_none(), "the screen is in the saved language");
@@ -1476,13 +1486,15 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     // The user's own theme: its two colors, as they are saved.
     stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
-    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Custom"));
+    assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::TextInput, "Base").value(), Some("#14203a"));
     assert_eq!(stage.node(Role::TextInput, "Accent").value(), Some("#6ea8fe"));
     // A preset this version does not know shows as the default one.
     stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
-    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Dark Plum"));
+    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));
 
     // Behind "More settings": how the message box sends, and the reading aids.
     assert!(stage.find(Role::ComboBox, "Send message button").is_none(), "closed until asked for");
@@ -1491,7 +1503,7 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert_eq!(stage.node(Role::Switch, "Show hiragana").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Switch, "Show romaji").toggled(), Some(Toggled::False));
     // Without a core nothing takes a change.
-    for (role, name) in [(Role::ComboBox, "UI language"), (Role::ComboBox, "Theme"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
+    for (role, name) in [(Role::ComboBox, "UI language"), (Role::Button, "Dark Plum"), (Role::Button, "Midnight"), (Role::Button, "Custom"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
         assert!(stage.node(role, name).is_disabled(), "{name}");
     }
     for id in ["appearance.ui_language", "appearance.theme", "appearance.theme_base", "appearance.theme_accent", "appearance.send_message_button_type", "appearance.convert_message_to_hiragana", "appearance.convert_message_to_romaji"] {

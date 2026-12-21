@@ -223,10 +223,16 @@ fn recover_one(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
         return Err(SKIP);
     }
     let children = check_owned(path, name, entries, extra_files)?;
-    for child in &children {
+    remove_owned_files(children)?;
+    fs::remove_dir(path).map_err(Error::Io)
+}
+
+fn remove_owned_files(mut children: Vec<PathBuf>) -> Result<(), Error> {
+    children.sort_unstable_by_key(|child| child.ends_with(MARKER));
+    for child in children {
         fs::remove_file(child).map_err(Error::Io)?;
     }
-    fs::remove_dir(path).map_err(Error::Io)
+    Ok(())
 }
 
 /// The children of `path` when its marker names an entry of `entries` and the staging name
@@ -259,6 +265,21 @@ fn check_owned(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_cleanup_keeps_the_marker_for_the_next_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(MARKER);
+        let model = dir.path().join("model.gguf");
+        fs::write(&marker, b"owner").unwrap();
+        let result = remove_owned_files(vec![marker.clone(), model.clone()]);
+        assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound));
+        assert_eq!(fs::read(&marker).unwrap(), b"owner");
+
+        fs::write(&model, b"model").unwrap();
+        remove_owned_files(vec![marker, model]).unwrap();
+        assert!(fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
 
     fn busy(result: Result<(), Error>) -> bool {
         matches!(&result, Err(error) if error.code() == Some("download_busy"))
