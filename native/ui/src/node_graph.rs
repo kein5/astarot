@@ -22,7 +22,7 @@ use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
-use cpui::{FontWeight, Key, Place, Rect, Ui};
+use cpui::{FontWeight, IconName, Key, Place, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, idle_danger_theme, status_readout};
 
 use crate::io_flow::Projects;
@@ -346,6 +346,7 @@ pub struct NodeGraphViewState {
     pub selected_node: Option<String>,
     pub drawer: DetailDrawer,
     previous_drawer: Option<DetailDrawer>,
+    return_to_search: bool,
     search: SearchPanel,
     focus_inspector_next: bool,
     /// True after the user clicks Emergency Stop (`StopAll`) until core confirms stopped or failed.
@@ -388,6 +389,7 @@ impl Default for NodeGraphViewState {
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
+            return_to_search: false,
             search: SearchPanel::default(),
             focus_inspector_next: false,
             stop_pending: false,
@@ -1274,7 +1276,9 @@ impl NodeGraphViewState {
             .items_center()
             .children(|ui| {
                 let dup = ui
-                    .button(tr!(ng::DUPLICATE_PLAN))
+                    .button("")
+                    .icon(IconName::Copy).icon_only()
+                    .aria_label(tr!(ng::DUPLICATE_PLAN)).tooltip(tr!(ng::DUPLICATE_PLAN))
                     .small()
                     .outline()
                     .disabled(!unlocked || !project.unresolved.is_empty())
@@ -1309,13 +1313,10 @@ impl NodeGraphViewState {
         let muted = cx.voice.muted();
 
         let mut mute_on = muted;
-        let mute_label = if muted {
-            voice_ui::TOPBAR_MUTED.to_string()
-        } else {
-            voice_ui::MUTE_SHORT.to_string()
-        };
         let mute_resp = ui
-            .toggle(&mut mute_on, &mute_label)
+            .toggle(&mut mute_on, "")
+            .icon(if muted { IconName::VolumeOff } else { IconName::VolumeHigh }).icon_only()
+            .tooltip(tr!(voice_ui::MUTE_ROW))
             .small()
             .outline()
             .disabled(!can_mute)
@@ -1399,7 +1400,9 @@ impl NodeGraphViewState {
             .children(|ui| {
                 // Top-left "+ Add node" primary entry point per screen rules.
                 let add_btn = ui
-                    .button(tr!(ng::stage2::ADD_NODE))
+                    .button("")
+                    .icon(IconName::Plus).icon_only()
+                    .aria_label(tr!(ng::stage2::ADD_NODE)).tooltip(tr!(ng::stage2::ADD_NODE))
                     .small()
                     .primary()
                     .disabled(!can_add)
@@ -1410,10 +1413,15 @@ impl NodeGraphViewState {
 
                 let mut search_open = matches!(self.drawer, DetailDrawer::Search);
                 let search_btn = ui
-                    .toggle(&mut search_open, tr!(ng::SEARCH_LIST))
+                    .toggle(&mut search_open, "")
+                    .icon(IconName::Search).icon_only()
+                    .aria_label(tr!(ng::SEARCH_LIST)).tooltip(tr!(ng::SEARCH_LIST))
                     .small()
                     .outline()
                     .response();
+                if std::mem::take(&mut self.return_to_search) {
+                    ui.focus(&search_btn);
+                }
                 if search_btn.changed() {
                     if search_open {
                         self.open_search();
@@ -1428,7 +1436,9 @@ impl NodeGraphViewState {
                     .or(self.canvas.roving_focus_id.as_deref())
                     .map(str::to_owned);
                 let kb_wire_btn = ui
-                    .button(tr!(ng::stage2::KEYBOARD_WIRE_BUTTON))
+                    .button("")
+                    .icon(IconName::Link).icon_only()
+                    .aria_label(tr!(ng::stage2::KEYBOARD_WIRE_BUTTON)).tooltip(tr!(ng::stage2::KEYBOARD_WIRE_BUTTON))
                     .small()
                     .outline()
                     .disabled(!can_add || wire_source.is_none())
@@ -1449,7 +1459,9 @@ impl NodeGraphViewState {
 
                 if has_selection {
                     let center = ui
-                        .button(tr!(ng::CENTER_SELECTION))
+                        .button("")
+                        .icon(IconName::Locate).icon_only()
+                        .aria_label(tr!(ng::CENTER_SELECTION)).tooltip(tr!(ng::CENTER_SELECTION))
                         .small()
                         .outline()
                         .response();
@@ -1459,7 +1471,9 @@ impl NodeGraphViewState {
                 }
 
                 let undo = ui
-                    .button(tr!(ng::UNDO))
+                    .button("")
+                    .icon(IconName::Undo).icon_only()
+                    .aria_label(tr!(ng::UNDO)).tooltip(tr!(ng::UNDO))
                     .small()
                     .outline()
                     .disabled(!can_undo)
@@ -1469,7 +1483,9 @@ impl NodeGraphViewState {
                 }
 
                 let redo = ui
-                    .button(tr!(ng::REDO))
+                    .button("")
+                    .icon(IconName::Redo).icon_only()
+                    .aria_label(tr!(ng::REDO)).tooltip(tr!(ng::REDO))
                     .small()
                     .outline()
                     .disabled(!can_redo)
@@ -1484,19 +1500,28 @@ impl NodeGraphViewState {
                     } else {
                         ng::WHEEL_PAN.to_string()
                     };
-                    let wheel_btn = ui.button(&wheel_label).small().outline().response();
+                    let wheel_btn = ui.button(&wheel_label).small().outline()
+                        .icon(if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move })
+                        .icon_only().aria_label(&wheel_label).tooltip(&wheel_label).response();
                     if wheel_btn.clicked() {
                         self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
                         self.view_state_dirty = true;
                     }
                 }
 
-                let flow = if self.view_state.animate_edges && !theme.motion.reduced { ng::FLOW_ON } else { ng::FLOW_OFF };
-                if ui.button(flow.to_string()).small().outline().disabled(theme.motion.reduced).response().clicked() {
+                let animated = self.view_state.animate_edges && !theme.motion.reduced;
+                let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
+                let flow_button = ui.button(&flow).small().outline()
+                    .icon(if animated { IconName::Eye } else { IconName::EyeOff })
+                    .icon_only().aria_label(&flow).tooltip(&flow)
+                    .disabled(theme.motion.reduced).response();
+                if flow_button.clicked() {
                     self.view_state.animate_edges = !self.view_state.animate_edges;
                     self.view_state_dirty = true;
                 }
-                let zoom_out = ui.button("−").small().outline().aria_label(tr!(ng::ZOOM_OUT)).response();
+                let zoom_out = ui.button(tr!(ng::ZOOM_OUT)).small().outline()
+                    .icon(IconName::ZoomOut).icon_only()
+                    .aria_label(tr!(ng::ZOOM_OUT)).tooltip(tr!(ng::ZOOM_OUT)).response();
                 if zoom_out.clicked() {
                     self.step_zoom(-ZOOM_STEP);
                 }
@@ -1504,12 +1529,16 @@ impl NodeGraphViewState {
                 ui.text(format!("{}%", self.canvas.camera.zoom_percent()))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.secondary_text);
-                let zoom_in = ui.button("+").small().outline().aria_label(tr!(ng::ZOOM_IN)).response();
+                let zoom_in = ui.button(tr!(ng::ZOOM_IN)).small().outline()
+                    .icon(IconName::ZoomIn).icon_only()
+                    .aria_label(tr!(ng::ZOOM_IN)).tooltip(tr!(ng::ZOOM_IN)).response();
                 if zoom_in.clicked() {
                     self.step_zoom(ZOOM_STEP);
                 }
 
-                let fit = ui.button(tr!(ng::FIT_VIEW)).small().outline().response();
+                let fit = ui.button("")
+                    .icon(IconName::Expand).icon_only()
+                    .aria_label(tr!(ng::FIT_VIEW)).tooltip(tr!(ng::FIT_VIEW)).small().outline().response();
                 if fit.clicked() {
                     self.fit_view(project);
                     if let Some(id) = self
@@ -1806,8 +1835,9 @@ impl NodeGraphViewState {
                     }
 
                     let save = ui
-                        .button(tr!(ng::sidebar::SAVE))
-                        .aria_label(tr!(flow_text::SAVE_PLAN))
+                        .button("")
+                        .icon(IconName::Save).icon_only()
+                        .aria_label(tr!(flow_text::SAVE_PLAN)).tooltip(tr!(flow_text::SAVE_PLAN))
                         .small()
                         .when(can_save, |b| b.primary())
                         .when(!can_save, |b| b.outline())
@@ -2700,6 +2730,7 @@ impl NodeGraphViewState {
     }
 
     fn close_search(&mut self) {
+        self.return_to_search = true;
         self.drawer = self.previous_drawer.take().unwrap_or(DetailDrawer::Closed);
     }
 

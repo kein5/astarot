@@ -1962,16 +1962,22 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
 #[test]
 fn a_locked_proxy_result_leads_to_its_switch_without_enabling_it() {
     let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = Stage::new();
-    stage.app.absent_sections.clear();
-    stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation":false,"talk_ai_proxy":false})).unwrap();
-    let saved = stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES);
-    stage.frames(3);
-    stage.click(Role::TextInput, "Search settings");
-    stage.type_text("Talk AI proxy conversation");
-    stage.key(Key::Down);
-    assert!(stage.labels(Role::Status).iter().any(|s| s.contains("Talk AI proxy conversation") && s.contains("Requires")), "{:?}", stage.labels(Role::Status));
-    stage.key(Key::Enter);
-    assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_conversation");
-    assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
+    for mouse in [false, true] {
+        let mut stage = Stage::new();
+        stage.app.absent_sections.clear();
+        stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation":false,"talk_ai_proxy":false})).unwrap();
+        let saved = stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES);
+        stage.frames(3);
+        stage.click(Role::TextInput, "Search settings");
+        stage.type_text("Talk AI proxy conversation");
+        stage.key(Key::Down);
+        assert!(stage.labels(Role::Status).iter().any(|s| s.contains("Talk AI proxy conversation") && s.contains("Requires")), "{:?}", stage.labels(Role::Status));
+        if mouse {
+            stage.click(Role::ListBoxOption, "Talk AI proxy conversation");
+        } else {
+            stage.key(Key::Enter);
+        }
+        assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_conversation");
+        assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
+    }
 }

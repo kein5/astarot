@@ -28,8 +28,8 @@ enum Prompt {
 }
 const DIALOG: &str = "sidebar-confirm";
 
-use card_frame::{CardIconGlyph, draw_kind_icon, fit_text_width};
-use cpui::{Font, Sizing, accesskit::Role};
+use card_frame::{CardIconGlyph, draw_kind_icon};
+use cpui::accesskit::Role;
 use ng::sidebar as words;
 
 #[derive(Debug, Default, PartialEq)]
@@ -58,6 +58,8 @@ pub(super) struct Sidebar {
     refocus: bool,
     compact: bool,
     return_plus: bool,
+    return_resources: bool,
+    return_settings: bool,
     setup: Option<crate::setup_progress::SetupProgress>,
     report: Option<StopReport>,
 }
@@ -142,16 +144,32 @@ impl NodeGraphViewState {
             .w(width)
             .h(cx.height)
             .bg(t.palette.rail)
-            .px(if compact { 5. } else { 10. })
+            // Two 32 px controls and a 4 px gap fit in the 70 px rail.
+            .px(if compact { 1. } else { 10. })
             .py(if short {
                 2.
-            } else if compact {
-                5.
             } else {
                 10.
             })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
+                // Both widths share a hit target. Keep it outside scrolling content.
+                if cx.width >= COMPACT_BREAKPOINT {
+                    let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
+                    let mut controls = ui.theme();
+                    controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
+                    controls.font_size_sm = controls.font_size_sm.min(22.);
+                    ui.with_theme(controls, |ui| {
+                        ui.row().w_fill().px(if compact { 9. } else { 0. }).children(|ui| {
+                            let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
+                                .aria_label(&label).tooltip(&label).response();
+                            if fold.clicked() && !blocked {
+                                self.sidebar.refocus = compact;
+                                actions.push(NodeGraphAction::Collapse(!compact));
+                            }
+                        });
+                    });
+                }
                 let navigation = |ui: &mut Ui<'_>| {
                     if !short && !tight {
                         // i18n-exempt: ASTAROT brand and its initial on the compact rail.
@@ -163,19 +181,6 @@ impl NodeGraphViewState {
                     if compact {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
-                        }
-                        if cx.width >= COMPACT_BREAKPOINT
-                            && ui
-                                .button("»")
-                                .small()
-                                .w_fill()
-                                .aria_label(tr!(words::EXPAND))
-                                .tooltip(tr!(words::EXPAND))
-                                .clicked()
-                            && !blocked
-                        {
-                            self.sidebar.refocus = true;
-                            actions.push(NodeGraphAction::Collapse(false));
                         }
                         if !tight {
                             ui.column().h_fill().children(|_| {});
@@ -192,18 +197,9 @@ impl NodeGraphViewState {
                             })
                             .w_fill()
                             .font_weight(FontWeight::SEMIBOLD);
-                            let fold = ui
-                                .button("«")
-                                .small()
-                                .aria_label(tr!(words::COLLAPSE))
-                                .tooltip(tr!(words::COLLAPSE))
-                                .response();
                             if self.sidebar.refocus {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
-                            }
-                            if fold.clicked() && !blocked {
-                                actions.push(NodeGraphAction::Collapse(true));
                             }
                             self.plus(ui, cx, blocked);
                         });
@@ -227,21 +223,7 @@ impl NodeGraphViewState {
                     {
                         self.sidebar.page = Page::Report;
                     }
-                    self.resources_button(ui, t, compact, blocked);
-                    if ui
-                        .button(tr!(words::SETTINGS))
-                        .small()
-                        .outline()
-                        .w_fill()
-                        .aria_label(tr!(ng::COMMON_SETTINGS))
-                        .response()
-                        .clicked()
-                        && !blocked
-                    {
-                        actions.push(NodeGraphAction::OpenCommonSettings(Some(
-                            PageId::Appearance,
-                        )));
-                    }
+                    self.page_buttons(ui, t, compact, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -273,12 +255,17 @@ impl NodeGraphViewState {
                 };
                 let mut stop_theme = danger_theme(&ui.theme(), t);
                 stop_theme.control_height = 44.;
+                if compact {
+                    // Leave room for both characters of the short stop label at 200%.
+                    stop_theme.spacing = 2.;
+                }
                 stop_theme.accent = t.palette.state_failed;
                 let stop = ui.with_theme(stop_theme, |ui| {
                     ui.button(label.to_string())
                         .primary()
                         .w_fill()
                         .aria_label(tr!(flow_text::STOP_ALL))
+                        .tooltip(tr!(flow_text::STOP_ALL))
                         .disabled(cx.projects.stopping || self.sidebar.offline)
                         .response()
                 });
@@ -288,92 +275,86 @@ impl NodeGraphViewState {
             });
     }
 
-    fn resources_button(
+    fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         compact: bool,
         blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
     ) {
         let (usage, over) = memory_label(self.sidebar.memory, compact);
-        let palette = theme.palette;
-        let size = theme.typography.description.max(12.);
-        let stacked = compact || size > 12.;
-        let height = if stacked { size * 2.5 + 10. } else { 32. };
-        let label = if compact {
-            words::GPU
-        } else {
-            words::RESOURCES
+        let full = memory_label(self.sidebar.memory, false).0;
+        let hint = format!("{} {full}", words::RESOURCES);
+        let mut controls = ui.theme();
+        if compact {
+            controls.control_height_sm = 32.;
+            controls.font_size_sm = controls.font_size_sm.min(20.);
         }
-        .to_string();
-        let hint = format!("{} {usage}", words::RESOURCES);
-        let button = ui
-            .canvas(Sizing::FILL, height)
-            .keys(&[Key::Enter, Key::Space])
-            .aria_role(Role::Button)
-            .aria_label(&hint)
-            .paint(move |p| {
-                let (w, h) = p.size();
-                let focused = p.response().focused();
-                let edge = if focused { 2. } else { 1. };
-                p.rounded(
-                    Rect::new(0., 0., w, h),
-                    6.,
-                    if focused {
-                        palette.focus
-                    } else {
-                        palette.field_border
-                    },
-                );
-                p.rounded(
-                    Rect::new(edge, edge, w - 2. * edge, h - 2. * edge),
-                    5.,
-                    if p.response().hovered() {
-                        palette.secondary_hover
-                    } else {
-                        palette.rail
-                    },
-                );
-                let pad = if compact { 3. } else { 9. };
-                let font = Font::mono(size);
-                let mut value = usage.as_str();
-                if compact && p.measure(font, value) > w - 2. * pad {
-                    value = value.trim_end_matches(" GiB");
+        let below = compact || theme.typography.description > 12.;
+        let value = |ui: &mut Ui<'_>| {
+            let color = if over {
+                theme.palette.state_warning
+            } else {
+                theme.palette.secondary_text
+            };
+            ui.text(if compact {
+                usage.trim_end_matches(" GiB")
+            } else {
+                &usage
+            })
+            .mono()
+            .w_fill()
+            .text_size(theme.typography.description.max(12.))
+            .text_color(color);
+        };
+        ui.with_theme(controls, |ui| {
+            ui.row().w_fill().gap(4.).items_center().children(|ui| {
+                let mut meter = ui.theme();
+                if over {
+                    meter.foreground = theme.palette.state_warning;
                 }
-                let value = fit_text_width(p, font, value, w - 2. * pad);
-                let right = w - pad - p.measure(font, &value);
-                let y = (h - size * 1.4) / 2.;
-                let title = Font::ui(size);
-                let x = if compact {
-                    (w - p.measure(title, &label)) / 2.
-                } else {
-                    pad
-                };
-                p.text(
-                    title,
-                    (x, if stacked { 2. } else { y }),
-                    label,
-                    palette.text,
-                );
-                p.text(
-                    font,
-                    (right, if stacked { h - size * 1.4 - 2. } else { y }),
-                    value,
-                    if over {
-                        palette.state_warning
-                    } else {
-                        palette.secondary_text
-                    },
-                );
+                let resources = ui.with_theme(meter, |ui| {
+                    ui.button("")
+                        .small()
+                        .outline()
+                        .icon(IconName::Cpu)
+                        .icon_only()
+                        .aria_label(&hint)
+                        .tooltip(&hint)
+                        .response()
+                });
+                if !blocked && std::mem::take(&mut self.sidebar.return_resources) {
+                    ui.focus(&resources);
+                }
+                if resources.clicked() && !blocked {
+                    self.sidebar.page = Page::Resources;
+                }
+                if !below {
+                    value(ui);
+                }
+                let settings = ui
+                    .button("")
+                    .small()
+                    .outline()
+                    .icon(IconName::Settings)
+                    .icon_only()
+                    .aria_label(tr!(ng::COMMON_SETTINGS))
+                    .tooltip(tr!(ng::COMMON_SETTINGS))
+                    .response();
+                if !blocked && std::mem::take(&mut self.sidebar.return_settings) {
+                    ui.focus(&settings);
+                }
+                if settings.clicked() && !blocked {
+                    self.sidebar.return_settings = true;
+                    actions.push(NodeGraphAction::OpenCommonSettings(Some(
+                        PageId::Appearance,
+                    )));
+                }
             });
-        ui.tooltip(&button, &hint);
-        if !blocked
-            && (button.clicked()
-                || button.focused()
-                    && ui.input().preedit.is_empty()
-                    && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
-        {
-            self.sidebar.page = Page::Resources;
+        });
+        if below {
+            value(ui);
         }
     }
 
@@ -383,10 +364,13 @@ impl NodeGraphViewState {
 
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         let add = ui
-            .button("＋")
+            .button("")
+            .icon(IconName::Plus)
+            .icon_only()
             .small()
             .outline()
             .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
+            .tooltip(tr!(ng::stage2::NEW_WORKFLOW))
             .disabled(cx.projects.busy)
             .response();
         if self.sidebar.return_plus && !blocked {
@@ -762,6 +746,7 @@ impl NodeGraphViewState {
             if !blocked
                 && (back.clicked() || ui.input().preedit.is_empty() && ui.take_key(Key::Escape))
             {
+                self.sidebar.return_resources = self.sidebar.page == Page::Resources;
                 self.sidebar.page = Page::Graph;
                 return;
             }
@@ -795,12 +780,6 @@ impl NodeGraphViewState {
                         ui.column().w_fill().gap(8.).children(|ui| {
                             if ui.button(tr!(words::CATALOG)).outline().clicked() && !blocked {
                                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
-                            }
-                            if self.sidebar.setup.is_none()
-                                && ui.button(tr!(words::SHOW_SETUP)).outline().clicked()
-                                && !blocked
-                            {
-                                actions.push(NodeGraphAction::SetupCard(false));
                             }
                             for line in &cx.projects.forecast {
                                 ui.text(line).w_fill();

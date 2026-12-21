@@ -1573,6 +1573,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         (1280., 720., 100, false, "sidebar-live"),
         (860., 640., 100, true, "sidebar-failed"),
         (640., 560., 100, false, "sidebar-rail"),
+        (640., 740., 200, false, "rail-scale200"),
         (1280., 720., 200, false, "sidebar-scale200"),
         (1280., 720., 200, false, "search-scale200"),
         (860., 320., 100, false, "low-panel"),
@@ -1700,8 +1701,10 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         let settings = button(&ng::COMMON_SETTINGS.to_string());
-        assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1));
-        assert!(resources.width() >= 24. && resources.height() >= 24.);
+        assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
+        assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
+        assert!(settings.width() >= 32. && settings.height() >= 32.);
+        assert!(resources.width() >= 32. && resources.height() >= 32.);
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
@@ -1755,6 +1758,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             ctx.input.push_key(Key::Escape);
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(host.view.drawer, DetailDrawer::Closed);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
         }
         if shot == "sidebar-live" {
             for _ in 0..5 {
@@ -1979,6 +1984,116 @@ fn focused_label(ctx: &Context) -> String {
 }
 
 #[test]
+fn rail_icons_have_names_and_return_focus_after_navigation() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(640., 740., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let tree = ctx.accessibility();
+    for key in [
+        ng::stage2::ADD_NODE,
+        ng::SEARCH_LIST,
+        ng::UNDO,
+        ng::REDO,
+        ng::ZOOM_IN,
+        ng::ZOOM_OUT,
+        ng::FIT_VIEW,
+        ng::COMMON_SETTINGS,
+        flow_text::SAVE_PLAN,
+    ] {
+        assert!(
+            tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+                && n.label() == Some(&key.to_string())
+                && n.bounds()
+                    .is_some_and(|r| r.width() >= 32. && r.height() >= 32. && r.x1 <= 640.)),
+            "{key}"
+        );
+    }
+    let add = tree
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.label()? == ng::stage2::ADD_NODE.to_string())
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .unwrap();
+    ctx.input.pointer = Some((add.x0 as f32 + 10., add.y0 as f32 + 10.));
+    let start = ctx.input.time.unwrap_or_else(Instant::now);
+    for ms in [0, 50, 120, 250, 400, 600, 800] {
+        if ms == 600 {
+            ctx.input.pointer = None;
+        }
+        ctx.input.time = Some(start + Duration::from_millis(ms));
+        let _ = ctx.frame(&mut target, &mut app);
+        if matches!(ms, 50 | 400 | 800) {
+            save_offscreen_png(&target, &format!("hover-640-{ms}ms.png"));
+        }
+    }
+    let fit = tree
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.label()? == ng::FIT_VIEW.to_string())
+                .then(|| n.bounds())
+                .flatten()
+        })
+        .unwrap();
+    ctx.input.pointer = Some((fit.x0 as f32 + 10., fit.y0 as f32 + 10.));
+    for ms in [900, 1050, 1250] {
+        ctx.input.time = Some(start + Duration::from_millis(ms));
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    save_offscreen_png(&target, "hover-fit-640.png");
+    ctx.input.pointer = None;
+    for key in [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS] {
+        let name = key.to_string();
+        for _ in 0..30 {
+            ctx.input.push_key(Key::Tab);
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            if focused_label(&ctx).starts_with(&name) {
+                break;
+            }
+        }
+        let label = focused_label(&ctx);
+        assert!(label.starts_with(&name), "{label}");
+        step_frames(&mut ctx, &mut target, &mut app, 12);
+        save_offscreen_png(
+            &target,
+            if key == ng::COMMON_SETTINGS {
+                "focus-settings-640.png"
+            } else {
+                "focus-resources-640.png"
+            },
+        );
+        ctx.input.push_key(Key::Enter);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert!(
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string()))
+        );
+        if key == ng::COMMON_SETTINGS {
+            click_access_node(
+                &mut ctx,
+                &mut target,
+                &mut app,
+                &ng::BACK_TO_GRAPH.to_string(),
+            );
+        } else {
+            ctx.input.push_key(Key::Escape);
+        }
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert_eq!(focused_label(&ctx), label);
+    }
+    run.shutdown();
+}
+
+#[test]
 fn sidebar_tab_resize_dialog_and_composition_preserve_focus() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -1997,7 +2112,8 @@ fn sidebar_tab_resize_dialog_and_composition_preserve_focus() {
             ctx.input.push_key(Key::Tab);
             step_frames(ctx, target, app, 2);
             let label = focused_label(ctx);
-            if label.contains(name) {
+            // The New workflow button also contains the list name in Japanese.
+            if label == name || (name != ng::sidebar::WORKFLOWS.to_string() && label.contains(name)) {
                 return;
             }
             path.push(label);
@@ -2487,7 +2603,35 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target,"resource-links.png");
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::SHOW_SETUP.to_string());
+    let restore = ng::sidebar::SHOW_SETUP.to_string();
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+    let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
+    }).unwrap();
+    click_at(&mut ctx, &mut target, &mut app, field.x0 as f32 + 14., field.y0 as f32 + 12.);
+    ctx.input.text = "セットアップ".into();
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "setup-search.png");
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    save_offscreen_png(&target, "setup-dialog.png");
+    assert!(app.first_run_mut().is_open());
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
+    click_access_node(&mut ctx, &mut target, &mut app, &astarot_i18n::keys::first_run_setup::TITLE.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &restore);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::sidebar::CHECKLIST.to_string())));
+    assert!(!core.active_features().contains(&true));
+    save_offscreen_png(&target, "setup-restored.png");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     assert!(!core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
     assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
@@ -2615,7 +2759,22 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         }
         assert!(config.read(keys::WORKFLOW_CARD_DISMISSED), "not saved at {width}, linked={linked}");
         assert!(!has_close(&ctx));
-        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+        let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
+        }).expect("settings search");
+        click_at(&mut ctx, &mut target, &mut app, field.x0 as f32 + 14., field.y0 as f32 + 12.);
+        ctx.input.text = "セットアップ".into();
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+        ctx.input.text.clear();
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        let result = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::ListBoxOption && n.label()? == astarot_i18n::keys::first_run_setup::TITLE.to_string())
+                .then(|| n.bounds()).flatten()
+        }).expect("setup result");
+        click_at(&mut ctx, &mut target, &mut app, result.x0 as f32 + 12., result.y0 as f32 + 12.);
+        assert!(app.first_run_mut().is_open());
+        assert!(config.read(keys::WORKFLOW_CARD_DISMISSED));
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
         assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
         assert!(has_close(&ctx));

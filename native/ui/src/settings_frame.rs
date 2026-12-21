@@ -272,12 +272,24 @@ impl SettingsFrame {
         self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, marked: true, until: None });
     }
 
+    fn open_result(&mut self, result: SearchResult) {
+        match result {
+            SearchResult::Setting { entry, required } => self.reveal_entry(required.unwrap_or(entry)),
+            SearchResult::Setup => {
+                self.query.clear();
+                self.results_open = false;
+                self.selected = None;
+                self.open_first_run = true;
+            }
+        }
+    }
+
     /// Returns whether the frame wrote a usage setting since the last call, clearing the flag.
     pub fn take_config_written(&mut self) -> bool {
         std::mem::take(&mut self.usage_written)
     }
 
-    /// Returns whether the user clicked the sidebar's "First-run setup" reopen entry since the
+    /// Returns whether the user requested First-run setup from the sidebar or search since the
     /// last call, clearing the flag.
     pub fn take_open_first_run(&mut self) -> bool {
         std::mem::take(&mut self.open_first_run)
@@ -390,7 +402,7 @@ impl SettingsFrame {
         });
         // The results are declared last, so they lie over the menu and the page.
         match results {
-            Some(results) => self.search_results(ui, cx, &usage, layout.search, &results),
+            Some(results) => self.search_results(ui, cx, layout.search, &results),
             None => {
                 self.results_rect = Rect::default();
                 self.results_hovered = None;
@@ -420,7 +432,7 @@ impl SettingsFrame {
 
     /// The search field. Returns where it is and, while it has the keyboard and words in it, the
     /// settings found, for [`Self::search_results`] to list under it.
-    fn search_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage) -> (Rect, Option<Vec<&'static SettingEntry>>) {
+    fn search_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage) -> (Rect, Option<Vec<SearchResult>>) {
         let label = tr!(search_text::LABEL).to_string();
         let (response, region) = block(ui, Style::column().w_fill(), Role::Search, &label, |ui| {
             ui.text_input(&mut self.query)
@@ -464,33 +476,40 @@ impl SettingsFrame {
 
         let absent = &self.absent_sections;
         let voice = cx.config.get("VOICE_SETTINGS");
-        let results = search::search(&self.query, astarot_i18n::language(), |entry| {
+        let settings = search::search(&self.query, astarot_i18n::language(), |entry| {
             prerequisite(entry, usage).is_some() || (usage.has_page(entry.page)
                 && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice))
         });
+        let mut results: Vec<_> = settings.into_iter().map(|entry| SearchResult::Setting {
+            entry,
+            required: prerequisite(entry, usage),
+        }).collect();
+        if matches_setup(&self.query) {
+            results.push(SearchResult::Setup);
+        }
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);
             let count = results.len();
             if count > 0 && pressed(Key::Down) {
-                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id == id));
+                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id() == id));
                 let next = pos.map_or(0, |at| if at + 1 < count { at + 1 } else { 0 });
-                self.selected = Some(results[next].id);
+                self.selected = Some(results[next].id());
             }
             if count > 0 && pressed(Key::Up) {
-                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id == id));
+                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id() == id));
                 let prev = pos.filter(|at| *at > 0).map_or(count - 1, |at| at - 1);
-                self.selected = Some(results[prev].id);
+                self.selected = Some(results[prev].id());
             }
             // Enter opens the result explicitly selected (if it is still in the list), or the
             // first result when none was selected. If the selected setting disappeared, do not
             // open another setting unexpectedly.
             let picked = match self.selected {
-                Some(id) => results.iter().find(|entry| entry.id == id).copied(),
+                Some(id) => results.iter().find(|entry| entry.id() == id).copied(),
                 None => results.first().copied(),
             };
             if response.submitted() {
                 if let Some(entry) = picked {
-                    self.reveal_entry(prerequisite(entry, usage).unwrap_or(entry));
+                    self.open_result(entry);
                     ui.request_repaint();
                     return (region.rect(), None);
                 }
@@ -504,10 +523,10 @@ impl SettingsFrame {
 
     /// The settings the search found, listed under the field at `anchor`, or a line that says
     /// that none was found. A press on a result opens it.
-    fn search_results(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, anchor: Rect, results: &[&'static SettingEntry]) {
+    fn search_results(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, anchor: Rect, results: &[SearchResult]) {
         let theme = cx.theme;
         let factor = scale(theme);
-        let mut picked: Option<&'static SettingEntry> = None;
+        let mut picked: Option<SearchResult> = None;
         let (window, _) = ui.window_size();
         let width = anchor.w.max((RESULTS_WIDTH_BASE * factor).min(window - 2.0 * theme.spacing.medium)).max(0.0);
         let query = self.query.clone();
@@ -531,13 +550,13 @@ impl SettingsFrame {
                 block(ui, Style::column().w_fill(), Role::ListBox, &name, |ui| {
                     ui.scroll().w_fill().max_h(RESULTS_HEIGHT_BASE * factor).p(theme.spacing.xsmall).children(|ui| {
                         for entry in results {
-                            let is_selected = selected == Some(entry.id);
-                            let row = ui.key(entry.id, |ui| result_row(ui, theme, entry, &query, is_selected, prerequisite(entry, usage)));
+                            let is_selected = selected == Some(entry.id());
+                            let row = ui.key(entry.id(), |ui| result_row(ui, theme, entry, &query, is_selected));
                             if row.hovered() {
-                                hovered = Some(entry.id);
+                                hovered = Some(entry.id());
                             }
                             if row.clicked() {
-                                picked = Some(prerequisite(entry, usage).unwrap_or(entry));
+                                picked = Some(*entry);
                             }
                             if is_selected && ui.input().keys.iter().any(|key| matches!(key, Key::Down | Key::Up)) {
                                 ui.scroll_into_view(&row);
@@ -547,9 +566,9 @@ impl SettingsFrame {
                 });
                 // Announce the active result to assistive technology while keyboard focus stays
                 // in the search field (CPUI's public API does not expose aria-selected).
-                if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id == id)) {
+                if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id() == id)) {
                     let mut active = entry.label_text();
-                    if let Some(required) = prerequisite(entry, usage) {
+                    if let SearchResult::Setting { required: Some(required), .. } = entry {
                         active.push(' ');
                         active.push_str(&tr!(search_text::REQUIRES, name = required.label_text()).to_string());
                     }
@@ -574,7 +593,7 @@ impl SettingsFrame {
             self.results_hovered = None;
         }
         if let Some(entry) = picked {
-            self.reveal_entry(entry);
+            self.open_result(entry);
             ui.request_repaint();
         }
     }
@@ -1232,8 +1251,40 @@ fn list_title(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str) {
         .text_color(theme.palette.secondary_text);
 }
 
-/// One result of the search: its page, the setting's name with the words found marked, what it
-/// needs, and its description.
+// Setup is a dialog available on every page. It has no setting to scroll to.
+#[derive(Clone, Copy)]
+enum SearchResult {
+    Setup,
+    Setting {
+        entry: &'static SettingEntry,
+        required: Option<&'static SettingEntry>,
+    },
+}
+
+impl SearchResult {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Setup => "first_run_setup",
+            Self::Setting { entry, .. } => entry.id,
+        }
+    }
+
+    fn label_text(self) -> String {
+        match self {
+            Self::Setup => astarot_i18n::keys::first_run_setup::TITLE.to_string(),
+            Self::Setting { entry, .. } => entry.label_text(),
+        }
+    }
+}
+
+fn matches_setup(query: &str) -> bool {
+    use astarot_i18n::keys::{cpui::first_run, first_run_setup, node_graph::sidebar};
+    let Some(query) = search::normalized_query(query) else { return false };
+    [first_run_setup::TITLE, first_run::SETUP_SEARCH_TERMS, sidebar::SHOW_SETUP]
+        .iter()
+        .any(|key| search::searchable(&key.to_string()).contains(&query) || search::searchable(key.reference_text()).contains(&query))
+}
+
 // A locked result leads to the prerequisite, never toggling it on the user's behalf.
 fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingEntry> {
     if (entry.page == PageId::TalkAi || entry.id == "experimental_features.talk_ai_proxy"
@@ -1248,7 +1299,9 @@ fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingE
     }
 }
 
-fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: &str, selected: bool, required: Option<&SettingEntry>) -> Response {
+/// One result of the search: its page, the setting's name with the words found marked, what it
+/// needs, and its description.
+fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: &str, selected: bool) -> Response {
     let label = entry.label_text();
     let style = Style::column()
         .w_fill()
@@ -1258,6 +1311,11 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: 
         .rounded(theme.radii.small)
         .bg(if selected { theme.palette.secondary_hover } else { theme.palette.secondary_hover.alpha(0.0) });
     let (_, response) = block(ui, style, Role::ListBoxOption, &label, |ui| {
+        let SearchResult::Setting { entry, required } = *entry else {
+            marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
+            ui.text(tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)).w_fill().text_size(theme.typography.description);
+            return;
+        };
         ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
             ui.row().px(theme.spacing.xsmall + 2.0).py(1.0).rounded(theme.radii.small).bg(theme.palette.surface).children(|ui| {
                 ui.text(entry.page.label())
@@ -1299,6 +1357,16 @@ fn marked_text(ui: &mut Ui<'_>, theme: &SegalTheme, text: &str, query: &str, siz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_search_accepts_local_names_and_the_english_label() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        for query in ["初回設定", "初期設定", " セットアップ ", "初回案内", "ＳＥＴＵＰ", "Show setup card"] {
+            assert!(matches_setup(query), "{query}");
+        }
+        assert!(!matches_setup("  "));
+        assert!(!matches_setup("音声認識"));
+    }
 
     /// A setting a page keeps in its "More settings" fold. No page of this screen has one yet.
     static KEPT_FOR_LATER: SettingEntry = SettingEntry {
