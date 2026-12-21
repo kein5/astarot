@@ -30,6 +30,7 @@ pub mod themes;
 pub mod title_bar;
 pub mod tokens;
 pub mod widgets;
+pub mod compact_text;
 
 pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, RowDescription, SETTING_CONTENT_MAX_WIDTH_BASE, TrailingControl,

@@ -82,8 +82,8 @@ impl Purpose {
     }
 }
 
-const ALL_PAGES: [PageId; 16] = {
-    let mut pages = [PageId::Translation; 16];
+const ALL_PAGES: [PageId; 17] = {
+    let mut pages = [PageId::Translation; 17];
     let mut index = 0;
     while index < PAGES.len() {
         pages[index] = PAGES[index].id;
@@ -407,7 +407,7 @@ mod tests {
     fn everything_shows_every_page_that_exists() {
         let everything = usage(&[Purpose::All]);
         // Both experimental pages start hidden.
-        assert_eq!(everything.menu_pages(PageId::Translation, false).len(), 14);
+        assert_eq!(everything.menu_pages(PageId::Translation, false).len(), 15);
         assert!(!everything.menu_pages(PageId::Translation, false).contains(&PageId::TalkAi));
         assert_eq!(everything.tucked_count(PageId::Translation), 0);
         let with_phrases = Usage { features: json!({ "saved_phrases": true, "talk_ai_conversation": true }), ..everything };
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(with_phrases.menu_pages(PageId::Translation, false), visible);
         // Not known yet: nothing available is hidden.
         let unknown = Usage { purposes: None, ..usage(&[]) };
-        assert_eq!(unknown.menu_pages(PageId::Translation, false).len(), 14);
+        assert_eq!(unknown.menu_pages(PageId::Translation, false).len(), 15);
     }
 
     #[test]
@@ -423,13 +423,13 @@ mod tests {
         let changer = usage(&[Purpose::VoiceChanger]);
         assert_eq!(
             ids(&changer.menu_pages(PageId::Rvc, false)),
-            vec!["rvc", "device", "appearance", "hotkeys", "updater", "about_vrct"]
+            vec!["rvc", "device", "appearance", "hotkeys", "updater", "resources", "about_vrct"]
         );
         // Advanced and Experimental wait behind "More pages", which shows them in their group.
         assert_eq!(changer.tucked_count(PageId::Rvc), 2);
         assert_eq!(
             ids(&changer.menu_pages(PageId::Rvc, true)),
-            vec!["rvc", "device", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]
+            vec!["rvc", "device", "appearance", "hotkeys", "updater", "resources", "advanced_settings", "experimental_features", "about_vrct"]
         );
         // Several purposes: what any of them shows.
         let both = usage(&[Purpose::Translation, Purpose::VoiceChanger]);
