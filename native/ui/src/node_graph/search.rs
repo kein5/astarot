@@ -468,9 +468,11 @@ impl SearchPanel {
                 }
 
                 // Ordered result list.
+                let mut visible = false;
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
+                    let mut highlighted_row = None;
                     let mut focused_row = None;
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
@@ -574,6 +576,9 @@ impl SearchPanel {
                                             });
                                         r
                                     });
+                                    if is_highlighted {
+                                        highlighted_row = Some(resp.rect());
+                                    }
                                     ui.tooltip(&resp, &aria);
                                     if resp.focused() {
                                         focused_row = Some(idx);
@@ -588,6 +593,13 @@ impl SearchPanel {
                                 }
                             });
                     });
+                    // CPUI responses describe the last painted frame. Check both the
+                    // scroll viewport and the drawer, which may clip the viewport itself.
+                    let view = area.rect();
+                    visible = highlighted_row.is_some_and(|row| {
+                        row.w > 0. && row.h > 0. && row.y >= view.y.max(rect.y)
+                            && row.y + row.h <= (view.y + view.h).min(rect.y + rect.h)
+                    });
                     if resized || field.changed() || (field.focused() && self.highlight != previous) {
                         // Each result is followed by a one-pixel divider.
                         let target = focused_row.unwrap_or(self.highlight);
@@ -601,14 +613,14 @@ impl SearchPanel {
                     && let Some(target) = matches.get(self.highlight)
                 {
                     // Tab moves focus after this pass.
-                    let valid = field.focused() && !field.changed() && !ui.input().keys.contains(&CpuiKey::Tab)
+                    let pending_valid = field.focused() && !field.changed() && !ui.input().keys.contains(&CpuiKey::Tab)
                         && pending.as_ref().is_some_and(|jump| {
                             jump.highlight == self.highlight && jump.query == self.query && jump.target == target.id
                         });
-                    if field.submitted() || valid {
+                    if field.submitted() || pending_valid {
                         // CPUI may lay out the panel several times in a single frame.
                         let now = ui.elapsed();
-                        if moved || reflow || pending.is_some_and(|jump| jump.deferred_at == now) {
+                        if moved || reflow || pending.is_some_and(|jump| resized || jump.deferred_at == now) {
                             self.pending_jump = Some(PendingJump {
                                 deferred_at: now,
                                 query: self.query.clone(),
@@ -616,7 +628,7 @@ impl SearchPanel {
                                 target: target.id.clone(),
                             });
                             ui.request_repaint();
-                        } else {
+                        } else if !pending_valid || visible {
                             action = Some(SearchAction::JumpToNode(target.id.clone()));
                         }
                     }
@@ -793,6 +805,32 @@ mod tests {
     }
 
     #[test]
+    fn deferred_enter_does_not_jump_to_a_clipped_result() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (mut host, mut ctx, mut target) = focused_search();
+        host.width = 540.;
+        host.height = 48.;
+        ctx.input.push_key(cpui::Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, None);
+        let tree = ctx.accessibility();
+        let row = tree.nodes.iter().find_map(|(_, node)| {
+            (node.role() == Role::Button && node.label()?.starts_with("01 ")).then(|| node.bounds()).flatten()
+        });
+        assert!(row.is_none_or(|r| r.y1 > f64::from(host.height) || r.height() == 0.), "{row:?}");
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, None);
+        // Making the row visible later must not replay a cancelled submission.
+        host.height = 128.;
+        let _ = ctx.frame(&mut target, &mut host);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, None);
+        ctx.input.push_key(cpui::Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, Some(SearchAction::JumpToNode("in.mic".into())));
+    }
+
+    #[test]
     fn reflow_discards_an_obsolete_submission() {
         use cpui::Key;
         let _lang = astarot_i18n::testing::use_language("en");
@@ -877,14 +915,21 @@ mod tests {
             assert!(host.action.is_none());
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+            let assert_visible = |ctx: &Context| {
+                let tree = ctx.accessibility();
+                let bounds = tree.nodes.iter().find_map(|(_, n)| {
+                    (n.role() == Role::Button && n.label()?.starts_with("11 ")).then(|| n.bounds()).flatten()
+                }).expect("highlighted result");
+                let field = tree.nodes.iter().find_map(|(_, n)| {
+                    (n.role() == Role::TextInput).then(|| n.bounds()).flatten()
+                }).expect("search input");
+                assert!(bounds.y0 >= field.y1.max(30.) && bounds.y1 <= f64::from(height), "{bounds:?} in {height}");
+            };
+            assert_visible(&ctx); // The frame that emitted the jump.
             for _ in 0..2 { let _ = ctx.frame(&mut target, &mut host); }
             assert_eq!(host.action, None);
             assert_eq!(host.panel.highlight, 10);
-            let tree = ctx.accessibility();
-            let bounds = tree.nodes.iter().find_map(|(_, n)| {
-                (n.role() == Role::Button && n.label()?.starts_with("11 ")).then(|| n.bounds()).flatten()
-            }).expect("highlighted result");
-            assert!(bounds.y0 >= 30. && bounds.y1 <= f64::from(height), "{bounds:?} in {height}");
+            assert_visible(&ctx);
             ctx.input.push_key(Key::Enter);
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
