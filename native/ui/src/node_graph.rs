@@ -995,6 +995,7 @@ impl NodeGraphViewState {
                 }
                 ui.column()
                 .fill()
+                .p(if compact || cx.height < 380. { theme.spacing.xsmall } else { pane_inset(theme) })
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas).rounded(10.)
                 .children(|ui| {
@@ -1348,84 +1349,88 @@ impl NodeGraphViewState {
         let can_add = unlocked && project.unresolved.is_empty();
 
         if shallow { ui.row() } else { ui.flow().w_fill() }
-            .gap(theme.spacing.xsmall)
+            .gap(pane_inset(theme))
             .items_center()
             .children(|ui| {
                 // Top-left "+ Add node" primary entry point per screen rules.
                 let mut tools = segal_cpui::IconTools::default();
                 let locked = ng::EDIT_LOCKED.to_string();
-                let add_btn = tools.command(ui, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), (!can_add).then_some(locked.as_str()));
-                if add_btn.clicked() && can_add {
-                    self.add_dialog.open(AddDialogMode::Palette);
-                }
-
-                let mut search_open = matches!(self.drawer, DetailDrawer::Search);
-                let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                if std::mem::take(&mut self.return_to_search) {
-                    ui.focus(&search_btn);
-                }
-                if search_btn.changed() {
-                    if search_open {
-                        self.open_search();
-                    } else {
-                        self.close_search();
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    let add_btn = tools.command(ui, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), (!can_add).then_some(locked.as_str()));
+                    if add_btn.clicked() && can_add {
+                        self.add_dialog.open(AddDialogMode::Palette);
                     }
-                }
 
-                // Keyboard 2-step wiring entry button for the selected or focused node.
-                let wire_source = self
-                    .selected_node_id()
-                    .or(self.canvas.roving_focus_id.as_deref())
-                    .map(str::to_owned);
-                let reason = ng::SELECT_FIRST.to_string();
-                let kb_wire_btn = tools.command(ui, IconName::Link, &ng::stage2::KEYBOARD_WIRE_BUTTON.to_string(),
-                    if !can_add {Some(&locked)} else if wire_source.is_none() {Some(&reason)} else {None});
-                if kb_wire_btn.clicked()
-                    && can_add
-                    && let Some(src_id) = wire_source
-                {
-                    if !self.canvas.start_keyboard_wire(&src_id, project) {
-                        self.toast = Some(GraphToast {
-                            tone: ReadoutTone::Info,
-                            message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
-                            can_undo: false,
-                            undo_target: None,
-                        });
+                    let mut search_open = matches!(self.drawer, DetailDrawer::Search);
+                    let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
+                    if std::mem::take(&mut self.return_to_search) {
+                        ui.focus(&search_btn);
                     }
-                }
+                    if search_btn.changed() {
+                        if search_open {
+                            self.open_search();
+                        } else {
+                            self.close_search();
+                        }
+                    }
 
-                if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), (!has_selection).then_some(reason.as_str())).clicked() && has_selection {
-                    self.center_on_selected(project);
-                }
-                ui.column().w(6.).children(|_| {});
-                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
-                    self.undo_current();
-                }
-                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
-                    self.redo_current();
-                }
-                ui.column().w(6.).children(|_| {});
-                if !compact {
-                    let wheel_label = if self.view_state.wheel_zoom {
-                        ng::WHEEL_ZOOM.to_string()
-                    } else {
-                        ng::WHEEL_PAN.to_string()
-                    };
-                    let wheel_btn = tools.command(ui, if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move }, &wheel_label, None);
-                    if wheel_btn.clicked() {
-                        self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                    // Keyboard 2-step wiring entry button for the selected or focused node.
+                    let wire_source = self
+                        .selected_node_id()
+                        .or(self.canvas.roving_focus_id.as_deref())
+                        .map(str::to_owned);
+                    let reason = ng::SELECT_FIRST.to_string();
+                    let kb_wire_btn = tools.command(ui, IconName::Link, &ng::stage2::KEYBOARD_WIRE_BUTTON.to_string(),
+                        if !can_add {Some(&locked)} else if wire_source.is_none() {Some(&reason)} else {None});
+                    if kb_wire_btn.clicked()
+                        && can_add
+                        && let Some(src_id) = wire_source
+                    {
+                        if !self.canvas.start_keyboard_wire(&src_id, project) {
+                            self.toast = Some(GraphToast {
+                                tone: ReadoutTone::Info,
+                                message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
+                                can_undo: false,
+                                undo_target: None,
+                            });
+                        }
+                    }
+
+                    if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), (!has_selection).then_some(reason.as_str())).clicked() && has_selection {
+                        self.center_on_selected(project);
+                    }
+                });
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
+                        self.undo_current();
+                    }
+                    if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
+                        self.redo_current();
+                    }
+                });
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    if !compact {
+                        let wheel_label = if self.view_state.wheel_zoom {
+                            ng::WHEEL_ZOOM.to_string()
+                        } else {
+                            ng::WHEEL_PAN.to_string()
+                        };
+                        let wheel_btn = tools.command(ui, if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move }, &wheel_label, None);
+                        if wheel_btn.clicked() {
+                            self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                            self.view_state_dirty = true;
+                        }
+                    }
+
+                    let animated = self.view_state.animate_edges && !theme.motion.reduced;
+                    let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
+                    let flow_button = tools.command(ui, if animated { IconName::Eye } else { IconName::EyeOff }, &flow,
+                        theme.motion.reduced.then_some(&ng::MOTION_OFF.to_string()));
+                    if flow_button.clicked() {
+                        self.view_state.animate_edges = !self.view_state.animate_edges;
                         self.view_state_dirty = true;
                     }
-                }
-
-                let animated = self.view_state.animate_edges && !theme.motion.reduced;
-                let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
-                let flow_button = tools.command(ui, if animated { IconName::Eye } else { IconName::EyeOff }, &flow,
-                    theme.motion.reduced.then_some(&ng::MOTION_OFF.to_string()));
-                if flow_button.clicked() {
-                    self.view_state.animate_edges = !self.view_state.animate_edges;
-                    self.view_state_dirty = true;
-                }
+                });
                 tools.finish(ui);
             });
     }
@@ -2738,6 +2743,11 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         }
     }
     live
+}
+
+// Match the two panes without crowding the workflow rows at high text scales.
+fn pane_inset(theme: &SegalTheme) -> f32 {
+    (theme.spacing.small + theme.spacing.xsmall).min(16.)
 }
 
 fn has_mic_recognition(project: &Project) -> bool {

@@ -15,6 +15,9 @@
 
 use cpui::{Color, Theme};
 
+/// The fixed off thumb shared by the native switch and the zoomable node card.
+pub(crate) const SWITCH_THUMB_OFF: Color = Color::hex(0xffffff);
+
 /// Minimum allowed UI scaling percentage.
 pub const UI_SCALING_MIN: i64 = 40;
 /// Maximum allowed UI scaling percentage.
@@ -513,7 +516,7 @@ impl SegalTheme {
             // lighter step would leave the knob below 3:1, so a field's edge does not change
             // under the pointer.
             border_strong: p.field_border,
-            switch_thumb_off: Color::hex(0xffffff),
+            switch_thumb_off: SWITCH_THUMB_OFF,
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,

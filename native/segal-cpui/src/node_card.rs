@@ -307,23 +307,8 @@ pub fn paint_card_frame(
     let title_y = ((CARD_HEADER_HEIGHT - theme.typography.subheading) * 0.5).max(6.0);
     p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha));
 
-    // Toggle switch (42×24 px) — simplified to single pill below LOD threshold for CPU budget.
-    if spec.show_detail {
-        paint_card_toggle(
-            p,
-            ox + toggle_x,
-            TOGGLE_Y,
-            spec.toggle_on,
-            content_alpha,
-            palette.primary,
-            palette.field_border,
-            palette.canvas,
-            palette.text,
-        );
-    } else {
-        let pill_c = if spec.toggle_on { palette.primary.alpha(content_alpha) } else { palette.border.alpha(0.75) };
-        p.rounded(Rect::new(ox + toggle_x, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, pill_c);
-    }
+    // The switch describes the saved setting even when the workflow is stopped.
+    paint_card_toggle(p, ox + toggle_x, theme, spec.toggle_on, spec.show_detail);
 
     // Tier 2: 7 px status dot + 11.5 px status 1-line (+ optional 5-bar level meter).
     let dot_color = match spec.status_tone {
@@ -474,29 +459,25 @@ pub fn paint_ghost_card(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_card_toggle(
-    p: &mut cpui::Painter<'_>,
-    x: f32,
-    y: f32,
-    on: bool,
-    alpha: f32,
-    primary: Color,
-    border: Color,
-    canvas_bg: Color,
-    knob_color: Color,
-) {
-    let track_bg = if on { primary.alpha(alpha) } else { canvas_bg.alpha(0.95) };
-    let track_border = if on { primary.alpha(alpha) } else { border.alpha(0.85) };
-    p.rounded(Rect::new(x, y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, track_border);
-    p.rounded(Rect::new(x + 1.0, y + 1.0, TOGGLE_W - 2.0, TOGGLE_H - 2.0), (TOGGLE_H - 2.0) * 0.5, track_bg);
-    let knob_d = 18.0;
-    let knob_x = if on { x + TOGGLE_W - knob_d - 3.0 } else { x + 3.0 };
-    let knob_y = y + (TOGGLE_H - knob_d) * 0.5;
-    p.rounded(
-        Rect::new(knob_x, knob_y, knob_d, knob_d),
-        knob_d * 0.5,
-        if on { knob_color.alpha(alpha.max(0.72)) } else { knob_color.alpha(0.65) },
-    );
+fn toggle_colors(theme: &SegalTheme, on: bool) -> (Color, Color) {
+    let palette = theme.palette;
+    if on {
+        (palette.primary, palette.on_primary)
+    } else {
+        (palette.field_border, crate::tokens::SWITCH_THUMB_OFF)
+    }
+}
+
+fn paint_card_toggle(p: &mut cpui::Painter<'_>, x: f32, theme: &SegalTheme, on: bool, detail: bool) {
+    let (track, thumb) = toggle_colors(theme, on);
+    // A single fill keeps fractional zoom from rasterizing an uneven outline.
+    p.rounded(Rect::new(x, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, track);
+    if detail {
+        let inset = 3.;
+        let diameter = TOGGLE_H - 2. * inset;
+        let left = if on { TOGGLE_W - diameter - inset } else { inset };
+        p.rounded(Rect::new(x + left, TOGGLE_Y + inset, diameter, diameter), diameter * 0.5, thumb);
+    }
 }
 
 fn paint_port_circle(
@@ -557,6 +538,19 @@ pub fn fit_identifier(p: &cpui::Painter<'_>, font: Font, s: &str, max_width: f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_switch_uses_the_same_track_and_thumb_as_the_list() {
+        let mut theme = SegalTheme::dark_studio();
+        // A custom palette catches hard-coded copies of the default colors.
+        theme.palette.primary = Color::hex(0x623198);
+        theme.palette.on_primary = Color::hex(0xfafafe);
+        theme.palette.field_border = Color::hex(0x847888);
+        let list = theme.to_cpui_theme();
+        assert_eq!(toggle_colors(&theme, false), (list.border_strong, list.switch_thumb_off));
+        assert_eq!(toggle_colors(&theme, true), (list.accent, list.accent_foreground));
+        assert_eq!((TOGGLE_W, TOGGLE_H), (42., 24.));
+    }
 
     #[test]
     fn resizing_moves_ports_and_controls_but_preserves_rows() {

@@ -3341,7 +3341,9 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let rail = state.ends_with("rail");
             let fold = button(if rail { ng::sidebar::EXPAND } else { ng::sidebar::COLLAPSE });
             eprintln!("fold {height} {scale} {state} {fold:?}");
-            assert_eq!((fold.x0, fold.y0), (22., 22.));
+            // The 12 px window margin is separate from the two panes' shared inset.
+            let origin = 12. + if scale == 200 { 16. } else { 12. };
+            assert_eq!((fold.x0, fold.y0), (origin, origin));
             let side = if scale == 200 { 48. } else { 32. };
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));

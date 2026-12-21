@@ -114,14 +114,17 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let t = cx.theme;
+        let inset = pane_inset(t);
         let width = if compact {
             70.
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
-            let available = (cx.width * 0.25).max(270.);
+            // Reserve the original 250 px of content, excluding the two insets.
+            let base = 250. + 2. * inset;
+            let available = (cx.width * 0.25).max(base);
             // Make room for scaled row controls without crowding the canvas.
-            (270. * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
+            (base * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
         };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
@@ -149,8 +152,8 @@ impl NodeGraphViewState {
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
             // Two 32 px controls and a 4 px gap fit in the 70 px rail.
-            .px(if compact { 1. } else { 10. })
-            .py(if short { 2. } else { 10. })
+            .px(if compact { 1. } else { inset })
+            .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 // Both widths share a hit target. Keep it outside scrolling content.
@@ -160,7 +163,7 @@ impl NodeGraphViewState {
                     controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
                     controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { 9. } else { 0. }).children(|ui| {
+                        ui.row().w_fill().px(if compact { inset - 1. } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
                                 .aria_label(&label).tooltip(&label).response();
                             if fold.clicked() && !blocked {
@@ -218,7 +221,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, compact, blocked, actions);
+                self.page_buttons(ui, compact, inset, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -353,12 +356,15 @@ impl NodeGraphViewState {
         } else if cx.width < 800. {
             bar.font_size_sm = bar.font_size_sm.min(16.);
         }
-        bar.spacing = 4.;
+        // Keep the fixed-height stop row within the window even at double scale.
+        let tight_gap = t.spacing.xsmall.min(if narrow { 2. } else { 4. });
+        let gap = t.spacing.small.min(8.);
+        bar.spacing = tight_gap;
         ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
                 .h(BAR_HEIGHT)
-                .gap(if narrow { 2. } else { 8. })
+                .gap(if narrow { tight_gap } else { gap })
                 .items_center()
                 .bg(t.palette.rail)
                 .children(|ui| {
@@ -401,7 +407,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     }
-                    ui.row().w_fill().items_center().gap(if narrow { 2. } else if cx.width > 960. { 16. } else { 4. }).children(|ui| {
+                    ui.row().w_fill().items_center().gap(if cx.width > 960. { gap } else { tight_gap }).children(|ui| {
                         if !self.sidebar.offline && cx.audience.any_live() {
                             let detail = cx.audience.description();
                             if ui
@@ -441,7 +447,7 @@ impl NodeGraphViewState {
                         self.sidebar.notice_rect = Some(rect);
                         ui.overlay(cpui::Place::At(rect.x, rect.y))
                             .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
-                            ui.column().fill().p(10.).gap(6.).children(|ui| {
+                            ui.column().fill().p(pane_inset(t)).gap(gap).children(|ui| {
                                 let query = self.sidebar.notice_query.trim().to_lowercase();
                                 let matches = |text: &str| text.to_lowercase().contains(&query);
                                 let show_report = (report.is_some() || (failed && !pending))
@@ -466,7 +472,7 @@ impl NodeGraphViewState {
                                 }
                                 ui.request_repaint_after(std::time::Duration::from_secs(60));
                                 ui.scroll().fill().children(|ui| {
-                                    ui.column().w_fill().gap(8.).children(|ui| {
+                                    ui.column().w_fill().gap(gap).children(|ui| {
                                         if count == 0 {
                                             let reason = if query.is_empty() { ng::NO_NOTIFICATIONS } else { ng::NO_NOTICE_MATCH };
                                             ui.text(reason.to_string());
@@ -538,6 +544,7 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         compact: bool,
+        inset: f32,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -546,7 +553,7 @@ impl NodeGraphViewState {
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
             // Align both buttons with the 70 px rail even when the list is open.
-            ui.row().w_fill().ml(if compact { 0. } else { -9. }).gap(4.).items_center().children(|ui| {
+            ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
                 let resources = ui.button("")
                     .small()
                     .ghost()
