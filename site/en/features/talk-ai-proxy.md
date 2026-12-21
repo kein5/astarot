@@ -69,7 +69,7 @@ Until everything is ready, the section lists what is still missing under "Before
 
 - When you speak into your microphone, send text (from the input box, Quick Chat or a saved phrase) or press "Stop the answer", the proxy stops at once and holds back.
 - It listens again after 20 seconds of quiet from you. "Resume" makes it listen again at once.
-- "Stop speech" in the top bar cuts the current answer and keeps the proxy conversation. Mute silences it: nothing is answered while muted, and nothing waits to play when you unmute.
+- "Stop speech" at the top of the settings window cuts the current answer and keeps the proxy conversation. Mute silences it: nothing is answered while muted, and nothing waits to play when you unmute.
 
 ### Limits
 

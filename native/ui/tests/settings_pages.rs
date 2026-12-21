@@ -1426,7 +1426,15 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
+    // Windows cannot identify a local-only output, so even speakers use the shared gate.
+    let scope = concat!(
+        "Mutes speech, the voice changer and Talk AI answers on all Windows outputs. ",
+        "Microphone recognition continues. This choice is saved separately from workflows.",
+    );
+    for button in ["Mute now", "Unmute"] {
+        assert_eq!(stage.node(Role::Button, button).description(), Some(scope), "{button}");
+    }
+
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
