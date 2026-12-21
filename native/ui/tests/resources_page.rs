@@ -772,6 +772,9 @@ fn resource_review_views() {
     std::fs::create_dir_all(&dir).unwrap();
     for (name, w, h, scale, mut snapshot) in [
         ("usage", 1280., 720., 100, snap_multi_models()),
+        ("late-gpu", 1280., 720., 100, snap_multi_models()),
+        ("changed-gpu", 1280., 720., 100, snap_multi_models()),
+        ("reserve-six", 1280., 720., 100, snap_multi_models()),
         ("idle", 1280., 720., 100, snap_no_models()),
         ("held", 1280., 720., 100, snap_over_budget()),
         ("missing", 1280., 720., 100, snap_no_models()),
@@ -779,6 +782,12 @@ fn resource_review_views() {
         ("short", 860., 400., 100, snap_over_budget()),
         ("narrow", 640., 720., 100, snap_multi_models()),
     ] {
+        match name {
+            "late-gpu" => snapshot.outlook.as_mut().unwrap().machine.gpu = None,
+            "changed-gpu" => snapshot.usage.vram.as_mut().unwrap().size = Some(16 * GIB),
+            "reserve-six" => snapshot.deduction_gib = 6,
+            _ => {}
+        }
         if name == "missing" {
             snapshot.usage.vram = None;
             snapshot.usage.gpu_name = None;
@@ -836,4 +845,17 @@ fn the_budget_rule_only_applies_when_safe_mode_is_on() {
     let texts = stage.all_texts();
     assert!(texts.iter().any(|t| t.contains("余裕あり")));
     assert!(!texts.iter().any(|t| t.contains("使用中の機能は止めません")));
+}
+
+#[test]
+fn a_late_gpu_reading_does_not_invent_a_startup_budget() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut snap = snap_multi_models();
+    let outlook = snap.outlook.as_mut().unwrap();
+    outlook.machine.gpu = None;
+    outlook.vram_limit = None;
+    let stage = Stage::new(PageId::Resources, 1280., 720., 1., Some(snap));
+    let texts = stage.all_texts();
+    assert!(texts.iter().any(|t| t.contains("開始判定には上限がありません")));
+    assert!(!texts.iter().any(|t| t.contains("余裕あり")));
 }

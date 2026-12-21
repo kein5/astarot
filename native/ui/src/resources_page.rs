@@ -45,6 +45,7 @@ pub const POLL_EVERY: Duration = Duration::from_millis(2000);
 /// Valid reserve deductions in GiB (0..=8), matching `advanced_page.rs`.
 const BUDGET_DEDUCTIONS_GIB: [i64; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 
+#[cfg(test)]
 const GIB: u64 = 1 << 30;
 
 /// Search / reveal row ids on this page.
@@ -64,22 +65,8 @@ pub enum UsageState {
     Failed,
 }
 
-/// Overall budget/fullness level reported by `/get/data/resource_usage`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UsageLevel {
-    Within,
-    OverLine,
-    NearlyFull,
-}
-
-/// Measured memory for one resource (VRAM or RAM), in bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MeasuredMemory {
-    pub app: AppUsage,
-    pub size: Option<u64>,
-    pub used: Option<u64>,
-    pub line: Option<u64>,
-}
+pub use astarot_core::controller::resource_usage::{Level as UsageLevel, Memory as MeasuredMemory};
+use astarot_core::controller::resource_usage::{MAX_READING_AGE, level};
 
 /// Parsed live reading from `/get/data/resource_usage`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -172,10 +159,75 @@ pub struct ResourcesSnapshot {
     pub deduction_gib: i64,
 }
 
+impl ResourcesSnapshot {
+    fn limits(&self) -> (Option<u64>, Option<u64>) {
+        self.outlook.map_or((None, None), |o| {
+            astarot_core::controller::resource_budget::Budget::limits(o.machine, self.deduction_gib)
+        })
+    }
+
+    fn capacity_changed(&self, resource: Resource) -> bool {
+        let Some(o) = self.outlook else { return false };
+        let (gate, live) = match resource {
+            Resource::Vram => (o.machine.gpu, &self.usage.vram),
+            Resource::Ram => (o.machine.ram, &self.usage.ram),
+        };
+        gate.zip(live.as_ref().and_then(|m| m.size))
+            .is_some_and(|(a, b)| a != b)
+    }
+
+    fn apply_limits(&mut self) {
+        let (gpu, ram) = self.limits();
+        if let Some(o) = &mut self.outlook {
+            (o.vram_limit, o.ram_limit) = (gpu, ram);
+        }
+        if let Some(m) = &mut self.usage.vram {
+            m.line = gpu;
+        }
+        if let Some(m) = &mut self.usage.ram {
+            m.line = ram;
+        }
+        self.usage.level = level(
+            &self
+                .usage
+                .vram
+                .iter()
+                .chain(&self.usage.ram)
+                .collect::<Vec<_>>(),
+        );
+    }
+}
+
 /// What the user asked the host to do on this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourcesAction {
     OpenPage(PageId),
+}
+
+// Model validation can open files. Keep at most one assessment in flight even
+// across page changes, and never wait for it on the drawing thread.
+struct Assessment {
+    reply: std::sync::mpsc::Receiver<ResourcesSnapshot>,
+    started: Instant,
+    discard: bool,
+}
+
+fn assess(core: &std::sync::Arc<astarot_core::controller::Core>) -> ResourcesSnapshot {
+    let safe_mode = core.config().read(keys::SAFE_MODE);
+    let deduction_gib = core.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
+    let outlook = core.resource_outlook();
+    let model_labels = core.configured_model_labels();
+    let readiness = core.feature_readiness();
+    ResourcesSnapshot {
+        outlook,
+        model_labels,
+        held: parse_held_features(&readiness, outlook.as_ref()),
+        hold_history: core.safe_mode_hold_history(),
+        translation_reloading: core.local_translation_reloading(),
+        safe_mode,
+        deduction_gib,
+        ..Default::default()
+    }
 }
 
 /// State of the Resources settings page.
@@ -185,6 +237,10 @@ pub struct ResourcesPage {
     usage_read: RequestSlot,
     asked: Option<Instant>,
     usage: UsageReading,
+    received: Option<Instant>,
+    assessment: Option<Assessment>,
+    cached: ResourcesSnapshot,
+    assessed: Option<Instant>,
     /// Off feature selected to preview its "+feature" impact on the VRAM/RAM estimate bars.
     preview: Option<Feature>,
     /// Optional fixed snapshot injected by tests without a live core.
@@ -227,9 +283,12 @@ impl ResourcesPage {
         }
         let _ = self.writes.poll(link);
         if !link.is_ready() {
+            self.left();
             return None;
         }
-        if let Some(reply) = self.usage_read.poll(link) {
+        self.collect_assessment();
+        if let Some((received, reply)) = self.usage_read.poll_timed(link) {
+            self.received = Some(received);
             self.usage = match reply.outcome {
                 Ok(value) => UsageReading::parse(&value),
                 Err(_) => UsageReading {
@@ -244,8 +303,30 @@ impl ResourcesPage {
             .is_none_or(|asked| now.saturating_duration_since(asked) >= every);
         if due && !self.usage_read.is_pending() {
             self.asked = Some(now);
+            if self.assessment.is_none() {
+                let core = link.backend().core().clone();
+                let (tx, reply) = std::sync::mpsc::sync_channel(1);
+                if std::thread::Builder::new()
+                    .name("resource-assessment".into())
+                    .spawn(move || {
+                        let _ = tx.send(assess(&core));
+                    })
+                    .is_ok()
+                {
+                    self.assessment = Some(Assessment {
+                        started: now,
+                        reply,
+                        discard: false,
+                    });
+                } else {
+                    self.cached = ResourcesSnapshot::default();
+                }
+            }
             self.usage_read
                 .send(link, &endpoint::get_data("resource_usage"), None);
+        }
+        if self.assessment.is_some() {
+            return Some(Duration::from_millis(100));
         }
         if self.usage_read.is_pending() && due {
             return Some(every);
@@ -260,40 +341,84 @@ impl ResourcesPage {
     pub fn left(&mut self) {
         self.usage_read.cancel();
         self.asked = None;
+        self.received = None;
+        self.assessed = None;
+        self.usage = UsageReading::default();
+        self.cached = ResourcesSnapshot::default();
+        if let Some(task) = &mut self.assessment {
+            task.discard = true;
+        }
+    }
+
+    fn collect_assessment(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(task) = &self.assessment else { return };
+        match task.reply.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(snapshot) if !task.discard => {
+                self.assessed = Some(task.started);
+                self.cached = snapshot;
+            }
+            _ => self.cached = ResourcesSnapshot::default(),
+        }
+        self.assessment = None;
+    }
+
+    fn usage_at(&self, now: Instant) -> UsageReading {
+        if self
+            .received
+            .is_none_or(|at| now.saturating_duration_since(at) >= MAX_READING_AGE)
+        {
+            return UsageReading::default();
+        }
+        let mut usage = self.usage.clone();
+        if usage.state == UsageState::Ready {
+            let (Some(at), Some(age)) = (self.received, usage.age_ms) else {
+                return UsageReading::default();
+            };
+            let elapsed =
+                Duration::from_millis(age).saturating_add(now.saturating_duration_since(at));
+            if elapsed > MAX_READING_AGE {
+                return UsageReading::default();
+            }
+            usage.age_ms = Some(elapsed.as_millis() as u64);
+        }
+        usage
     }
 
     /// Builds the current frame's snapshot from live core state (or test injection).
     fn snapshot(&self, config: &Config, link: Option<&CoreLink>) -> ResourcesSnapshot {
         if let Some(snap) = &self.test_snapshot {
-            return snap.clone();
+            let mut fixed = snap.clone();
+            fixed.apply_limits();
+            return fixed;
         }
         let safe_mode = config.read(keys::SAFE_MODE);
         let deduction_gib = config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
-        let Some(link) = link.filter(|link| link.is_ready()) else {
+        if !link.is_some_and(CoreLink::is_ready) {
             return ResourcesSnapshot {
                 safe_mode,
                 deduction_gib,
-                usage: self.usage.clone(),
-                ..ResourcesSnapshot::default()
+                ..Default::default()
             };
-        };
-        let core = link.backend().core();
-        let outlook = core.resource_outlook();
-        let model_labels = core.configured_model_labels();
-        let readiness = core.feature_readiness();
-        let held = parse_held_features(&readiness, outlook.as_ref());
-        let hold_history = core.safe_mode_hold_history();
-        let translation_reloading = core.local_translation_reloading();
-        ResourcesSnapshot {
-            usage: self.usage.clone(),
-            outlook,
-            model_labels,
-            held,
-            hold_history,
-            translation_reloading,
-            safe_mode,
-            deduction_gib,
         }
+        let now = Instant::now();
+        let mut snap = if self
+            .assessed
+            .is_some_and(|at| now.saturating_duration_since(at) <= MAX_READING_AGE)
+        {
+            self.cached.clone()
+        } else {
+            ResourcesSnapshot::default()
+        };
+        if snap.safe_mode != safe_mode || snap.deduction_gib != deduction_gib {
+            snap.held.clear();
+        }
+        snap.safe_mode = safe_mode;
+        snap.deduction_gib = deduction_gib;
+        snap.usage = self.usage_at(now);
+        snap.apply_limits();
+        snap
     }
 
     /// Draws the Resources page inside `SettingsFrame`.
@@ -381,7 +506,16 @@ impl ResourcesPage {
         // 2. Safe-mode holds & session hold history.
         page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_HOLDS).to_string(), |ui| {
-                show_holds_section(ui, theme, page, &snap, &mut self.preview, &mut action);
+                if snap.safe_mode
+                    && (snap.outlook.is_none()
+                        || (self.test_snapshot.is_none()
+                            && (!self.cached.safe_mode
+                                || self.cached.deduction_gib != snap.deduction_gib)))
+                {
+                    ui.text(tr!(usage_text::state::MEASURING));
+                } else {
+                    show_holds_section(ui, theme, page, &snap, &mut self.preview, &mut action);
+                }
             });
         });
 
@@ -416,8 +550,6 @@ impl ResourcesPage {
                 &endpoint::set_data("resource_budget_deduction_gib"),
                 Some(&json!(gib)),
             );
-            // Re-read live usage immediately so the measured track's line moves in lockstep.
-            self.asked = None;
             ui.request_repaint();
         }
 
@@ -449,6 +581,11 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
                 usage_text::level::NEARLY_FULL.to_string(),
                 Some(usage_text::level_note::NEARLY_FULL.to_string()),
             ),
+            _ if snap.capacity_changed(Resource::Vram) || snap.capacity_changed(Resource::Ram) => (
+                ReadoutTone::Warning,
+                text::CAPACITY_CHANGE_TITLE.to_string(),
+                None,
+            ),
             Some(UsageLevel::OverLine) => (
                 ReadoutTone::Warning,
                 usage_text::level::OVER_LINE.to_string(),
@@ -457,11 +594,19 @@ fn show_status_strip(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsh
             _ if snap.usage.vram.as_ref().and_then(|m| m.used).is_none() => {
                 (ReadoutTone::Warning, text::GPU_UNKNOWN.to_string(), None)
             }
+            _ if snap.outlook.is_none() => (
+                ReadoutTone::Info,
+                usage_text::state::MEASURING.to_string(),
+                None,
+            ),
             None => (
                 ReadoutTone::Info,
                 usage_text::state::MEASURING.to_string(),
                 None,
             ),
+            Some(UsageLevel::Within) if matches!(snap.limits(), (None, _) | (_, None)) => {
+                (ReadoutTone::Warning, text::PARTIAL_LIMITS.to_string(), None)
+            }
             Some(UsageLevel::Within) => (
                 ReadoutTone::Info,
                 usage_text::level::WITHIN.to_string(),
@@ -777,7 +922,8 @@ pub(crate) enum SegmentStyle {
 /// Geometry and data for one memory graph (VRAM or RAM).
 pub(crate) struct MemoryGraphData {
     pub size: u64,
-    pub limit: u64,
+    pub limit: Option<u64>,
+    pub capacity_changed: bool,
     pub reserve: u64,
     pub actual_available: bool,
     pub actual_app_total: u64,
@@ -802,25 +948,19 @@ pub(crate) fn build_memory_graph(
         Resource::Vram => snap.usage.vram.as_ref(),
         Resource::Ram => snap.usage.ram.as_ref(),
     };
-    let (outlook_size, outlook_limit) = match (snap.outlook, resource) {
-        (Some(o), Resource::Vram) => (o.machine.gpu, o.vram_limit),
-        (Some(o), Resource::Ram) => (o.machine.ram, o.ram_limit),
-        (None, _) => (None, None),
+    // The gate uses the machine measured at startup, even if a later GPU
+    // probe reports a different capacity. Never invent a gate from live data.
+    let (gpu, ram) = snap.limits();
+    let (gate_size, limit) = match resource {
+        Resource::Vram => (snap.outlook.and_then(|o| o.machine.gpu), gpu),
+        Resource::Ram => (snap.outlook.and_then(|o| o.machine.ram), ram),
     };
-    let size = measured
-        .and_then(|m| m.size)
-        .or(outlook_size)
-        .filter(|&s| s > 0)?;
-    let deduction_bytes = u64::try_from(snap.deduction_gib)
-        .unwrap_or(0)
-        .saturating_mul(GIB);
-    let limit = measured
-        .and_then(|m| m.line)
-        .or(outlook_limit)
-        .unwrap_or_else(|| size.saturating_sub(deduction_bytes));
-    let reserve = size.saturating_sub(limit);
-
-    let actual_available = snap.usage.state == UsageState::Ready && measured.is_some();
+    let live_size = measured.and_then(|m| m.size);
+    let size = gate_size.or(live_size).filter(|&s| s > 0)?;
+    let capacity_changed = snap.capacity_changed(resource);
+    let reserve = limit.map_or(0, |line| size.saturating_sub(line));
+    let actual_available =
+        !capacity_changed && snap.usage.state == UsageState::Ready && measured.is_some();
     let mut actual_segments = Vec::new();
     let mut actual_app_total = 0;
     let mut actual_whole_used = None;
@@ -923,7 +1063,7 @@ pub(crate) fn build_memory_graph(
                 let adds = bytes_of(budget.added(core_feature));
                 if adds > 0 {
                     let projected = estimate_total.saturating_add(adds);
-                    preview_over_limit = projected > limit;
+                    preview_over_limit = limit.is_some_and(|line| projected > line);
                     preview_segment = Some(BarSegment {
                         label: tr!(text::PREVIEW_SEGMENT, name = feature.label().to_string())
                             .to_string(),
@@ -943,6 +1083,7 @@ pub(crate) fn build_memory_graph(
     Some(MemoryGraphData {
         size,
         limit,
+        capacity_changed,
         reserve,
         actual_available,
         actual_app_total,
@@ -1017,7 +1158,7 @@ fn show_memory_graph(
                 .children(|ui| {
                     let scale_label = tr!(
                         text::BAR_SCALE,
-                        limit = format_bytes(Some(data.limit)),
+                        limit = format_bytes(data.limit),
                         total = format_bytes(Some(data.size))
                     )
                     .to_string();
@@ -1032,7 +1173,9 @@ fn show_memory_graph(
                         reserve = format_bytes(Some(data.reserve))
                     )
                     .to_string();
-                    ui.tooltip(&scale_resp, &scale_hint);
+                    if data.limit.is_some() {
+                        ui.tooltip(&scale_resp, &scale_hint);
+                    }
 
                     if data.reloading {
                         let (_, badge) = ui
@@ -1067,15 +1210,32 @@ fn show_memory_graph(
                     }
                 });
 
-            let reserve_label =
-                tr!(text::BAR_RESERVE, amount = format_bytes(Some(data.reserve))).to_string();
-            ui.text(&reserve_label)
-                .mono()
-                .text_size(small)
-                .text_color(theme.palette.description_text);
+            if data.limit.is_some() {
+                let reserve_label =
+                    tr!(text::BAR_RESERVE, amount = format_bytes(Some(data.reserve))).to_string();
+                ui.text(&reserve_label)
+                    .mono()
+                    .text_size(small)
+                    .text_color(theme.palette.description_text);
+            }
         });
 
-    if !data.actual_available && snap.usage.state != UsageState::Measuring {
+    if data.limit.is_none() && snap.outlook.is_some() {
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Warning,
+            &text::NO_GATE_LIMIT.to_string(),
+        );
+    }
+    if data.capacity_changed {
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Warning,
+            &text::CAPACITY_CHANGED.to_string(),
+        );
+    } else if !data.actual_available && snap.usage.state != UsageState::Measuring {
         status_readout(
             ui,
             theme,
@@ -1094,20 +1254,20 @@ fn show_memory_graph(
     } else {
         "—".to_owned()
     };
-    let estimate_text = format_bytes(Some(data.estimate_total));
+    let estimate_text = format_bytes(snap.outlook.map(|_| data.estimate_total));
     let canvas_aria = tr!(
         text::BAR_ARIA,
         memory = memory_name,
         actual = actual_text.clone(),
         estimate = estimate_text.clone(),
-        limit = format_bytes(Some(data.limit)),
+        limit = format_bytes(data.limit),
         total = format_bytes(Some(data.size))
     )
     .to_string();
 
     let label_actual = text::TRACK_ACTUAL.to_string();
     let label_estimate = text::TRACK_ESTIMATE.to_string();
-    let limit_tag = tr!(text::BAR_LIMIT, limit = format_bytes(Some(data.limit))).to_string();
+    let limit_tag = tr!(text::BAR_LIMIT, limit = format_bytes(data.limit)).to_string();
 
     // Fixed geometry (zero layout shift on updates).
     let scale = (theme.typography.body / 14.0).clamp(0.85, 1.5);
@@ -1138,7 +1298,7 @@ fn show_memory_graph(
             let radius = 4.0;
             let size_f = data.size as f64;
             let to_w = |bytes: u64| ((bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-            let limit_x = bar_x + to_w(data.limit);
+            let limit_x = bar_x + data.limit.map_or(bar_w, to_w);
 
             // Track labels on left gutter (sans, aligned vertically).
             let label_font = Font::ui((11.5 * scale).round());
@@ -1187,7 +1347,7 @@ fn show_memory_graph(
                     &data.actual_segments,
                     theme.palette.canvas,
                 );
-                if data.actual_app_total > data.limit {
+                if data.limit.is_some_and(|line| data.actual_app_total > line) {
                     let over_w = (to_w(data.actual_app_total) - (limit_x - bar_x)).max(2.0);
                     let over_x = limit_x.min(bar_x + bar_w - 2.0);
                     let clamped_w = over_w.min((bar_x + bar_w - over_x).max(0.0));
@@ -1250,27 +1410,31 @@ fn show_memory_graph(
             }
 
             // Shared vertical Budget Line cutting across both tracks.
-            let line_color = if data.preview_over_limit || data.actual_app_total > data.limit {
-                theme.palette.state_failed
-            } else {
-                theme.palette.secondary_text
-            };
-            let mut rule = Path::new();
-            rule.move_to(limit_x, top_ruler_h - 4.0)
-                .line_to(limit_x, y_estimate + track_h + 3.0);
-            let dash = [4.0, 3.0];
-            p.stroke_path(
-                &rule,
-                StrokeStyle::new(2.0).cap(LineCap::Butt).dash(&dash, 0.0),
-                line_color,
-            );
+            if data.limit.is_some() {
+                let line_color = if data.preview_over_limit
+                    || data.limit.is_some_and(|line| data.actual_app_total > line)
+                {
+                    theme.palette.state_failed
+                } else {
+                    theme.palette.secondary_text
+                };
+                let mut rule = Path::new();
+                rule.move_to(limit_x, top_ruler_h - 4.0)
+                    .line_to(limit_x, y_estimate + track_h + 3.0);
+                let dash = [4.0, 3.0];
+                p.stroke_path(
+                    &rule,
+                    StrokeStyle::new(2.0).cap(LineCap::Butt).dash(&dash, 0.0),
+                    line_color,
+                );
 
-            // Budget limit label at top ruler, clamped inside canvas bounds.
-            let ruler_font = Font::mono((11.0 * scale).round());
-            let approx_w = (limit_tag.chars().count() as f32) * (6.8 * scale);
-            let tag_x =
-                (limit_x - approx_w * 0.5).clamp(bar_x, (bar_x + bar_w - approx_w).max(bar_x));
-            p.text(ruler_font, (tag_x, 2.0), &limit_tag, line_color);
+                // Budget limit label at top ruler, clamped inside canvas bounds.
+                let ruler_font = Font::mono((11.0 * scale).round());
+                let approx_w = (limit_tag.chars().count() as f32) * (6.8 * scale);
+                let tag_x =
+                    (limit_x - approx_w * 0.5).clamp(bar_x, (bar_x + bar_w - approx_w).max(bar_x));
+                p.text(ruler_font, (tag_x, 2.0), &limit_tag, line_color);
+            }
 
             // Hit-test pointer against segments for precise hover tooltip.
             if p.response().hovered()
@@ -1496,15 +1660,17 @@ fn show_memory_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphDat
                     } else {
                         ui.text("—").mono().text_size(small).text_color(quiet);
                     }
-                    legend_item(
-                        ui,
-                        theme,
-                        theme.palette.state_warning,
-                        SwatchKind::Rule,
-                        &text::RESERVED_ZONE.to_string(),
-                        &format_bytes(Some(data.reserve)),
-                        None,
-                    );
+                    if data.limit.is_some() {
+                        legend_item(
+                            ui,
+                            theme,
+                            theme.palette.state_warning,
+                            SwatchKind::Rule,
+                            &text::RESERVED_ZONE.to_string(),
+                            &format_bytes(Some(data.reserve)),
+                            None,
+                        );
+                    }
                 });
 
             // Estimate breakdown chips.
@@ -2150,7 +2316,7 @@ mod tests {
 
         let vram = build_memory_graph(&snap, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();
         assert_eq!(vram.size, 8 * GIB);
-        assert_eq!(vram.limit, 4 * GIB);
+        assert_eq!(vram.limit, Some(4 * GIB));
         assert_eq!(vram.reserve, 4 * GIB);
         assert_eq!(vram.actual_app_total, 3 * GIB + 128 * MIB);
         assert_eq!(vram.estimate_total, (1007 + 2888) * MIB);
@@ -2165,7 +2331,64 @@ mod tests {
 
         let ram = build_memory_graph(&snap, &theme, Resource::Ram, None).unwrap();
         assert!(ram.reloading);
-        assert_eq!(ram.limit, 28 * GIB);
+        assert_eq!(ram.limit, Some(28 * GIB));
+        let mut changed = snap;
+        changed.deduction_gib = 6;
+        let graph = build_memory_graph(&changed, &theme, Resource::Vram, None).unwrap();
+        assert_eq!(graph.limit, Some(2 * GIB));
+        changed.apply_limits();
+        assert_eq!(changed.usage.level, Some(UsageLevel::OverLine));
+        changed.outlook.as_mut().unwrap().machine.gpu = Some(12 * GIB);
+        let graph = build_memory_graph(&changed, &theme, Resource::Vram, None).unwrap();
+        assert!(graph.capacity_changed && !graph.actual_available);
+        changed.outlook.as_mut().unwrap().machine.gpu = None;
+        let graph =
+            build_memory_graph(&changed, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();
+        assert_eq!(graph.limit, None);
+        assert!(!graph.preview_over_limit);
+    }
+
+    #[test]
+    fn delayed_readings_and_assessments_do_not_survive_navigation() {
+        let now = Instant::now();
+        let (tx, reply) = std::sync::mpsc::sync_channel(1);
+        let mut page = ResourcesPage {
+            assessment: Some(Assessment {
+                started: now,
+                reply,
+                discard: false,
+            }),
+            received: Some(now),
+            usage: UsageReading {
+                state: UsageState::Ready,
+                age_ms: Some(11000),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        page.collect_assessment();
+        assert_eq!(
+            page.usage_at(now + Duration::from_secs(1)).state,
+            UsageState::Ready
+        );
+        assert_eq!(
+            page.usage_at(now + Duration::from_millis(1001)).state,
+            UsageState::Measuring
+        );
+        page.usage.age_ms = Some(0);
+        assert_eq!(
+            page.usage_at(now + MAX_READING_AGE).state,
+            UsageState::Measuring
+        );
+        page.left();
+        tx.send(ResourcesSnapshot {
+            safe_mode: true,
+            ..Default::default()
+        })
+        .unwrap();
+        page.collect_assessment();
+        assert!(!page.cached.safe_mode);
+        assert_eq!(page.usage_at(now).state, UsageState::Measuring);
     }
 
     #[test]

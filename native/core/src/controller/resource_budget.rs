@@ -842,8 +842,8 @@ impl Core {
         let active = self.active_features();
         let active_features: Vec<Feature> =
             Feature::ALL.into_iter().zip(active).filter_map(|(feature, on)| on.then_some(feature)).collect();
-        let measured = self.cached_memory_totals();
         let now = std::time::Instant::now();
+        let measured = self.cached_memory_totals(now);
         for (&feature, block) in blocks {
             if block.reason != super::readiness::Reason::ResourceBudget {
                 continue;

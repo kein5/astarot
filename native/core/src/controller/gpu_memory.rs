@@ -62,9 +62,9 @@ impl GpuMemory {
     }
 
     /// The GPUs of the latest reading without starting a new measurement.
-    pub(super) fn cached_gpus(&self) -> Option<Vec<Gpu>> {
+    pub(super) fn cached_gpus(&self, now: Instant) -> Option<Vec<Gpu>> {
         let state = self.state.lock().unwrap();
-        state.measured.filter(|_| state.error.is_none()).map(|_| state.gpus.clone())
+        state.measured.filter(|&at| state.error.is_none() && super::resource_usage::current_sample(at, now)).map(|_| state.gpus.clone())
     }
 
     /// The GPUs of the latest reading and when it ended, starting the next one when it is due,
@@ -103,4 +103,14 @@ impl Core {
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/gpu_memory", OPEN, |core, _| ok(core.gpu_memory()));
+}
+
+#[test]
+fn cached_gpu_readings_expire_even_if_no_new_probe_runs() {
+    let cache = GpuMemory::default();
+    let at = Instant::now();
+    cache.state.lock().unwrap().measured = Some(at);
+    let now = at + super::resource_usage::MAX_READING_AGE;
+    assert_eq!(cache.cached_gpus(now), Some(vec![]));
+    assert_eq!(cache.cached_gpus(now + Duration::from_millis(1)), None);
 }
