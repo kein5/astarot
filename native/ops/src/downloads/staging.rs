@@ -227,7 +227,8 @@ fn recover_one(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
     fs::remove_dir(path).map_err(Error::Io)
 }
 
-fn remove_owned_files(children: Vec<PathBuf>) -> Result<(), Error> {
+fn remove_owned_files(mut children: Vec<PathBuf>) -> Result<(), Error> {
+    children.sort_unstable_by_key(|child| child.ends_with(MARKER));
     for child in children {
         fs::remove_file(child).map_err(Error::Io)?;
     }
