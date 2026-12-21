@@ -350,7 +350,8 @@ impl SearchPanel {
         rect: cpui::Rect,
     ) -> Option<SearchAction> {
         let scale = theme.ui_scaling_percent as f32 / 100.;
-        let inline = rect.h < 144. * scale && rect.w >= 400. * scale;
+        let compact = rect.h < 130. * scale && rect.w < 400. * scale;
+        let inline = compact || (rect.h < 144. * scale && rect.w >= 400. * scale);
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else if rect.h < 150. * scale { theme.spacing.xsmall } else { theme.spacing.small };
         let layout = (rect.w, rect.h, scale);
@@ -412,7 +413,7 @@ impl SearchPanel {
                 // even when the title and controls move onto the input row.
                 let field = ui.key("search-row", |ui| {
                     ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                        if inline { title(ui); }
+                        if inline && !compact { title(ui); }
                         let field = ui.key("query", |ui| {
                             let field = ui.text_input(&mut self.query)
                                 .w_fill()
@@ -424,7 +425,7 @@ impl SearchPanel {
                                 .aria_label(tr!(ng::SEARCH_LIST));
                             if inline { field.small() } else { field }.response()
                         });
-                        if inline { count(ui); }
+                        if inline && !compact { count(ui); }
                         if inline {
                             let button = close(ui);
                             track_close(ui, button, &mut action);
@@ -435,7 +436,7 @@ impl SearchPanel {
                 ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
                 let previous = self.highlight;
                 let moved = self.input_id.replace(field.id()).is_some_and(|old| old != field.id());
-                let row_height = if inline { 26. } else { 34. } * scale.max(1.);
+                let row_height = if inline && !compact { 26. } else { 34. } * scale.max(1.);
                 let geometry = (inline, stacked, row_height, scale);
                 let reflow = self.result_layout.replace(geometry).is_some_and(|old| old != geometry);
                 if std::mem::take(&mut self.focus_input) || (moved && self.input_focused) {
