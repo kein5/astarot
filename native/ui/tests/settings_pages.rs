@@ -2270,7 +2270,7 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
     let font_set = FontConfig::default().to_cpui_font_set();
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::Builder::new().prefix(&"a".repeat(120)).tempdir().expect("tempdir");
         let config = open_config(dir.path());
         config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
         let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())

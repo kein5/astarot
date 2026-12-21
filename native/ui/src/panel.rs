@@ -245,7 +245,8 @@ impl ControlPanel {
                     }
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());
-                        segal_cpui::identifier_label(ui, "active-project", &tr!(flow_text::ACTIVE_PROJECT, name = name).to_string(), cpui::Font::ui(ui.theme().font_size),theme.palette.text);
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, "active-project", &tr!(flow_text::ACTIVE_PROJECT, name = name).to_string(), cpui::Font::ui(ui.theme().font_size),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         let active = view.recording || view.saving.is_some() || cx.voice.stop_offered()
                             || cx.switches.iter().any(|s| s.on || s.pending)
                             || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
@@ -838,7 +839,8 @@ impl ControlPanel {
                 }
                 GpuView::Rows(rows) => {
                     for gpu in rows {
-                        segal_cpui::identifier_label(ui, ("gpu",&gpu.name), &gpu.name, cpui::Font::ui(small),theme.palette.text);
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, ("gpu",&gpu.name), &gpu.name, cpui::Font::ui(small),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         if let Some(share) = gpu.share {
                             level_meter(ui, theme, share);
                         }

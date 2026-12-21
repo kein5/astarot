@@ -1629,3 +1629,15 @@ fn stop_all_is_idle_only_until_work_starts() {
     stage.frames(3);
     assert!(!stage.node(Role::Button, &label).is_disabled());
 }
+
+#[test]
+fn tab_reaches_a_clipped_active_project_in_the_closed_panel_order() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 520.);
+    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
+    let name = "Recording ".repeat(10);
+    projects.active = Some(projects.default.duplicate(name.clone()));
+    stage.frames(4);
+    stage.tab_to(Role::Label, &astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string());
+}

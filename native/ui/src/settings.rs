@@ -2701,23 +2701,15 @@ impl App for SettingsApp {
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
-            // A panel that is minimized draws nothing and takes no notice: they show here then.
-            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
-            match panel_wait {
-                // Left to the panel for now. Looked at again when its time is up: a panel that
-                // was minimized meanwhile has taken nothing, and the notices then show here.
-                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
-                None => {
-                    for notice in self.notices.take() {
-                        if let Some(key) = &notice.replaces { ui.close_toast(key); }
-                        if notice.tone != NoticeTone::Success {
-                            let tone = if notice.tone == NoticeTone::Failed { ToastTone::Failed } else { ToastTone::Warning };
-                            toast(ui, tone, &notice.text).key(&notice.key).duration(NOTICE_STAYS);
-                        }
-                        ui.request_repaint();
-                    }
-                },
-            }
+        }
+        // Leave notices to a recently drawn panel. If it was minimized, settings takes
+        // over. Local notices (including an unsuccessful update) need no core link.
+        if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        } else {
+            self.show_notices(ui);
+        }
+        if let Some(link) = self.core_link.clone() {
             self.show_startup_failure(ui, &theme, &link);
         }
 
@@ -3410,6 +3402,7 @@ impl SettingsApp {
                 NoticeTone::Failed => ToastTone::Failed,
                 NoticeTone::Success => ToastTone::Success,
             };
+            ui.request_repaint();
             let shown = toast(ui, tone, text).key(key);
             if sticky {
                 shown.persistent();
@@ -5732,6 +5725,35 @@ mod tests {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         (dir, app)
+    }
+
+    #[test]
+    fn settings_keep_a_sticky_failure_until_recovery_replaces_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, app) = settings_for_test();
+        let mut app = app.with_update_not_installed();
+        let failure = tr!(text::updater::NOT_INSTALLED).to_string();
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(870., 654., 1.).unwrap();
+        let start = Instant::now();
+        let visible = |ctx: &cpui::Context, text: &str| ctx.accessibility().nodes.iter()
+            .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text));
+        let mut draw = |ctx: &mut cpui::Context, app: &mut SettingsApp, ms| {
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        };
+        for ms in (0..=7000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, &failure));
+        app.notices.add(Notice {
+            tone: NoticeTone::Success, key: "recovered".into(), text: "Recovered".into(),
+            sticky: false, replaces: Some("update_not_installed".into()),
+        });
+        for ms in (7050..=7600).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, &failure));
+        assert!(visible(&ctx, "Recovered"));
+        for ms in (7650..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, "Recovered"));
     }
 
     #[test]
