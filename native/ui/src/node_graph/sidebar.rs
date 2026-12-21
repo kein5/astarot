@@ -41,7 +41,6 @@ enum Page {
     List,
     Resources,
     Audience,
-    Report,
 }
 
 #[derive(Debug, Default)]
@@ -58,23 +57,41 @@ pub(super) struct Sidebar {
     message: Option<astarot_i18n::Key>,
     undo: bool,
     refocus: bool,
-    compact: bool,
+    pub(super) compact: bool,
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
     setup: Option<crate::setup_progress::SetupProgress>,
     report: Option<StopReport>,
+    notices: Vec<(std::time::Instant, crate::notices::Notice)>,
+    notice_query: String,
+    focus_filter: bool,
+    report_at: Option<std::time::Instant>,
+    fallback_at: Option<std::time::Instant>,
+    unread: bool,
+    pub(super) notifications_open: bool,
+    pub(super) notice_rect: Option<Rect>,
+    zoom_drag: bool,
+    pub(super) focus_bell: bool,
 }
 
-fn memory_label(memory: Option<(u64, Option<u64>)>, compact: bool) -> (String, bool) {
+pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefusal) -> String {
+    use astarot_core::controller::PreviewMemoryRefusal;
+    let label = match reason {
+        PreviewMemoryRefusal::Unavailable => words::UNAVAILABLE,
+        PreviewMemoryRefusal::Insufficient => words::GPU_INSUFFICIENT,
+    };
+    tr!(words::PREVIEW_SKIPPED, reason = label.to_string()).to_string()
+}
+
+fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     let gib = |n: u64| n as f64 / 1073741824.0;
     match memory {
-        None if compact => ("—".into(), false),
         None => (words::UNAVAILABLE.to_string(), false),
         Some((used, limit)) => {
             let over = limit.is_some_and(|max| used > max);
             let label = match limit {
-                Some(max) if !compact => format!("{:.1} / {:.1} GiB", gib(used), gib(max)),
+                Some(max) => format!("{:.1} / {:.1} GiB", gib(used), gib(max)),
                 _ => format!("{:.1} GiB", gib(used)),
             };
             (label, over)
@@ -109,11 +126,7 @@ impl NodeGraphViewState {
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
-        let setup = match (self.sidebar.setup.is_some(), created) {
-            (false, _) => 0.,
-            (true, true) => 76.,
-            (true, false) => 440.,
-        };
+        let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         // Leave space for a complete row, including its controls.
         let reserved = 192.
             + setup
@@ -134,14 +147,10 @@ impl NodeGraphViewState {
         ui.column()
             .w(width)
             .h(cx.height)
-            .bg(t.palette.rail)
+            .bg(t.palette.canvas).rounded(10.)
             // Two 32 px controls and a 4 px gap fit in the 70 px rail.
             .px(if compact { 1. } else { 10. })
-            .py(if short {
-                2.
-            } else {
-                10.
-            })
+            .py(if short { 2. } else { 10. })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 // Both widths share a hit target. Keep it outside scrolling content.
@@ -149,7 +158,7 @@ impl NodeGraphViewState {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let mut controls = ui.theme();
                     controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
-                    controls.font_size_sm = controls.font_size_sm.min(22.);
+                    controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
                         ui.row().w_fill().px(if compact { 9. } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
@@ -162,13 +171,6 @@ impl NodeGraphViewState {
                     });
                 }
                 let navigation = |ui: &mut Ui<'_>| {
-                    if !short && !tight {
-                        // i18n-exempt: ASTAROT brand and its initial on the compact rail.
-                        ui.text(if compact { "A" } else { "ASTAROT" })
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(17.)
-                            .text_color(t.palette.primary);
-                    }
                     if compact {
                         if self.sidebar.page != Page::List {
                             self.workflow_list(ui, cx, blocked, actions);
@@ -187,7 +189,7 @@ impl NodeGraphViewState {
                                 heading.text_size(t.typography.description.max(12.))
                             })
                             .w_fill()
-                            .font_weight(FontWeight::SEMIBOLD);
+                            .text_color(t.palette.secondary_text);
                             if self.sidebar.refocus {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
@@ -207,7 +209,6 @@ impl NodeGraphViewState {
                         self.plus(ui, cx, blocked);
                     }
                     self.setup_card(ui, t, compact, created, blocked, actions);
-                    self.page_buttons(ui, t, compact, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -217,6 +218,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
+                self.page_buttons(ui, compact, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -235,7 +237,7 @@ impl NodeGraphViewState {
                         .aria_label(&label)
                         .tooltip(&label)
                         .small()
-                        .outline()
+                        .ghost()
                         .w_fill()
                         .clicked()
                     });
@@ -246,10 +248,90 @@ impl NodeGraphViewState {
             });
     }
 
+    pub(crate) fn notify(&mut self, notice: crate::notices::Notice) {
+        let now = std::time::Instant::now();
+        if notice.key == "/run/translation_compute_device_fallback" {
+            self.sidebar.fallback_at = Some(now);
+        }
+        self.sidebar.notices.insert(0, (now, notice));
+        self.sidebar.notices.truncate(32);
+        self.sidebar.unread = true;
+    }
+
+    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
+        use astarot_core::controller::messages::plan::view_state::{ZOOM_MIN, ZOOM_MAX};
+        let mut value = self.canvas.camera.zoom_percent();
+        let response = ui.row().w((cx.width * 0.18).clamp(142., 252.)).children(|ui| {
+            segal_cpui::percent_slider(ui, cx.theme, &ng::GRAPH_ZOOM.to_string(), &mut value,
+                (ZOOM_MIN * 100.).round() as i32..=(ZOOM_MAX * 100.).round() as i32)
+        });
+        if !blocked && response.changed() {
+            let v = self.canvas.viewport;
+            self.canvas.camera.zoom_at(v.w * 0.5, v.h * 0.5, value as f32 / 100.);
+            self.sidebar.zoom_drag = true;
+            ui.request_repaint();
+        }
+        if self.sidebar.zoom_drag && !response.pressed() {
+            self.sidebar.zoom_drag = false;
+            self.record_viewport_dirty();
+        }
+        let mut tools = segal_cpui::IconTools::default();
+        if tools.command(ui, IconName::Refresh, &ng::RESET_ZOOM.to_string(), None).clicked() && !blocked {
+            self.step_zoom(1. - self.canvas.camera.zoom);
+        }
+        if tools.command(ui, IconName::Expand, &ng::FIT_VIEW.to_string(), None).clicked() && !blocked {
+            let project = self.current_project(cx.projects);
+            self.fit_view(&project);
+            if let Some(id) = self.selected_node_id().map(str::to_owned).or_else(|| self.canvas.roving_focus_id.clone()).or_else(|| project.graph.nodes.first().map(|n| n.id.clone())) {
+                self.canvas.request_focus_node(id);
+            }
+        }
+        tools.finish(ui);
+    }
+
+    fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        let voice = cx.voice;
+        let muted = voice.muted();
+        let notice = voice.mute_notice();
+        let scope = tr!(voice_ui::MUTE_ROW_DESCRIPTION, scope = voice.mute_scope().to_string()).to_string();
+        let name = voice_ui::MUTE_ROW.to_string();
+        let (title, description) = match notice {
+            Some(reason) => (name.clone(), format!("{reason}\n{scope}")),
+            None if muted => (voice_ui::TOPBAR_MUTED.to_string(), format!("{}\n{scope}", voice_ui::RESUME_OUTPUT)),
+            None => (name.clone(), scope),
+        };
+        let tip = format!("{title}\n{description}");
+        let uncertain = notice.is_some() && voice.mute_known();
+        let icon = if uncertain {
+            IconName::Alert
+        } else if muted {
+            IconName::VolumeOff
+        } else {
+            IconName::VolumeHigh
+        };
+        let mut colors = ui.theme();
+        if muted || uncertain {
+            colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
+            colors.foreground = cx.theme.palette.state_warning;
+            colors.muted_foreground = colors.foreground;
+        }
+        let enabled = !blocked && cx.voice_ready && !voice.resume_blocked();
+        let mut pressed = muted;
+        let response = ui.with_theme(colors, |ui| {
+            ui.toggle(&mut pressed, "").icon(icon).icon_only()
+                .aria_label(&name).aria_description(&description).tooltip(&tip)
+                .disabled(!enabled).response()
+        });
+        if enabled && response.changed() {
+            actions.push(NodeGraphAction::ToggleMute);
+        }
+    }
+
     pub(crate) fn status_bar(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        graph: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) -> bool {
@@ -264,7 +346,11 @@ impl NodeGraphViewState {
         bar.control_height = 44.;
         bar.control_height_sm = 40.;
         bar.font_size_sm = t.typography.description.max(13.);
-        if cx.width < 800. {
+        // Leave room for the bell, output mute and Stop even with four live outputs.
+        let narrow = cx.width < 500.;
+        if narrow {
+            bar.font_size_sm = 14.;
+        } else if cx.width < 800. {
             bar.font_size_sm = bar.font_size_sm.min(16.);
         }
         bar.spacing = 4.;
@@ -272,7 +358,7 @@ impl NodeGraphViewState {
             ui.row()
                 .w_fill()
                 .h(BAR_HEIGHT)
-                .gap(8.)
+                .gap(if narrow { 2. } else { 8. })
                 .items_center()
                 .bg(t.palette.rail)
                 .children(|ui| {
@@ -286,6 +372,10 @@ impl NodeGraphViewState {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
+                    } else if let Some(left) = self.sidebar.fallback_at
+                        .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
+                        ui.request_repaint_after(left);
+                        Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
                     } else if !cx.audience.any_live() {
                         // Keep the idle state in the accessibility tree without painting a label.
                         ui.canvas(1., 1.).aria_role(Role::Status)
@@ -296,6 +386,7 @@ impl NodeGraphViewState {
                     };
                     if let Some((short, full)) = status {
                         ui.text(short.to_string())
+                            .when(narrow, |text| text.w(80.))
                             .aria_role(Role::Status)
                             .aria_label(full.to_string())
                             .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
@@ -306,24 +397,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     }
-                    if report.is_some() || (failed && !pending) {
-                        let (summary, caption) = report_caption(report);
-                        if ui
-                            .button(if cx.width < 640. { "" } else { &summary })
-                            .when(cx.width < 640., |b| b.icon(IconName::List).icon_only())
-                            .small()
-                            .outline()
-                            .aria_label(tr!(words::REPORT))
-                            .aria_description(&caption)
-                            .tooltip(&caption)
-                            .clicked()
-                            && !blocked
-                        {
-                            self.sidebar.page = Page::Report;
-                            open = true;
-                        }
-                    }
-                    ui.row().w_fill().items_center().gap(4.).children(|ui| {
+                    ui.row().w_fill().items_center().gap(if narrow { 2. } else if cx.width > 960. { 16. } else { 4. }).children(|ui| {
                         if !self.sidebar.offline && cx.audience.any_live() {
                             let detail = cx.audience.description();
                             if ui
@@ -331,7 +405,7 @@ impl NodeGraphViewState {
                                 .icon(IconName::ChevronUp)
                                 .icon_only()
                                 .small()
-                                .outline()
+                                .ghost()
                                 .aria_label(tr!(words::AUDIENCE))
                                 .aria_description(&detail)
                                 .tooltip(&detail)
@@ -344,12 +418,94 @@ impl NodeGraphViewState {
                             self.route_icons(ui, cx);
                         }
                     });
+                    self.sidebar.notice_rect = None;
+                    if graph && self.sidebar.page == Page::Graph && cx.width > super::canvas::VERTICAL_BREAKPOINT {
+                        self.zoom_controls(ui, cx, blocked);
+                    }
+                    let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
+                    let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
+                    if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
+                    if bell.clicked() && !blocked { self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
+                    if self.sidebar.notifications_open && !blocked {
+                        self.sidebar.unread = false;
+                        let r = bell.rect();
+                        let w = (cx.width - 32.).clamp(180., 460.);
+                        let empty = report.is_none() && !failed && self.sidebar.notices.is_empty();
+                        let desired = if empty { 168. * (t.ui_scaling_percent as f32 / 100.).max(1.) } else { 388. };
+                        let h = (r.y - 16.).clamp(72., desired);
+                        let rect = cpui::Rect::new((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.), w, h);
+                        self.sidebar.notice_rect = Some(rect);
+                        ui.overlay(cpui::Place::At(rect.x, rect.y))
+                            .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
+                            ui.column().fill().p(10.).gap(6.).children(|ui| {
+                                let query = self.sidebar.notice_query.trim().to_lowercase();
+                                let matches = |text: &str| text.to_lowercase().contains(&query);
+                                let show_report = (report.is_some() || (failed && !pending))
+                                    && matches(&report_text(report));
+                                let count = self.sidebar.notices.iter().filter(|(_, n)| matches(&n.text)).count()
+                                    + usize::from(show_report);
+                                let close = segal_cpui::compact_controls::list_header(ui, t, &ng::NOTIFICATIONS.to_string(),
+                                    &tr!(ng::LIST_COUNT, count = count).to_string(), &ng::CLOSE_NOTIFICATIONS.to_string());
+                                let hint = ng::FILTER_NOTICES.to_string();
+                                let field = segal_cpui::compact_controls::list_input(ui, &mut self.sidebar.notice_query, &hint, &hint);
+                                if bell.clicked() {
+                                    // Focus after the unread bell changes its accessible name.
+                                    self.sidebar.focus_filter = true;
+                                    ui.request_repaint();
+                                } else if std::mem::take(&mut self.sidebar.focus_filter) {
+                                    ui.focus(&field);
+                                }
+                                if field.changed() { ui.request_repaint(); }
+                                if close.clicked() || (ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
+                                    self.sidebar.notifications_open = false;
+                                    self.sidebar.focus_bell = true;
+                                }
+                                ui.request_repaint_after(std::time::Duration::from_secs(60));
+                                ui.scroll().fill().children(|ui| {
+                                    ui.column().w_fill().gap(8.).children(|ui| {
+                                        if count == 0 {
+                                            let reason = if query.is_empty() { ng::NO_NOTIFICATIONS } else { ng::NO_NOTICE_MATCH };
+                                            ui.text(reason.to_string());
+                                        }
+                                        if show_report {
+                                            if let Some(at) = self.sidebar.report_at { timestamp(ui, t, at); }
+                                            ui.text(tr!(words::REPORT)).aria_description(report_caption(report).1);
+                                            if let Some(result) = report {
+                                                for (key,state) in report_items(result) {
+                                                    let color = if state == StopState::Stopped { t.palette.text } else { t.palette.state_warning };
+                                                    ui.text(format!("{}　{}",key,state_label(state))).w_fill().text_color(color);
+                                                }
+                                            } else {
+                                                ui.text(tr!(flow_text::STOP_FAILED)).w_fill().text_color(t.palette.state_warning);
+                                            }
+                                        }
+                                        for (at, notice) in &self.sidebar.notices {
+                                            if !matches(&notice.text) { continue; }
+                                            timestamp(ui, t, *at);
+                                            let color = match notice.tone {
+                                                crate::notices::NoticeTone::Failed => t.palette.state_failed,
+                                                crate::notices::NoticeTone::Warning => t.palette.state_warning,
+                                                _ => t.palette.text,
+                                            };
+                                            ui.text(&notice.text).text_color(color).w_fill();
+                                        }
+                                        if query.is_empty() && !self.sidebar.notices.is_empty() && ui.button(tr!(ng::CLEAR_NOTIFICATIONS)).ghost().clicked() {
+                                            self.sidebar.notices.clear();
+                                        }
+                                    });
+                                });
+                            });
+                        });
+                    }
+                    if graph {
+                        Self::output_mute(ui, cx, blocked, actions);
+                    }
                     let mut danger = danger_theme(&ui.theme(), t);
                     danger.control_height = 44.;
                     danger.font_size = 22.;
                     danger = danger.with_accent(t.palette.state_failed);
                     let scope = ng::STOP_SCOPE.to_string();
-                    let tip = format!("{} · {scope}", flow_text::STOP_ALL);
+                    let tip = format!("{}\n{scope}", flow_text::STOP_ALL);
                     let stop = ui.with_theme(danger, |ui| {
                         ui.button("")
                             .primary()
@@ -373,65 +529,34 @@ impl NodeGraphViewState {
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
-        theme: &SegalTheme,
         compact: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let (usage, over) = memory_label(self.sidebar.memory, compact);
-        let full = memory_label(self.sidebar.memory, false).0;
-        let hint = format!("{} {full}", words::RESOURCES);
         let mut controls = ui.theme();
-        if compact {
-            controls.control_height_sm = 32.;
-            controls.font_size_sm = controls.font_size_sm.min(20.);
-        }
-        let below = compact || theme.typography.description > 12.;
-        let value = |ui: &mut Ui<'_>| {
-            let color = if over {
-                theme.palette.state_warning
-            } else {
-                theme.palette.secondary_text
-            };
-            ui.text(if compact {
-                usage.trim_end_matches(" GiB")
-            } else {
-                &usage
-            })
-            .mono()
-            .w_fill()
-            .text_size(theme.typography.description.max(12.))
-            .text_color(color);
-        };
+        controls.control_height_sm = 32.;
+        controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
-            ui.row().w_fill().gap(4.).items_center().children(|ui| {
-                let mut meter = ui.theme();
-                if over {
-                    meter.foreground = theme.palette.state_warning;
-                }
-                let resources = ui.with_theme(meter, |ui| {
-                    ui.button("")
-                        .small()
-                        .outline()
-                        .icon(IconName::Cpu)
-                        .icon_only()
-                        .aria_label(&hint)
-                        .tooltip(&hint)
-                        .response()
-                });
+            // Align both buttons with the 70 px rail even when the list is open.
+            ui.row().w_fill().ml(if compact { 0. } else { -9. }).gap(4.).items_center().children(|ui| {
+                let resources = ui.button("")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Cpu)
+                    .icon_only()
+                    .aria_label(tr!(words::RESOURCES))
+                    .tooltip(tr!(words::RESOURCES))
+                    .response();
                 if !blocked && std::mem::take(&mut self.sidebar.return_resources) {
                     ui.focus(&resources);
                 }
                 if resources.clicked() && !blocked {
                     self.sidebar.page = Page::Resources;
                 }
-                if !below {
-                    value(ui);
-                }
                 let settings = ui
                     .button("")
                     .small()
-                    .outline()
+                    .ghost()
                     .icon(IconName::Settings)
                     .icon_only()
                     .aria_label(tr!(ng::COMMON_SETTINGS))
@@ -448,9 +573,6 @@ impl NodeGraphViewState {
                 }
             });
         });
-        if below {
-            value(ui);
-        }
     }
 
     pub(super) fn close_sidebar_page(&mut self) {
@@ -458,14 +580,19 @@ impl NodeGraphViewState {
     }
 
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
+        let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
+            && self.missing_draft_ids(cx.projects).is_empty()
+            && !self.sidebar.offline && cx.projects.problems.is_empty();
+        let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let add = ui
             .button("")
             .icon(IconName::Plus)
             .icon_only()
             .small()
-            .outline()
+            .ghost()
             .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
-            .tooltip(tr!(ng::stage2::NEW_WORKFLOW))
+            .aria_description(&hint)
+            .tooltip(&hint)
             .disabled(cx.projects.busy)
             .response();
         if self.sidebar.return_plus && !blocked {
@@ -553,7 +680,7 @@ impl NodeGraphViewState {
                     return (name, format!("{} · {detail}", ng::STATE_DRAFT), running, explain);
                 }
                 let title = if draft.is_some() {
-                    format!("{} · {name}", ng::STATE_DRAFT)
+                    format!("{}  {name}", ng::STATE_DRAFT)
                 } else {
                     name
                 };
@@ -627,7 +754,6 @@ impl NodeGraphViewState {
             },
             |index| data[index].3,
         );
-        let single = rows.len() == 1;
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
@@ -640,12 +766,6 @@ impl NodeGraphViewState {
         }
         if self.sidebar.undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
             actions.push(NodeGraphAction::UndoDelete);
-        }
-        if single && !self.sidebar.offline && projects.problems.is_empty() {
-            ui.text(tr!(words::EMPTY))
-                .w_fill()
-                .text_size(13.)
-                .text_color(t.palette.secondary_text);
         }
         for problem in &projects.problems {
             status_readout(ui, t, ReadoutTone::Warning, problem);
@@ -668,7 +788,7 @@ impl NodeGraphViewState {
         };
         let show_text = cx.width > 960.
             && a.description().chars().count() as f32 * cx.theme.typography.description
-                < cx.width - 160.
+                < cx.width - 580.
             && a.active_routes.len() <= 2
             && !self.sidebar.unconfirmed
             && self.sidebar.report.is_none();
@@ -699,7 +819,7 @@ impl NodeGraphViewState {
                     .text_size(text_size)
                     .text_color(tone);
             } else {
-                let size = if cx.width < 640. { 22. } else { 28. };
+                let size = if cx.width < 500. { 20. } else if cx.width < 640. { 22. } else { 28. };
                 let icon = ui
                     .canvas(size, size)
                     .aria_label(route)
@@ -718,7 +838,14 @@ impl NodeGraphViewState {
             } else {
                 words::UNKNOWN_SHORT
             };
-            ui.text(label.to_string()).text_size(text_size).truncate();
+            if cx.width < 500. && (a.recording_phrase || a.recording_files.is_some()) {
+                let glyph = if a.recording_phrase { CardIconGlyph::Mic } else { CardIconGlyph::SubtitleFile };
+                let icon = ui.canvas(20., 20.).aria_role(Role::Status).aria_label(label.to_string())
+                    .paint(move |p| draw_kind_icon(p, glyph, (10., 10.), tone));
+                ui.tooltip(&icon, &label.to_string());
+            } else {
+                ui.text(label.to_string()).aria_label(label.to_string()).tooltip(label.to_string()).text_size(text_size);
+            }
         }
     }
 
@@ -740,13 +867,7 @@ impl NodeGraphViewState {
                 .gap(cx.theme.spacing.small)
                 .items_center()
                 .children(|ui| {
-                    let back = ui
-                        .button(tr!(ng::BACK_TO_GRAPH))
-                        .small()
-                        .outline()
-                        .response();
-                    Self::voice_actions(ui, cx, actions);
-                    back
+                    ui.button(tr!(ng::BACK_TO_GRAPH)).small().ghost().response()
                 });
             if !blocked
                 && (back.clicked() || ui.input().preedit.is_empty() && ui.take_key(Key::Escape))
@@ -756,38 +877,27 @@ impl NodeGraphViewState {
                 return;
             }
             match self.sidebar.page {
-                Page::Report => {
-                    ui.scroll().fill().children(|ui| {
-                        ui.column()
-                            .w_fill()
-                            .gap(cx.theme.spacing.small)
-                            .children(|ui| {
-                                if self.stop_pending || cx.projects.stopping {
-                                    ui.text(tr!(flow_text::STOPPING)).w_fill();
-                                } else if let Some(report) = self.sidebar.report {
-                                    for (key, state) in report_items(report) {
-                                        let text = format!("{}　{}", key, state_label(state));
-                                        let tone = if state == StopState::Stopped {
-                                            ReadoutTone::Info
-                                        } else {
-                                            ReadoutTone::Warning
-                                        };
-                                        status_readout(ui, cx.theme, tone, &text);
-                                    }
-                                } else if self.sidebar.unconfirmed || cx.projects.last_stop.is_some_and(|(_, ok)| !ok) {
-                                    ui.text(tr!(flow_text::STOP_FAILED)).w_fill();
-                                } else {
-                                    self.sidebar.page = Page::Graph;
-                                }
-                            });
-                    });
-                }
                 Page::Resources => {
                     ui.text(tr!(words::RESOURCES)).font_weight(FontWeight::BOLD);
-                    ui.text(memory_label(self.sidebar.memory, false).0).mono();
+                    let (usage, over) = memory_label(self.sidebar.memory);
+                    let palette = cx.theme.palette;
+                    ui.text(usage).mono().text_color(if over { palette.state_warning } else { palette.text });
                     ui.scroll().fill().children(|ui| {
                         ui.column().w_fill().gap(8.).children(|ui| {
-                            if ui.button(tr!(words::CATALOG)).outline().clicked() && !blocked {
+                            if let Some(reason) = self.preview_refusal {
+                                status_readout(ui, cx.theme, ReadoutTone::Warning, &preview_notice(reason));
+                            }
+                            // Do not offer a dead link in builds without the resource page.
+                            if let Some(page) = PageId::from_id("resources") {
+                                let label = words::RESOURCE_SETTINGS.to_string();
+                                let open = ui.button(&label).ghost().icon(IconName::Settings).aria_label(&label).response();
+                                if open.clicked() && !blocked {
+                                    self.sidebar.page = Page::Graph;
+                                    self.sidebar.return_resources = true;
+                                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+                                }
+                            }
+                            if ui.button(tr!(words::CATALOG)).ghost().clicked() && !blocked {
                                 actions.push(NodeGraphAction::OpenSetting("models.catalog"));
                             }
                             for line in &cx.projects.forecast {
@@ -799,7 +909,7 @@ impl NodeGraphViewState {
                                     .font_weight(FontWeight::SEMIBOLD);
                                 for node in search::build_node_catalog(&project) {
                                     let label = format!("{:02}  {}", node.number, node.title);
-                                    if ui.button(label).w_fill().outline().clicked() && !blocked {
+                                    if ui.button(label).w_fill().ghost().clicked() && !blocked {
                                         self.sidebar.page = Page::Graph;
                                         self.apply_search_action(
                                             SearchAction::JumpToNode(node.id),
@@ -941,21 +1051,60 @@ mod tests {
     }
 
     #[test]
+    fn resource_measurements_stay_on_the_page_but_preview_refusals_reach_the_graph() {
+        use astarot_core::controller::PreviewMemoryRefusal::*;
+        use cpui::{App, Context, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                });
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), super::super::tests::sample_projects());
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        let unknown = memory_label(None).0;
+        for (page, refusal, missing, low) in [
+            (Page::Graph, None, false, false),
+            (Page::Resources, None, true, false),
+            (Page::Graph, Some(Unavailable), true, false),
+            (Page::Graph, Some(Insufficient), false, true),
+            (Page::Resources, Some(Insufficient), true, true),
+            (Page::Graph, None, false, false),
+        ] {
+            host.0.sidebar.page = page;
+            host.0.preview_refusal = refusal;
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            let has = |s: &str| tree.nodes.iter().any(|(_, n)| [n.label(), n.value(), n.description()]
+                .into_iter().flatten().any(|label| label.contains(s)));
+            assert_eq!(has(&unknown), missing, "{:?} {refusal:?}", host.0.sidebar.page);
+            assert_eq!(has("6.5 GiB"), low);
+            if let Some(reason) = refusal { assert!(has(&preview_notice(reason))); }
+        }
+    }
+
+    #[test]
     fn limits_and_missing_measurements_are_distinct_from_measured_zero() {
         let gib = 1 << 30;
         assert_ne!(
-            memory_label(None, false),
-            memory_label(Some((0, None)), false)
+            memory_label(None),
+            memory_label(Some((0, None)))
         );
         assert_eq!(
-            memory_label(Some((gib, Some(2 * gib))), false),
+            memory_label(Some((gib, Some(2 * gib)))),
             ("1.0 / 2.0 GiB".into(), false)
         );
         assert_eq!(
-            memory_label(Some((2 * gib, Some(gib))), true),
-            ("2.0 GiB".into(), true)
+            memory_label(Some((2 * gib, Some(gib)))),
+            ("2.0 / 1.0 GiB".into(), true)
         );
-        assert!(!memory_label(Some((gib, Some(gib))), false).1);
+        assert!(!memory_label(Some((gib, Some(gib)))).1);
     }
 
     #[test]
@@ -1074,7 +1223,7 @@ impl NodeGraphViewState {
                 .gap(cx.theme.spacing.small)
                 .children(|ui| {
                     let cancel =
-                        |ui: &mut Ui<'_>| ui.button(tr!(words::CANCEL)).outline().clicked();
+                        |ui: &mut Ui<'_>| ui.button(tr!(words::CANCEL)).ghost().clicked();
                     match &mut prompt {
                         Prompt::Start(id, request) => {
                             let name = |p: &Project| {
@@ -1267,6 +1416,29 @@ impl NodeGraphViewState {
 
 /// Keep the first unresolved target visible even on the compact rail.
 /// The description and the result page retain every affected target.
+fn timestamp(ui: &mut Ui<'_>, theme: &SegalTheme, at: std::time::Instant) {
+    let minutes = at.elapsed().as_secs() / 60;
+    let age = match minutes {
+        0 => ng::NOTICE_NOW.to_string(),
+        1..60 => tr!(ng::NOTICE_MINUTES, count = minutes).to_string(),
+        _ => tr!(ng::NOTICE_HOURS, count = minutes / 60).to_string(),
+    };
+    ui.text(age).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
+}
+
+fn report_text(report: Option<StopReport>) -> String {
+    let mut text = words::REPORT.to_string();
+    if let Some(result) = report {
+        for (key, state) in report_items(result) {
+            text.push_str(&format!("
+{}　{}", key, state_label(state)));
+        }
+    } else {
+        text.push_str(&flow_text::STOP_FAILED.to_string());
+    }
+    text
+}
+
 fn report_caption(report: Option<StopReport>) -> (String, String) {
     let targets: Vec<_> = report
         .into_iter()
@@ -1278,14 +1450,11 @@ fn report_caption(report: Option<StopReport>) -> (String, String) {
     let Some(first) = targets.first() else {
         return (label.clone(), label);
     };
-    let full = format!(
-        "{label} · {}",
-        targets.join(&flow_text::LIST_SEPARATOR.to_string())
-    );
+    let full = targets.join(&flow_text::LIST_SEPARATOR.to_string());
     let summary = if targets.len() > 1 {
-        format!("{label} · {first} +{}", targets.len() - 1)
+        format!("{label}  {first} +{}", targets.len() - 1)
     } else {
-        full.clone()
+        format!("{label}  {first}")
     };
     (summary, full)
 }
@@ -1315,6 +1484,20 @@ impl NodeGraphViewState {
         report: Option<StopReport>,
     ) {
         self.sidebar.setup = setup;
+        if self.sidebar.report != report {
+            if let (Some(previous), Some(at)) = (self.sidebar.report, self.sidebar.report_at) {
+                use crate::notices::{Notice, NoticeTone};
+                let archived = Notice {
+                    tone: if previous.complete() { NoticeTone::Success } else { NoticeTone::Warning },
+                    text: report_text(Some(previous)), key: String::new(), sticky: false, replaces: None,
+                };
+                let index = self.sidebar.notices.partition_point(|(time, _)| *time > at);
+                self.sidebar.notices.insert(index, (at, archived));
+                self.sidebar.notices.truncate(32);
+            }
+            self.sidebar.report_at = report.map(|_| std::time::Instant::now());
+            self.sidebar.unread |= report.is_some();
+        }
         self.sidebar.report = report;
     }
 
@@ -1333,10 +1516,9 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        use crate::setup_progress::{SetupStepId, StepStatus};
+        use crate::setup_progress::SetupStepId;
         use astarot_i18n::keys::cpui::first_run as first;
         use cpui::IconName;
-        use segal_cpui::{StatusCard, StatusLine};
         let Some(progress) = &self.sidebar.setup else {
             return;
         };
@@ -1357,150 +1539,53 @@ impl NodeGraphViewState {
                     SetupStepId::Captions => first::STEP_CAPTIONS,
                 };
                 format!(
-                    "{} · {}",
+                    "{}\n{}",
                     name,
                     crate::first_run::step_status_label(step.status)
                 )
             },
         );
-        let card = StatusCard {
-            title: &title,
-            lines: &[],
-            fallback: StatusLine {
-                icon: if next.is_none() {
-                    IconName::Check
-                } else {
-                    IconName::List
-                },
-                text: &detail,
-            },
-            alert: next.is_some_and(|step| step.status == StepStatus::Failed),
-            action: (),
-            label: &words::CHECKLIST.to_string(),
-            action_icon: IconName::List,
-            destructive: false,
-        };
-        if created && !compact {
-            ui.row().w_fill().gap(4.).children(|ui| {
-                if ui
-                    .button(format!("{} / {}", progress.completed, progress.total))
-                    .small()
-                    .outline()
-                    .icon(IconName::List)
-                    .w_fill()
-                    .aria_label(tr!(words::CHECKLIST))
-                    .aria_description(&title)
-                    .tooltip(&title)
-                    .clicked()
-                    && !blocked
-                {
-                    actions.push(NodeGraphAction::Checklist);
-                }
-                if ui
-                    .button("")
-                    .icon(IconName::ChevronDown)
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .aria_label(tr!(words::CLOSE_SETUP))
-                    .tooltip(tr!(words::CLOSE_SETUP))
-                    .disabled(blocked)
-                    .clicked()
-                    && !blocked
-                {
-                    actions.push(NodeGraphAction::SetupCard(true));
-                }
+        let hint = format!("{title}\n{detail}");
+        let mut tools = segal_cpui::IconTools::default();
+        let mut style = ui.theme();
+        if compact {
+            style.control_height_sm = 32.;
+            style.font_size_sm = 16.;
+        }
+        ui.with_theme(style, |ui| {
+        if compact {
+            ui.row().w_fill().children(|ui| {
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
             });
-        } else if card
-            .show(ui, theme, compact, |p, i, r, c| p.icon(i, r, c))
-            .is_some()
-            && !blocked
-        {
-            actions.push(NodeGraphAction::Checklist);
         }
-        if !compact {
-            for item in progress
-                .features
-                .iter()
-                .filter(|f| f.status != StepStatus::Ready)
-                .take(if created { 1 } else { usize::MAX })
-            {
-                let why = crate::first_run::feature_status_words(item)
-                    .unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-                let label = format!("{} · {}", item.feature.label(), why);
-                if !created {
-                    ui.text(&why)
-                        .w_fill()
-                        .text_size(theme.typography.description);
-                }
-                if ui
-                    .button(item.feature.label().to_string())
-                    .aria_label(&label)
-                    .tooltip(&label)
-                    .small()
-                    .outline()
-                    .w_fill()
-                    .clicked()
-                    && !blocked
-                {
-                    let target = match item.block.as_ref().map(|b| b.reason.as_str()) {
-                        Some("asr_engine") => NodeGraphAction::OpenSetting("transcription.engine"),
-                        Some("asr_models") => {
-                            NodeGraphAction::OpenSetting("transcription.downloads")
-                        }
-                        Some("translation_model" | "translation_downloading") => {
-                            NodeGraphAction::OpenSetting("translation.downloads")
-                        }
-                        _ => NodeGraphAction::OpenCommonSettings(Some(item.target)),
-                    };
-                    actions.push(target);
-                }
+        ui.row().w_fill().gap(4.).items_center().children(|ui| {
+            let open = ui.button("").ghost().small().icon(if next.is_none() {IconName::Check} else {IconName::List})
+                .icon_only().aria_label(tr!(words::CHECKLIST)).aria_description(&hint).tooltip(&hint).response();
+            if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
+            if !compact {
+                ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
             }
-            if created
-                && progress
-                    .features
-                    .iter()
-                    .any(|f| f.status != StepStatus::Ready)
-            {
-                return;
+            let close = words::CLOSE_SETUP.to_string();
+            if tools.command(ui, IconName::ChevronDown, &close, blocked.then_some(close.as_str())).clicked() && !blocked {
+                actions.push(NodeGraphAction::SetupCard(true));
             }
-            for step in &progress.steps[1..] {
-                if step.status == StepStatus::Ready {
-                    continue;
-                }
-                if ui
-                    .button(step.id.default_page().label().to_string())
-                    .small()
-                    .w_fill()
-                    .clicked()
-                    && !blocked
-                {
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(
-                        step.id.default_page(),
-                    )));
-                }
-                if created {
-                    return;
-                }
+        });
+        tools.finish(ui);
+        });
+        if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
+            let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
+            let label = item.feature.label().to_string();
+            if ui.button("").small().ghost().icon(IconName::Settings).icon_only()
+                .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
+                let target = match item.block.as_ref().map(|b| b.reason.as_str()) {
+                    Some("asr_engine") => NodeGraphAction::OpenSetting("transcription.engine"),
+                    Some("asr_models") => NodeGraphAction::OpenSetting("transcription.downloads"),
+                    Some("translation_model" | "translation_downloading") => NodeGraphAction::OpenSetting("translation.downloads"),
+                    _ => NodeGraphAction::OpenCommonSettings(Some(item.target)),
+                };
+                actions.push(target);
             }
-            // The collapsed setup summary already has its own close button.
-            if created {
-                return;
-            }
-        }
-        let close = words::CLOSE_SETUP.to_string();
-        if ui
-            .button(if compact { "" } else { &close })
-            .when(compact, |b| b.icon(IconName::Close).tooltip(&close))
-            .aria_label(&close)
-            .small()
-            .ghost()
-            .w_fill()
-            .disabled(blocked)
-            .clicked()
-            && !blocked
-        {
-            actions.push(NodeGraphAction::SetupCard(true));
         }
     }
 }
@@ -1554,7 +1639,11 @@ mod stop_results {
                     width: 800.,
                     height: 600.,
                 };
-                self.0.sidebar_page(ui, &cx, false, false, &mut Vec::new());
+                if self.0.sidebar.notifications_open {
+                    self.0.status_bar(ui, &cx, true, false, &mut Vec::new());
+                } else {
+                    self.0.sidebar_page(ui, &cx, false, false, &mut Vec::new());
+                }
             }
         }
         let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects(), LiveAudienceSummary::default());
@@ -1580,7 +1669,8 @@ mod stop_results {
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, words::CHAT));
         assert!(!has(&ctx, words::UNKNOWN));
-        app.0.sidebar.page = Page::Report;
+        app.0.sidebar.page = Page::Graph;
+        app.0.sidebar.notifications_open = true;
         app.1.last_stop = Some((1, false));
         app.1.stopping = true;
         let _ = ctx.frame(&mut target, &mut app);
@@ -1623,7 +1713,7 @@ mod stop_results {
                 if self.width == 400. {
                     ui.column().fill().p(12.).children(|ui| actions = self.view.show(ui, &cx));
                 } else {
-                    self.view.status_bar(ui, &cx, false, &mut actions);
+                    self.view.status_bar(ui, &cx, false, false, &mut actions);
                 }
                 self.stops += actions.iter().filter(|a| matches!(a, NodeGraphAction::StopAll)).count();
             }
@@ -1671,18 +1761,19 @@ mod stop_results {
                     .find(|(_, n)| n.label() == Some(&key.to_string()))
                     .unwrap()
             };
-            let result = &find(words::REPORT).1;
-            let detail = result.description().unwrap();
-            for key in [words::DOWNLOADS, words::SERVERS, words::CONNECTIONS] {
-                assert!(detail.contains(&key.to_string()));
-            }
+            let result = &find(ng::UNREAD_NOTIFICATIONS).1;
+            assert!(result.bounds().unwrap().x1 <= find(flow_text::STOP_ALL).1.bounds().unwrap().x0);
             let stop = find(flow_text::STOP_ALL).1.bounds().unwrap();
             assert_eq!(stop.x1, if width == 400. { 388. } else { width as f64 });
             assert_eq!((stop.width(), stop.height()), (44., 44.));
-            assert!(result.bounds().unwrap().x1 <= find(words::AUDIENCE).1.bounds().unwrap().x0);
+            assert!(find(words::AUDIENCE).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
             assert!(find(words::SPEAKER).1.bounds().unwrap().x1 <= stop.x0);
             assert!(find(words::UNCONFIRMED).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
             if width == 400. {
+                let mute = find(voice_ui::MUTE_ROW).1.bounds().unwrap();
+                let recording = find(flow_text::FILE_LIVE).1.bounds().unwrap();
+                assert!(recording.x1 <= result.bounds().unwrap().x0);
+                assert!(result.bounds().unwrap().x1 <= mute.x0 && mute.x1 <= stop.x0);
                 assert!(stop.y0 >= 0. && stop.y1 <= 188., "{lang} {stop:?}");
                 ctx.input.pointer = Some(((stop.x0 + 22.) as f32, (stop.y0 + 22.) as f32));
                 let _ = ctx.frame(&mut target, &mut host);

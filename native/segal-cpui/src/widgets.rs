@@ -199,6 +199,8 @@ pub fn sidebar_group<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: 
                     .text_size(theme.typography.description)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.secondary_text)
+                    .aria_label(label)
+                    .tooltip(label)
                     .truncate();
             });
         body(ui)

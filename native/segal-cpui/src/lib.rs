@@ -24,7 +24,11 @@ mod rules;
 pub mod components;
 pub mod setting_surface;
 pub mod fonts;
-// From kein5/segal#236, fb545fbc20cc4cec9231d023d8b0e8e6ad471e3f.
+// From kein5/segal#238, e77ed3a.
+pub mod compact_controls;
+pub mod step_meter;
+pub use step_meter::step_meter;
+pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod item_list;
 pub mod theme_preview;
 pub mod node_card;

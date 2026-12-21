@@ -553,7 +553,7 @@ fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
     let single = "Show captions (single line)";
     assert!(stage.find(Role::Switch, single).is_none(), "kept away until asked for");
     stage.open_more();
-    assert!(stage.says("VR headset (SteamVR) · Not used on the desktop"));
+    assert!(stage.says("VR headset (SteamVR)\nNot used on the desktop"));
     assert!(stage.find(Role::Switch, single).is_some());
     assert!(stage.find(Role::Switch, "Show the VR UI").is_some());
 
@@ -1432,7 +1432,15 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
     stage.frames(3);
     assert!(stage.says("Muted"));
-    assert!(stage.says("Mutes speech, the voice changer and Talk AI answers on all Windows outputs."));
+    // Windows cannot identify a local-only output, so even speakers use the shared gate.
+    let scope = concat!(
+        "Mutes speech, the voice changer and Talk AI answers on all Windows outputs. ",
+        "Microphone recognition continues. This choice is saved separately from workflows.",
+    );
+    for button in ["Mute now", "Unmute"] {
+        assert_eq!(stage.node(Role::Button, button).description(), Some(scope), "{button}");
+    }
+
     // A failure of the route is said in the words of its code.
     let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
     stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
@@ -2262,7 +2270,7 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
     let font_set = FontConfig::default().to_cpui_font_set();
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::Builder::new().prefix(&"a".repeat(120)).tempdir().expect("tempdir");
         let config = open_config(dir.path());
         config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
         let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
@@ -2277,10 +2285,13 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
             ctx.input.time = Some(start + Duration::from_millis(i * 16));
             let _ = ctx.frame(&mut target, &mut app);
         }
+        let logger = astarot_i18n::keys::config_page::others::auto_export_message_logs::LABEL.to_string();
+        let mut saw_logger = false;
         for (_, node) in ctx.accessibility().nodes {
             if matches!(node.role(), Role::Button | Role::TextInput | Role::ComboBox | Role::Switch) {
                 let Some(b) = node.bounds() else { continue };
                 if b.y1 > 0.0 && b.y0 < 654.0 {
+                    saw_logger |= node.role() == Role::Switch && node.label() == Some(logger.as_str());
                     assert!(
                         b.x1 <= 870.5,
                         "{language}: {:?} {:?} overflows 870px window: {b:?}",
@@ -2290,6 +2301,7 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
                 }
             }
         }
+        assert!(saw_logger, "{language}: the log switch must be in the viewport");
         config.close();
     }
 }

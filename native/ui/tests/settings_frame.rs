@@ -1216,20 +1216,27 @@ fn the_frame_is_drawn_for_a_look() {
     shot("frame-ja-translation", "ja", &|_, _, _| {});
     shot("frame-en-appearance", "en", &|_, _, app| app.settings_frame_mut().open_page(PageId::Appearance));
     shot("frame-ja-hotkeys-pending", "ja", &|_, _, app| app.settings_frame_mut().open_page(PageId::Hotkeys));
-    shot("frame-ja-search", "ja", &|ctx, target, app| {
-        // Tab past the heading's mark into the search, then type.
-        for _ in 0..2 {
+    let tab_to = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, role: Role, label: &str| {
+        for _ in 0..60 {
+            let tree = ctx.accessibility();
+            if tree.nodes.iter().any(|(id, node)| {
+                *id == tree.focus && node.role() == role && node.label() == Some(label)
+            }) {
+                return;
+            }
             ctx.input.keys.push(Key::Tab);
             let _ = ctx.frame(target, app);
         }
+        panic!("Tab never reached {role:?} {label}");
+    };
+    shot("frame-ja-search", "ja", &|ctx, target, app| {
+        tab_to(ctx, target, app, Role::TextInput, "設定を検索");
         ctx.input.text.push_str("ui");
         let _ = ctx.frame(target, app);
     });
     shot("frame-en-uses", "en", &|ctx, target, app| {
-        for _ in 0..3 {
-            ctx.input.keys.push(Key::Tab);
-            let _ = ctx.frame(target, app);
-        }
+        let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
+        tab_to(ctx, target, app, Role::Button, uses);
         ctx.input.keys.push(Key::Enter);
         let _ = ctx.frame(target, app);
     });

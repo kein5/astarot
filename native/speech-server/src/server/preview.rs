@@ -19,6 +19,10 @@ const MODEL: &str = "Haas-ja-v1.5";
 pub struct PreviewServer(Arc<SpeechServer>);
 
 impl PreviewServer {
+    pub fn memory_refusal(&self) -> Option<PreviewMemoryRefusal> {
+        self.0.inner.shared.lock().unwrap().preview_refusal
+    }
+
     pub fn health(&self) -> Health {
         self.0.health()
     }

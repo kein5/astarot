@@ -1,21 +1,21 @@
 //! Generic 3-tier variable-height node card frame and port geometry.
 //!
 //! Layout specification (screen rules):
-//! - Fixed card body width: `CARD_WIDTH = 284.0` px (plus `PORT_OVERHANG = 8.0` px on left/right
+//! - Default card body width: `CARD_WIDTH = 284.0` px (plus `PORT_OVERHANG = 8.0` px on left/right
 //!   inside the widget canvas so 15 px port circles sit centered on the card edges without clipping).
 //! - Tier 1 (Header, `0..54` px): 38×38 rounded-11 icon tile (16% tint + kind-color line glyph,
 //!   with optional confirmation-required badge), 14.5 px semibold single-line truncated title,
 //!   42×24 on/off toggle pill.
-//! - Tier 2 (Status, `56..80` px): 7 px status dot + 11.5 px single-line status text (+ optional
+//! - Tier 2 (Status, `56..80` px): status symbol and optional single-line text (+ optional
 //!   5-bar live level meter on the right edge when real audio level data is provided).
 //! - Tier 3 (Ports, `84..` px): `max(in_ports.len(), out_ports.len()).max(1)` rows × 26 px + 8 px
 //!   bottom padding. Input ports sit on the left edge, output ports on the right edge (15 px circles:
 //!   filled when connected, colored ring when unconnected; 11.5 px labels inside the card).
 
-use cpui::{Color, Font, FontWeight, LineCap, Path, Rect, StrokeStyle};
 use crate::SegalTheme;
+use cpui::{Color, Font, FontWeight, LineCap, Path, Rect, StrokeStyle};
 
-/// Fixed logical width of the visual node card body (graph px).
+/// Default logical width of the visual node card body (graph px).
 pub const CARD_WIDTH: f32 = 284.0;
 /// Extra horizontal padding on each side of the node widget canvas so 15 px port circles
 /// centered on `x = 0` and `x = CARD_WIDTH` never clip against the widget bounds.
@@ -83,7 +83,7 @@ pub enum PortVisualState {
     KeyboardTarget,
 }
 
-/// Semantic status tone for Tier 2's 7 px status dot and text.
+/// Semantic status tone for Tier 2's status symbol and text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardStatusTone {
     Active,
@@ -104,6 +104,7 @@ pub struct CardPortSpec<'a> {
 /// Complete domain-agnostic specification for painting one 3-tier node card.
 #[derive(Clone, Debug)]
 pub struct CardFrameSpec<'a> {
+    pub width: f32,
     pub title: &'a str,
     pub icon_color: Color,
     /// Small confirmation-required shield badge on the icon tile (without altering card height).
@@ -117,6 +118,7 @@ pub struct CardFrameSpec<'a> {
     pub focused: bool,
     pub show_detail: bool,
     pub status_tone: CardStatusTone,
+    /// Empty for a quiet state. The caller keeps the full status in its accessible name and tooltip.
     pub status_text: &'a str,
     /// Real live audio level `0.0..=1.0`, if available; `None` hides the 5-bar meter.
     pub level_meter: Option<f32>,
@@ -144,9 +146,13 @@ pub fn card_height(in_count: usize, out_count: usize) -> f32 {
 /// Returns the port center in **graph coordinates relative to `node.xy`**.
 /// Input ports sit on `x = 0.0`, output ports on `x = CARD_WIDTH`.
 pub fn port_center_local(dir: PortDirection, index: usize) -> (f32, f32) {
+    port_center_at(CARD_WIDTH, dir, index)
+}
+
+pub fn port_center_at(width: f32, dir: PortDirection, index: usize) -> (f32, f32) {
     let x = match dir {
         PortDirection::In => 0.0,
-        PortDirection::Out => CARD_WIDTH,
+        PortDirection::Out => width,
     };
     let y = CARD_PORTS_TOP + (index as f32) * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT * 0.5;
     (x, y)
@@ -160,18 +166,23 @@ pub fn port_center_widget(dir: PortDirection, index: usize) -> (f32, f32) {
 
 /// Hit-tests a pointer position given in **card-body coordinates** (`gx - node.xy[0]`, `gy - node.xy[1]`).
 pub fn hit_test_card(card_x: f32, card_y: f32, in_count: usize, out_count: usize) -> CardHitZone {
+    hit_test_at(CARD_WIDTH, card_x, card_y, in_count, out_count)
+}
+
+pub fn hit_test_at(width: f32, card_x: f32, card_y: f32, in_count: usize, out_count: usize) -> CardHitZone {
+    let toggle_x = width - 12. - TOGGLE_W;
     // 1. Port circles get priority with a generous 18 px hit radius; pick the closest port when hit circles overlap.
     const PORT_HIT_RADIUS: f32 = 18.0;
     let mut best_port: Option<(f32, PortDirection, usize)> = None;
     for i in 0..in_count {
-        let (px, py) = port_center_local(PortDirection::In, i);
+        let (px, py) = port_center_at(width, PortDirection::In, i);
         let d = (card_x - px).hypot(card_y - py);
         if d <= PORT_HIT_RADIUS && best_port.is_none_or(|(bd, ..)| d < bd) {
             best_port = Some((d, PortDirection::In, i));
         }
     }
     for i in 0..out_count {
-        let (px, py) = port_center_local(PortDirection::Out, i);
+        let (px, py) = port_center_at(width, PortDirection::Out, i);
         let d = (card_x - px).hypot(card_y - py);
         if d <= PORT_HIT_RADIUS && best_port.is_none_or(|(bd, ..)| d < bd) {
             best_port = Some((d, PortDirection::Out, i));
@@ -182,20 +193,15 @@ pub fn hit_test_card(card_x: f32, card_y: f32, in_count: usize, out_count: usize
     }
 
     // 2. Header toggle pill (with 4 px vertical comfort padding).
-    if card_x >= TOGGLE_X - 4.0
-        && card_x <= TOGGLE_X + TOGGLE_W + 4.0
-        && card_y >= TOGGLE_Y - 4.0
-        && card_y <= TOGGLE_Y + TOGGLE_H + 4.0
+    if card_x >= toggle_x - 4.0
+        && card_x <= toggle_x + TOGGLE_W + 4.0
+        && (TOGGLE_Y - 4.0..=TOGGLE_Y + TOGGLE_H + 4.0).contains(&card_y)
     {
         return CardHitZone::Toggle;
     }
 
     // 3. Header title region (single click starts inline rename).
-    if card_x >= TITLE_X
-        && card_x <= TITLE_X + TITLE_W
-        && card_y >= TITLE_Y
-        && card_y <= TITLE_Y + TITLE_H
-    {
+    if card_x >= TITLE_X && card_x <= toggle_x - 8. && (TITLE_Y..=TITLE_Y + TITLE_H).contains(&card_y) {
         return CardHitZone::Title;
     }
 
@@ -210,17 +216,24 @@ pub const PORT_TEXT_COLOR: Color = Color::hex(0xa78bfa);
 pub const STATUS_ACTIVE_GREEN: Color = Color::hex(0x34d399);
 
 /// Paints a full 3-tier node card inside its `CARD_WIDGET_WIDTH × card_height` canvas.
-pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &CardFrameSpec<'_>, draw_icon: impl FnOnce(&mut cpui::Painter<'_>, (f32, f32), Color)) {
+pub fn paint_card_frame(
+    p: &mut cpui::Painter<'_>,
+    theme: &SegalTheme,
+    spec: &CardFrameSpec<'_>,
+    draw_icon: impl FnOnce(&mut cpui::Painter<'_>, (f32, f32), Color),
+) {
+    let width = spec.width;
+    let toggle_x = width - 12. - TOGGLE_W;
     let palette = theme.palette;
     let h = card_height(spec.in_ports.len(), spec.out_ports.len());
     let ox = PORT_OVERHANG;
-    let card_rect = Rect::new(ox, 0.0, CARD_WIDTH, h);
+    let card_rect = Rect::new(ox, 0.0, width, h);
     let content_alpha = if spec.inactive_dimmed { INACTIVE_OPACITY } else { 1.0 };
 
     // Outer 2 px selection halo ring when selected or multi-selected.
     if spec.selected || spec.multi_selected {
         let ring_color = palette.primary.alpha(if spec.selected { 0.34 } else { 0.24 });
-        let ring = Rect::new(ox - 2.0, 0.0, CARD_WIDTH + 4.0, h);
+        let ring = Rect::new(ox - 2.0, 0.0, width + 4.0, h);
         p.rounded(ring, CARD_RADIUS + 1.5, ring_color);
     }
 
@@ -234,29 +247,34 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
     } else {
         palette.border
     };
-    let border_w = if spec.selected || spec.focused || spec.multi_selected { 2.0 } else { 1.0 };
-    let fill = if spec.selected || spec.hovered {
-        palette.surface_elevated
+    let border_w = if spec.selected || spec.focused || spec.multi_selected {
+        2.0
+    } else if spec.hovered {
+        1.0
     } else {
-        palette.surface
+        0.0
     };
-    p.rounded(card_rect, CARD_RADIUS, border_color);
-    let inner = Rect::new(
-        ox + border_w,
-        border_w,
-        (CARD_WIDTH - border_w * 2.0).max(0.0),
-        (h - border_w * 2.0).max(0.0),
-    );
+    let fill = if spec.selected || spec.hovered { palette.surface_elevated } else { palette.surface };
+    if border_w > 0.0 {
+        p.rounded(card_rect, CARD_RADIUS, border_color);
+    }
+    let inner = Rect::new(ox + border_w, border_w, (width - border_w * 2.0).max(0.0), (h - border_w * 2.0).max(0.0));
     p.rounded(inner, (CARD_RADIUS - border_w).max(0.0), fill);
 
-    // Tier 1: Icon tile (38×38, radius 11) + Title (14.5 px semibold) + Toggle (42×24).
-    let tile_rect = Rect::new(ox + ICON_TILE_X, ICON_TILE_Y, ICON_TILE_SIZE, ICON_TILE_SIZE);
-    p.rounded(tile_rect, ICON_TILE_RADIUS, spec.icon_color.alpha(0.16 * content_alpha));
+    // A quiet card still has a type glyph. Reserve saturated type marks for activity or warnings.
+    let icon = if spec.status_tone == CardStatusTone::Inactive && spec.status_text.is_empty() {
+        palette.secondary_text
+    } else {
+        spec.icon_color
+    };
+    if !spec.show_detail {
+        p.rounded(Rect::new(ox + ICON_TILE_X + 11., ICON_TILE_Y + 11., 16., 16.), 5., icon.alpha(content_alpha));
+    }
     if spec.show_detail {
         draw_icon(
             p,
             (ox + ICON_TILE_X + ICON_TILE_SIZE * 0.5, ICON_TILE_Y + ICON_TILE_SIZE * 0.5),
-            spec.icon_color.alpha(content_alpha),
+            icon.alpha(content_alpha),
         );
     }
 
@@ -283,22 +301,17 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
         }
     }
 
-    // Title (theme subheading semibold, 1-line truncated, follows UI scaling).
-    let title_font = Font::ui(theme.typography.subheading).weight(FontWeight::SEMIBOLD);
-    let fitted_title = fit_text_width(p, title_font, spec.title, TITLE_W);
+    // Title (theme subheading, 1-line truncated, follows UI scaling).
+    let title_font = Font::ui(theme.typography.subheading);
+    let fitted_title = fit_identifier(p, title_font, spec.title, toggle_x - TITLE_X - 8.);
     let title_y = ((CARD_HEADER_HEIGHT - theme.typography.subheading) * 0.5).max(6.0);
-    p.text(
-        title_font,
-        (ox + TITLE_X, title_y),
-        &fitted_title,
-        palette.text.alpha(content_alpha),
-    );
+    p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha));
 
     // Toggle switch (42×24 px) — simplified to single pill below LOD threshold for CPU budget.
     if spec.show_detail {
         paint_card_toggle(
             p,
-            ox + TOGGLE_X,
+            ox + toggle_x,
             TOGGLE_Y,
             spec.toggle_on,
             content_alpha,
@@ -308,12 +321,8 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
             palette.text,
         );
     } else {
-        let pill_c = if spec.toggle_on {
-            palette.primary.alpha(content_alpha)
-        } else {
-            palette.border.alpha(0.75)
-        };
-        p.rounded(Rect::new(ox + TOGGLE_X, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, pill_c);
+        let pill_c = if spec.toggle_on { palette.primary.alpha(content_alpha) } else { palette.border.alpha(0.75) };
+        p.rounded(Rect::new(ox + toggle_x, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, pill_c);
     }
 
     // Tier 2: 7 px status dot + 11.5 px status 1-line (+ optional 5-bar level meter).
@@ -324,12 +333,25 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
     };
     let dot_cx = ox + 15.5;
     let dot_cy = 67.5;
-    p.rounded(Rect::new(dot_cx - 3.5, dot_cy - 3.5, 7.0, 7.0), 3.5, dot_color);
+    // A 7 px ring collapses to three pixels at Fit. Use more of the same 24 px tier.
+    let r = if spec.show_detail { 3.5 } else { 6. };
+    // Shape distinguishes running, idle and warning even without hue.
+    match spec.status_tone {
+        CardStatusTone::Active => p.rect(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), dot_color),
+        CardStatusTone::Inactive => {
+            p.rounded(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), r, dot_color);
+            p.rounded(Rect::new(dot_cx - r * 0.55, dot_cy - r * 0.55, r * 1.1, r * 1.1), r * 0.55, fill);
+        }
+        CardStatusTone::Warning => {
+            p.rect(Rect::new(dot_cx - 1.5, dot_cy - 5., 3., 6.), dot_color);
+            p.rect(Rect::new(dot_cx - 1.5, dot_cy + 2., 3., 3.), dot_color);
+        }
+    }
 
     if spec.show_detail {
         let meter_reserve = if spec.level_meter.is_some() { 34.0 } else { 0.0 };
         let status_font = Font::ui(theme.typography.description);
-        let status_max_w = (CARD_WIDTH - 26.0 - 12.0 - meter_reserve).max(40.0);
+        let status_max_w = (width - 26.0 - 12.0 - meter_reserve).max(40.0);
         let fitted_status = fit_text_width(p, status_font, spec.status_text, status_max_w);
         let status_color = match spec.status_tone {
             CardStatusTone::Warning => palette.state_warning,
@@ -340,15 +362,20 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
         p.text(status_font, (ox + 26.0, status_y), &fitted_status, status_color);
 
         if let Some(level) = spec.level_meter {
-            paint_level_meter(p, ox + CARD_WIDTH - 12.0 - 26.0, 61.0, level.clamp(0.0, 1.0), STATUS_ACTIVE_GREEN, palette.border);
+            paint_level_meter(
+                p,
+                ox + width - 12.0 - 26.0,
+                61.0,
+                level.clamp(0.0, 1.0),
+                STATUS_ACTIVE_GREEN,
+                palette.border,
+            );
         }
     }
 
-    // Subtle hairline divider between Tier 2 and Tier 3.
-    p.rect(
-        Rect::new(ox + 1.0, CARD_PORTS_DIVIDER_Y, CARD_WIDTH - 2.0, 1.0),
-        palette.border.alpha(0.55),
-    );
+    if spec.hovered || spec.focused || spec.selected {
+        p.rounded(Rect::new(ox + width - 5., 48., 3., 26.), 1.5, palette.focus);
+    }
 
     // Tier 3: Port rows (26 px each; input on left edge, output on right edge; 15 px circles).
     let port_font = Font::ui(theme.typography.description);
@@ -362,13 +389,14 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
                 PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
-            let max_w = CARD_WIDTH * 0.44;
-            let fitted = fit_text_width(p, port_font, port.label, max_w);
+            let max_w = width * 0.44;
+            let fitted = fit_identifier(p, port_font, port.label, max_w);
             p.text(port_font, (ox + 14.0, cy - port_text_half), &fitted, palette.secondary_text.alpha(label_alpha));
         }
     }
     for (idx, port) in spec.out_ports.iter().enumerate() {
-        let (cx, cy) = port_center_widget(PortDirection::Out, idx);
+        let (_, cy) = port_center_at(width, PortDirection::Out, idx);
+        let cx = ox + width;
         paint_port_circle(p, (cx, cy), port, fill, content_alpha, palette.focus);
         if spec.show_detail {
             let label_alpha = match port.state {
@@ -376,12 +404,12 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
                 PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
-            let max_w = CARD_WIDTH * 0.44;
-            let fitted = fit_text_width(p, port_font, port.label, max_w);
+            let max_w = width * 0.44;
+            let fitted = fit_identifier(p, port_font, port.label, max_w);
             let tw = p.measure(port_font, &fitted);
             p.text(
                 port_font,
-                (ox + CARD_WIDTH - 14.0 - tw, cy - port_text_half),
+                (ox + width - 14.0 - tw, cy - port_text_half),
                 &fitted,
                 palette.secondary_text.alpha(label_alpha),
             );
@@ -390,6 +418,7 @@ pub fn paint_card_frame(p: &mut cpui::Painter<'_>, theme: &SegalTheme, spec: &Ca
 }
 
 /// Paints a translucent dashed-border ghost preview card for Placement Mode (snapped to 10 px grid).
+#[allow(clippy::too_many_arguments)]
 pub fn paint_ghost_card(
     p: &mut cpui::Painter<'_>,
     theme: &SegalTheme,
@@ -439,7 +468,7 @@ pub fn paint_ghost_card(
             draw_icon(p, (tile.x + tile.w * 0.5, tile.y + tile.h * 0.5), icon_color.alpha(0.85));
         }
         let font = Font::ui((theme.typography.body * zoom).clamp(9.0, 28.0)).weight(FontWeight::SEMIBOLD);
-        let fitted = fit_text_width(p, font, title, (TITLE_W * zoom).max(40.0));
+        let fitted = fit_identifier(p, font, title, (TITLE_W * zoom).max(40.0));
         p.text(font, (at.0 + TITLE_X * zoom, at.1 + 19.0 * zoom), &fitted, palette.text.alpha(0.85));
     }
 }
@@ -459,11 +488,7 @@ fn paint_card_toggle(
     let track_bg = if on { primary.alpha(alpha) } else { canvas_bg.alpha(0.95) };
     let track_border = if on { primary.alpha(alpha) } else { border.alpha(0.85) };
     p.rounded(Rect::new(x, y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, track_border);
-    p.rounded(
-        Rect::new(x + 1.0, y + 1.0, TOGGLE_W - 2.0, TOGGLE_H - 2.0),
-        (TOGGLE_H - 2.0) * 0.5,
-        track_bg,
-    );
+    p.rounded(Rect::new(x + 1.0, y + 1.0, TOGGLE_W - 2.0, TOGGLE_H - 2.0), (TOGGLE_H - 2.0) * 0.5, track_bg);
     let knob_d = 18.0;
     let knob_x = if on { x + TOGGLE_W - knob_d - 3.0 } else { x + 3.0 };
     let knob_y = y + (TOGGLE_H - knob_d) * 0.5;
@@ -486,7 +511,9 @@ fn paint_port_circle(
         PortVisualState::Compatible => (PORT_RADIUS_COMPATIBLE, 1.0, true),
         PortVisualState::KeyboardTarget => (PORT_RADIUS_COMPATIBLE + 1.0, 1.0, true),
         PortVisualState::Incompatible => (PORT_RADIUS, INCOMPATIBLE_PORT_OPACITY, port.connected),
-        PortVisualState::Normal => (PORT_RADIUS, if port.connected { card_alpha.max(0.75) } else { card_alpha }, port.connected),
+        PortVisualState::Normal => {
+            (PORT_RADIUS, if port.connected { card_alpha.max(0.75) } else { card_alpha }, port.connected)
+        }
     };
     let color = port.color.alpha(alpha);
     if port.state == PortVisualState::KeyboardTarget {
@@ -500,11 +527,7 @@ fn paint_port_circle(
     p.rounded(Rect::new(center.0 - r, center.1 - r, r * 2.0, r * 2.0), r, color);
     if !filled {
         let inner_r = (r - 2.4).max(2.0);
-        p.rounded(
-            Rect::new(center.0 - inner_r, center.1 - inner_r, inner_r * 2.0, inner_r * 2.0),
-            inner_r,
-            card_bg,
-        );
+        p.rounded(Rect::new(center.0 - inner_r, center.1 - inner_r, inner_r * 2.0, inner_r * 2.0), inner_r, card_bg);
     }
 }
 
@@ -524,26 +547,25 @@ fn paint_level_meter(p: &mut cpui::Painter<'_>, x: f32, y: f32, level: f32, acti
 
 /// Pixel-measured single-line truncation with ellipsis.
 pub fn fit_text_width(p: &cpui::Painter<'_>, font: Font, s: &str, max_width: f32) -> String {
-    if p.measure(font, s) <= max_width {
-        return s.to_owned();
-    }
-    let ellipsis = "…";
-    let ellipsis_w = p.measure(font, ellipsis);
-    let budget = (max_width - ellipsis_w).max(0.0);
-    let mut end = 0;
-    for (idx, ch) in s.char_indices() {
-        let next = idx + ch.len_utf8();
-        if p.measure(font, &s[..next]) > budget {
-            break;
-        }
-        end = next;
-    }
-    format!("{}{ellipsis}", &s[..end])
+    crate::sentence_prefix(s, max_width, |v| p.measure(font, v))
+}
+
+pub fn fit_identifier(p: &cpui::Painter<'_>, font: Font, s: &str, max_width: f32) -> String {
+    crate::middle_ellipsis(s, max_width, |v| p.measure(font, v))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resizing_moves_ports_and_controls_but_preserves_rows() {
+        for w in [220., 284., 720.] {
+            assert_eq!(port_center_at(w, PortDirection::Out, 1), (w, 123.));
+            assert_eq!(hit_test_at(w, w - 2., 123., 1, 2), CardHitZone::Port { dir: PortDirection::Out, index: 1 });
+            assert_eq!(hit_test_at(w, w - 24., 24., 1, 2), CardHitZone::Toggle);
+        }
+    }
 
     #[test]
     fn card_height_scales_strictly_with_port_rows_only() {
@@ -561,10 +583,7 @@ mod tests {
         assert_eq!(port_center_local(PortDirection::Out, 0), (CARD_WIDTH, 97.0));
         assert_eq!(port_center_local(PortDirection::Out, 1), (CARD_WIDTH, 123.0));
 
-        assert_eq!(
-            hit_test_card(2.0, 97.0, 1, 1),
-            CardHitZone::Port { dir: PortDirection::In, index: 0 }
-        );
+        assert_eq!(hit_test_card(2.0, 97.0, 1, 1), CardHitZone::Port { dir: PortDirection::In, index: 0 });
         assert_eq!(
             hit_test_card(CARD_WIDTH - 2.0, 123.0, 1, 2),
             CardHitZone::Port { dir: PortDirection::Out, index: 1 }
@@ -575,9 +594,6 @@ mod tests {
 
         // When hit radii of two adjacent input ports (y=97 and y=123) overlap at (1, 115),
         // the closer port (index 1, dist 8.1) must win over index 0 (dist 18.0).
-        assert_eq!(
-            hit_test_card(1.0, 115.0, 2, 0),
-            CardHitZone::Port { dir: PortDirection::In, index: 1 }
-        );
+        assert_eq!(hit_test_card(1.0, 115.0, 2, 0), CardHitZone::Port { dir: PortDirection::In, index: 1 });
     }
 }

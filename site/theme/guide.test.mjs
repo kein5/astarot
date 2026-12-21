@@ -10,6 +10,18 @@ import { fileURLToPath } from 'node:url'
 
 const site = 'https://kein5.github.io/astarot/'
 
+// Compare text within each rendered paragraph, row or list item. Keep inline
+// elements from joining the end of one word to the start of another.
+function guideLines(html) {
+  const blocks = html.matchAll(/<(p|tr|li)\b[^>]*>[\s\S]*?<\/\1>/g)
+  return Array.from(blocks, ([block]) => Array.from(block.matchAll(/>([^<>]+)</g), m => m[1]).join(' '))
+}
+
+test('guide text keeps inline labels and table cells separate', () => {
+  const html = '<p>one<strong>two</strong>three</p><tr><td>four</td><td>five</td></tr><li>six</li>'
+  assert.deepEqual(guideLines(html), ['one two three', 'four five', 'six'])
+})
+
 for (const lang of ['en', 'ja']) {
   const root = new URL(`../dist/${lang}/`, import.meta.url)
 
@@ -39,6 +51,24 @@ for (const lang of ['en', 'ja']) {
         assert.ok((await readFile(new URL(`../${path}`, root))).length, path)
       }
       assert.doesNotMatch(attributes, /\sautoplay(?=[\s=>])/i, video)
+    }
+  })
+
+  test(`${lang} mute instructions distinguish 0.8 from development builds`, async () => {
+    const development = lang === 'en' ? /development builds/i : /開発版/
+    const legacy = lang === 'en' ? /top of the main screen/i : /メイン画面の上/
+    const current = lang === 'en' ? /bottom bar/i : /下部バー/
+    for (const file of ['guide/windows-audio', 'guide/troubleshooting', 'features/quick-chat', 'features/tts']) {
+      const html = await readFile(new URL(`${file}.html`, root), 'utf8')
+      const lines = guideLines(html)
+      assert.ok(lines.some(line => development.test(line) && current.test(line)), file)
+      const old = lines.find(line => legacy.test(line) && /mute|ミュート/i.test(line))
+      assert.ok(old, file)
+      if (file === 'guide/windows-audio') {
+        assert.match(old, /0\.8\.0/)
+        assert.match(old, lang === 'en' ? /unrecognized cables/i : /仮想ケーブルと判定できない/)
+      }
+      if (file === 'guide/troubleshooting') assert.ok(lines.some(line => line.includes('0.8.x')))
     }
   })
 

@@ -2146,7 +2146,7 @@ impl App for SettingsApp {
                 .fill()
                 .p(12.0)
                 .gap(6.0)
-                .bg(backdrop)
+                .bg(theme.palette.rail)
                 .children(|ui| {
                     self.talk_frame(ui, false);
                     let ng_cx = NodeGraphContext {
@@ -2163,6 +2163,8 @@ impl App for SettingsApp {
                     let setup = (!dismissed).then(|| self.setup_progress());
                     self.node_graph.guidance(setup, self.io_flow.stop_report);
                     self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+                    self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
+                        .and_then(|controller| controller.backend().core().mic_preview_refusal());
                     if let Some(controller) = &self.realtime {
                         self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
                     }
@@ -2195,11 +2197,7 @@ impl App for SettingsApp {
                             |_| {},
                         );
                         if developer_tools {
-                            ui.text(&settings_file)
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
                         frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2270,11 +2268,7 @@ impl App for SettingsApp {
                         // The menu and the page scroll on their own inside the frame.
                         ui.column().fill().gap(6.0).children(|ui| {
                             if developer_tools {
-                                ui.text(&settings_file)
-                                    .mono()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text)
-                                    .truncate();
+                                segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
                             frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2328,7 +2322,7 @@ impl App for SettingsApp {
                 audience: &graph_audience, width: win_w, height: win_h,
             };
             ui.row().w_fill().px(12.).children(|ui| {
-                if self.node_graph.status_bar(ui, &cx, false, &mut graph_actions) {
+                if self.node_graph.status_bar(ui, &cx, false, false, &mut graph_actions) {
                     open_graph_clicked = true;
                 }
             });
@@ -2442,9 +2436,6 @@ impl App for SettingsApp {
                     self.stop_from_desktop();
                     ui.waker().wake();
                     ui.request_repaint();
-                }
-                NodeGraphAction::StopSpeech => {
-                    stop_speech_clicked = true;
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
@@ -2710,14 +2701,15 @@ impl App for SettingsApp {
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
-            // A panel that is minimized draws nothing and takes no notice: they show here then.
-            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
-            match panel_wait {
-                // Left to the panel for now. Looked at again when its time is up: a panel that
-                // was minimized meanwhile has taken nothing, and the notices then show here.
-                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
-                None => self.show_notices(ui),
-            }
+        }
+        // Leave notices to a recently drawn panel. If it was minimized, settings takes
+        // over. Local notices (including an unsuccessful update) need no core link.
+        if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        } else {
+            self.show_notices(ui, false);
+        }
+        if let Some(link) = self.core_link.clone() {
             self.show_startup_failure(ui, &theme, &link);
         }
 
@@ -3281,6 +3273,9 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
+        for notice in self.notices.take_history() {
+            self.node_graph.notify(notice);
+        }
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
@@ -3397,15 +3392,19 @@ impl SettingsApp {
     /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
-    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+    fn show_notices(&mut self, ui: &mut Ui<'_>, show_success: bool) {
         for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
             if let Some(replaced) = replaces {
                 ui.close_toast(replaced);
             }
+            // A recovery still dismisses the failure in settings. Only the panel
+            // shows a separate success toast.
+            ui.request_repaint();
             let tone = match tone {
                 NoticeTone::Warning => ToastTone::Warning,
                 NoticeTone::Failed => ToastTone::Failed,
-                NoticeTone::Success => ToastTone::Success,
+                NoticeTone::Success if show_success => ToastTone::Success,
+                NoticeTone::Success => continue,
             };
             let shown = toast(ui, tone, text).key(key);
             if sticky {
@@ -3681,7 +3680,7 @@ impl SettingsApp {
         );
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
-        self.show_notices(ui);
+        self.show_notices(ui, true);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
@@ -5087,10 +5086,7 @@ impl SettingsApp {
                         if ui.button(tr!(text::developer::SELECT)).small().aria_label(&name).clicked() {
                             *clicked_row = Some(i);
                         }
-                        ui.text(&self.config_rows[i].display)
-                            .mono()
-                            .text_size(theme.typography.readout)
-                            .truncate();
+                        segal_cpui::identifier_label(ui, ("config", i), &self.config_rows[i].display, cpui::Font::mono(theme.typography.readout), theme.palette.text);
                     });
             });
         *list_response = Some(resp);
@@ -5732,6 +5728,41 @@ mod tests {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         (dir, app)
+    }
+
+    #[test]
+    fn settings_keep_a_sticky_failure_until_recovery_replaces_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, app) = settings_for_test();
+        let mut app = app.with_update_not_installed();
+        let failure = tr!(text::updater::NOT_INSTALLED).to_string();
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(870., 654., 1.).unwrap();
+        let start = Instant::now();
+        let visible = |ctx: &cpui::Context, text: &str| ctx.accessibility().nodes.iter()
+            .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text));
+        let mut draw = |ctx: &mut cpui::Context, app: &mut SettingsApp, ms| {
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        };
+        for ms in (0..=7000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, &failure));
+        app.notices.add(Notice {
+            tone: NoticeTone::Success, key: "recovered".into(), text: "Recovered".into(),
+            sticky: false, replaces: Some("update_not_installed".into()),
+        });
+        for ms in (7050..=7600).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, &failure));
+        assert!(!visible(&ctx, "Recovered"), "settings closes the failure without a success toast");
+        app.notices.add(Notice {
+            tone: NoticeTone::Warning, key: "temporary".into(), text: "Temporary warning".into(),
+            sticky: false, replaces: None,
+        });
+        for ms in (7650..=8200).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, "Temporary warning"));
+        for ms in (8250..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, "Temporary warning"));
     }
 
     #[test]

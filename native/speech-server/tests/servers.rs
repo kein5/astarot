@@ -799,6 +799,24 @@ fn preview_owns_only_its_child_and_releases_it_without_stopping_listening() {
 }
 
 #[test]
+fn preview_reports_only_the_memory_check_that_prevented_start() {
+    use astarot_speech_server::server::PreviewMemoryRefusal::{Insufficient, Unavailable};
+    let minimum = 13_u64 << 29;
+    for (free, reason) in [(json!(null), Some(Unavailable)), (json!(minimum - 1), Some(Insufficient)), (json!(minimum), None)] {
+        let folder = Folder::new();
+        let servers = haas_pair(&folder, 7_u64 << 30, "haas");
+        let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
+        std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
+        let preview = servers.start_preview(1).unwrap();
+        wait_for(|| preview.health().state != State::Preparing);
+        assert_eq!(preview.health().state, if reason.is_some() { State::Failed } else { State::Ready });
+        assert_eq!(preview.memory_refusal(), reason);
+        assert!(servers.binding(Profile::Asr).is_ok());
+        assert!(servers.close(SECOND));
+    }
+}
+
+#[test]
 fn preview_refusals_leave_the_ordinary_server_ready() {
     // 6 GiB sits between the old 5 GiB line and the measured 6.5 GiB one, so it covers
     // the machines that used to start a preview and now keep the ordinary partials.
@@ -811,6 +829,7 @@ fn preview_refusals_leave_the_ordinary_server_ready() {
         wait_for(|| preview.health().state == State::Failed);
         assert!(preview.health().base_url.is_none());
         assert_eq!(folder.0.join("preview.args").exists(), launched);
+        assert_eq!(preview.memory_refusal().is_none(), launched);
         assert!(preview.close(SECOND));
         assert!(servers.binding(Profile::Asr).is_ok());
         assert!(servers.close(SECOND));

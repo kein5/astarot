@@ -283,6 +283,7 @@ pub struct Notices {
     /// The number of the last line read.
     seq: u64,
     waiting: VecDeque<Notice>,
+    history: VecDeque<Notice>,
     /// The start-up's step, 1 to [`STARTUP_STEPS`]; none before its first report.
     startup_step: Option<u8>,
     /// The endpoints of the lines read in the last [`Self::poll`], for a screen that has more
@@ -325,11 +326,19 @@ impl Notices {
     /// Keeps a notice of the app's own until a window takes it.
     pub fn add(&mut self, notice: Notice) {
         // The same notice is not stacked, and one that says an earlier one is over puts it away.
+        // Record failures before a recovery coalesces the live toast, even
+        // when the separate control panel takes the toast first.
+        if self.history.len() == WAITING_MAX { self.history.pop_front(); }
+        self.history.push_back(notice.clone());
         self.waiting.retain(|waiting| waiting.key != notice.key && Some(&waiting.key) != notice.replaces.as_ref());
         if self.waiting.len() == WAITING_MAX {
             self.waiting.pop_front();
         }
         self.waiting.push_back(notice);
+    }
+
+    pub(crate) fn take_history(&mut self) -> impl Iterator<Item = Notice> + '_ {
+        self.history.drain(..)
     }
 
     /// The notices to show now, oldest first. Taken once: the window that takes them shows them.
@@ -441,6 +450,7 @@ mod tests {
 
     #[test]
     fn the_same_notice_is_not_stacked_and_a_recovery_puts_the_failure_away() {
+        let _language = astarot_i18n::testing::use_language("en");
         let mut notices = Notices::new();
         let failure = |reason: &str| notice_of(&push(200, "/run/config_save_failed", json!({ "reason": reason, "path": "c" }))).unwrap();
         notices.add(failure("disk_full"));
@@ -451,6 +461,9 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].tone, NoticeTone::Success);
         assert!(notices.take().is_empty(), "taken once");
+        let history: Vec<_> = notices.take_history().collect();
+        assert_eq!(history, [failure("disk_full"), failure("read_only"), shown[0].clone()]);
+        assert_eq!(notices.take_history().count(), 0);
     }
 
     #[test]

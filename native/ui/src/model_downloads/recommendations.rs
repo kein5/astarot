@@ -37,7 +37,7 @@ impl<'a> Picks<'a> {
             } else {
                 main_page::TRANSCRIPTION_SEND
             };
-            return format!("{} · {reason}", input);
+            return format!("{}\n{reason}", input);
         }
         reason
     }

@@ -218,7 +218,7 @@ impl SwitchRefusal {
             return key.to_string();
         }
         let page = self.page().label().to_string();
-        format!("{} · {}", self.code, tr!(voice_ui::CHECK_SETTINGS, page = page))
+        format!("{}\n{}", self.code, tr!(voice_ui::CHECK_SETTINGS, page = page))
     }
 
     /// The settings page where the user can resolve this refusal.
@@ -1072,7 +1072,7 @@ mod tests {
         let known = SwitchRefusal { feature: Feature::Rvc, code: "rvc_not_ready".into() };
         assert_eq!(known.words(), voice_ui::RVC_NOT_READY.to_string());
         let unknown = SwitchRefusal { feature: Feature::ChatReading, code: "made_up_code".into() };
-        assert!(unknown.words().starts_with("made_up_code · "), "{}", unknown.words());
+        assert!(unknown.words().starts_with("made_up_code\n"), "{}", unknown.words());
         assert!(unknown.words().contains("Chat reading"), "{}", unknown.words());
     }
 

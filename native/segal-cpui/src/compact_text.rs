@@ -67,6 +67,18 @@ pub fn identifier_label(
     font: cpui::Font,
     color: cpui::Color,
 ) -> cpui::Response {
+    identifier_label_with_focus(ui, key, text, font, color).0
+}
+
+/// Also report whether the label participates in keyboard navigation on this pass.
+/// A closed Tab order must include exactly the canvases that can receive focus.
+pub fn identifier_label_with_focus(
+    ui: &mut cpui::Ui<'_>,
+    key: impl std::hash::Hash,
+    text: &str,
+    font: cpui::Font,
+    color: cpui::Color,
+) -> (cpui::Response, bool) {
     ui.key(key, |ui| {
         let clipped = ui.local("clipped", || false);
         let mut next = clipped;
@@ -90,7 +102,7 @@ pub fn identifier_label(
         if next {
             ui.tooltip(&response, text);
         }
-        response
+        (response, clipped)
     })
 }
 #[cfg(test)]

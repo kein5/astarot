@@ -9,7 +9,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Color, Font, FontWeight, Key, Response, Sizing, Ui};
+use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
@@ -202,7 +202,23 @@ pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_ki
     }
 }
 
-/// Shortens a file/model path or catalog filename into a concise readable label.
+pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> bool {
+    if !cfg.populated {
+        return false;
+    }
+    let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
+    match kind {
+        "core.mic" => !cfg.auto_mic_select && unset(&cfg.mic_device),
+        "core.speaker" => !cfg.auto_speaker_select && unset(&cfg.speaker_device),
+        "core.asr" => short_model_label(&cfg.asr_model).is_empty() && cfg.asr_engine.as_deref().is_none_or(str::is_empty),
+        "core.tts.voicevox" => cfg.voicevox_speaker.trim().is_empty(),
+        "core.tts" if cfg.tts_engine.starts_with("voicevox") => cfg.voicevox_speaker.trim().is_empty(),
+        "core.tts" | "core.tts.irodori" => short_model_label(&cfg.irodori_model).is_empty(),
+        _ => false,
+    }
+}
+
+/// Shortens a model path or catalog filename for display.
 fn short_model_label(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -559,36 +575,18 @@ impl AddNodeDialog {
                     .w_fill()
                     .max_w(600.0)
                     .h(480.0)
-                    .bg(theme.palette.rail)
+                    .bg(theme.palette.surface_elevated)
                     .rounded(theme.radii.control + 4.0)
-                    .border(1.0, theme.palette.border)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .children(|ui| {
-                        // Header row.
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.text(&heading)
-                                .text_size(theme.typography.subheading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill()
-                                .truncate();
-                            let close = ui
-                                .button(tr!(ng::INSPECTOR_CLOSE))
-                                .small()
-                                .outline()
-                                .response();
-                            if close.clicked() {
-                                action = Some(AddDialogAction::Close);
-                            }
-                        });
-
-                        // Search box.
-                        let field: Response = ui
-                            .text_input(&mut self.query)
-                            .w_fill()
-                            .placeholder(tr!(ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER))
-                            .aria_label(&heading)
-                            .response();
+                        let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
+                            &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        if close.clicked() {
+                            action = Some(AddDialogAction::Close);
+                        }
+                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
+                            &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
                         if std::mem::take(&mut self.focus_search) {
                             ui.focus(&field);
                         }
@@ -660,37 +658,32 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
     let needs_confirm = requires_consent_kind(kind);
     let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
     let aria = if needs_confirm {
-        format!("{title} ({}) · {desc}", ng::stage2::STATUS_CONFIRM_ARIA)
+        format!("{title} ({})", ng::stage2::STATUS_CONFIRM_ARIA)
     } else {
-        format!("{title} · {desc}")
+        title.clone()
     };
     let palette = theme.palette;
     let radius = theme.radii.control;
     const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
 
+    let hint = format!("{aria}\n{desc}");
     let resp = ui.key(("ng-add-tile", kind), |ui| {
         ui.canvas(Sizing::FILL, 56.0)
             .keys(&TILE_KEYS)
             .aria_role(Role::Button)
             .aria_label(&aria)
+            .aria_description(&desc)
             .rounded(radius)
             .paint(move |p| {
                 let (w, h) = p.size();
                 let hovered = p.response().hovered();
                 let focused = p.response().focused();
-                let border = if focused {
-                    palette.focus
-                } else if hovered {
-                    palette.primary
-                } else {
-                    palette.border
-                };
-                let bg = if hovered { palette.surface_elevated } else { palette.surface };
-                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
-                p.rounded(cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)), (radius - 1.0).max(0.0), bg);
-
-                // Icon tile (32×32).
-                p.rounded(cpui::Rect::new(10.0, 12.0, 32.0, 32.0), 9.0, icon_color.alpha(0.16));
+                if focused {
+                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
+                }
+                let bg = if p.response().pressed() { palette.primary_active }
+                    else if hovered { palette.secondary_hover } else { palette.surface_elevated };
+                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
                 draw_kind_icon(p, glyph, (26.0, 28.0), icon_color);
 
                 // Optional confirm pill at top-right.
@@ -708,7 +701,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
 
                 let text_x = 50.0;
                 let max_title_w = (w - text_x - 10.0 - badge_reserve).max(40.0);
-                let fitted_title = fit_text_width(p, title_font, &title, max_title_w);
+                let fitted_title = segal_cpui::node_card::fit_identifier(p, title_font, &title, max_title_w);
                 p.text(title_font, (text_x, 10.0), &fitted_title, palette.text);
 
                 let max_desc_w = (w - text_x - 10.0).max(40.0);
@@ -716,6 +709,7 @@ fn render_palette_kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &'static 
                 p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
             })
     });
+    ui.tooltip(&resp, &hint);
     resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
 
@@ -937,33 +931,20 @@ impl TemplateDialog {
                     .w_fill()
                     .max_w(560.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
                     .h_fill().max_h(540.0 * (theme.ui_scaling_percent as f32 / 100.0).max(1.0))
-                    .bg(theme.palette.rail)
+                    .bg(theme.palette.surface_elevated)
                     .rounded(theme.radii.control + 4.0)
-                    .border(1.0, theme.palette.border)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
                     .children(|ui| {
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.text(tr!(ng::stage2::TEMPLATE_DIALOG_TITLE))
-                                .text_size(theme.typography.subheading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .w_fill()
-                                .truncate();
-                            let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                            if close.clicked() {
-                                action = Some(TemplateDialogAction::Close);
-                            }
-                        });
-
+                        let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
+                            &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        if close.clicked() {
+                            action = Some(TemplateDialogAction::Close);
+                        }
                         ui.text(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                        let field = ui
-                            .text_input(&mut self.name)
-                            .w_fill()
-                            .placeholder(tr!(ng::stage2::TEMPLATE_NAME_PLACEHOLDER))
-                            .aria_label(tr!(ng::stage2::TEMPLATE_NAME_LABEL))
-                            .response();
+                            .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.name,
+                            &ng::stage2::TEMPLATE_NAME_LABEL.to_string(), &ng::stage2::TEMPLATE_NAME_PLACEHOLDER.to_string());
                         if std::mem::take(&mut self.focus_name) {
                             ui.focus(&field);
                         }
@@ -977,47 +958,41 @@ impl TemplateDialog {
                                     let is_sel = self.selected == tpl;
                                     let title = template_name(tpl);
                                     let flow = template_flow(tpl);
-                                    let aria = format!("{title} · {flow}");
                                     let palette = theme.palette;
                                     let radius = theme.radii.control;
                                     const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
                                     let title_sz = theme.typography.body;
                                     let flow_sz = theme.typography.description;
                                     let (flow_y, row_height) = template_layout(title_sz, flow_sz);
+                                    let hint = format!("{title}\n{flow}");
                                     let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
                                         ui.canvas(Sizing::FILL, row_height)
                                             .keys(&TPL_ROW_KEYS)
                                             .aria_role(Role::Button)
-                                            .aria_label(&aria)
+                                            .aria_label(&title)
+                                            .aria_description(&flow)
                                             .rounded(radius)
                                             .paint(move |p| {
                                                 let (w, h) = p.size();
                                                 let hovered = p.response().hovered();
                                                 let focused = p.response().focused();
-                                                let border = if focused {
-                                                    palette.focus
-                                                } else if is_sel {
-                                                    palette.primary
-                                                } else if hovered {
-                                                    palette.field_border
-                                                } else {
-                                                    palette.border
-                                                };
-                                                p.rounded(cpui::Rect::new(0.0, 0.0, w, h), radius, border);
-                                                let inner = cpui::Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
-                                                let inner_r = (radius - 1.0).max(0.0);
-                                                p.rounded(inner, inner_r, if hovered { palette.surface_elevated } else { palette.surface });
-                                                if is_sel {
-                                                    p.rounded(inner, inner_r, palette.primary.alpha(0.18));
+                                                if focused {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
                                                 }
+                                                let bg = if p.response().pressed() { palette.primary_active }
+                                                    else if hovered { palette.secondary_hover }
+                                                    else if is_sel { palette.selected } else { palette.surface_elevated };
+                                                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
+                                                if is_sel { p.rounded(cpui::Rect::new(4., 8., 3., h - 16.), 1.5, palette.primary); }
                                                 let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
                                                 let ff = Font::ui(flow_sz);
-                                                let t_fit = fit_text_width(p, tf, &title, (w - 24.0).max(40.0));
+                                                let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
                                                 let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
                                                 p.text(tf, (12.0, 8.0), &t_fit, palette.text);
                                                 p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
                                             })
                                     });
+                                    ui.tooltip(&resp, &hint);
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && ui.input().preedit.is_empty()
@@ -1052,15 +1027,11 @@ impl TemplateDialog {
                             !trimmed_name.is_empty() && name_error.is_none() && ui.input().preedit.is_empty();
                         // Keep a second press away from the setup and workflow switches underneath.
                         ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
-                            let cancel = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                            if cancel.clicked() {
-                                action = Some(TemplateDialogAction::Close);
-                            }
                             let create = ui
                                 .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
                                 .small()
                                 .when(can_create, |b| b.primary())
-                                .when(!can_create, |b| b.outline())
+                                .when(!can_create, |b| b.ghost())
                                 .disabled(!can_create)
                                 .response();
                             if (create.clicked() || (field.submitted() && can_create)) && can_create {

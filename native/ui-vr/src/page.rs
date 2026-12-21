@@ -90,7 +90,7 @@ impl App for VrPage {
                     .items_center()
                     .children(|ui| {
                         ui.text(text::WINDOW_LOG).text_size(24.).text_color(palette.text);
-                        ui.text(&self.project).w_fill().truncate().text_size(20.).text_color(palette.text);
+                        segal_cpui::identifier_label(ui,"project",&self.project,cpui::Font::ui(20.),palette.text);
                         let mut theme = ui.theme();
                         theme.control_height = PANEL_TITLE_BAR_PX as f32;
                         if let Some(id) = self.saving {

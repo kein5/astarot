@@ -6,10 +6,9 @@
 //! define the canonical row and layout grammar for ASTAROT:
 //! 1. **Single right-aligned control column**: toggles, segmented groups, buttons, and
 //!    read-only values all flush to the same right edge inside each section card.
-//! 2. **Single-line item names**: labels never wrap to two lines (`.truncate()` with
-//!    clean horizontal space allocation).
-//! 3. **Single-line descriptions**: optional muted subtitle capped to one line; safety
-//!    and consent notices stay visible at the top and are never hidden in tooltips.
+//! 2. **Item names**: labels can wrap inside the space left by the control.
+//! 3. **Descriptions**: secondary text can wrap. Safety and consent notices
+//!    stay visible at the top and are never hidden in tooltips.
 //! 4. **Readable max-width**: bottom/wide drawers cap content to [`INSPECTOR_MAX_CONTENT_WIDTH`]
 //!    while contracting cleanly to narrow and VR overlay widths.
 //! 5. **Consistent button & input placement**: row-level standalone buttons and button
@@ -84,8 +83,7 @@ impl<'a> InspectorRowLayout<'a> {
                     .text_size(self.theme.typography.description)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.theme.palette.secondary_text)
-                    .w_fill()
-                    .truncate();
+                    .w_fill();
                 ui.column()
                     .w_fill()
                     .bg(self.theme.palette.surface)
@@ -119,12 +117,10 @@ impl<'a> InspectorRowLayout<'a> {
                 ui.text(label)
                     .w_fill()
                     .text_size(self.theme.typography.body)
-                    .text_color(self.theme.palette.text)
-                    .truncate();
+                    .text_color(self.theme.palette.text);
                 ui.text(value)
                     .text_size(self.theme.typography.description)
-                    .text_color(self.theme.palette.secondary_text)
-                    .truncate();
+                    .text_color(self.theme.palette.secondary_text);
             });
     }
 
@@ -148,14 +144,12 @@ impl<'a> InspectorRowLayout<'a> {
                     ui.text(label)
                         .w_fill()
                         .text_size(self.theme.typography.body)
-                        .text_color(self.theme.palette.text)
-                        .truncate();
+                        .text_color(self.theme.palette.text);
                     if let Some(sub) = subtitle {
                         ui.text(sub)
                             .w_fill()
                             .text_size(self.theme.typography.description)
-                            .text_color(self.theme.palette.secondary_text)
-                            .truncate();
+                            .text_color(self.theme.palette.secondary_text);
                     }
                 });
                 control(ui);
@@ -271,7 +265,7 @@ pub(super) fn show_inspector(
         .fill()
         .p(theme.spacing.small)
         .gap(theme.spacing.small)
-        .bg(theme.palette.rail)
+        .bg(theme.palette.surface_elevated)
         .children(|ui| {
             // 1. Heading row: title + kind/description subtitle + toggle + Close button (flush right).
             ui.row()
@@ -284,14 +278,12 @@ pub(super) fn show_inspector(
                         ui.text(&heading)
                             .text_size(theme.typography.subheading)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .w_fill()
-                            .truncate();
+                            .w_fill();
                         let sub = kind_description(&meta.kind);
                         ui.text(&sub)
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.secondary_text)
-                            .w_fill()
-                            .truncate();
+                            .w_fill();
                     });
                     let mut node_on = meta.enabled;
                     let toggle_resp = scaled_switch(

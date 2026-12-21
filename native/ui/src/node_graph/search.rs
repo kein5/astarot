@@ -39,6 +39,8 @@ pub struct NodeMeta {
     pub destination: String,
     pub summary: String,
     pub status_line: String,
+    /// A stopped node can still need attention. Never infer this from localized text.
+    pub(super) attention: Option<String>,
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
@@ -48,6 +50,23 @@ pub struct NodeMeta {
     pub route_id: Option<&'static str>,
     pub settings_page: Option<PageId>,
     pub search_blob: String,
+}
+
+impl NodeMeta {
+    /// The compact face is independent of the full search, tooltip and AccessKit text.
+    pub(super) fn face(&self) -> (super::card_frame::CardStatusTone, &str) {
+        use super::card_frame::CardStatusTone;
+        match self.card_state {
+            NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
+                if let Some(reason) = &self.attention {
+                    (CardStatusTone::Warning, reason)
+                } else {
+                    (CardStatusTone::Inactive, "")
+                }
+            }
+            state => (state.tone(), &self.status_line),
+        }
+    }
 }
 
 /// Normalizes text using NFKC and lowercase folding (matching `settings_frame/search.rs`).
@@ -199,12 +218,23 @@ fn describe_node(
     } else {
         NodeCardState::Running
     };
-    let status_line = if !enabled && node.kind == "core.chatbox" && !node.consent_confirmed() {
+    let needs_confirm = requires_consent_kind(&node.kind);
+    // Plugin grants are local to the device. Panel::decorate supplies their failures.
+    let pending = needs_confirm && node.kind != "core.plugin" && !node.consent_confirmed();
+    let attention = if pending {
+        Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if super::catalog::missing_setup(&node.kind, config_summary) {
+        Some(summary.clone())
+    } else {
+        None
+    };
+    let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
+    } else if card_state == NodeCardState::Running {
+        format!("{}  {summary}", ng::STATE_RUNNING)
     } else {
         format_card_status_line(&node.kind, card_state, &summary)
     };
-    let needs_confirm = requires_consent_kind(&node.kind);
 
     let (in_ports, out_ports) = ports_for_kind(&node.kind);
     let primary_port = out_ports
@@ -230,6 +260,7 @@ fn describe_node(
         destination,
         summary,
         status_line,
+        attention,
         level: None,
         card_state,
         needs_confirm,
@@ -350,7 +381,8 @@ impl SearchPanel {
         rect: cpui::Rect,
     ) -> Option<SearchAction> {
         let scale = theme.ui_scaling_percent as f32 / 100.;
-        let inline = rect.h < 170. * scale;
+        // Keep three full-height rows when a wide, shallow drawer can share its header.
+        let inline = rect.h < 170. * scale || (rect.w >= 400. * scale && rect.h < 200. * scale);
         let condensed = inline && rect.w < 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else { theme.spacing.small };
@@ -369,7 +401,7 @@ impl SearchPanel {
             .px(theme.spacing.small)
             .py(gap)
             .gap(gap)
-            .bg(theme.palette.rail)
+            .bg(theme.palette.surface_elevated)
             .children(|ui| {
                 let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
@@ -392,22 +424,22 @@ impl SearchPanel {
                         *action = Some(SearchAction::Close);
                     }
                 };
-                let close = |ui: &mut Ui<'_>| ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                let close = |ui: &mut Ui<'_>| ui.button(tr!(ng::INSPECTOR_CLOSE)).small().ghost().response();
                 if !inline {
-                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                        if stacked {
+                    if !stacked {
+                        let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::SEARCH_LIST.to_string(),
+                            &tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
+                        track_close(ui, close, &mut action);
+                    } else {
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                             ui.column().w_fill().children(|ui| {
                                 title(ui);
                                 count(ui);
                             });
-                        } else {
-                            title(ui);
-                            ui.column().w_fill().children(|_| {});
-                            count(ui);
-                        }
-                        let button = close(ui);
-                        track_close(ui, button, &mut action);
-                    });
+                            let button = close(ui);
+                            track_close(ui, button, &mut action);
+                        });
+                    }
                 }
                 // CPUI stores Undo by widget ID. Keep the same keyed row and input
                 // even when the title and controls move onto the input row.
@@ -415,6 +447,10 @@ impl SearchPanel {
                     ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                         if inline && !condensed { title(ui); }
                         let field = ui.key("query", |ui| {
+                            if !inline && !stacked {
+                                return segal_cpui::compact_controls::list_input(ui, &mut self.query,
+                                    &ng::SEARCH_LIST.to_string(), &ng::SEARCH_PLACEHOLDER.to_string());
+                            }
                             let field = ui.text_input(&mut self.query)
                                 .w_fill()
                                 .placeholder(if stacked || inline {
@@ -496,21 +532,11 @@ impl SearchPanel {
                     let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
-                            .bg(theme.palette.surface)
-                            .rounded(theme.radii.control)
-                            .border(1.0, theme.palette.border)
                             .py(2.0)
-                            .gap(0.0)
+                            .gap(1.0)
                             .children(|ui| {
                                 const ROW_KEYS: [CpuiKey; 2] = [CpuiKey::Enter, CpuiKey::Space];
                                 for (idx, meta) in matches.iter().enumerate() {
-                                    if idx > 0 {
-                                        ui.row()
-                                            .w_fill()
-                                            .h(1.0)
-                                            .bg(theme.palette.border)
-                                            .children(|_| {});
-                                    }
                                     let is_highlighted = idx == self.highlight;
                                     let is_selected = selected_id == Some(meta.id.as_str());
                                     let state_word = if meta.enabled {
@@ -518,7 +544,8 @@ impl SearchPanel {
                                     } else {
                                         ng::STATUS_OFF.to_string()
                                     };
-                                    let display_title = if meta.title.contains(&meta.destination) {
+                                    let separate = !meta.title.contains(&meta.destination);
+                                    let display_title = if !separate {
                                         meta.title.clone()
                                     } else {
                                         format!("{} → {}", meta.title, meta.destination)
@@ -538,7 +565,14 @@ impl SearchPanel {
                                             .aria_label(&aria)
                                             .paint(move |p| {
                                                 let (w, h) = p.size();
-                                                if is_selected || is_highlighted {
+                                                if p.response().focused() {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), 5., palette.focus);
+                                                    p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), 4., palette.surface_elevated);
+                                                }
+                                                if p.response().pressed() || p.response().hovered() {
+                                                    p.rounded(cpui::Rect::new(0., 0., w, h), 5.,
+                                                        if p.response().pressed() { palette.primary_active } else { palette.secondary_hover });
+                                                } else if is_selected || is_highlighted {
                                                     p.rect(
                                                         cpui::Rect::new(0.0, 0.0, w, h),
                                                         palette.primary.alpha(if is_selected { 0.24 } else { 0.14 }),
@@ -557,21 +591,11 @@ impl SearchPanel {
                                                 let pill_h = 20.0 * scale.max(1.);
                                                 let pill_x = (w - 10.0 - pill_w).max(80.0);
                                                 let pill_y = (h - pill_h) * 0.5;
-                                                let pill_bg = if enabled {
-                                                    palette.primary.alpha(0.18)
-                                                } else {
-                                                    palette.canvas
-                                                };
                                                 let pill_fg = if enabled {
                                                     palette.text
                                                 } else {
                                                     palette.secondary_text
                                                 };
-                                                p.rounded(
-                                                    cpui::Rect::new(pill_x, pill_y, pill_w, pill_h),
-                                                    4.0,
-                                                    pill_bg,
-                                                );
                                                 p.text(
                                                     state_font,
                                                     (pill_x + 7.0, pill_y + (pill_h - desc_sz) * 0.5 - 1.0),
@@ -584,7 +608,19 @@ impl SearchPanel {
 
                                                 let title_x = 18.0 + p.measure(num_font, &number_str).ceil();
                                                 let max_title_w = (pill_x - title_x - 8.0).max(24.0);
-                                                let fitted = fit_single_line(p, title_font, &display_title, max_title_w);
+                                                let fitted = if separate && p.measure(title_font,&display_title) > max_title_w {
+                                                    let divider = " → ";
+                                                    let space = max_title_w - p.measure(title_font,divider);
+                                                    let target = fit_single_line(p,title_font,&meta.destination,space * 0.36);
+                                                    let name = fit_single_line(p,title_font,&meta.title,space - p.measure(title_font,&target));
+                                                    if target.is_empty() || target == "…" || name == "…" || name.is_empty() {
+                                                        fit_single_line(p,title_font,&meta.title,max_title_w)
+                                                    } else {
+                                                        format!("{name}{divider}{target}")
+                                                    }
+                                                } else {
+                                                    fit_single_line(p, title_font, &display_title, max_title_w)
+                                                };
                                                 let title_y = (h - body_sz) * 0.5 - 1.0;
                                                 p.text(
                                                     title_font,
@@ -595,9 +631,7 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    if !inline && !stacked {
-                                        ui.tooltip(&resp, &aria);
-                                    }
+                                    ui.tooltip(&resp, &aria);
                                     if resp.focused() {
                                         focused_row = Some(idx);
                                     }
@@ -673,21 +707,7 @@ impl SearchPanel {
 }
 
 fn fit_single_line(p: &mut cpui::Painter<'_>, font: Font, text: &str, max_width: f32) -> String {
-    if p.measure(font, text) <= max_width {
-        return text.to_owned();
-    }
-    let ellipsis = "…";
-    let ellipsis_w = p.measure(font, ellipsis);
-    let budget = (max_width - ellipsis_w).max(0.0);
-    let mut end = 0;
-    for (idx, ch) in text.char_indices() {
-        let next_end = idx + ch.len_utf8();
-        if p.measure(font, &text[..next_end]) > budget {
-            break;
-        }
-        end = next_end;
-    }
-    format!("{}{ellipsis}", &text[..end])
+    segal_cpui::middle_ellipsis(text, max_width, |v| p.measure(font, v))
 }
 
 #[cfg(test)]
@@ -710,6 +730,34 @@ mod tests {
         };
         let config = Config::open_with(env, MemoryStore::new());
         Project::from_config(&config)
+    }
+
+    #[test]
+    fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        use super::super::card_frame::CardStatusTone;
+        let project = sample_project();
+        let mut cards = build_node_catalog(&project);
+        let chat = cards.iter().find(|m| m.kind == "core.chatbox").unwrap();
+        assert!(chat.attention.is_some());
+        let m = &mut cards[0];
+        m.attention = None;
+        for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
+            m.card_state = state;
+            assert_eq!(m.face(), (CardStatusTone::Inactive, ""));
+            assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
+        }
+        m.attention = Some("reason".into());
+        assert_eq!(m.face(), (CardStatusTone::Warning, "reason"));
+        m.attention = None;
+        for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
+            m.card_state = state;
+            assert_eq!(m.face(), (state.tone(), m.status_line.as_str()));
+        }
+        let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
+        assert!(super::super::catalog::missing_setup("core.asr", &cfg));
+        cfg.asr_engine = Some("local".into());
+        assert!(!super::super::catalog::missing_setup("core.asr", &cfg));
     }
 
     #[test]

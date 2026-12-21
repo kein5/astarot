@@ -3,6 +3,13 @@
 mod preview;
 pub use preview::PreviewServer;
 
+/// Only an admission refusal, never a failure of the ordinary recognizer or a later launch error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewMemoryRefusal {
+    Unavailable,
+    Insufficient,
+}
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -251,6 +258,7 @@ impl Done {
 }
 
 struct Shared {
+    preview_refusal: Option<PreviewMemoryRefusal>,
     preview_device: Option<String>,
     preview: Option<Arc<SpeechServer>>,
     health: Health,
@@ -302,6 +310,7 @@ impl SpeechServer {
 
     fn with_preview_device(profile: Profile, options: StartOptions, launch: Launch, hooks: Hooks, streaming: Option<String>) -> Self {
         let shared = Shared {
+            preview_refusal: None,
             preview_device: None,
             preview: None,
             health: Health::stopped(),
@@ -846,7 +855,13 @@ impl Inner {
                 }
                 let rows = self.preview_devices(&binary).unwrap_or_default();
                 if self.stopping() { return Ok(()); }
-                preview::check_memory(&rows, device).map_err(|code| Failure::new(code, LAUNCH, "preview_gpu_memory"))?;
+                preview::check_memory(&rows, device).map_err(|code| {
+                    self.shared.lock().unwrap().preview_refusal = Some(match code {
+                        Code::SpeechServerOutOfMemory => PreviewMemoryRefusal::Insufficient,
+                        _ => PreviewMemoryRefusal::Unavailable,
+                    });
+                    Failure::new(code, LAUNCH, "preview_gpu_memory")
+                })?;
             }
             Ok(self.watch(binary, deadline, &mut warm, &mut lines)?)
         }));

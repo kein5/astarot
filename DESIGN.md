@@ -211,6 +211,22 @@ The route window (#1077) is the VR panel's place to turn where each input goes. 
 
 ## Layout
 
+Separate the sidebar and graph with space over a darker background. Reserve outlines for interaction states. Keep the notification history in memory. Record failures before a recovery replaces a live notice. Show the age of each entry and allow filtering without moving Stop.
+
+Keep the graph commands in groups on one line when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. Keep the stop square at the far right of the status bar. Zoom, notifications and the existing ASTAROT output mute share the bar. Mute sits next to Stop and can affect the virtual microphone. Its intent persists separately from workflows. Keep Duplicate in the graph toolbar and reserve no space there for speech controls. Leave the idle output area blank and keep its status accessible to screen readers. Keep the controls in place when routes or warnings appear. The notification panel overlays the graph and leaves Stop available. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
+
+Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
+
+Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
+
+Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+
+Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
+
+An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
+
+Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
+
 The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans, the draft and its destinations in one column. Each route shows its endpoints in words and has separate controls for the output and its translation. The VR log keeps the plan and Stop all above the scrolling captions.
 
 The file controls list each input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
@@ -474,6 +490,22 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 経路のウィンドウ（#1077）は、入力の行き先をVRの中で切り替える場所です。「全部止める」を左上の先頭に置き、ウィンドウでいちばん広い部品にします。見た目は上部バーの停止と同じ（赤い文字と縁、止めるものがない間は半分の濃さ）で、ロックしません。同じ段にプリセットが続き、今の経路と同じものを押した形で描きます。名前は切り替える経路から付けます（「翻訳の経路」など）。ボタンの名前だけで経路を切り替えることが分かるので、見出しは置かず、ウィンドウが収まる高さを保ちます。スクリーンリーダーには、まとまりを「経路をまとめて切り替え」と伝えます（#1077、2026-12-04の決定）。用途別プリセット（#554）とIDは同じですが、あちらは表示を選ぶだけで機能を切り替えません。その下は、左が送るもの、右が受け取るものです。それぞれの見出しは言語の組み合わせで、押すと言語のウィンドウを開きます。左右の中では、経路を入力ごとにまとめ、入力の名前を小さな見出しとアイコンで示します。経路は1行です。先に翻訳の小さなスイッチ（翻訳のアイコンの四角。経路が翻訳を受け取る間はライラック、経路がオフの間は薄く描く）、次に矢印、最後に出力のアイコンと名前と経路のスイッチを置きます。この出力の部分全体が経路を切り替えます。こうして、経路を左から右へ流れる順に読めます。オンにできない経路は、名前の下の1行で理由を伝えます。準備が足りなければ「未準備」（何が足りないかはPCの設定が伝える）、この版にない出力なら「未対応」です。受け取る側の下端の1行には、出力の音量を置きます（#1837）。読み上げとボイスチェンジャーの音量を横に並べ、それぞれ出力の印（経路の行と同じ）と「小」「中」「大」で示し、使っている段をライラックにします。名前は印で示し、スクリーンリーダーにはまとまりの名前（「読み上げの音量」など）で伝えます。1行にまとめるのは、設定中の1行が出てもウィンドウが収まるようにするためです。音量は何も始めないので、ロックしません。行の高さは56pxで、ウィンドウはポップアップの場所にスクロールなしで収めます（tests/integration/vrRoutesWindow.spec.tsで測ります）。
 
 ## レイアウト
+
+暗い下地に余白を設けて一覧とグラフを分けます。輪郭は操作中の状態を示すときに使います。復旧の通知で失敗の表示を置き換える前に、失敗をメモリ上の履歴に残します。届いてからの時間を表示し、検索中も停止の位置を保ちます。
+
+幅が足りるときはグラフの操作を用途ごとにまとめて横に並べます。選択中は地に色を付けます。マウスが乗ると薄い色が付きます。キーボードのフォーカスには輪郭を付けます。下部バーにはズームと通知を置き、停止の隣に既存の音声出力ミュートを置きます。仮想マイクへの音声も対象になるため、ミュートの設定はワークフローとは別に保存します。グラフの上部には複製を残し、音声操作のための空白は置きません。出力がないときは表示欄を空け、読み上げには状態を残します。出力先や警告が現れても操作の位置は変えません。右端の停止は通知を開いても押せます。同意の確認や失敗の説明と期限付きの取り消しは操作した場所に残します。
+
+GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
+
+サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
+
+100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+
+どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
+
+停止中のノードには淡い輪を描きます。読み上げ名とツールチップには状態を残します。稼働中は四角と文字で示します。異常、準備不足、同意待ちには感嘆符と理由を出します。
+
+長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
 
 CPUIのコントロールパネルでは、音声の操作欄に適用中の計画と「すべて停止」を表示します。「入力と出力」では、計画の一覧、下書き、出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文のスイッチを分けます。VRでは、ログをスクロールしても計画と「すべて停止」が上部に残ります。
 

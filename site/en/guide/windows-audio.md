@@ -41,7 +41,9 @@ If "Input to forward" for the voice changer is "CABLE Output", it does not start
 
 ## Mute
 
-"Mute ASTAROT's audio output" at the top of the main screen stops speech and the voice changer together, plus the Talk AI's spoken answer when the output device's name is recognized as a virtual cable (unrecognized cable names and Talk AI answers played on your headphones or speakers continue). While it is on, the app plays silence into the cable.
+**0.8.0** At the top of the main screen, "Mute ASTAROT's audio output" stops speech and the voice changer. It also silences Talk AI replies if ASTAROT recognizes the output name as a virtual cable. Replies still play through unrecognized cables, headphones or speakers. While muted, ASTAROT sends silence to the recognized cable.
+
+**Development builds** In the workflow editor, select the speaker button next to "Stop all" in the bottom bar. "Mute ASTAROT's audio output" mutes speech, converted voice and Talk AI answers on all Windows outputs, including headphones and speakers. Microphone recognition continues.
 
 ## Check with a test sound
 

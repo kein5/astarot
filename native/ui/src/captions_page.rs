@@ -277,7 +277,7 @@ impl CaptionsPage {
         page.advanced(ui, |ui, page| {
             if !in_sight {
                 // Used on the desktop alone: what belongs to the headset is kept here.
-                let kept = [text::vr_fold::TITLE.to_string(), text::vr_fold::STATUS.to_string()].join(" · ");
+                let kept = [text::vr_fold::TITLE.to_string(), text::vr_fold::STATUS.to_string()].join("\n");
                 status_readout(ui, theme, ReadoutTone::Info, &kept);
                 self.headset(ui, theme, page, config, link);
             }

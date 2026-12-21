@@ -245,7 +245,8 @@ impl ControlPanel {
                     }
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());
-                        ui.text(tr!(flow_text::ACTIVE_PROJECT, name = name)).w_fill().truncate();
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, "active-project", &tr!(flow_text::ACTIVE_PROJECT, name = name).to_string(), cpui::Font::ui(ui.theme().font_size),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         let active = view.recording || view.saving.is_some() || cx.voice.stop_offered()
                             || cx.switches.iter().any(|s| s.on || s.pending)
                             || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
@@ -838,7 +839,8 @@ impl ControlPanel {
                 }
                 GpuView::Rows(rows) => {
                     for gpu in rows {
-                        ui.text(&gpu.name).w_fill().text_size(small).truncate();
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, ("gpu",&gpu.name), &gpu.name, cpui::Font::ui(small),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         if let Some(share) = gpu.share {
                             level_meter(ui, theme, share);
                         }
@@ -979,7 +981,7 @@ impl ControlPanel {
         }
         let mut row = |ui: &mut Ui<'_>, stops: &mut TabStops, name: String, on: bool, disabled: bool, action: PanelAction| {
             ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
-                ui.text(&name).w_fill().text_size(theme.typography.body).truncate();
+                ui.text(&name).w_fill().text_size(theme.typography.body);
                 let mut shown = on;
                 let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true, ..SwitchOptions::default() });
                 if !disabled {
@@ -1024,14 +1026,14 @@ impl ControlPanel {
         };
         ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
-                ui.text(&name).text_size(theme.typography.body).truncate();
+                ui.text(&name).w_fill().text_size(theme.typography.body);
                 if let Some(status) = &status {
-                    ui.text(status).text_size(theme.typography.description).text_color(theme.palette.secondary_text).truncate();
+                    ui.text(status).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+                if let Some(level) = switch.level {
+                    level_meter(ui, theme, level);
                 }
             });
-            if let Some(level) = switch.level {
-                level_meter(ui, theme, level);
-            }
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;
@@ -1219,11 +1221,11 @@ fn flow_lane(ui: &mut Ui<'_>, theme: &SegalTheme, lane: &LaneView) {
             return;
         };
         if let Some(latest) = &lane.latest {
-            ui.text(latest).w_fill().text_size(small).truncate();
+            ui.text(latest).w_fill().text_size(small);
         }
         let time = |ui: &mut Ui<'_>, label: &str, value: &str| {
             ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(label).w_fill().text_size(small).truncate();
+                ui.text(label).w_fill().text_size(small);
                 ui.text(value).text_size(small);
             });
         };
