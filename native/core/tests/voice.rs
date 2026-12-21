@@ -608,14 +608,14 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
     assert_eq!(route["notice"], "managed_route_renamed", "{route}");
     assert_eq!(route["requested_muted"], true);
     assert!(*gate.source_muted.lock().unwrap());
-    eventually("the notice is kept for the next start", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == true);
+    assert_eq!(run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"], true, "the notice is kept for the next start as soon as the old units stopped");
     assert!(run.process_log().contains("[voice] the managed route retired its legacy units"));
     // Closing it answers with the route, without the notice, and saves that.
     let closed = run.ui.ok("/set/disable/managed_route_rename_notice", None);
     assert!(closed.get("notice").is_none(), "{closed}");
     assert_eq!(closed["managed"], true);
     assert!(run.ui.ok("/get/data/voice_route", None).get("notice").is_none());
-    eventually("the closed notice is saved", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == false);
+    assert_eq!(run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"], false, "the closed notice is saved before the answer");
     run.ui.stop();
 }
 
