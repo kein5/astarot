@@ -215,11 +215,39 @@ pub const PORT_TEXT_COLOR: Color = Color::hex(0xa78bfa);
 /// Active green status dot color.
 pub const STATUS_ACTIVE_GREEN: Color = Color::hex(0x34d399);
 
+/// Paint-only feedback. The enclosing UI must be keyed by node ID.
+#[derive(Clone, Copy, Debug)]
+pub struct CardFeedback {
+    hover: f32,
+    selection: f32,
+    toggle: f32,
+}
+
+impl CardFeedback {
+    pub fn sample(ui: &mut cpui::Ui<'_>, selected: bool, on: bool) -> Self {
+        // Canvas reports hover inside paint, where only Painter is available.
+        let hovered = ui.local("card-hover", || false);
+        Self {
+            hover: ui.animate("hover", f32::from(hovered)),
+            selection: ui.animate("selection", f32::from(selected)),
+            toggle: ui.animate("toggle", f32::from(on)),
+        }
+    }
+
+    pub fn observe_hover(ui: &mut cpui::Ui<'_>, hovered: bool) {
+        let previous = ui.local_mut("card-hover", || false, |old| std::mem::replace(old, hovered));
+        if previous != hovered && ui.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+            ui.request_repaint();
+        }
+    }
+}
+
 /// Paints a full 3-tier node card inside its `CARD_WIDGET_WIDTH × card_height` canvas.
 pub fn paint_card_frame(
     p: &mut cpui::Painter<'_>,
     theme: &SegalTheme,
     spec: &CardFrameSpec<'_>,
+    feedback: CardFeedback,
     draw_icon: impl FnOnce(&mut cpui::Painter<'_>, (f32, f32), Color),
 ) {
     let width = spec.width;
@@ -230,31 +258,26 @@ pub fn paint_card_frame(
     let card_rect = Rect::new(ox, 0.0, width, h);
     let content_alpha = if spec.inactive_dimmed { INACTIVE_OPACITY } else { 1.0 };
 
-    // Outer 2 px selection halo ring when selected or multi-selected.
-    if spec.selected || spec.multi_selected {
-        let ring_color = palette.primary.alpha(if spec.selected { 0.34 } else { 0.24 });
+    // Focus, the resize grip and the switch colors always reflect the current state.
+    let hover = if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+        feedback.hover
+    } else {
+        f32::from(spec.hovered)
+    };
+    let selection = feedback.selection;
+    let halo = (0.34 * selection).max(if spec.multi_selected { 0.24 } else { 0. });
+    if halo > 0. {
         let ring = Rect::new(ox - 2.0, 0.0, width + 4.0, h);
-        p.rounded(ring, CARD_RADIUS + 1.5, ring_color);
+        p.rounded(ring, CARD_RADIUS + 1.5, palette.primary.alpha(halo));
     }
 
-    // Card border + inner fill.
-    let border_color = if spec.focused {
-        palette.focus
-    } else if spec.selected || spec.multi_selected {
-        palette.primary
-    } else if spec.hovered {
-        palette.field_border
+    let outline = if spec.multi_selected { 1. } else { selection };
+    let (border_color, border_w) = if spec.focused {
+        (palette.focus, 2.)
     } else {
-        palette.border
+        (palette.field_border.mix(palette.primary, outline), hover.max(2. * outline))
     };
-    let border_w = if spec.selected || spec.focused || spec.multi_selected {
-        2.0
-    } else if spec.hovered {
-        1.0
-    } else {
-        0.0
-    };
-    let fill = if spec.selected || spec.hovered { palette.surface_elevated } else { palette.surface };
+    let fill = palette.surface.mix(palette.surface_elevated, hover.max(selection));
     if border_w > 0.0 {
         p.rounded(card_rect, CARD_RADIUS, border_color);
     }
@@ -308,7 +331,7 @@ pub fn paint_card_frame(
     p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha));
 
     // The switch describes the saved setting even when the workflow is stopped.
-    paint_card_toggle(p, ox + toggle_x, theme, spec.toggle_on, spec.show_detail);
+    paint_card_toggle(p, ox + toggle_x, theme, spec.toggle_on, spec.show_detail, feedback.toggle);
 
     // Tier 2: 7 px status dot + 11.5 px status 1-line (+ optional 5-bar level meter).
     let dot_color = match spec.status_tone {
@@ -468,14 +491,21 @@ fn toggle_colors(theme: &SegalTheme, on: bool) -> (Color, Color) {
     }
 }
 
-fn paint_card_toggle(p: &mut cpui::Painter<'_>, x: f32, theme: &SegalTheme, on: bool, detail: bool) {
+fn paint_card_toggle(p: &mut cpui::Painter<'_>, x: f32, theme: &SegalTheme, on: bool, detail: bool, position: f32) {
     let (track, thumb) = toggle_colors(theme, on);
+    // At low zoom the track alone carries the state. Switch most of its color
+    // immediately, easing only the last quarter of the change.
+    let track = if detail {
+        track
+    } else {
+        track.mix(toggle_colors(theme, !on).0, (f32::from(on) - position).abs() * 0.25)
+    };
     // A single fill keeps fractional zoom from rasterizing an uneven outline.
     p.rounded(Rect::new(x, TOGGLE_Y, TOGGLE_W, TOGGLE_H), TOGGLE_H * 0.5, track);
     if detail {
         let inset = 3.;
         let diameter = TOGGLE_H - 2. * inset;
-        let left = if on { TOGGLE_W - diameter - inset } else { inset };
+        let left = inset + position * (TOGGLE_W - diameter - 2. * inset);
         p.rounded(Rect::new(x + left, TOGGLE_Y + inset, diameter, diameter), diameter * 0.5, thumb);
     }
 }

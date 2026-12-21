@@ -1658,6 +1658,83 @@ fn changing_output_keeps_status_bar_controls_in_place() {
 }
 
 #[test]
+fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut settled = Vec::new();
+    for reduced in [false, true] {
+        let mut host = sidebar_host(&run);
+        host.projects.saved.truncate(3);
+        host.audience = LiveAudienceSummary::default();
+        host.theme = host.theme.with_reduced_motion(reduced);
+        let mut ctx = Context::new(host.theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+        let start = Instant::now();
+        let mut frame = |host: &mut LargeGraphHost, ms, pointer| {
+            ctx.input.pointer = pointer;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let output = ctx.frame(&mut target, host);
+            // The toolbar has a different flow icon under reduced motion. Compare the
+            // graph and sidebar below it on the first reduced frame and at rest.
+            let snap = target.snapshot();
+            let pixels = &snap.pixels[host.view.canvas.viewport.y as usize * snap.width as usize..];
+            if !reduced && matches!(ms, 380 | 580 | 750) {
+                settled.push(pixels.to_vec());
+            }
+            if reduced && let Some(index) = [220, 420, 590].iter().position(|&time| ms == time) {
+                assert!(pixels == settled[index], "did not snap at {ms} ms");
+            }
+            output
+        };
+        let mic = "in.mic";
+        assert!(!frame(&mut host, 0, None).repaint);
+        let node = host.projects.default.graph.nodes.iter().find(|n| n.id == mic).unwrap();
+        let (x, y) = host.view.canvas.camera.graph_to_local(node.xy[0] as f32 + 80., node.xy[1] as f32 + 30.);
+        let viewport = host.view.canvas.viewport;
+        let over = Some((viewport.x + x, viewport.y + y));
+        assert_eq!(frame(&mut host, 10, over).repaint, !reduced);
+        frame(&mut host, 40, over);
+        frame(&mut host, 50, None);
+        for ms in [90, 130, 170] {
+            frame(&mut host, ms, None);
+        }
+        assert!(!frame(&mut host, 210, None).repaint);
+
+        host.view.selected_node = Some(mic.into());
+        assert_eq!(frame(&mut host, 220, None).repaint, !reduced);
+        for ms in [260, 300, 340] {
+            frame(&mut host, ms, None);
+        }
+        assert!(!frame(&mut host, 380, None).repaint);
+
+        let graph = &host.projects.default.graph;
+        let enabled = graph.node_is_enabled_in_graph(mic);
+        for (ms, on) in [(390, !enabled), (400, enabled), (420, !enabled)] {
+            host.projects.default.graph.set_node_enabled(mic, on).unwrap();
+            assert_eq!(frame(&mut host, ms, None).repaint, !reduced, "toggle at {ms} ms");
+        }
+        for ms in [460, 500, 540] {
+            frame(&mut host, ms, None);
+        }
+        assert!(!frame(&mut host, 580, None).repaint);
+
+        // Keep the card selection unchanged so only the keyed list rows transition.
+        host.projects.saved[0].graph = host.projects.default.graph.clone();
+        host.view = NodeGraphView::new();
+        host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
+        host.view.selected_node = Some(mic.into());
+        assert_eq!(frame(&mut host, 590, None).repaint, !reduced);
+        for ms in [630, 670, 710] {
+            frame(&mut host, ms, None);
+        }
+        let idle = frame(&mut host, 750, None);
+        assert!(!idle.repaint && idle.wake.is_none());
+    }
+    run.shutdown();
+}
+
+#[test]
 fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();

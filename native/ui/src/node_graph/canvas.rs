@@ -20,7 +20,7 @@ use cpui::{
 use segal_cpui::SegalTheme;
 
 use super::card_frame::{
-    CARD_WIDTH, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
+    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
     PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y, card_height,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
@@ -1714,6 +1714,7 @@ fn render_node_widget(
     let (tone, status_line) = meta.face();
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
+    let feedback = CardFeedback::sample(ui, selected, toggle_on);
     let needs_confirm = meta.needs_confirm;
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let mut theme_copy = *theme;
@@ -1790,7 +1791,7 @@ fn render_node_widget(
                     in_ports: &in_ports,
                     out_ports: &out_ports,
                 };
-                paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
+                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
                 // The 24 px middle tier can carry one line even when port labels
                 // no longer fit. Fit the text before applying the camera transform.
                 if !show_detail && !status_line.is_empty() {
@@ -1808,7 +1809,9 @@ fn render_node_widget(
             }
             result = Some(resp);
         });
-    result.expect("node widget rendered")
+    let response = result.expect("node widget rendered");
+    CardFeedback::observe_hover(ui, response.hovered());
+    response
 }
 
 /// Precomputed edge geometry in graph space using exact per-port positions.
