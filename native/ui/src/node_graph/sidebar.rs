@@ -1422,16 +1422,20 @@ impl NodeGraphViewState {
                     )));
                 }
             }
-            if ui
-                .button(tr!(words::CLOSE_SETUP))
-                .small()
-                .ghost()
-                .w_fill()
-                .clicked()
-                && !blocked
-            {
-                actions.push(NodeGraphAction::SetupCard(true));
-            }
+        }
+        let close = words::CLOSE_SETUP.to_string();
+        if ui
+            .button(if compact { "" } else { &close })
+            .when(compact, |b| b.icon(IconName::Close).tooltip(&close))
+            .aria_label(&close)
+            .small()
+            .ghost()
+            .w_fill()
+            .disabled(blocked)
+            .clicked()
+            && !blocked
+        {
+            actions.push(NodeGraphAction::SetupCard(true));
         }
     }
 }

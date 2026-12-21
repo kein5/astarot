@@ -2371,10 +2371,8 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::SetupCard(dismissed) => {
-                    if let Some(controller) = &self.realtime {
-                        let result = controller.backend().core().set_setup_card_dismissed(dismissed);
-                        self.node_graph.setup_card_result(result.is_ok());
-                    }
+                    let result = self.config.write(keys::WORKFLOW_CARD_DISMISSED, dismissed);
+                    self.node_graph.setup_card_result(result.is_ok());
                     ui.request_repaint();
                 }
                 NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {

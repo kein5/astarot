@@ -2568,3 +2568,57 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert!(core.running_workflow().is_none());
     run.shutdown();
 }
+
+#[test]
+fn setup_card_round_trips_without_a_realtime_controller() {
+    use astarot_core::config::keys;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let config = run.realtime.config();
+    for (width, linked) in [(1280., false), (640., true), (640., false)] {
+        let mut app = SettingsApp::new(config.clone(), Platform::noop("0.10.0-test", true), jp_font_config())
+            .with_graph_workspace(true)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        if linked {
+            app = app.with_core_link(run.realtime.link().clone());
+        }
+        assert!(app.realtime().is_none());
+        assert_eq!(app.core_link().is_some(), linked);
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 12);
+        if app.first_run_mut().is_open() {
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }
+        let close = ng::sidebar::CLOSE_SETUP.to_string();
+        let has_close = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some(&close)
+        });
+        assert!(has_close(&ctx), "no close button at {width}");
+        save_offscreen_png(&target, &format!("setup-close-{width}.png"));
+        if linked {
+            for _ in 0..24 {
+                if focused_label(&ctx) == close {
+                    break;
+                }
+                ctx.input.push_key(Key::Tab);
+                step_frames(&mut ctx, &mut target, &mut app, 1);
+            }
+            assert_eq!(focused_label(&ctx), close);
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        } else {
+            click_access_node(&mut ctx, &mut target, &mut app, &close);
+        }
+        assert!(config.read(keys::WORKFLOW_CARD_DISMISSED), "not saved at {width}, linked={linked}");
+        assert!(!has_close(&ctx));
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SHOW_SETUP.to_string());
+        assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
+        assert!(has_close(&ctx));
+    }
+    run.shutdown();
+}
