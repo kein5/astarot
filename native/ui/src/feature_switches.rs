@@ -176,6 +176,9 @@ impl Block {
 
     /// The settings page that provides what is missing, for the button under the reason.
     pub fn page(&self, feature: Feature) -> PageId {
+        if self.reason == "resource_budget" {
+            return PageId::Resources;
+        }
         match self.action.as_deref() {
             Some("translation" | "translator") => PageId::Translation,
             Some("transcription" | "recognition_setup") => PageId::Transcription,
@@ -1033,7 +1036,7 @@ mod tests {
         assert_eq!(held.budget, Some(Budget { vram: true, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB }));
         assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GB", limit = "5.0 GB").to_string());
         assert!(held.words().contains("5.5 GB") && held.words().contains("5.0 GB"), "{}", held.words());
-        assert_eq!(held.page(Feature::Rvc), PageId::AdvancedSettings);
+        assert_eq!(held.page(Feature::Rvc), PageId::Resources);
         let ram = Block::parse(&json!({
             "ready": false, "reason": "resource_budget", "action": "advanced_settings",
             "budget": { "resource": "ram", "predicted_bytes": GIB, "limit_bytes": GIB / 2 },

@@ -14,6 +14,8 @@ We kept shared credentials, connections, installation and app controls in Settin
 
 The sidebar opens common settings. The existing [settings frame](../../native/ui/src/settings_frame.rs) filters results and opens the selected entry. In a 640 × 740 offscreen test we opened common settings, searched in Japanese and used Down and Enter to reach `transcription.engine`. The setup card also links directly to the engine and to speech recognition and translation downloads. The graph search layout change applies to adding nodes.
 
+> **Correction (2026-12-21).** The graph search in `8b25025a7` finds an existing node and opens its details. Adding a node uses a separate dialog. The inventory below covers the original 161 settings. The index at `240704988` also includes `resources.graph`, bringing the total before exclusions to 196.
+
 We still need to check navigation for all entries under different visibility conditions. Before moving an editor, verify its proposed location. Move the editor and update its search target together so the value has a single editor.
 
 ## Inventory
@@ -207,6 +209,8 @@ We still need to check navigation for all entries under different visibility con
 サイドバーから共通設定を開けます。検索結果の絞り込みと選んだ項目への移動は、既存の[設定画面](../../native/ui/src/settings_frame.rs)が受け持ちます。640×740の画面を使った模擬試験では共通設定を開いて日本語で検索し、下矢印と Enter で `transcription.engine` に移動しました。
 
 初回設定カードからは音声認識のエンジンと、音声認識や翻訳のモデル取得先へ直接進めます。グラフで配置を変えた検索欄はノードの追加に使います。
+
+> **訂正（2026年12月21日）**　`8b25025a7` のグラフの検索欄は既存のノードを探して詳細を開くためのものです。ノードの追加には別のダイアログを使います。下の表は当時の161件を対象としています。`240704988` の検索一覧には `resources.graph` が加わり、除外前の項目数は196件です。
 
 今後は表示条件を変えながら全項目への移動を確かめます。移設先を確認したら、編集欄の移動と検索先の変更を一緒に行います。同じ値を編集できる場所は一つに保ちます。
 

@@ -353,7 +353,6 @@ pub fn fold<R>(
         .column()
         .w_fill()
         .bg(theme.palette.surface)
-        .border(1.0, theme.palette.border)
         .rounded(theme.radii.group)
         .children(|ui| {
             ui.with_theme(scoped, |ui| {

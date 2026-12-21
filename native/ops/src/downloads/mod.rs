@@ -86,12 +86,16 @@ pub(crate) fn is_disk_full(error: &io::Error) -> bool {
 /// Creates a fixed directory and every missing parent (mode 0700), refusing to pass through
 /// anything that is not a directory, a symbolic link included (`unsafe_destination`).
 pub fn directory(path: &Path) -> Result<(), Error> {
+    check_directory(path, true)
+}
+
+fn check_directory(path: &Path, create_missing: bool) -> Result<(), Error> {
     let mut ancestors: Vec<&Path> = path.ancestors().filter(|p| !p.as_os_str().is_empty()).collect();
     ancestors.reverse();
     for part in ancestors {
         let meta = match std::fs::symlink_metadata(part) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(e) if create_missing && e.kind() == io::ErrorKind::NotFound => {
                 create_private_dir(part)?;
                 std::fs::symlink_metadata(part)?
             }

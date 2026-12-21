@@ -607,6 +607,11 @@ impl NodeGraphViewState {
         self.confirmed_stop = None;
     }
 
+    pub(crate) fn retire_stop_result(&mut self) {
+        self.sidebar.unconfirmed = false;
+        self.confirmed_stop = None;
+    }
+
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
         let any_live = audience.any_live();
         if self.stop_pending {
@@ -978,7 +983,7 @@ impl NodeGraphViewState {
         let workspace = NodeGraphContext { height: (cx.height - sidebar::BAR_HEIGHT).max(1.), ..*cx };
         let cx = &workspace;
         ui.column().fill().bg(theme.palette.rail).children(|ui| {
-        ui.stack().fill().children(|ui| {
+        ui.stack().fill().max_h(cx.height).children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
                 self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
                 if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
@@ -995,7 +1000,20 @@ impl NodeGraphViewState {
                     let shallow = cx.height < 270. * scale;
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
                         && (shallow || (!right_drawer && cx.height < 420. * scale));
-                    if !focus_drawer {
+                    if focus_drawer {
+                        if let Some((tone, message)) = self.project_notice(cx) {
+                            let color = if matches!(tone, ReadoutTone::Failed) {
+                                theme.palette.state_failed
+                            } else {
+                                theme.palette.text
+                            };
+                            // Long notices must not push the query out of the window.
+                            ui.scroll().w_fill().max_h(cx.height * 0.25).children(|ui| {
+                                ui.text(&message).w_fill().text_size(theme.typography.description)
+                                    .text_color(color).aria_role(cpui::accesskit::Role::Status).aria_label(&message);
+                            });
+                        }
+                    } else {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
@@ -1582,6 +1600,26 @@ impl NodeGraphViewState {
         }
     }
 
+    fn project_notice(&self, cx: &NodeGraphContext<'_>) -> Option<(ReadoutTone, String)> {
+        // The status bar owns stop progress and receipts, even with a drawer open.
+        if let Some(notice) = cx.projects.notice
+            && !matches!(notice, flow_text::STOPPED | flow_text::STOPPING | flow_text::STOP_FAILED)
+        {
+            let tone = match notice {
+                flow_text::SAVE_FAILED
+                | flow_text::INVALID_PROJECT
+                | flow_text::FILE_ERROR
+                | flow_text::SHARE_FAILED
+                | flow_text::IMPORT_FAILED
+                | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
+                _ => ReadoutTone::Info,
+            };
+            let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
+            return Some((tone, message.to_string()));
+        }
+        None
+    }
+
     fn render_bottom_bar(
         &mut self,
         ui: &mut Ui<'_>,
@@ -1616,20 +1654,8 @@ impl NodeGraphViewState {
         };
 
         ui.column().when(!shallow, |c| c.w_fill()).gap(theme.spacing.xsmall).children(|ui| {
-            if let Some(notice) = cx.projects.notice
-                && !matches!(notice, flow_text::STOPPED | flow_text::STOPPING | flow_text::STOP_FAILED)
-            {
-                let tone = match notice {
-                    flow_text::SAVE_FAILED
-                    | flow_text::INVALID_PROJECT
-                    | flow_text::FILE_ERROR
-                    | flow_text::SHARE_FAILED
-                    | flow_text::IMPORT_FAILED
-                    | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
-                    _ => ReadoutTone::Info,
-                };
-                let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
-                status_readout(ui, theme, tone, &message.to_string());
+            if let Some((tone, message)) = self.project_notice(cx) {
+                status_readout(ui, theme, tone, &message);
             }
             if !project.provider_matches(&cx.projects.default) {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
@@ -1723,6 +1749,11 @@ impl NodeGraphViewState {
         if vp.w <= 1.0 || vp.h <= 1.0 {
             return None;
         }
+        // The short-window search needs the full remaining height for its first result.
+        if focus_drawer {
+            // CPUI clamps overlays to a four-pixel window inset.
+            return (vp.w > 8. && vp.h > 8.).then(|| Rect::new(vp.x + 4., vp.y + 4., vp.w - 8., vp.h - 8.));
+        }
         if right_drawer {
             let max_w = (vp.w - OVERLAY_RIGHT_MARGIN * 2.0).max(0.0);
             let w = OVERLAY_RIGHT_WIDTH.min(max_w);
@@ -1739,7 +1770,7 @@ impl NodeGraphViewState {
         } else {
             let w = (vp.w - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
             let max_h = (vp.h - OVERLAY_BOTTOM_MARGIN * 2.0).max(0.0);
-            let h = (if focus_drawer { max_h } else { vp.h * OVERLAY_BOTTOM_HEIGHT_RATIO })
+            let h = (vp.h * OVERLAY_BOTTOM_HEIGHT_RATIO)
                 .min(OVERLAY_BOTTOM_MAX_HEIGHT)
                 .min(max_h);
             if w <= 1.0 || h <= 1.0 {
@@ -3575,6 +3606,9 @@ pub(crate) mod tests {
             graph.observe_stop(false, result, &LiveAudienceSummary::default());
             assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
             assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+            graph.retire_stop_result();
+            assert!(!graph.sidebar.unconfirmed);
+            assert!(!graph.has_stop_receipt());
         }
     }
 
