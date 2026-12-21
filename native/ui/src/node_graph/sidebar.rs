@@ -1,5 +1,33 @@
 //! Workflow navigation. Selection never changes the applied project or its live routes.
 use super::*;
+use astarot_core::controller::messages::plan::workflow::{
+    SidebarChange, StartChoice, StartPrompt, StartResult,
+};
+use segal_cpui::{ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow};
+
+#[derive(Clone, Copy)]
+enum Command {
+    Rename,
+    Duplicate,
+    Delete,
+}
+
+#[derive(Default)]
+struct Rows(ItemList<u64>);
+impl std::fmt::Debug for Rows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Workflow rows")
+    }
+}
+
+#[derive(Debug)]
+enum Prompt {
+    Start(u64, Box<StartPrompt>),
+    Rename(u64, String),
+    Delete(Box<Project>),
+}
+const DIALOG: &str = "sidebar-confirm";
+
 use card_frame::{CardIconGlyph, draw_kind_icon, fit_text_width};
 use cpui::{Font, Sizing, accesskit::Role};
 use ng::sidebar as words;
@@ -20,9 +48,13 @@ pub(super) struct Sidebar {
     pub(super) unconfirmed: bool,
     offline: bool,
     memory: Option<(u64, Option<u64>)>,
-    focus: Option<u64>,
-    last_selected: Option<u64>,
-    row_focus: Option<u64>,
+    rows: Rows,
+    pub(super) collapsed: bool,
+    running: Option<Project>,
+    prompt: Option<Prompt>,
+    message: Option<astarot_i18n::Key>,
+    undo: bool,
+    refocus: bool,
     compact: bool,
     return_plus: bool,
 }
@@ -63,7 +95,9 @@ impl NodeGraphViewState {
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
-            270.
+            let available = (cx.width - 960.).max(270.);
+            // Make room for scaled row controls without crowding the canvas.
+            (270. * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
         };
         let short = cx.height < 380.;
         // With large type or several warnings even a zero-height list cannot make
@@ -85,6 +119,9 @@ impl NodeGraphViewState {
             };
         let tight = cx.height < reserved * scale;
         let changed = self.sidebar.compact != compact;
+        if changed && !self.sidebar.collapsed {
+            actions.push(NodeGraphAction::AutoWidth);
+        }
         self.sidebar.compact = compact;
         if changed && !compact && self.sidebar.page == Page::List {
             self.sidebar.page = Page::Graph;
@@ -112,34 +149,50 @@ impl NodeGraphViewState {
                             .text_color(t.palette.primary);
                     }
                     if compact {
-                        let list = ui
-                            .button(tr!(words::LIST))
-                            .small()
-                            .outline()
-                            .w_fill()
-                            .aria_label(tr!(words::WORKFLOWS))
-                            .response();
-                        if changed && self.sidebar.row_focus.is_some() && !blocked {
-                            ui.focus(&list);
+                        if self.sidebar.page != Page::List {
+                            self.workflow_list(ui, cx, blocked, actions);
                         }
-                        if list.clicked() && !blocked {
-                            self.sidebar.page = Page::List;
-                            self.sidebar.focus = Some(self.current_plan_id);
+                        if cx.width >= COMPACT_BREAKPOINT
+                            && ui
+                                .button("»")
+                                .small()
+                                .w_fill()
+                                .aria_label(tr!(words::EXPAND))
+                                .tooltip(tr!(words::EXPAND))
+                                .clicked()
+                            && !blocked
+                        {
+                            self.sidebar.refocus = true;
+                            actions.push(NodeGraphAction::Collapse(false));
                         }
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        if changed && !blocked {
-                            self.sidebar.focus = self.sidebar.row_focus.take();
-                        }
                         ui.row().w_fill().items_center().children(|ui| {
-                            ui.text(tr!(words::WORKFLOWS))
-                                .when(tight, |heading| {
-                                    heading.text_size(t.typography.description.max(12.))
-                                })
-                                .w_fill()
-                                .font_weight(FontWeight::SEMIBOLD);
+                            ui.text(if scale > 1.4 {
+                                words::LIST.to_string()
+                            } else {
+                                words::WORKFLOWS.to_string()
+                            })
+                            .when(tight, |heading| {
+                                heading.text_size(t.typography.description.max(12.))
+                            })
+                            .w_fill()
+                            .font_weight(FontWeight::SEMIBOLD);
+                            let fold = ui
+                                .button("«")
+                                .small()
+                                .aria_label(tr!(words::COLLAPSE))
+                                .tooltip(tr!(words::COLLAPSE))
+                                .response();
+                            if self.sidebar.refocus {
+                                self.sidebar.rows.0.focus_row(self.current_plan_id);
+                                self.sidebar.refocus = false;
+                            }
+                            if fold.clicked() && !blocked {
+                                actions.push(NodeGraphAction::Collapse(true));
+                            }
                             self.plus(ui, cx, blocked);
                         });
                         if tight {
@@ -334,9 +387,6 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let t = cx.theme;
-        let palette = t.palette;
-        let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let row_height = 52. * scale;
         let projects = cx.projects;
         let active = projects.active.as_ref().unwrap_or(&projects.default);
         let live = compute_live_node_ids(active, cx.audience);
@@ -349,173 +399,152 @@ impl NodeGraphViewState {
                 .iter()
                 .filter_map(|id| self.drafts.get(id).map(|d| (*id, &d.project))),
         );
-        let mut reveal = None;
-        let mut focused = None;
-        let mut next = None;
-        let (_, area) = ui.scroll().fill().children_with_response(|ui| {
-            ui.column().w_fill().children(|ui| {
-                for (i, &(id, p)) in rows.iter().enumerate() {
-                    let selected = id == self.current_plan_id;
-                    let draft = self.drafts.get(&id).filter(|d| d.is_dirty());
-                    let item = draft.map_or(p, |d| &d.project);
-                    let name = if id == 0 {
-                        words::DEFAULT_NAME.to_string()
-                    } else {
-                        match draft.and_then(|d| d.recovered_from.as_ref()) {
-                            Some((_, source)) => tr!(flow_text::RECOVERED_DRAFT, source = source, name = &item.name).to_string(),
-                            None => item.name.clone(),
-                        }
-                    };
-                    let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-                    let has_live_output = !self.sidebar.offline && applied && cx.audience.any_live();
-                    let running = has_live_output && item == active;
-                    let count = item.graph.nodes.len();
-                    let detail = if missing.binary_search(&id).is_ok() {
-                        words::MISSING_SOURCE.to_string()
-                    } else if has_live_output && !running {
-                        words::DIFFERENT.to_string()
-                    } else if !item.unresolved.is_empty() {
-                        ng::STATE_READ_ONLY.to_string()
-                    } else if self.sidebar.offline
-                        || (applied
-                            && !running
-                            && (self.sidebar.unconfirmed
-                                || projects.last_stop.is_some_and(|(_, ok)| !ok)))
-                    {
-                        words::UNKNOWN_SHORT.to_string()
-                    } else if running {
-                        tr!(
-                            words::LIVE,
-                            live = live.len(),
-                            count = active.graph.nodes.len()
-                        )
-                        .to_string()
-                    } else {
-                        tr!(words::OFF, count = count).to_string()
-                    };
-                    let title = if draft.is_some() || missing.binary_search(&id).is_ok() {
-                        format!("{} · {name}", ng::STATE_DRAFT)
-                    } else {
-                        name
-                    };
-                    let aria = format!(
-                        "{} {title} · {detail} {}",
-                        i + 1,
-                        if selected {
-                            words::SELECTED.to_string()
-                        } else {
-                            String::new()
-                        }
-                    );
-                    let resp = ui.key(("workflow", id), |ui| {
-                        ui.canvas(Sizing::FILL, row_height)
-                            .keys(&[Key::Enter, Key::Space, Key::Up, Key::Down])
-                            .aria_role(Role::Button)
-                            .aria_label(&aria)
-                            .paint(move |p| {
-                                let (w, h) = p.size();
-                                if selected || p.response().hovered() || p.response().focused() {
-                                    let bg = if selected {
-                                        palette.primary.alpha(0.2)
-                                    } else {
-                                        palette.surface
-                                    };
-                                    if p.response().focused() {
-                                        p.rounded(Rect::new(0., 0., w, h), 6., palette.focus);
-                                    }
-                                    p.rounded(
-                                        Rect::new(2., 2., w - 4., h - 4.),
-                                        5.,
-                                        if p.response().focused() {
-                                            palette.surface_elevated
-                                        } else {
-                                            bg
-                                        },
-                                    );
-                                }
-                                if selected {
-                                    p.rounded(
-                                        Rect::new(1., 10., 3., h - 20.),
-                                        1.5,
-                                        palette.primary,
-                                    );
-                                }
-                                let dot = if running {
-                                    cpui::Color::hex(0x5fcf8c)
-                                } else {
-                                    palette.field_border
-                                };
-                                if running {
-                                    p.rounded(
-                                        Rect::new(8., h / 2. - 8., 16., 16.),
-                                        8.,
-                                        dot.alpha(0.2),
-                                    );
-                                }
-                                p.rounded(Rect::new(11.5, h / 2. - 4.5, 9., 9.), 4.5, dot);
-                                let font = Font::ui(14. * scale).weight(FontWeight::SEMIBOLD);
-                                let small = Font::ui(12. * scale);
-                                let number = format!("{:02}", i + 1);
-                                let x = w - 6. - p.measure(small, &number);
-                                let text = fit_text_width(p, font, &title, x - 35.);
-                                p.text(font, (29., 6. * scale), &text, palette.text);
-                                p.text(small, (x, 7. * scale), number, palette.secondary_text);
-                                let detail = fit_text_width(p, small, &detail, w - 35.);
-                                p.text(small, (29., 28. * scale), &detail, palette.secondary_text);
-                            })
-                    });
-                    ui.tooltip(&resp, &aria);
-                    if selected && self.sidebar.last_selected != Some(id) {
-                        reveal = Some(i);
+        let compact = self.sidebar.compact && self.sidebar.page != Page::List;
+        let data: Vec<_> = rows
+            .iter()
+            .map(|&(id, p)| {
+                let draft = self.drafts.get(&id).filter(|d| d.is_dirty() || missing.binary_search(&id).is_ok());
+                let item = draft.map_or(p, |d| &d.project);
+                let name = if id == 0 {
+                    words::DEFAULT_NAME.to_string()
+                } else {
+                    match draft.and_then(|d| d.recovered_from.as_ref()) {
+                        Some((_, source)) => tr!(flow_text::RECOVERED_DRAFT, source = source, name = &item.name).to_string(),
+                        None => item.name.clone(),
                     }
-                    if self.sidebar.focus == Some(id) && !blocked {
-                        ui.focus(&resp);
-                        reveal = Some(i);
-                        self.sidebar.focus = None;
-                    }
-                    let keyboard = resp.focused() && !blocked && ui.input().preedit.is_empty();
-                    if resp.focused() {
-                        focused = Some(id);
-                    }
-                    if keyboard && ui.take_key(Key::Down) {
-                        next = Some(rows[(i + 1).min(rows.len() - 1)].0);
-                    }
-                    if keyboard && ui.take_key(Key::Up) {
-                        next = Some(rows[i.saturating_sub(1)].0);
-                    }
-                    if !blocked
-                        && (resp.clicked()
-                            || keyboard && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
-                    {
-                        self.sidebar.open = Some(id);
-                        self.sidebar.page = Page::Graph;
-                    }
-                }
-                if rows.len() == 1 && !self.sidebar.offline && projects.problems.is_empty() {
-                    ui.text(tr!(words::EMPTY))
-                        .w_fill()
-                        .text_size(13.)
-                        .text_color(palette.secondary_text);
-                }
-                for problem in &projects.problems {
-                    status_readout(ui, t, ReadoutTone::Warning, problem);
-                }
-                if !projects.problems.is_empty()
-                    && ui.button(tr!(words::RETRY)).small().response().clicked()
-                    && !blocked
+                };
+                let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
+                // A runtime snapshot takes precedence over the applied workflow fallback.
+                let current = self.sidebar.running.as_ref()
+                    .or_else(|| cx.audience.any_live().then_some(active))
+                    .filter(|current| current.id == id);
+                let running = !self.sidebar.offline && current.is_some();
+                let differs = running && current.is_some_and(|current| current != item);
+                let count = item.graph.nodes.len();
+                let detail = if missing.binary_search(&id).is_ok() {
+                    words::MISSING_SOURCE.to_string()
+                } else if differs {
+                    words::DIFFERENT.to_string()
+                } else if !item.unresolved.is_empty() {
+                    ng::STATE_READ_ONLY.to_string()
+                } else if self.sidebar.offline
+                    || (applied
+                        && !running
+                        && (self.sidebar.unconfirmed
+                            || projects.last_stop.is_some_and(|(_, ok)| !ok)))
                 {
-                    actions.push(NodeGraphAction::ReloadWorkflows);
-                }
-            });
-        });
-        self.sidebar.row_focus = focused;
-        self.sidebar.last_selected = Some(self.sidebar.open.unwrap_or(self.current_plan_id));
-        if let Some(i) = reveal {
-            ui.set_scroll_offset(&area, row_height * i as f32);
-        }
-        if next.is_some() {
-            self.sidebar.focus = next;
+                    words::UNKNOWN_SHORT.to_string()
+                } else if running {
+                    tr!(
+                        words::LIVE,
+                        live = live.len(),
+                        count = active.graph.nodes.len()
+                    )
+                    .to_string()
+                } else {
+                    tr!(words::OFF, count = count).to_string()
+                };
+                let title = if draft.is_some() {
+                    format!("{} · {name}", ng::STATE_DRAFT)
+                } else {
+                    name
+                };
+                (title, format!("· {detail}"), running)
+            })
+            .collect();
+        let rename = words::RENAME.to_string();
+        let duplicate = ng::DUPLICATE_PLAN.to_string();
+        let delete = words::REMOVE.to_string();
+        let commands = [
+            ItemCommand {
+                action: Command::Duplicate,
+                label: &duplicate,
+                destructive: false,
+            },
+            ItemCommand {
+                action: Command::Rename,
+                label: &rename,
+                destructive: false,
+            },
+            ItemCommand {
+                action: Command::Delete,
+                label: &delete,
+                destructive: true,
+            },
+        ];
+        let unknown = words::UNKNOWN.to_string();
+        let missing_reason = words::MISSING_SOURCE.to_string();
+        let readonly = ng::STATE_READ_ONLY.to_string();
+        let items: Vec<_> = rows
+            .iter()
+            .zip(&data)
+            .map(|(&(id, p), (name, detail, on))| ItemRow {
+                id,
+                name,
+                detail,
+                on: *on,
+                busy: blocked || projects.busy || projects.stopping,
+                toggle_disabled_reason: if self.sidebar.offline {
+                    Some(unknown.as_str())
+                } else if !*on && missing.binary_search(&id).is_ok() {
+                    Some(missing_reason.as_str())
+                } else if !p.unresolved.is_empty() {
+                    Some(readonly.as_str())
+                } else {
+                    None
+                },
+                commands: &commands[..if id == 0 || missing.binary_search(&id).is_ok() {
+                    1
+                } else if is_unsaved_plan_id(id) {
+                    2
+                } else {
+                    3
+                }],
+            })
+            .collect();
+        let event = self.sidebar.rows.0.show(
+            ui,
+            t,
+            &items,
+            Some(self.current_plan_id),
+            compact,
+            ItemLabels {
+                open: &words::WORKFLOWS.to_string(),
+                selected: &words::SELECTED.to_string(),
+                pending: &words::PENDING.to_string(),
+                menu: &words::MENU.to_string(),
+                reorder: &words::REORDER.to_string(),
+                moving: &words::MOVING.to_string(),
+            },
+        );
+        let single = rows.len() == 1;
+        if !blocked && let Some(event) = event {
+            self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
+        }
+        if compact {
+            return;
+        }
+        if let Some(key) = self.sidebar.message {
+            status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
+        }
+        if self.sidebar.undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
+            actions.push(NodeGraphAction::UndoDelete);
+        }
+        if single && !self.sidebar.offline && projects.problems.is_empty() {
+            ui.text(tr!(words::EMPTY))
+                .w_fill()
+                .text_size(13.)
+                .text_color(t.palette.secondary_text);
+        }
+        for problem in &projects.problems {
+            status_readout(ui, t, ReadoutTone::Warning, problem);
+        }
+        if !projects.problems.is_empty()
+            && ui.button(tr!(words::RETRY)).small().response().clicked()
+            && !blocked
+        {
+            actions.push(NodeGraphAction::ReloadWorkflows);
         }
     }
 
@@ -782,7 +811,8 @@ impl LiveAudienceSummary {
         summary.mic_live = mic_on;
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
-        summary.manual_chat_live = core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
+        summary.manual_chat_live =
+            core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
         summary.mic_chatbox_live = mic_chatbox_live;
         summary.tts_live = tts_on;
@@ -841,7 +871,6 @@ impl LiveAudienceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn captions_require_a_running_source_and_both_route_switches() {
         let mut default = super::super::tests::sample_projects().default;
@@ -893,5 +922,290 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(summary.description(), words::UNKNOWN.to_string());
+    }
+}
+
+impl NodeGraphViewState {
+    fn handle_row(
+        &mut self,
+        ui: &mut Ui<'_>,
+        projects: &Projects,
+        event: ItemEvent<u64, Command>,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        self.sidebar.message = None;
+        let item = |id| {
+            self.drafts
+                .get(&id)
+                .map(|d| d.project.clone())
+                .unwrap_or_else(|| Self::base_project(id, projects))
+        };
+        match event {
+            ItemEvent::Open => {
+                self.sidebar.page = Page::List;
+                self.sidebar.rows.0.focus_row(self.current_plan_id);
+            }
+            ItemEvent::Select(id) => {
+                self.sidebar.open = Some(id);
+                self.sidebar.page = Page::Graph;
+            }
+            ItemEvent::Toggle { id, on } => {
+                if on {
+                    actions.push(NodeGraphAction::StartWorkflow(id, Box::new(item(id)), None));
+                } else {
+                    self.sidebar.rows.0.finish_toggle(id);
+                    actions.push(NodeGraphAction::StopAll);
+                }
+            }
+            ItemEvent::Move { id, to } => {
+                let mut ids: Vec<_> = projects.saved.iter().map(|p| p.id).collect();
+                if let Some(from) = ids.iter().position(|&v| v == id)
+                    && (1..=ids.len()).contains(&to)
+                {
+                    ids.remove(from);
+                    ids.insert(to - 1, id);
+                    actions.push(NodeGraphAction::Reorder(ids));
+                } else {
+                    self.sidebar.message = Some(words::FIXED);
+                }
+            }
+            ItemEvent::Command { id, action } => {
+                let project = item(id);
+                match action {
+                    Command::Duplicate => {
+                        self.switch_plan(id, projects);
+                        self.promote_default_to_draft(projects);
+                        self.sidebar.page = Page::Graph;
+                    }
+                    Command::Rename => self.sidebar.prompt = Some(Prompt::Rename(id, project.name)),
+                    Command::Delete => {
+                        if id == self.current_plan_id
+                            || projects.active.as_ref().is_some_and(|p| p.id == id)
+                            || self.drafts.get(&id).is_some_and(PlanDraft::is_dirty)
+                            || !project.unresolved.is_empty()
+                        {
+                            self.sidebar.message = Some(words::PROTECTED);
+                        } else {
+                            self.sidebar.prompt = Some(Prompt::Delete(Box::new(project)));
+                        }
+                    }
+                }
+                if self.sidebar.prompt.is_some() {
+                    ui.open_dialog(DIALOG);
+                }
+            }
+        }
+    }
+
+    pub(super) fn workflow_dialog_open(&self) -> bool {
+        self.sidebar.prompt.is_some()
+    }
+
+    pub(super) fn workflow_dialog(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let Some(mut prompt) = self.sidebar.prompt.take() else {
+            return;
+        };
+        let mut done = false;
+        let mut accepted = None;
+        let mut focus = None;
+        ui.dialog(DIALOG).children(|ui| {
+            ui.column()
+                .w_fill()
+                .gap(cx.theme.spacing.small)
+                .children(|ui| {
+                    let cancel =
+                        |ui: &mut Ui<'_>| ui.button(tr!(words::CANCEL)).outline().clicked();
+                    match &mut prompt {
+                        Prompt::Start(id, request) => {
+                            let name = |p: &Project| {
+                                if p.name.is_empty() {
+                                    words::DEFAULT_NAME.to_string()
+                                } else {
+                                    p.name.clone()
+                                }
+                            };
+                            let after = name(&request.starting);
+                            let question = if let Some(before) = &request.stopping {
+                                tr!(
+                                    flow_text::SWITCH_WORKFLOW,
+                                    before = name(before),
+                                    after = after
+                                )
+                                .to_string()
+                            } else {
+                                after
+                            };
+                            ui.text(&question)
+                                .aria_role(Role::Heading)
+                                .aria_label(&question)
+                                .w_fill();
+                            if request.dirty {
+                                ui.text(tr!(words::UNSAVED)).w_fill();
+                            }
+                            done = cancel(ui);
+                            if request.dirty && ui.button(tr!(words::SAVE_START)).w_fill().clicked()
+                            {
+                                accepted = Some(StartChoice::SaveAndStart);
+                            }
+                            let label = if request.dirty {
+                                words::USE_SAVED
+                            } else {
+                                words::START
+                            };
+                            if ui
+                                .button(label.to_string())
+                                .w_fill()
+                                .disabled(request.saved.is_none())
+                                .clicked()
+                            {
+                                accepted = Some(StartChoice::UseSaved);
+                            }
+                            focus = Some(*id);
+                        }
+                        Prompt::Rename(id, name) => {
+                            ui.text_input(name)
+                                .aria_label(tr!(words::RENAME))
+                                .w_fill()
+                                .response();
+                            let repeated =
+                                cx.projects
+                                    .saved
+                                    .iter()
+                                    .any(|p| p.id != *id && p.name == name.trim())
+                                    || self.drafts.iter().any(|(other, d)| {
+                                        other != id && d.project.name == name.trim()
+                                    });
+                            if repeated {
+                                ui.text(tr!(words::DUPLICATE));
+                            }
+                            done = cancel(ui);
+                            if ui
+                                .button(tr!(words::RENAME))
+                                .disabled(name.trim().is_empty() || repeated)
+                                .clicked()
+                            {
+                                self.switch_plan(*id, cx.projects);
+                                self.rename_current_plan(name.trim().into());
+                                self.sidebar.page = Page::Graph;
+                                done = true;
+                            }
+                            focus = Some(*id);
+                        }
+                        Prompt::Delete(p) => {
+                            ui.text(p.name.clone()).w_fill();
+                            ui.text(tr!(words::DELETED)).w_fill();
+                            done = cancel(ui);
+                            if ui.button(tr!(words::REMOVE)).clicked() {
+                                actions.push(NodeGraphAction::DeleteWorkflow(p.clone()));
+                                done = true;
+                            }
+                            focus = Some(p.id);
+                        }
+                    }
+                });
+        });
+        if done || accepted.is_some() || !ui.is_dialog_open(DIALOG) {
+            ui.close_dialog(DIALOG);
+            if let Prompt::Start(id, request) = prompt {
+                actions.push(NodeGraphAction::StartWorkflow(
+                    id,
+                    Box::new(request.starting.clone()),
+                    Some((request, accepted.unwrap_or(StartChoice::Cancel))),
+                ));
+            } else if let Some(id) = focus {
+                self.sidebar.rows.0.focus_row(id);
+            }
+            ui.request_repaint();
+        } else {
+            self.sidebar.prompt = Some(prompt);
+        }
+    }
+
+    pub(crate) fn sync_workflows(&mut self, controller: &crate::RealtimeController) {
+        let core = controller.backend().core();
+        self.sidebar.running = core.running_workflow();
+        self.sidebar.collapsed = core
+            .config()
+            .read(astarot_core::config::keys::WORKFLOW_SIDEBAR_COLLAPSED);
+    }
+
+    pub(crate) fn run_workflow_action(
+        &mut self,
+        ui: &mut Ui<'_>,
+        action: NodeGraphAction,
+        controller: &crate::RealtimeController,
+        flow: &mut crate::io_flow::IoFlow,
+    ) {
+        let core = controller.backend().core();
+        self.sidebar.message = None;
+        match action {
+            NodeGraphAction::AutoWidth => {
+                let _ = core.set_sidebar_collapsed(SidebarChange::Automatic);
+                return;
+            }
+            NodeGraphAction::Collapse(value) => {
+                if core
+                    .set_sidebar_collapsed(SidebarChange::Manual(value))
+                    .is_err()
+                {
+                    self.sidebar.message = Some(words::SAVE_FAILED);
+                }
+            }
+            NodeGraphAction::Reorder(ids) => {
+                if core.reorder_workflows(&ids).is_err() {
+                    self.sidebar.message = Some(words::CHANGED);
+                }
+            }
+            NodeGraphAction::DeleteWorkflow(p) => {
+                if core.delete_workflow(&p).is_ok() {
+                    self.drafts.remove(&p.id);
+                    self.sidebar.undo = true;
+                    self.sidebar.message = Some(words::DELETED);
+                    self.sidebar.rows.0.focus_row(self.current_plan_id);
+                } else {
+                    self.sidebar.message = Some(words::CHANGED);
+                }
+            }
+            NodeGraphAction::UndoDelete => {
+                self.sidebar.undo = false;
+                match core.undo_delete_workflow() {
+                    Ok(p) => self.sidebar.rows.0.focus_row(p.id),
+                    Err(_) => self.sidebar.message = Some(words::EXPIRED),
+                }
+            }
+            NodeGraphAction::StartWorkflow(id, project, answer) => {
+                let choice = answer.as_ref().map(|(prompt, c)| (prompt.as_ref(), *c));
+                let result = flow.start_workflow(controller, *project, choice);
+                if let Ok(StartResult::Confirm(prompt)) = result {
+                    self.sidebar.prompt = Some(Prompt::Start(id, prompt));
+                    ui.open_dialog(DIALOG);
+                    ui.request_repaint();
+                    return;
+                }
+                self.sidebar.rows.0.finish_toggle(id);
+                match result {
+                    Ok(StartResult::Ready(p))
+                        if choice.is_some_and(|(_, c)| c == StartChoice::SaveAndStart) =>
+                    {
+                        let saved = p.id;
+                        self.on_saved_project(id, *p);
+                        self.sidebar.rows.0.focus_switch(saved);
+                    }
+                    Err(_) => {
+                        self.sidebar.message = Some(words::CHANGED);
+                        self.sidebar.rows.0.focus_row(id);
+                    }
+                    _ => self.sidebar.rows.0.focus_switch(id),
+                }
+            }
+            _ => unreachable!(),
+        }
+        flow.refresh_library();
+        ui.request_repaint();
     }
 }

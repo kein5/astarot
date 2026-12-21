@@ -1767,7 +1767,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 }
                 assert_eq!(host.view.current_plan_id(), id - 1);
                 assert!(
-                    focused_label(&ctx).contains(&format!("ワークフロー {id} ·")),
+                    focused_label(&ctx).starts_with(&format!("{} / 101  配信中の字幕を日本語と英語で表示するワークフロー {id}  ·", id + 1)),
                     "{id} {}",
                     focused_label(&ctx)
                 );
@@ -2281,5 +2281,146 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     assert!(app.node_graph().has_stop_receipt());
     assert!(app.node_graph().has_pre_stop_snapshot());
     assert!(!config.read(keys::ENABLE_TRANSLATION));
+    run.shutdown();
+}
+
+#[test]
+fn workflow_keyboard_order_collapse_and_cancel_start() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    use astarot_core::config::keys;
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = |name: &str| core.save_project(core.default_project().duplicate(name.into())).unwrap();
+    let a = saved("字幕A");
+    let b = saved("字幕B");
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    macro_rules! press {
+        ($key:ident) => {{
+            ctx.input.push_key(Key::$key);
+            step_frames(&mut ctx,&mut target,&mut app,4);
+        }};
+    }
+    macro_rules! tab {
+        ($name:expr) => {{
+            let mut path = Vec::new();
+            for _ in 0..70 {
+                press!(Tab);
+                let label=focused_label(&ctx);
+                if label.contains(&$name.to_string()) {break;}
+                path.push(label);
+            }
+            assert!(focused_label(&ctx).contains(&$name.to_string()),"{path:?}");
+        }};
+    }
+    tab!(ng::sidebar::COLLAPSE);
+    press!(Enter);
+    assert!(core.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+    save_offscreen_png(&target,"manual-rail.png");
+    tab!(ng::sidebar::EXPAND);
+    press!(Enter);
+    assert!(!core.config().read(keys::WORKFLOW_SIDEBAR_COLLAPSED));
+    tab!("1 / 3");
+    press!(Down);
+    assert!(focused_label(&ctx).contains("字幕A"));
+    press!(Space);
+    press!(Down);
+    press!(Enter);
+    assert_eq!(core.saved_projects().iter().map(|p|p.id).collect::<Vec<_>>(),[b.id,a.id]);
+    tab!("操作 字幕B");
+    press!(Enter);
+    save_offscreen_png(&target,"workflow-menu.png");
+    press!(Escape);
+    assert_eq!(app.node_graph().current_plan_id(),0);
+    assert!(core.running_workflow().is_none());
+    tab!("操作 字幕B");
+    press!(Enter);
+    press!(Up);
+    press!(Enter);
+    save_offscreen_png(&target,"delete.png");
+    tab!(ng::sidebar::REMOVE);
+    press!(Enter);
+    assert_eq!(core.saved_projects(),[a.clone()]);
+    tab!(ng::sidebar::UNDO_DELETE);
+    press!(Enter);
+    assert_eq!(core.saved_projects(),[b.clone(),a.clone()]);
+    assert!(core.activate_workflow(a.clone(),core.revoke_delivery()));
+    step_frames(&mut ctx,&mut target,&mut app,5);
+    tab!("2 / 3");
+    press!(Tab);
+    assert_eq!(focused_label(&ctx),"字幕B");
+    press!(Space);
+    save_offscreen_png(&target,"switch.png");
+    assert!(ctx.accessibility().nodes.iter().any(|(_,n)| n.label().is_some_and(|s|s.contains("字幕A") && s.contains("字幕B"))));
+    press!(Escape);
+    assert_eq!(core.running_workflow().unwrap().id,a.id);
+    assert_eq!(focused_label(&ctx),"字幕B");
+    press!(Space);
+    tab!(ng::sidebar::CANCEL);
+    press!(Enter);
+    assert_eq!(core.running_workflow().unwrap().id,a.id);
+    assert!(!core.active_features().contains(&true));
+    tab!("操作 字幕B");
+    press!(Enter);
+    press!(Up);
+    press!(Up);
+    press!(Enter);
+    tab!(ng::sidebar::RENAME);
+    if !ctx.accessibility().nodes.iter().any(|(id,n)| *id == ctx.accessibility().focus && n.role() == Role::TextInput) {
+        tab!(ng::sidebar::RENAME);
+    }
+    ctx.input.text = "編集".into();
+    step_frames(&mut ctx,&mut target,&mut app,1);
+    ctx.input.text.clear();
+    press!(Tab);
+    press!(Tab);
+    press!(Enter);
+    assert_eq!(app.node_graph().current_plan_id(),b.id);
+    tab!("2 / 3");
+    press!(Tab);
+    press!(Space);
+    save_offscreen_png(&target,"unsaved.png");
+    for key in [ng::sidebar::CANCEL,ng::sidebar::USE_SAVED,ng::sidebar::SAVE_START] {
+        assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.label()==Some(&key.to_string())),"{key}");
+    }
+    core.revoke_delivery();
+    tab!(ng::sidebar::SAVE_START);
+    press!(Enter);
+    assert_eq!(core.saved_projects().into_iter().find(|p|p.id==b.id).unwrap().name,"字幕B");
+    assert_ne!(core.running_workflow().map(|p|p.id),Some(b.id));
+    run.shutdown();
+}
+
+#[test]
+fn running_workflow_row_stops_delivery_in_the_same_frame() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    for _ in 0..70 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        if focused_label(&ctx) == saved.name {
+            break;
+        }
+    }
+    assert_eq!(focused_label(&ctx), saved.name);
+    assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+    let epoch = core.delivery_epoch();
+    ctx.input.push_key(Key::Space);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
+    assert_eq!(core.active_project(), Some(saved));
+    assert!(!core.active_features().contains(&true));
     run.shutdown();
 }

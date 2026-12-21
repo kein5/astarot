@@ -12,7 +12,7 @@ mod sidebar;
 
 use std::collections::{BTreeSet, HashMap};
 
-use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::{Project, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
     ConnectOutcome, GraphEditError, WorkflowTemplate, default_xy, ports_for_kind,
     requires_consent_kind,
@@ -149,6 +149,12 @@ pub struct NodeGraphContext<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeGraphAction {
     ReloadWorkflows,
+    Collapse(bool),
+    AutoWidth,
+    Reorder(Vec<u64>),
+    DeleteWorkflow(Box<Project>),
+    UndoDelete,
+    StartWorkflow(u64, Box<Project>, Option<(Box<StartPrompt>, StartChoice)>),
     OpenCommonSettings(Option<PageId>),
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
@@ -864,13 +870,13 @@ impl NodeGraphViewState {
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
-        let compact = cx.width < COMPACT_BREAKPOINT;
+        let compact = self.sidebar.collapsed || cx.width < COMPACT_BREAKPOINT;
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
-        let discard_open = ui.is_dialog_open(DISCARD_DIALOG);
+        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open();
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
         if modal_open || discard_open {
@@ -1200,6 +1206,7 @@ impl NodeGraphViewState {
             }
         });
 
+        self.workflow_dialog(ui, cx, &mut actions);
         if let Some(id) = self.sidebar.open.take() {
             self.switch_plan(id, cx.projects);
             ui.request_repaint();

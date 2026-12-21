@@ -24,6 +24,8 @@ mod rules;
 pub mod components;
 pub mod setting_surface;
 pub mod fonts;
+// From kein5/segal#236, fb545fbc20cc4cec9231d023d8b0e8e6ad471e3f.
+pub mod item_list;
 pub mod theme_preview;
 pub mod node_card;
 pub mod themes;
@@ -62,4 +64,7 @@ pub use widgets::{
     combobox, confirm_dialog, danger_button, danger_theme, dialog, focus_when_shown, fold, group, idle_danger_theme, place_toasts, progress,
     scaled_switch, separator, sidebar, sidebar_action, sidebar_compact_width, sidebar_entry, sidebar_group,
     sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
+};
+pub use item_list::{
+    ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow, StatusCard, StatusLine, item_sidebar_width,
 };
