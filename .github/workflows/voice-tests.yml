@@ -250,7 +250,12 @@ jobs:
   # of #871), in this job's summary. It is reported, never held to a threshold: the job never
   # fails the workflow, also when a crate cannot be measured. audio-routing builds against
   # libpipewire, so the same PipeWire as headless's is prepared first.
+  # Measure only on pushes to main to free up runners for tests. If coverage drops
+  # become a problem, bring this job back to pull requests with a threshold.
   rust-coverage:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
