@@ -101,8 +101,8 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Open quick chat | Opens the Quick Chat window |
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
 | Toggle Translation, Mic input, Listening | Flips the switch of the same name on the main screen |
-| Stop speech | The same as "Stop speech" at the top of the main screen (0.8.0). In versions with the workflow editor, use "Stop speech" at the top of the settings window |
-| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen (0.8.0). In versions with the workflow editor, use the speaker button in the bottom bar of the workflow editor |
+| Stop speech | The same as "Stop speech" at the top of the main screen (0.8.0). In development builds, use "Stop speech" at the top of the settings window |
+| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen (0.8.0). In development builds, use the speaker button in the bottom bar of the workflow editor |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
 | End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
 | Stop the Talk AI answer | Stops the answer the Talk AI is speaking now |

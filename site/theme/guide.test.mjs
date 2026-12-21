@@ -42,6 +42,24 @@ for (const lang of ['en', 'ja']) {
     }
   })
 
+  test(`${lang} mute instructions distinguish 0.8 from development builds`, async () => {
+    const development = lang === 'en' ? /development builds/i : /開発版/
+    const legacy = lang === 'en' ? /top of the main screen/i : /メイン画面の上/
+    const current = lang === 'en' ? /bottom bar/i : /下部バー/
+    for (const file of ['guide/windows-audio', 'guide/troubleshooting', 'features/quick-chat', 'features/tts']) {
+      const html = await readFile(new URL(`${file}.html`, root), 'utf8')
+      const lines = Array.from(html.matchAll(/<(p|tr|li)\b[^>]*>([\s\S]*?)<\/\1>/g), m => m[2].replace(/<[^>]+>/g, ''))
+      assert.ok(lines.some(line => development.test(line) && current.test(line)), file)
+      const old = lines.find(line => legacy.test(line) && /mute|ミュート/i.test(line))
+      assert.ok(old, file)
+      if (file === 'guide/windows-audio') {
+        assert.match(old, /0\.8\.0/)
+        assert.match(old, lang === 'en' ? /unrecognized cables/i : /仮想ケーブルと判定できない/)
+      }
+      if (file === 'guide/troubleshooting') assert.ok(lines.some(line => line.includes('0.8.x')))
+    }
+  })
+
   test(`${lang} pages identify their URL, link to translations and describe screenshots`, async () => {
     const other = lang === 'en' ? 'ja' : 'en'
     for (const file of await readdir(root, { recursive: true })) {
