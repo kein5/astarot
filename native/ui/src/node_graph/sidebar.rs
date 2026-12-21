@@ -102,38 +102,27 @@ impl NodeGraphViewState {
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
-            let available = (cx.width - 960.).max(270.);
+            let available = (cx.width * 0.25).max(270.);
             // Make room for scaled row controls without crowding the canvas.
             (270. * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
         };
         let short = cx.height < 380.;
-        // With large type or several warnings even a zero-height list cannot make
-        // room for the stop controls. Scroll navigation and keep the exits pinned.
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
-        let alert = self.sidebar.unconfirmed
-            || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
-            || self.sidebar.offline
-            || cx
-                .audience
-                .active_routes
-                .contains(&words::UNCERTAIN.to_string());
-        let reserved = 310.
-            + if alert { 80. } else { 0. }
+        let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
+        let setup = match (self.sidebar.setup.is_some(), created) {
+            (false, _) => 0.,
+            (true, true) => 76.,
+            (true, false) => 440.,
+        };
+        // Leave space for a complete row, including its controls.
+        let reserved = 192.
+            + setup
             + if cx.audience.recording_files.is_some() {
-                72.
+                44.
             } else {
                 0.
             };
-        let extra = if self.sidebar.setup.is_some() {
-            440.
-        } else {
-            0.
-        } + if self.sidebar.report.is_some() {
-            46.
-        } else {
-            0.
-        };
-        let tight = cx.height < (reserved + extra) * scale;
+        let tight = cx.height < reserved * scale;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -208,7 +197,7 @@ impl NodeGraphViewState {
                         if tight {
                             ui.column()
                                 .w_fill()
-                                .h(104. * scale)
+                                .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
                                 .children(|ui| self.workflow_list(ui, cx, blocked, actions));
                         } else {
                             self.workflow_list(ui, cx, blocked, actions);
@@ -217,7 +206,7 @@ impl NodeGraphViewState {
                     if compact {
                         self.plus(ui, cx, blocked);
                     }
-                    self.setup_card(ui, t, compact, blocked, actions);
+                    self.setup_card(ui, t, compact, created, blocked, actions);
                     self.page_buttons(ui, t, compact, blocked, actions);
                 };
                 if tight {
@@ -518,10 +507,7 @@ impl NodeGraphViewState {
                 let name = if id == 0 {
                     words::DEFAULT_NAME.to_string()
                 } else {
-                    match draft.and_then(|d| d.recovered_from.as_ref()) {
-                        Some((_, source)) => tr!(flow_text::RECOVERED_DRAFT, source = source, name = &item.name).to_string(),
-                        None => item.name.clone(),
-                    }
+                    item.name.clone()
                 };
                 let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
                 // A runtime snapshot takes precedence over the applied workflow fallback.
@@ -531,20 +517,24 @@ impl NodeGraphViewState {
                 let running = !self.sidebar.offline && current.is_some();
                 let differs = running && current.is_some_and(|current| current != item);
                 let count = item.graph.nodes.len();
-                let detail = if missing.binary_search(&id).is_ok() {
-                    words::MISSING_SOURCE.to_string()
+                let exception = if missing.binary_search(&id).is_ok() {
+                    Some(words::MISSING_SOURCE.to_string())
                 } else if differs {
-                    words::DIFFERENT.to_string()
+                    Some(words::DIFFERENT.to_string())
                 } else if !item.unresolved.is_empty() {
-                    ng::STATE_READ_ONLY.to_string()
+                    Some(ng::STATE_READ_ONLY.to_string())
                 } else if self.sidebar.offline
                     || (applied
                         && !running
                         && (self.sidebar.unconfirmed
                             || projects.last_stop.is_some_and(|(_, ok)| !ok)))
                 {
-                    words::UNKNOWN_SHORT.to_string()
-                } else if running {
+                    Some(words::UNKNOWN_SHORT.to_string())
+                } else {
+                    None
+                };
+                let explain = exception.is_some() || draft.is_some();
+                let detail = exception.unwrap_or_else(|| if running {
                     tr!(
                         words::LIVE,
                         live = live.len(),
@@ -553,13 +543,21 @@ impl NodeGraphViewState {
                     .to_string()
                 } else {
                     tr!(words::OFF, count = count).to_string()
-                };
+                });
+                // Keep the source out of the middle-ellipsized title.
+                if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
+                    let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
+                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running, explain);
+                }
+                if draft.is_some() && t.ui_scaling_percent >= 150 {
+                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running, explain);
+                }
                 let title = if draft.is_some() {
                     format!("{} · {name}", ng::STATE_DRAFT)
                 } else {
                     name
                 };
-                (title, format!("· {detail}"), running)
+                (title, detail, running, explain)
             })
             .collect();
         let rename = words::RENAME.to_string();
@@ -588,7 +586,7 @@ impl NodeGraphViewState {
         let items: Vec<_> = rows
             .iter()
             .zip(&data)
-            .map(|(&(id, p), (name, detail, on))| ItemRow {
+            .map(|(&(id, p), (name, detail, on, _))| ItemRow {
                 id,
                 name,
                 detail,
@@ -612,7 +610,8 @@ impl NodeGraphViewState {
                 }],
             })
             .collect();
-        let event = self.sidebar.rows.0.show(
+        self.sidebar.rows.0.context_actions();
+        let event = self.sidebar.rows.0.show_with_details(
             ui,
             t,
             &items,
@@ -622,10 +621,11 @@ impl NodeGraphViewState {
                 open: &words::WORKFLOWS.to_string(),
                 selected: &words::SELECTED.to_string(),
                 pending: &words::PENDING.to_string(),
-                menu: &words::MENU.to_string(),
+                menu: &ng::ROW_ACTIONS.to_string(),
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
+            |index| data[index].3,
         );
         let single = rows.len() == 1;
         if !blocked && let Some(event) = event {
@@ -1329,6 +1329,7 @@ impl NodeGraphViewState {
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         compact: bool,
+        created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -1379,7 +1380,38 @@ impl NodeGraphViewState {
             action_icon: IconName::List,
             destructive: false,
         };
-        if card
+        if created && !compact {
+            ui.row().w_fill().gap(4.).children(|ui| {
+                if ui
+                    .button(format!("{} / {}", progress.completed, progress.total))
+                    .small()
+                    .outline()
+                    .icon(IconName::List)
+                    .w_fill()
+                    .aria_label(tr!(words::CHECKLIST))
+                    .aria_description(&title)
+                    .tooltip(&title)
+                    .clicked()
+                    && !blocked
+                {
+                    actions.push(NodeGraphAction::Checklist);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::ChevronDown)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .aria_label(tr!(words::CLOSE_SETUP))
+                    .tooltip(tr!(words::CLOSE_SETUP))
+                    .disabled(blocked)
+                    .clicked()
+                    && !blocked
+                {
+                    actions.push(NodeGraphAction::SetupCard(true));
+                }
+            });
+        } else if card
             .show(ui, theme, compact, |p, i, r, c| p.icon(i, r, c))
             .is_some()
             && !blocked
@@ -1391,13 +1423,16 @@ impl NodeGraphViewState {
                 .features
                 .iter()
                 .filter(|f| f.status != StepStatus::Ready)
+                .take(if created { 1 } else { usize::MAX })
             {
                 let why = crate::first_run::feature_status_words(item)
                     .unwrap_or_else(|| crate::first_run::step_status_label(item.status));
                 let label = format!("{} · {}", item.feature.label(), why);
-                ui.text(&why)
-                    .w_fill()
-                    .text_size(theme.typography.description);
+                if !created {
+                    ui.text(&why)
+                        .w_fill()
+                        .text_size(theme.typography.description);
+                }
                 if ui
                     .button(item.feature.label().to_string())
                     .aria_label(&label)
@@ -1421,19 +1456,36 @@ impl NodeGraphViewState {
                     actions.push(target);
                 }
             }
+            if created
+                && progress
+                    .features
+                    .iter()
+                    .any(|f| f.status != StepStatus::Ready)
+            {
+                return;
+            }
             for step in &progress.steps[1..] {
-                if step.status != StepStatus::Ready
-                    && ui
-                        .button(step.id.default_page().label().to_string())
-                        .small()
-                        .w_fill()
-                        .clicked()
+                if step.status == StepStatus::Ready {
+                    continue;
+                }
+                if ui
+                    .button(step.id.default_page().label().to_string())
+                    .small()
+                    .w_fill()
+                    .clicked()
                     && !blocked
                 {
                     actions.push(NodeGraphAction::OpenCommonSettings(Some(
                         step.id.default_page(),
                     )));
                 }
+                if created {
+                    return;
+                }
+            }
+            // The collapsed setup summary already has its own close button.
+            if created {
+                return;
             }
         }
         let close = words::CLOSE_SETUP.to_string();

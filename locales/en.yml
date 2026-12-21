@@ -3609,7 +3609,7 @@ io_flow:
     project_default: "Default"
     active_project: "Selected plan · {{name}}"
     edit_project: "Editing · {{name}}"
-    recovered_draft: "Recovered from {{source}}: {{name}}"
+    recovered_draft: "Recovered from {{source}}"
     recovery_full: "No room for a recovery draft of “{{name}}”. The original draft and edit history are still here."
     copy_name: "Copy of {{name}}"
     duplicate: "Duplicate plan"
@@ -5193,6 +5193,7 @@ cpui:
         search_graph_label: "Memory and safe mode graph"
         search_graph_desc: "View live VRAM and RAM usage, safe-mode budget limits, per-feature estimates, and features held by safe mode."
 node_graph:
+    row_actions: "Right-click or press Shift+F10 for actions"
     sidebar:
         checklist: "Review setup"
         close_setup: "Dismiss setup card"

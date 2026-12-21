@@ -34,6 +34,7 @@ pub mod tokens;
 pub mod widgets;
 pub mod compact_text;
 
+pub use compact_text::{identifier_label, middle_ellipsis, sentence_prefix};
 pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, RowDescription, SETTING_CONTENT_MAX_WIDTH_BASE, TrailingControl,
     lead_description, restart_offer, section_header, setting_content_max_width, setting_group, setting_row,

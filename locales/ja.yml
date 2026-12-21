@@ -3598,7 +3598,7 @@ io_flow:
     project_default: "既定"
     active_project: "適用中の計画　{{name}}"
     edit_project: "編集中の計画　{{name}}"
-    recovered_draft: "復元元「{{source}}」 {{name}}"
+    recovered_draft: "復元元「{{source}}」"
     recovery_full: "「{{name}}」を復元する下書きの空きがありません。元の下書きと編集履歴は残っています。"
     copy_name: "{{name}}のコピー"
     duplicate: "計画を複製"
@@ -5178,6 +5178,7 @@ cpui:
         search_graph_label: "メモリ使用量と安全モードのグラフ"
         search_graph_desc: "VRAMとRAMの実測使用量、安全モードの予算上限、機能ごとの見込み、制限中の機能を確認します。"
 node_graph:
+    row_actions: "右クリックかShift+F10で操作を開きます"
     sidebar:
         checklist: "設定状況を見る"
         close_setup: "初回設定を閉じる"

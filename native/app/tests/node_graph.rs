@@ -1737,12 +1737,40 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 .iter()
                 .filter(|(_, n)| {
                     n.label()
-                        .is_some_and(|l| l.contains("ワークフロー") && l.contains(" · "))
+                        .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
                 })
                 .count();
-            assert_eq!(visible, 3, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
+            let first = button("1 / 101  ");
+            let second = button("2 / 101  ");
+            assert_eq!(second.y0 - first.y0, 88.);
+            let switch = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() != Role::Button && n.label()?.ends_with("ワークフロー 1")).then(|| n.bounds()).flatten()
+            }).expect("second workflow switch");
+            assert!(switch.x0 >= second.x1 && switch.y0 >= second.y0 && switch.y1 <= second.y1);
+            let graph = &host.view.metrics;
+            assert!(graph.canvas_w >= w * 0.70 && graph.canvas_h > 0. && switch.x1 <= (w - graph.canvas_w) as f64);
+            // Use the row painter and the same Japanese fonts, not the unabridged AccessKit label.
+            struct TitleProbe(f32, String, String);
+            impl App for TitleProbe {
+                fn ui(&mut self, ui: &mut Ui<'_>) {
+                    ui.canvas(self.0, 88.).paint(|p| {
+                        self.2 = segal_cpui::item_list::item_title(p, 2., &self.1, "");
+                    });
+                }
+            }
+            let mut probe = TitleProbe(second.width() as f32, host.projects.saved[0].name.clone(), String::new());
+            let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
+            let mut surface = offscreen_with_jp_fonts(400., 88., 1.);
+            for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
+            assert_eq!(probe.2.replace('…', "").chars().count(), 6, "{shot}: {:?} {second:?}", probe.2);
+        }
+        if shot == "search-scale200" {
+            let last = button("101 / 101  ");
+            let toggle = tree.nodes.iter().find_map(|(_,n)| (n.label()?.ends_with("ワークフロー 100") && n.role()!=Role::Button).then(||n.bounds()).flatten()).unwrap();
+            assert!(last.y0 >= 0. && toggle.y0 >= last.y0 && toggle.y1 <= last.y1 && last.y1 <= resources.y0, "{last:?} {toggle:?}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
@@ -1787,6 +1815,28 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let _ = ctx.frame(&mut target, &mut host);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
         }
+        if shot == "sidebar-scale200" {
+            host.view.create_workflow_from_template("配信用の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            let tree = ctx.accessibility();
+            let selected = tree.nodes.iter().find_map(|(_, n)| {
+                let label = n.label()?;
+                (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
+                    .then(|| n.bounds()).flatten()
+            }).expect("new draft in the viewport");
+            assert!(selected.y0 >= 0. && selected.y1 <= resources.y0, "{selected:?}");
+            save_offscreen_png(&target, "draft-102.png");
+            host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+                n.label().is_some_and(|s| s.starts_with("103 / 103  二つ目の字幕"))
+                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0)
+            }));
+        }
         if shot == "sidebar-live" {
             for _ in 0..5 {
                 ctx.input.push_key(Key::Tab);
@@ -1802,7 +1852,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 }
                 assert_eq!(host.view.current_plan_id(), id - 1);
                 assert!(
-                    focused_label(&ctx).starts_with(&format!("{} / 101  配信中の字幕を日本語と英語で表示するワークフロー {id}  ·", id + 1)),
+                    focused_label(&ctx).starts_with(&format!("{} / 101  配信中の字幕を日本語と英語で表示するワークフロー {id}  {} ノード ・ オフ", id + 1, host.projects.saved[id as usize - 1].graph.nodes.len())),
                     "{id} {}",
                     focused_label(&ctx)
                 );
@@ -2481,14 +2531,18 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Down);
     press!(Enter);
     assert_eq!(core.saved_projects().iter().map(|p|p.id).collect::<Vec<_>>(),[b.id,a.id]);
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     save_offscreen_png(&target,"workflow-menu.png");
     press!(Escape);
     assert_eq!(app.node_graph().current_plan_id(),0);
     assert!(core.running_workflow().is_none());
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     press!(Up);
     press!(Enter);
     save_offscreen_png(&target,"delete.png");
@@ -2514,8 +2568,10 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Enter);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert!(!core.active_features().contains(&true));
-    tab!("操作 字幕B");
-    press!(Enter);
+    tab!("2 / 3  字幕B");
+    ctx.input.shift = true;
+    press!(F10);
+    ctx.input.shift = false;
     press!(Up);
     press!(Up);
     press!(Enter);
@@ -2698,7 +2754,19 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
         save_offscreen_png(&target,&format!("setup-{name}.png"));
         assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.label()==Some(&ng::sidebar::CHECKLIST.to_string())));
     }
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CLOSE_SETUP.to_string());
+    // After creation the wide summary owns its close button. On the rail
+    // the same action must still be reachable without a second copy.
+    let close = ng::sidebar::CLOSE_SETUP.to_string();
+    let close_count = |ctx: &Context| ctx.accessibility().nodes.iter().filter(|(_, n)| {
+        n.role() == Role::Button && n.label() == Some(&close)
+    }).count();
+    assert_eq!(close_count(&ctx), 1);
+    let mut narrow = offscreen_with_jp_fonts(640., 720., 1.);
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    assert_eq!(close_count(&ctx), 1);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(close_count(&ctx), 1);
+    click_access_node(&mut ctx, &mut target, &mut app, &close);
     assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target,"resource-links.png");
@@ -2735,6 +2803,11 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::CATALOG.to_string());
     assert_eq!(app.settings_frame().revealed_setting().map(|e|e.id),Some("models.catalog"));
     save_offscreen_png(&target,"model-catalog.png");
+    app.open_graph_workspace();
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    click_access_node(&mut ctx, &mut narrow, &mut app, &close);
+    assert!(core.config().read(keys::WORKFLOW_CARD_DISMISSED));
+    assert_eq!(close_count(&ctx), 0);
     run.shutdown();
 }
 

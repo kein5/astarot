@@ -2,12 +2,16 @@
 //! as siblings in a bounded column. Only the list consumes spare height.
 //! See `cargo run --example items` for the confirmation and persistence boundary.
 use crate::{SegalTheme, SwitchOptions, danger_theme, scaled_switch};
-use cpui::{Color, Font, FontWeight, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
+use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
 use std::hash::Hash;
 
 // The text floor and fixed switch track also apply below 100%.
 fn scale(theme: &SegalTheme) -> f32 {
     (theme.ui_scaling_percent as f32 / 100.).max(1.)
+}
+
+fn row_height(scale: f32) -> f32 {
+    scale * 44.
 }
 
 /// Width in logical pixels at 100% scaling, given the available application width.
@@ -85,6 +89,9 @@ enum Part {
 
 /// Keep one state per list. The caller owns order, selection and confirmation.
 pub struct ItemList<Id> {
+    context: bool,
+    popup: Option<RowMenu<Id>>,
+    viewport: Option<(f32, f32, f32)>,
     page: usize,
     drag: Option<cpui::Id>,
     pending: Vec<Id>,
@@ -98,6 +105,9 @@ pub struct ItemList<Id> {
 impl<Id> Default for ItemList<Id> {
     fn default() -> Self {
         Self {
+            context: false,
+            popup: None,
+            viewport: None,
             page: 1,
             drag: None,
             pending: vec![],
@@ -110,9 +120,112 @@ impl<Id> Default for ItemList<Id> {
     }
 }
 
+struct RowMenu<Id> {
+    id: Id,
+    at: (f32, f32),
+    focus: Option<usize>,
+}
+
+enum MenuResult<A> {
+    Open,
+    Dismiss,
+    Return,
+    Reorder,
+    Choose(A),
+}
+
+impl<Id: Hash + Copy> RowMenu<Id> {
+    fn show<A: Copy>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        labels: ItemLabels<'_>,
+        commands: &[ItemCommand<'_, A>],
+    ) -> MenuResult<A> {
+        if ui.take_key(Key::Escape) {
+            return MenuResult::Return;
+        }
+        let (w, h) = ui.window_size();
+        let width = (210. * scale(theme)).min(w - 12.).max(1.);
+        let mut controls = ui.theme();
+        controls.control_height_sm = controls.control_height_sm.min(44.);
+        controls.font_size_sm = controls.font_size_sm.min(20.);
+        let count = commands.len() + 1;
+        let height = (controls.control_height_sm * count as f32 + 12.).min(h - 12.).max(1.);
+        let x = self.at.0.clamp(0., (w - width - 6.).max(0.));
+        let y = self.at.1.clamp(0., (h - height - 6.).max(0.));
+        let rect = Rect::new(x, y, width, height);
+        if (ui.input().pressed || ui.input().secondary)
+            && self.focus.is_none()
+            && ui.input().pointer.is_some_and(|(px, py)| !rect.contains(px, py))
+        {
+            return MenuResult::Dismiss;
+        }
+        let mut result = MenuResult::Open;
+        ui.key(("row-actions", self.id), |ui| {
+            ui.with_theme(controls, |ui| {
+                ui.overlay(cpui::Place::At(x, y))
+                    .w(width)
+                    .h(height)
+                    .bg(theme.palette.dialog)
+                    .rounded(8.)
+                    .p(6.)
+                    .children(|ui| {
+                        ui.scroll().fill().children(|ui| {
+                            ui.column().w_fill().gap(0.).children(|ui| {
+                                let mut rows = Vec::with_capacity(count);
+                                for i in 0..count {
+                                    let label = if i == 0 { labels.reorder } else { commands[i - 1].label };
+                                    let mut style = ui.theme();
+                                    if i != 0 && commands[i - 1].destructive {
+                                        style.foreground = theme.palette.state_failed;
+                                    }
+                                    let response = ui.with_theme(style, |ui| {
+                                        ui.button(label).small().ghost().w_fill().aria_role(Role::MenuItem).response()
+                                    });
+                                    if response.clicked() {
+                                        result = if i == 0 {
+                                            MenuResult::Reorder
+                                        } else {
+                                            MenuResult::Choose(commands[i - 1].action)
+                                        };
+                                    }
+                                    rows.push(response);
+                                }
+                                if let Some(i) = rows.iter().position(|r| r.focused()) {
+                                    if ui.take_key(Key::Up) {
+                                        self.focus = Some((i + count - 1) % count);
+                                    } else if ui.take_key(Key::Down) {
+                                        self.focus = Some((i + 1) % count);
+                                    } else if ui.take_key(Key::Home) {
+                                        self.focus = Some(0);
+                                    } else if ui.take_key(Key::End) {
+                                        self.focus = Some(count - 1);
+                                    }
+                                } else if self.focus.is_none() && rows.iter().any(|r| r.lost_focus()) {
+                                    result = MenuResult::Dismiss;
+                                }
+                                if let Some(i) = self.focus.take() {
+                                    ui.focus(&rows[i.min(count - 1)]);
+                                }
+                            });
+                        });
+                    });
+            })
+        });
+        result
+    }
+}
+
 struct Drag<Id>(Id, cpui::Id);
 
 impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
+    /// Replace the visible menu button with secondary click, long press and Shift+F10.
+    /// Include the shortcut in the localized menu hint.
+    pub fn context_actions(&mut self) {
+        self.context = true;
+    }
+
     /// Call after acceptance, rejection or failure, including dialog cancellation.
     /// Supply the committed value on the next frame.
     pub fn finish_toggle(&mut self, id: Id) {
@@ -130,6 +243,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.request = Some((id, Part::Switch));
     }
 
+    /// Show details in the tooltip and accessible name. Keep disabled reasons and pending state visible.
     /// Enter selects. Space starts a move, arrows preview it, Enter commits
     /// and Escape cancels. The menu offers the same move without a shortcut.
     /// Call under a stable UI key when rendering multiple lists.
@@ -142,13 +256,36 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         compact: bool,
         labels: ItemLabels<'_>,
     ) -> Option<ItemEvent<Id, Action>> {
+        self.show_with_details(ui, theme, rows, selected, compact, labels, |_| false)
+    }
+
+    /// Choose which source rows need a visible second line. All details
+    /// remain available to assistive technology and in the tooltip.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_details<Action: Copy>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        rows: &[ItemRow<'_, Id, Action>],
+        selected: Option<Id>,
+        compact: bool,
+        labels: ItemLabels<'_>,
+        show_detail: impl Fn(usize) -> bool,
+    ) -> Option<ItemEvent<Id, Action>> {
         let index = |id| rows.iter().position(|r| r.id == id);
         let changed = self.compact != compact;
         self.compact = compact;
         if compact {
+            self.popup = None;
             self.moving = None;
-            let open =
-                ui.button("").icon(IconName::List).icon_only().aria_label(labels.open).tooltip(labels.open).response();
+            let open = ui
+                .button("")
+                .ghost()
+                .icon(IconName::List)
+                .icon_only()
+                .aria_label(labels.open)
+                .tooltip(labels.open)
+                .response();
             if changed && self.focus.is_some() {
                 ui.focus(&open);
             }
@@ -174,7 +311,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.focus = None;
         let mut event = None;
         let scale = scale(theme);
-        let height = 52. * scale;
+        let height = row_height(scale);
         let last = rows.len().saturating_sub(1);
         let moving = self.moving.and_then(|(id, to)| Some((index(id)?, to.min(last))));
         if moving.is_none() {
@@ -196,20 +333,28 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
             .scrollbar_gutter()
             .row_key(|i| rows[source(i)].id)
             .show(|ui, i| {
-                let row = rows[source(i)];
+                let source_index = source(i);
+                let row = rows[source_index];
                 let id = row.id;
                 let active = selected == Some(id);
                 let picked = moving.is_some_and(|(_, to)| to == i);
+                let dragging =
+                    ui.drag_payload::<Drag<Id>>().is_some_and(|drag| drag.0 == id && self.drag == Some(drag.1));
                 let busy = row.busy || self.pending.contains(&id);
                 let disabled = busy || row.toggle_disabled_reason.is_some();
-                let detail = if busy && row.toggle_disabled_reason.is_none() { labels.pending } else { row.detail };
-                let view = RowView { row: ItemRow { detail, ..row }, active, picked, disabled };
+                let explain = show_detail(source_index) || row.toggle_disabled_reason.is_some();
+                let visible = if explain { Some(row.detail) } else { busy.then_some(labels.pending) };
+                let view =
+                    RowView { context: self.context, row, active, picked: picked || dragging, disabled, visible, busy };
                 let (name, switch, menu) = view.controls(ui, theme, labels, i, rows.len());
                 if switch.changed() && !disabled {
                     self.pending.push(id);
                     event = Some(ItemEvent::Toggle { id, on: !row.on });
                 }
-                for (part, resp) in [(Part::Name, &name), (Part::Switch, &switch), (Part::Menu, &menu)] {
+                for (part, resp) in [(Part::Name, &name), (Part::Switch, &switch)]
+                    .into_iter()
+                    .chain(menu.as_ref().map(|m| (Part::Menu, m)))
+                {
                     if self.request == Some((id, part)) {
                         ui.focus(if part == Part::Switch && disabled { &name } else { resp });
                         self.request = None;
@@ -219,17 +364,35 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                         self.focus = Some((id, part));
                     }
                 }
-                ui.dropdown_menu(&menu).children(|ui| {
-                    if ui.menu_item(labels.reorder).icon(IconName::GripVertical).clicked() {
-                        self.moving = Some((id, i));
-                        self.focus_row(id);
+                if self.context && moving.is_none() && !busy {
+                    let shortcut = (name.focused() || switch.focused())
+                        && ui.input().preedit.is_empty()
+                        && ui.input().shift
+                        && ui.take_key(Key::F10);
+                    if shortcut || name.secondary_clicked() || switch.secondary_clicked() {
+                        let r = name.rect();
+                        let at =
+                            if shortcut { (r.x + 12., r.y + r.h) } else { ui.input().pointer.unwrap_or((r.x, r.y)) };
+                        self.popup = Some(RowMenu { id, at, focus: Some(0) });
+                        ui.request_repaint();
                     }
-                    for cmd in row.commands {
-                        if ui.menu_item(cmd.label).when(cmd.destructive, |b| b.danger()).clicked() {
-                            event = Some(ItemEvent::Command { id, action: cmd.action });
+                }
+                if let Some(menu) = menu {
+                    ui.dropdown_menu(&menu).children(|ui| {
+                        if ui.menu_item(labels.reorder).icon(IconName::GripVertical).clicked() {
+                            self.moving = Some((id, i));
+                            self.focus_row(id);
                         }
-                    }
-                });
+                        for cmd in row.commands {
+                            if ui.menu_item(cmd.label).when(cmd.destructive, |b| b.danger()).clicked() {
+                                event = Some(ItemEvent::Command { id, action: cmd.action });
+                            }
+                        }
+                    });
+                }
+                if self.popup.is_some() {
+                    return;
+                }
                 if moving.is_none() {
                     if ui.drag_source(&name, || Drag(id, name.id())) {
                         self.drag = Some(name.id());
@@ -274,8 +437,36 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     event = Some(ItemEvent::Select(id));
                 }
             });
+        if let Some(mut popup) = self.popup.take()
+            && let Some(i) = index(popup.id)
+            && !rows[i].busy
+            && !self.pending.contains(&popup.id)
+        {
+            let id = popup.id;
+            match popup.show(ui, theme, labels, rows[i].commands) {
+                MenuResult::Open => self.popup = Some(popup),
+                MenuResult::Dismiss => {}
+                MenuResult::Return => self.focus_row(id),
+                MenuResult::Reorder => {
+                    self.moving = Some((id, i));
+                    self.focus_row(id);
+                }
+                MenuResult::Choose(action) => {
+                    self.focus_row(id);
+                    event = Some(ItemEvent::Command { id, action });
+                }
+            }
+        }
         if let Some(metrics) = ui.scroll_metrics(&list) {
+            // Template creation can resize the list after selection has changed.
+            // The previous extent cannot include a newly appended last row.
+            let layout = (metrics.viewport, metrics.extent, height);
+            if self.viewport.replace(layout) != Some(layout) && moving.is_none() {
+                reveal = reveal.or_else(|| selected.and_then(index));
+            }
             self.page = (metrics.viewport / height).floor().max(1.) as usize;
+        } else {
+            self.viewport = None;
         }
         if let Some(&Drag(id, key)) = ui.drag_payload::<Drag<Id>>()
             && self.drag == Some(key)
@@ -297,9 +488,12 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
 }
 
 struct RowView<'a, Id, Action> {
+    context: bool,
     row: ItemRow<'a, Id, Action>,
     active: bool,
     picked: bool,
+    visible: Option<&'a str>,
+    busy: bool,
     disabled: bool,
 }
 
@@ -311,71 +505,102 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         labels: ItemLabels<'_>,
         i: usize,
         count: usize,
-    ) -> (cpui::Response, cpui::Response, cpui::Response) {
-        let Self { row, active, picked, disabled } = self;
+    ) -> (cpui::Response, cpui::Response, Option<cpui::Response>) {
+        let Self { row, active, picked, disabled, context, visible, busy } = self;
         let detail = row.detail;
         let reason = row.toggle_disabled_reason.filter(|&text| text != detail);
         let mut full = format!("{} / {}  {}  {}", i + 1, count, row.name, detail);
-        for state in [reason, active.then_some(labels.selected), picked.then_some(labels.moving)].into_iter().flatten()
+        for state in [
+            busy.then_some(labels.pending),
+            context.then_some(labels.menu),
+            reason,
+            active.then_some(labels.selected),
+            picked.then_some(labels.moving),
+        ]
+        .into_iter()
+        .flatten()
         {
             full.push_str("  ");
             full.push_str(state);
         }
         let scale = scale(theme);
-        let height = 52. * scale;
-        ui.row().w_fill().h(height).items_center().gap(4. * scale).children(|ui| {
-            let name = ui
-                .canvas(Sizing::FILL, height)
-                .rounded(6.)
-                .keys(&[
-                    Key::Enter,
-                    Key::Space,
-                    Key::Up,
-                    Key::Down,
-                    Key::Home,
-                    Key::End,
-                    Key::PageUp,
-                    Key::PageDown,
-                    Key::Escape,
-                ])
-                .aria_role(Role::Button)
-                .aria_label(&full)
-                .paint(|p| paint_name(p, theme, i, row, active, picked));
-            if !ui.is_dragging() {
-                let mut hint = format!("{} · {}", row.name, detail);
-                for extra in [reason, picked.then_some(labels.moving)].into_iter().flatten() {
-                    hint.push_str(" · ");
-                    hint.push_str(extra);
+        let height = row_height(scale);
+        ui.row()
+            .w_fill()
+            .h(height)
+            .items_center()
+            .gap(4. * scale)
+            .rounded(6.)
+            .when(active, |r| r.bg(theme.palette.selected.alpha(0.55)))
+            .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
+            .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface }))
+            .focus_within(|r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
+            .active(|r| r.bg(theme.palette.primary_active))
+            .children(|ui| {
+                let name = ui
+                    .canvas(Sizing::FILL, height)
+                    .rounded(6.)
+                    .keys(&[
+                        Key::Enter,
+                        Key::Space,
+                        Key::Up,
+                        Key::Down,
+                        Key::Home,
+                        Key::End,
+                        Key::PageUp,
+                        Key::PageDown,
+                        Key::F10,
+                        Key::Escape,
+                    ])
+                    .aria_role(Role::Button)
+                    .aria_label(&full)
+                    .paint(|p| paint_name(p, theme, i, row.name, visible, picked));
+                if !ui.is_dragging() {
+                    let mut hint = format!("{}\n{}", row.name, detail);
+                    if context {
+                        hint.push('\n');
+                        hint.push_str(labels.menu);
+                    }
+                    for extra in
+                        [busy.then_some(labels.pending), reason, picked.then_some(labels.moving)].into_iter().flatten()
+                    {
+                        hint.push('\n');
+                        hint.push_str(extra);
+                    }
+                    ui.tooltip(&name, hint);
                 }
-                ui.tooltip(&name, hint);
-            }
-            // CPUI settles input with a second pass before drawing.
-            // Discard the proposal and pass the committed value again.
-            let mut value = row.on;
-            let switch = scaled_switch(
-                ui,
-                theme,
-                &mut value,
-                "",
-                SwitchOptions {
-                    disabled,
-                    name: Some(row.name),
-                    description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
-                    at_row_end: true,
-                },
-            );
-            let menu = ui
-                .button("")
-                .small()
-                .ghost()
-                .icon(IconName::More)
-                .icon_only()
-                .aria_label(format!("{} {}", labels.menu, row.name))
-                .tooltip(labels.menu)
-                .response();
+                // CPUI settles input with a second pass before drawing.
+                // Discard the proposal and pass the committed value again.
+                let buttons = |ui: &mut Ui| {
+                    let mut value = row.on;
+                    let switch = scaled_switch(
+                        ui,
+                        theme,
+                        &mut value,
+                        "",
+                        SwitchOptions {
+                            disabled,
+                            name: Some(row.name),
+                            description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
+                            at_row_end: true,
+                        },
+                    );
+                    let menu = (!context).then(|| {
+                        ui.button("")
+                            .small()
+                            .ghost()
+                            .icon(IconName::More)
+                            .icon_only()
+                            .aria_label(format!("{} {}", labels.menu, row.name))
+                            .tooltip(labels.menu)
+                            .response()
+                    });
 
-            (name, switch, menu)
-        })
+                    (switch, menu)
+                };
+                let (switch, menu) = buttons(ui);
+                (name, switch, menu)
+            })
     }
 }
 
@@ -397,70 +622,35 @@ fn destination(ui: &mut Ui<'_>, i: usize, last: usize, page: usize) -> usize {
     }
 }
 
-fn fit(p: &Painter<'_>, font: Font, s: &str, width: f32) -> String {
-    if p.measure(font, s) <= width {
-        return s.into();
-    }
-    let budget = width - p.measure(font, "…");
-    if budget < 0. {
-        return String::new();
-    }
-    let end = s
-        .char_indices()
-        .map(|(i, c)| i + c.len_utf8())
-        .take_while(|&n| p.measure(font, &s[..n]) <= budget)
-        .last()
-        .unwrap_or(0);
-    format!("{}…", &s[..end])
+/// Pass an empty position outside a move. Only a move reserves grip space.
+pub fn item_title(p: &Painter<'_>, s: f32, name: &str, position: &str) -> String {
+    let title = Font::ui(14. * s);
+    crate::middle_ellipsis(name, name_width(p, s, position), |v| p.measure(title, v))
 }
 
-fn paint_name<Id, Action>(
-    p: &mut Painter<'_>,
-    theme: &SegalTheme,
-    i: usize,
-    row: ItemRow<'_, Id, Action>,
-    active: bool,
-    picked: bool,
-) {
-    let ItemRow { name, detail, on, .. } = row;
+fn name_width(p: &Painter<'_>, s: f32, position: &str) -> f32 {
+    let reserve = if position.is_empty() { 0. } else { p.measure(Font::ui(12. * s), position).max(16. * s) + 6. * s };
+    (p.size().0 - 12. * s - reserve).max(0.)
+}
+
+fn paint_name(p: &mut Painter<'_>, theme: &SegalTheme, i: usize, name: &str, detail: Option<&str>, picked: bool) {
     let s = scale(theme);
-    let (w, h) = p.size();
+    let (w, _) = p.size();
     let c = theme.palette;
-    if picked {
-        p.rounded(Rect::new(0., 0., w, h), 6., c.focus);
-    }
-    if active || picked || p.response().hovered() {
-        p.rounded(
-            Rect::new(2., 2., w - 4., h - 4.),
-            6.,
-            if picked {
-                c.surface_elevated
-            } else if active {
-                c.selected
-            } else {
-                c.surface
-            },
-        );
-    }
-    let dot = if on { c.success } else { c.field_border };
-    if on {
-        p.rounded(Rect::new(6. * s, 18. * s, 16. * s, 16. * s), 8. * s, dot.alpha(0.2));
-    }
-    p.rounded(Rect::new(9.5 * s, 21.5 * s, 9. * s, 9. * s), 4.5 * s, dot);
     let small = Font::ui(12. * s);
-    let title = Font::ui(14. * s).weight(FontWeight::SEMIBOLD);
-    let number = if picked { format!("#{}", i + 1) } else { format!("{:02}", i + 1) };
-    let x = w - p.measure(small, &number) - 6. * s;
-    p.text(small, (x, 7. * s), number, c.secondary_text);
-    if active || picked {
-        p.icon(
-            if picked { IconName::GripVertical } else { IconName::Check },
-            Rect::new(w - 22. * s, 28. * s, 16. * s, 16. * s),
-            c.focus,
-        );
+    let title = Font::ui(14. * s);
+    let position = if picked { format!("#{}", i + 1) } else { String::new() };
+    if picked {
+        let x = w - p.measure(small, &position) - 6. * s;
+        p.text(small, (x, 3. * s), &position, c.secondary_text);
+        p.icon(IconName::GripVertical, Rect::new(w - 22. * s, 23. * s, 16. * s, 16. * s), c.focus);
     }
-    p.text(title, (26. * s, 5. * s), fit(p, title, name, x - 30. * s), c.text);
-    p.text(small, (26. * s, 27. * s), fit(p, small, detail, w - 52. * s), c.secondary_text);
+    let y = if detail.is_some() { 2. } else { 12. };
+    p.text(title, (6. * s, y * s), item_title(p, s, name, &position), c.text);
+    if let Some(text) = detail {
+        let line = crate::sentence_prefix(text, name_width(p, s, &position), |v| p.measure(small, v));
+        p.text(small, (6. * s, 23. * s), line, c.secondary_text);
+    }
 }
 
 /// One labeled fact, or the fallback for an empty or unknown snapshot.
@@ -511,9 +701,13 @@ impl<Id: Copy, Icon: Copy> StatusCard<'_, Id, Icon> {
                 for line in lines.iter().take(4) {
                     ui.row().w_fill().items_center().justify_center().gap(6. * s).children(|ui| {
                         let mut icon = ui.canvas(20. * s, 20. * s);
-                        let hint = format!("{} · {}", self.title, line.text);
+                        let hint = format!("{}\n{}", self.title, line.text);
                         if compact {
-                            icon = icon.focusable().aria_role(Role::Image).aria_label(&hint);
+                            icon = icon
+                                .focusable()
+                                .aria_role(Role::Image)
+                                .aria_label(line.text)
+                                .aria_description(self.title);
                         }
                         let r = icon
                             .paint(|p| draw_icon(p, line.icon, Rect::new(s, s, 18. * s, 18. * s), c.secondary_text));
