@@ -857,6 +857,14 @@ impl NodeGraphViewState {
             .is_some_and(PlanDraft::redo)
     }
 
+    fn graph_history_keys(&mut self, ui: &mut Ui<'_>) {
+        if ui.take_key(Key::Undo) {
+            self.undo_current();
+        } else if ui.take_key(Key::Redo) {
+            self.redo_current();
+        }
+    }
+
     /// Renders the complete Stage 2 node graph workspace and returns host actions.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
@@ -879,6 +887,7 @@ impl NodeGraphViewState {
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
+        let mut defer_history = false;
         if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
                 if self.pending_consent.is_some() {
@@ -889,12 +898,11 @@ impl NodeGraphViewState {
                     self.add_dialog.close();
                 }
             } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
-                && !(matches!(self.drawer, DetailDrawer::Search) && self.search.editing_query())
             {
-                if ui.take_key(Key::Undo) {
-                    self.undo_current();
-                } else if ui.take_key(Key::Redo) {
-                    self.redo_current();
+                // Tab or a click can move focus to the query in this same input batch.
+                defer_history = matches!(self.drawer, DetailDrawer::Search);
+                if !defer_history {
+                    self.graph_history_keys(ui);
                 }
             }
         }
@@ -1096,6 +1104,10 @@ impl NodeGraphViewState {
                                     }
                                 });
                         }
+                    }
+
+                    if defer_history && !self.search.editing_query() {
+                        self.graph_history_keys(ui);
                     }
 
                     let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
@@ -3021,10 +3033,55 @@ pub(crate) mod tests {
             assert_eq!(host.0.current_project(&host.1).name, "Edited");
             assert_eq!(host.0.search.query, query);
         }
+        // Tab away and return with Undo in the same input batch.
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut host);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(!host.0.search.editing_query());
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Tab);
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.shift = false;
+        assert!(host.0.search.editing_query());
+        assert_eq!(host.0.current_project(&host.1).name, "Edited");
+        assert_eq!(host.0.search.query, "");
         host.0.close_search();
         ctx.input.push_key(Key::Undo);
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.0.current_project(&host.1).name, host.1.saved[0].name);
+    }
+
+    #[test]
+    fn renamed_rows_distinguish_the_running_version() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary { mic_live: true, ..Default::default() },
+                    width: 1280., height: 720.,
+                });
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), sample_projects());
+        host.1.active = Some(host.1.saved[0].clone());
+        host.1.saved[0].revision += 1;
+        host.1.saved[0].name = "New version".into();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        for name in ["New version", "Draft version"] {
+            if name == "Draft version" {
+                host.0.switch_plan(1, &host.1);
+                host.0.rename_current_plan(name.into());
+            }
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|label|
+                label.contains(name) && label.contains(&ng::sidebar::DIFFERENT.to_string()))), "{name}");
+        }
     }
 
     #[test]
