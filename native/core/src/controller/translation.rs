@@ -651,12 +651,14 @@ impl Translators {
         self.clients.lock().unwrap().get(&provider).cloned()
     }
 
-    /// Puts in a session, marked `since` ([`Live::since`]).
+    /// Puts in a session, marked `since` ([`Live::since`]), after its models. A read of the model
+    /// list needs the session and keeps the list it reads, so a read through this session keeps
+    /// its newer list after this one (AR-05 in `docs/spec/atomicity.md`, #2095).
     fn commit(&self, provider: Provider, connected: &Connected, since: u64) {
-        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
+        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         self.changed(provider);
     }
 
