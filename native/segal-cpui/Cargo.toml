@@ -12,6 +12,7 @@ name = "segal_cpui"
 
 [dependencies]
 cpui.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
