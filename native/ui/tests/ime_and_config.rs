@@ -1222,7 +1222,8 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(!has(&texts, "コア設定一覧"));
     assert!(!has(&texts, "AUTH_KEYS ="), "no saved value is listed");
     assert!(!has(&texts, "設定を読み込みました"), "diagnostic footer stays hidden without developer tools or errors");
-    assert!(buttons.iter().any(|name| name == "読み上げを停止"), "top bar stop stays visible: {buttons:?}");
+    assert!(!buttons.iter().any(|name| name == "読み上げを停止"), "no idle stop: {buttons:?}");
+    assert!(buttons.iter().any(|name| name == "ASTAROTの音声出力をミュート"));
     assert!(has(&texts, "APIキーはEnterで保存します。ほかの変更は自動で保存します。"), "top bar immediate-apply notice stays visible");
 
     let (buttons, texts) = said(true);
@@ -1499,16 +1500,9 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
 
     assert_eq!(tooltip_text(&mut ctx), None, "no tooltip should be open initially");
 
-    // Keyboard focus path: Tab 1 focuses the top bar's Stop speech button (revealing its tooltip);
-    // past the search, the uses and the menu, Tab focuses the first setting control (TextInput),
-    // then the compute-device Select.
-    ctx.input.push_key(Key::Tab);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
-    assert_eq!(
-        tooltip_text(&mut ctx).as_deref(),
-        Some("いま止めるものはありません。読み上げている間や、読み上げを待っている間に押せます。"),
-        "focusing top bar stop button must reveal its scope tooltip"
-    );
+    // An idle voice has no Stop speech tab stop. The queued case checks the
+    // keyboard tooltip in queued_speech_adds_a_keyboard_stop_without_moving_mute.
+    assert!(!nodes.iter().any(|(_, n)| n.label() == Some("読み上げを停止")));
     let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
@@ -1717,7 +1711,7 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
 }
 
 #[test]
-fn settings_top_bar_shows_stop_mute_and_applies_now_and_hides_diagnostic_footer_without_errors() {
+fn idle_settings_top_bar_keeps_mute_and_apply_notice_and_hides_stop_and_diagnostics() {
     use cpui::accesskit::Role;
 
     let _language = astarot_i18n::testing::use_language("ja");
@@ -1727,14 +1721,14 @@ fn settings_top_bar_shows_stop_mute_and_applies_now_and_hides_diagnostic_footer_
         .with_close_config_on_exit(false)
         .with_bench_disabled();
 
-    // At 870x654: Stop speech, short Mute, and "Changes on this page apply at once" are visible;
+    // At 870x654: short Mute and "Changes on this page apply at once" are visible;
     // diagnostic footer stays hidden.
     let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("870x654");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
     let nodes = ctx.accessibility().nodes;
-    assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("読み上げを停止")));
+    assert!(!nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("読み上げを停止")));
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROTの音声出力をミュート")));
     assert!(nodes.iter().any(|(_, n)| n.value() == Some("APIキーはEnterで保存します。ほかの変更は自動で保存します。")));
     assert!(!nodes.iter().any(|(_, n)| n.value().is_some_and(|v| v.contains("設定を読み込みました"))));

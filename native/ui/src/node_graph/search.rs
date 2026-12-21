@@ -444,8 +444,16 @@ impl SearchPanel {
                 let header = controls.control_height_sm + controls.control_height + 4. * gap;
                 let compact_height = 26.;
                 let three_rows = 4. + 3. * compact_height + 2.;
-                let dense = scale <= 1. && rect.h < 300. && (inline || rect.h >= header + three_rows);
-                let row_height = if dense { compact_height } else { 34. } * scale.max(1.);
+                // The inline field frees a header row. Keep full-size targets if
+                // three results still fit above the output bar.
+                let full_height = 34.;
+                let inline_room = rect.h - controls.control_height_sm - 3. * gap;
+                let dense = scale <= 1. && rect.h < 300. && if inline {
+                    inline_room < 4. + 3. * full_height + 2.
+                } else {
+                    rect.h >= header + three_rows
+                };
+                let row_height = if dense { compact_height } else { full_height } * scale.max(1.);
                 let geometry = (inline, stacked, row_height, scale);
                 let reflow = self.result_layout.replace(geometry).is_some_and(|old| old != geometry);
                 if std::mem::take(&mut self.focus_input) || (moved && self.input_focused) {

@@ -282,7 +282,7 @@ fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
 }
 
 #[test]
-fn tab_reaches_stop_and_mute_after_scrolling_a_short_settings_window() {
+fn tab_reaches_mute_without_an_idle_speech_stop_after_scrolling_a_short_settings_window() {
     for (language, scaling) in [("ja", 100), ("ja", 200), ("en", 200)] {
         check_scrolled_voice_actions(language, scaling);
     }
@@ -309,7 +309,13 @@ fn check_scrolled_voice_actions(language: &str, scaling: i64) {
         let _ = ctx.frame(&mut target, &mut app);
     }
     assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
-    for (back, label) in [(false, voice_ui::TOPBAR_STOP), (false, voice_ui::MUTE_ROW), (true, voice_ui::TOPBAR_STOP)] {
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::TOPBAR_STOP.to_string())));
+    for back in [false, true] {
+        let label = voice_ui::MUTE_ROW;
+        if back {
+            ctx.input.push_key(cpui::Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
         ctx.input.shift = back;
         ctx.input.push_key(cpui::Key::Tab);
         let _ = ctx.frame(&mut target, &mut app);

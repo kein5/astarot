@@ -245,12 +245,15 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
             || n.value().is_some_and(|v| v.contains("ワークフロー"))
     }));
 
-    // Emergency stop & always-visible audience strip are present before zooming or selecting.
+    // Stop stays visible. The idle status is named for screen readers and paints no text.
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
-    assert!(graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())));
+    assert!(!graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())), "idle speech cannot be stopped");
     assert!(tree.nodes.iter().any(|(_, n)| {
         n.role() == Role::Status && n.label() == Some("何も流れていません")
+            && n.bounds().is_some_and(|b| b.width() <= 1. && b.height() <= 1.)
     }));
+
+    assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some("何も流れていません")));
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
 
@@ -1236,16 +1239,17 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     });
     assert!(has_stop_all, "Emergency Stop button must stay visible on graph workspace");
     assert!(has_mute, "Mute button must stay visible on graph workspace");
-    assert!(has_live_strip, "Live audience status strip must stay visible on graph workspace");
+    assert!(has_live_strip, "Live audience status must stay accessible on graph workspace");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
-    for name in [voice_ui::MUTE_ROW.to_string(), VoiceState::default().stop_name()] {
-        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&name)), "{name}");
-    }
+    let resources = ctx.accessibility();
+    assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
+    assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
@@ -1371,10 +1375,17 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     assert_eq!(app.node_graph().drawer, DetailDrawer::Closed);
     assert_eq!(app.node_graph().selected_node_id(), None, "empty-space click must clear selection");
 
-    // 5. Emergency Stop triggers red Emergency Stopped banner + inspector status, captured at 1280x720.
+    // 5. Stop confirmation stays in the status bar. Open details on the moved card.
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
     assert!(app.node_graph().has_stop_receipt());
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string())),
+        "the moved draft is not the stopped workflow");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::DEFAULT_NAME.to_string());
+    assert_eq!(app.node_graph().current_plan_id(), 0);
+    click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
     let em_tree = ctx.accessibility();
     assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
     assert!(em_tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string()))));
@@ -1626,6 +1637,11 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         save_offscreen_png(&target, &format!("{shot}.png"));
         let tree = ctx.accessibility();
+        let stop = tree.nodes.iter().find(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())).unwrap().1.clone();
+        assert_eq!(stop.description(), Some(ng::STOP_SCOPE.to_string().as_str()));
+        let b = stop.bounds().unwrap();
+        assert_eq!((b.width(), b.height()), (44., 44.));
+        assert!(b.x1 >= w as f64 - 1. && b.y1 >= h as f64 - 5., "{shot} {b:?}");
         for label in [flow_text::STOP_ALL, ng::sidebar::VOICE, ng::SEARCH_LIST] {
             let bounds = tree
                 .nodes
@@ -1647,6 +1663,10 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 })
                 .unwrap()
         };
+        if shot == "low-recording" {
+            let file_stop = button(&flow_text::FILE_STOP.to_string());
+            assert!(file_stop.x0 >= 0. && file_stop.x1 <= 70. && file_stop.y1 <= h as f64 - 52.);
+        }
         if short_search {
             let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
             let field = tree.nodes.iter().find_map(|(_, node)| {
@@ -1654,7 +1674,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     .then(|| node.bounds()).flatten()
             }).expect("short-window search field");
             let mut controls = Vec::new();
-            for name in [voice_ui::MUTE_ROW.to_string(), host.voice.stop_name(), flow_text::STOP_FAILED.to_string()] {
+            for name in [voice_ui::MUTE_ROW.to_string(), host.voice.stop_name()] {
                 let bounds = tree.nodes.iter().find_map(|(_, node)| {
                     (node.label()? == name).then(|| node.bounds()).flatten()
                 }).unwrap_or_else(|| panic!("missing during search: {name}"));
@@ -1673,13 +1693,18 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             click_graph_control(&mut ctx, &mut target, &mut host, controls[1]);
             assert_eq!(host.voice_actions, [NodeGraphAction::ToggleMute, NodeGraphAction::StopSpeech]);
             assert!(matches!(host.view.drawer, DetailDrawer::Search));
-            assert!(
-                tree.nodes
-                    .iter()
-                    .any(|(_, n)| n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()))
-            );
+            let mut warnings = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Status
+                && n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()));
+            let warning = &warnings.next().expect("stop failure in the footer").1;
+            assert!(warnings.next().is_none());
+            assert_eq!(warning.description(), Some(flow_text::STOP_FAILED.to_string().as_str()));
+            let bounds = warning.bounds().unwrap();
+            assert!(bounds.x0 >= 0. && bounds.x1 <= stop.x0 && bounds.y0 >= f64::from(panel.y + panel.h)
+                && bounds.y1 <= h as f64, "{bounds:?} {panel:?}");
             click_graph_control(&mut ctx, &mut target, &mut host, stop);
             assert_eq!(host.stops, 1);
+            click_graph_control(&mut ctx, &mut target, &mut host, stop);
+            assert_eq!(host.stops, 1, "a second click while stopping must not send another request");
             host.projects.last_stop = Some((2, false));
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut host);
@@ -1717,12 +1742,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                             .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 104.)
                 })
                 .count();
-            assert_eq!(visible, if shot == "four-scale200" { 1 } else { 2 }, "{shot}");
+            assert_eq!(visible, 3, "{shot}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
             let panel = host.view.metrics.panel_rect.unwrap();
-            assert!(button(&flow_text::STOP_ALL.to_string()).x1 <= f64::from(panel.x));
+            let stop = button(&flow_text::STOP_ALL.to_string());
+            assert!(stop.y0 >= f64::from(panel.y + panel.h), "{shot}: {stop:?}, {panel:?}");
             for route in &host.audience.active_routes {
                 assert!(tree.nodes.iter().any(
                     |(_, n)| n.label() == Some(route) && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= h as f64)
@@ -2002,7 +2028,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         ng::ZOOM_OUT,
         ng::FIT_VIEW,
         ng::COMMON_SETTINGS,
-        flow_text::SAVE_PLAN,
+        flow_text::STOP_ALL,
     ] {
         assert!(
             tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
@@ -2090,6 +2116,11 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         step_frames(&mut ctx, &mut target, &mut app, 4);
         assert_eq!(focused_label(&ctx), label);
     }
+    // Save belongs to a draft, so check its label and target there.
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::DUPLICATE_PLAN.to_string());
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.label() == Some(&flow_text::SAVE_PLAN.to_string())
+        && n.bounds().is_some_and(|r| r.width() >= 32. && r.height() >= 32. && r.x1 <= 640.)));
     run.shutdown();
 }
 
@@ -2511,6 +2542,74 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     press!(Enter);
     assert_eq!(core.saved_projects().into_iter().find(|p|p.id==b.id).unwrap().name,"字幕B");
     assert_ne!(core.running_workflow().map(|p|p.id),Some(b.id));
+    run.shutdown();
+}
+
+#[test]
+fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
+    use astarot_platform::{AppCommand, HotkeyId};
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+
+    // Invalidate the acknowledgement before the app can consume it.
+    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    core.revoke_delivery();
+    wait_for_graph(&mut ctx, &mut target, &mut app, ng::sidebar::UNCONFIRMED);
+    let has = |ctx: &Context, key: astarot_i18n::Key| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
+    };
+    assert!(has(&ctx, ng::sidebar::REPORT));
+
+    // CPUI can run several layout passes per frame. Invalidate the request
+    // after the key is handled, before a second pass can poll its replies.
+    struct Start {
+        app: SettingsApp,
+        epoch: u64,
+        invalidate: bool,
+    }
+    impl App for Start {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.app.ui(ui);
+            let core = self.app.realtime().unwrap().backend().core();
+            if self.invalidate && core.delivery_epoch() != self.epoch {
+                core.revoke_delivery();
+                self.invalidate = false;
+            }
+        }
+    }
+    for invalidate in [true, false] {
+        for _ in 0..70 {
+            if focused_label(&ctx) == saved.name { break; }
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(focused_label(&ctx), saved.name);
+        assert!(has(&ctx, ng::sidebar::UNCONFIRMED));
+        let epoch = core.delivery_epoch();
+        ctx.input.push_key(Key::Space);
+        let mut start = Start { app, epoch, invalidate };
+        let _ = ctx.frame(&mut target, &mut start);
+        app = start.app;
+        assert_ne!(core.delivery_epoch(), epoch);
+        let deadline = Instant::now() + TIMEOUT;
+        while app.poll_project_switch().is_some() {
+            assert!(Instant::now() < deadline, "workflow switch did not finish");
+            std::thread::yield_now();
+        }
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(has(&ctx, ng::sidebar::UNCONFIRMED), invalidate);
+        assert_eq!(has(&ctx, ng::sidebar::REPORT), invalidate);
+        assert!(!app.node_graph().has_stop_receipt());
+        assert!(!has(&ctx, ng::RESTORE_PREVIOUS));
+        assert_eq!(core.running_workflow().as_ref(), (!invalidate).then_some(&saved));
+    }
     run.shutdown();
 }
 

@@ -23,7 +23,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, idle_danger_theme, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, status_readout};
 
 use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
@@ -593,7 +593,7 @@ impl NodeGraphViewState {
 
     pub(crate) fn begin_stop(&mut self, projects: &Projects, audience: &LiveAudienceSummary) {
         self.recovery = RecoveryDisplay::default();
-        // Repeat clicks still send StopAll, but idle frames cannot replace
+        // Another stop request can come from a hotkey. Idle frames cannot replace
         // a live snapshot while its acknowledgement is in flight.
         let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
         if !preserve_existing || (audience.any_live() && !audience.only_chat_or_phrase()) {
@@ -603,6 +603,11 @@ impl NodeGraphViewState {
         }
         self.stop_pending_after = projects.last_stop.map_or(0, |(seq, _)| seq);
         self.stop_pending = true;
+        self.confirmed_stop = None;
+    }
+
+    pub(crate) fn retire_stop_result(&mut self) {
+        self.sidebar.unconfirmed = false;
         self.confirmed_stop = None;
     }
 
@@ -965,7 +970,11 @@ impl NodeGraphViewState {
         let mut template_dialog_action = None;
         let mut consent_action = None;
 
-        ui.stack().fill().children(|ui| {
+        let full = cx;
+        let workspace = NodeGraphContext { height: (cx.height - sidebar::BAR_HEIGHT).max(1.), ..*cx };
+        let cx = &workspace;
+        ui.column().fill().children(|ui| {
+        ui.stack().fill().max_h(cx.height).children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
                 self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
                 if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
@@ -1208,6 +1217,8 @@ impl NodeGraphViewState {
             }
         });
 
+        self.status_bar(ui, full, modal_open || discard_open, &mut actions);
+        });
         self.workflow_dialog(ui, cx, &mut actions);
         if let Some(id) = self.sidebar.open.take() {
             self.switch_plan(id, cx.projects);
@@ -1284,21 +1295,6 @@ impl NodeGraphViewState {
                     self.promote_default_to_draft(cx.projects);
                 }
 
-                if self.has_stop_receipt() {
-                    ui.row()
-                        .bg(theme.palette.state_failed.alpha(0.18))
-                        .rounded(theme.radii.control)
-                        .border(1.0, theme.palette.state_failed)
-                        .px(theme.spacing.small)
-                        .py(3.0)
-                        .children(|ui| {
-                            ui.text(tr!(ng::EMERGENCY_STOPPED_BADGE))
-                                .text_size(theme.typography.description)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.palette.state_failed);
-                        });
-                }
-
                 Self::voice_actions(ui, cx, actions);
             });
     }
@@ -1323,21 +1319,19 @@ impl NodeGraphViewState {
             actions.push(NodeGraphAction::ToggleMute);
         }
 
-        let stop_theme = if can_stop_speech {
-            danger_theme(&ui.theme(), theme)
+        if can_stop_speech {
+            let scope = cx.voice.stop_scope().to_string();
+            let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                ui.button("").icon(IconName::Stop).icon_only().small().outline()
+                    .aria_label(cx.voice.stop_name()).aria_description(&scope)
+                    .tooltip(cx.voice.stop_name()).response()
+            });
+            if stop.clicked() {
+                actions.push(NodeGraphAction::StopSpeech);
+            }
         } else {
-            idle_danger_theme(&ui.theme(), theme)
-        };
-        let stop_speech = ui.with_theme(stop_theme, |ui| {
-            ui.button(cx.voice.stop_words())
-                .small()
-                .outline()
-                .aria_label(cx.voice.stop_name())
-                .disabled(!can_stop_speech)
-                .response()
-        });
-        if stop_speech.clicked() && can_stop_speech {
-            actions.push(NodeGraphAction::StopSpeech);
+            let width = ui.theme().control_height_sm;
+            ui.column().w(width).children(|_| {});
         }
     }
 
@@ -1722,13 +1716,12 @@ impl NodeGraphViewState {
     }
 
     fn project_notice(&self, cx: &NodeGraphContext<'_>) -> Option<(ReadoutTone, String)> {
-        // A successful command alone does not confirm that every output stopped.
+        // The status bar owns stop progress and receipts, even with a drawer open.
         if let Some(notice) = cx.projects.notice
-            && (notice != flow_text::STOPPED || self.has_stop_receipt())
+            && !matches!(notice, flow_text::STOPPED | flow_text::STOPPING | flow_text::STOP_FAILED)
         {
             let tone = match notice {
-                flow_text::STOP_FAILED
-                | flow_text::SAVE_FAILED
+                flow_text::SAVE_FAILED
                 | flow_text::INVALID_PROJECT
                 | flow_text::FILE_ERROR
                 | flow_text::SHARE_FAILED
@@ -1765,8 +1758,6 @@ impl NodeGraphViewState {
             ng::STATE_DRAFT
         } else if !is_applied {
             ng::STATE_UNAPPLIED
-        } else if !cx.audience.any_live() {
-            ng::STATE_STOPPED
         } else {
             ng::STATE_RUNNING
         };
@@ -1786,14 +1777,12 @@ impl NodeGraphViewState {
                     ui.text(tr!(ng::sidebar::APPLIED, name = active_name))
                         .text_size(theme.typography.description)
                         .font_weight(FontWeight::SEMIBOLD);
-                    ui.text(state_label.to_string())
-                        .text_size(theme.typography.description)
-                        .text_color(if dirty {
-                            theme.palette.state_warning
-                        } else {
-                            theme.palette.secondary_text
-                        });
+                    if !is_applied || dirty || !project.unresolved.is_empty() {
+                        ui.text(state_label.to_string())
+                            .text_size(theme.typography.description)
+                            .text_color(if dirty { theme.palette.state_warning } else { theme.palette.secondary_text });
 
+                    }
                     if self.current_plan_id != 0 && project.unresolved.is_empty() {
                         let mut next_name = self
                             .drafts
@@ -1813,12 +1802,6 @@ impl NodeGraphViewState {
 
                     let current = self.current_project(cx.projects);
                     let base_available = self.has_base(cx.projects);
-                    let can_save = unlocked
-                        && base_available
-                        && dirty
-                        && current.unresolved.is_empty()
-                        && !current.name.trim().is_empty()
-                        && ui.input().preedit.is_empty();
                     if dirty {
                         let discard = ui
                             .button(tr!(flow_text::DISCARD))
@@ -1829,40 +1812,39 @@ impl NodeGraphViewState {
                         if discard.clicked() && unlocked && base_available {
                             ui.open_dialog(DISCARD_DIALOG);
                         }
-                    }
 
-                    let save = ui
-                        .button("")
-                        .icon(IconName::Save).icon_only()
-                        .aria_label(tr!(flow_text::SAVE_PLAN)).tooltip(tr!(flow_text::SAVE_PLAN))
-                        .small()
-                        .when(can_save, |b| b.primary())
-                        .when(!can_save, |b| b.outline())
-                        .disabled(!can_save)
-                        .response();
-                    if save.clicked() && can_save {
-                        actions.push(NodeGraphAction::SaveProject {
-                            draft_id: self.current_plan_id,
-                            project: Box::new(current.clone()),
-                        });
-                    }
-
-                    let can_apply = unlocked
-                        && base_available
-                        && current.id == self.current_plan_id
-                        && !dirty
-                        && current.unresolved.is_empty()
-                        && current.provider_matches(&cx.projects.default)
-                        && !is_applied;
-                    let apply = ui
-                        .button(tr!(flow_text::APPLY_PLAN))
-                        .small()
-                        .when(can_apply, |b| b.primary())
-                        .when(!can_apply, |b| b.outline())
-                        .disabled(!can_apply)
-                        .response();
-                    if apply.clicked() && can_apply {
-                        actions.push(NodeGraphAction::ApplyProject(Box::new(current)));
+                        let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
+                            else if !base_available { Some(ng::RELOAD_MISSING) }
+                            else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
+                            else if current.name.trim().is_empty() { Some(ng::NAME_FIRST) }
+                            else if !ui.input().preedit.is_empty() { Some(ng::FINISH_INPUT) }
+                            else { None };
+                        let can_save = reason.is_none();
+                        let hint = reason.unwrap_or(ng::SAVE_FIRST).to_string();
+                        let save = ui.button("").icon(IconName::Save).icon_only()
+                            .aria_label(tr!(flow_text::SAVE_PLAN)).aria_description(&hint)
+                            .tooltip(tr!(flow_text::SAVE_PLAN)).small()
+                            .when(can_save, |b| b.primary()).disabled(!can_save).response();
+                        ui.text(&hint).text_size(theme.typography.description);
+                        if save.clicked() && can_save {
+                            actions.push(NodeGraphAction::SaveProject {
+                                draft_id: self.current_plan_id, project: Box::new(current),
+                            });
+                        }
+                    } else if !is_applied {
+                        let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
+                            else if !base_available || current.id != self.current_plan_id { Some(ng::RELOAD_MISSING) }
+                            else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
+                            else if !current.provider_matches(&cx.projects.default) { Some(flow_text::PROVIDER_CHANGED) }
+                            else { None };
+                        let hint = reason.unwrap_or(ng::APPLY_EFFECT).to_string();
+                        let label = if cx.audience.any_live() { ng::SWITCH_ROUTE } else { ng::APPLY_ROUTE };
+                        let apply = ui.button(label.to_string()).small().primary().aria_description(&hint)
+                            .disabled(reason.is_some()).response();
+                        ui.text(&hint).text_size(theme.typography.description);
+                        if apply.clicked() && reason.is_none() {
+                            actions.push(NodeGraphAction::ApplyProject(Box::new(current)));
+                        }
                     }
                 });
         });
@@ -3720,6 +3702,9 @@ pub(crate) mod tests {
             graph.observe_stop(false, result, &LiveAudienceSummary::default());
             assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
             assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+            graph.retire_stop_result();
+            assert!(!graph.sidebar.unconfirmed);
+            assert!(!graph.has_stop_receipt());
         }
     }
 

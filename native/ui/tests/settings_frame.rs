@@ -1052,6 +1052,10 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         let hint = "このページの変更はすぐに反映されます";
         let immediate = !matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi | PageId::AboutVrct);
         assert_eq!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Heading && n.description() == Some(hint)), immediate);
+        // The hotkey page still lists the command even with an idle queue.
+        assert!(!tree.nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some("読み上げを停止")
+        }), "idle stop button on {}", page.id());
         tree.nodes.iter().flat_map(|(_, n)| [n.value(), n.label()])
             .flatten()
             .map(str::to_owned)
@@ -1072,9 +1076,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
         assert!(!has(pending), "{}: no unimplemented stub page is reachable", page.id());
-        // The top bar keeps Stop speech and Mute on every page, and shows the immediate-apply
-        // hint on the heading except About and credential pages; the diagnostic status footer stays hidden in normal mode.
-        assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
+        // An idle top bar keeps Mute and hides Stop speech, and shows the immediate-apply
+        // hint on headings except About and credential pages; the diagnostic status footer stays hidden in normal mode.
+        assert_eq!(has("読み上げを停止"), page == PageId::Hotkeys, "{}: {texts:?}", page.id());
         assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
         let credentials = matches!(page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
         assert_eq!(has("APIキーはEnterで保存します。ほかの変更は自動で保存します。"), credentials, "{}", page.id());
