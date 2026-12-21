@@ -3400,6 +3400,7 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
 
 #[test]
 fn graph_output_mute_dispatches_only_the_existing_request_and_waits_for_confirmation() {
+    let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut host = sidebar_host(&run);
     let mut ctx = Context::new(host.theme.to_cpui_theme());

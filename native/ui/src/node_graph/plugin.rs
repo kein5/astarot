@@ -465,6 +465,7 @@ mod tests {
 
     #[test]
     fn plugin_unavailable_keeps_configured_switch_on_until_user_disables_it() {
+        let _lang = astarot_i18n::testing::use_language("en");
         let (_dir, link) = setup();
         let (mut p, id, mut panel) = approved_plugin(&link);
         panel.unavailable.insert(id.clone(), "missing".into());

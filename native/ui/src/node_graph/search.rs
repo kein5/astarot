@@ -734,6 +734,7 @@ mod tests {
 
     #[test]
     fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+        let _lang = astarot_i18n::testing::use_language("en");
         use super::super::card_frame::CardStatusTone;
         let project = sample_project();
         let mut cards = build_node_catalog(&project);
