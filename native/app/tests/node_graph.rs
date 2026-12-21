@@ -2393,3 +2393,34 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     assert_ne!(core.running_workflow().map(|p|p.id),Some(b.id));
     run.shutdown();
 }
+
+#[test]
+fn running_workflow_row_stops_delivery_in_the_same_frame() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    for _ in 0..70 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        if focused_label(&ctx) == saved.name {
+            break;
+        }
+    }
+    assert_eq!(focused_label(&ctx), saved.name);
+    assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+    let epoch = core.delivery_epoch();
+    ctx.input.push_key(Key::Space);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
+    assert_eq!(core.active_project(), Some(saved));
+    assert!(!core.active_features().contains(&true));
+    run.shutdown();
+}
