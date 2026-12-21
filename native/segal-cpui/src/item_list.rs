@@ -107,6 +107,7 @@ pub struct ItemList<Id> {
     request: Option<(Id, Part)>,
     compact: bool,
     moving: Option<(Id, usize)>,
+    locked: bool,
 }
 
 impl<Id> Default for ItemList<Id> {
@@ -123,6 +124,7 @@ impl<Id> Default for ItemList<Id> {
             request: None,
             compact: false,
             moving: None,
+            locked: false,
         }
     }
 }
@@ -231,6 +233,12 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
     /// Include the shortcut in the localized menu hint.
     pub fn context_actions(&mut self) {
         self.context = true;
+    }
+
+    /// Draw every switch disabled while the caller ignores the list's events, as behind a
+    /// dialog. The rows keep their lines, their state and their place.
+    pub fn lock_switches(&mut self, locked: bool) {
+        self.locked = locked;
     }
 
     /// Call after acceptance, rejection or failure, including dialog cancellation.
@@ -348,7 +356,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 let dragging =
                     ui.drag_payload::<Drag<Id>>().is_some_and(|drag| drag.0 == id && self.drag == Some(drag.1));
                 let busy = row.busy || self.pending.contains(&id);
-                let disabled = busy || row.toggle_disabled_reason.is_some();
+                let disabled = busy || row.toggle_disabled_reason.is_some() || self.locked;
                 let explain = show_detail(source_index) || row.toggle_disabled_reason.is_some();
                 let visible = if explain { Some(row.detail) } else { busy.then_some(labels.pending) };
                 let view =
@@ -746,5 +754,107 @@ impl<Id: Copy, Icon: Copy> StatusCard<'_, Id, Icon> {
                     })
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cpui::accesskit::Rect as Bounds;
+    use cpui::{App, Context, Offscreen};
+
+    use super::*;
+
+    const NAMES: [&str; 2] = ["字幕だけ", "配信用"];
+
+    /// A caller that accepts every change at once, and can stop taking the list's events.
+    struct Rows {
+        theme: SegalTheme,
+        list: ItemList<usize>,
+        on: [bool; 2],
+        locked: bool,
+        changes: u32,
+    }
+
+    impl App for Rows {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let rows = [0, 1].map(|id| ItemRow::<usize, ()> {
+                id,
+                name: NAMES[id],
+                detail: "2 ノード",
+                on: self.on[id],
+                busy: false,
+                toggle_disabled_reason: None,
+                commands: &[],
+            });
+            let labels =
+                ItemLabels { open: "一覧", selected: "表示中", pending: "処理中", menu: "操作", reorder: "並べ替え", moving: "移動中" };
+            self.list.lock_switches(self.locked);
+            ui.column().fill().children(|ui| {
+                let event = self.list.show(ui, &theme, &rows, Some(0), false, labels);
+                if let Some(ItemEvent::Toggle { id, on }) = event
+                    && !self.locked
+                {
+                    self.on[id] = on;
+                    self.list.finish_toggle(id);
+                    self.changes += 1;
+                }
+            });
+        }
+    }
+
+    /// Each row's switch as (disabled, bounds) and each row's name as (label, bounds).
+    type Seen = (Vec<(bool, Bounds)>, Vec<(String, Bounds)>);
+
+    fn seen(ctx: &Context) -> Seen {
+        let tree = ctx.accessibility();
+        let part = |role: Role, name: &str| {
+            let found = tree.nodes.iter().find(|(_, n)| n.role() == role && n.label().is_some_and(|label| label.contains(name)));
+            found.unwrap_or_else(|| panic!("no {role:?} for {name}")).1.clone()
+        };
+        let switches = NAMES.map(|name| part(Role::Switch, name)).map(|n| (n.is_disabled(), n.bounds().unwrap()));
+        let names = NAMES.map(|name| part(Role::Button, name)).map(|n| (n.label().unwrap().to_owned(), n.bounds().unwrap()));
+        (switches.to_vec(), names.to_vec())
+    }
+
+    #[test]
+    fn locked_switches_are_disabled_and_the_rows_stay_as_they_were() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut app = Rows { theme, list: ItemList::default(), on: [true, false], locked: false, changes: 0 };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+        let mut press = |app: &mut Rows, at: Bounds| {
+            ctx.input.pointer = Some((((at.x0 + at.x1) / 2.0) as f32, ((at.y0 + at.y1) / 2.0) as f32));
+            let _ = ctx.frame(&mut target, app);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(&mut target, app);
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+            let _ = ctx.frame(&mut target, app);
+            ctx.input.released = false;
+            ctx.input.pointer = None;
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, app);
+            }
+            seen(&ctx)
+        };
+        let far = Bounds { x0: 300.0, y0: 220.0, x1: 310.0, y1: 230.0 };
+        let free = press(&mut app, far);
+        assert!(free.0.iter().all(|(disabled, _)| !disabled));
+
+        app.locked = true;
+        let locked = press(&mut app, far);
+        assert!(locked.0.iter().all(|(disabled, _)| *disabled), "{locked:?}");
+        // Neither a second line nor the pending state appears, and nothing moves.
+        assert_eq!(locked.1, free.1);
+        assert_eq!(locked.0.iter().map(|s| s.1).collect::<Vec<_>>(), free.0.iter().map(|s| s.1).collect::<Vec<_>>());
+        assert_eq!(press(&mut app, locked.0[0].1), locked);
+        assert_eq!((app.on, app.changes), ([true, false], 0));
+
+        // Unlocked, the press that was ignored is not owed: the switch is free, and takes the next one.
+        app.locked = false;
+        assert_eq!(press(&mut app, far), free);
+        press(&mut app, free.0[0].1);
+        assert_eq!((app.on, app.changes), ([false, false], 1));
     }
 }

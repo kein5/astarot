@@ -770,6 +770,8 @@ impl NodeGraphViewState {
             })
             .collect();
         self.sidebar.rows.0.context_actions();
+        // A dialog over the screen makes this list ignore its events below.
+        self.sidebar.rows.0.lock_switches(blocked);
         let event = self.sidebar.rows.0.show_with_details(
             ui,
             t,
