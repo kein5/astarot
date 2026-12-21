@@ -293,11 +293,12 @@ pub struct FormatEditor {
     focused: bool,
     /// Whether "More examples" is open, for this run of the app.
     more_open: bool,
+    legend_open: bool,
 }
 
 impl FormatEditor {
     pub fn new(kind: FormatKind) -> Self {
-        Self { kind, fields: Fields::default(), taken: None, focused: false, more_open: false }
+        Self { kind, fields: Fields::default(), taken: None, focused: false, more_open: false, legend_open: false }
     }
 
     /// The format the fields hold now, saved or not, over the saved one.
@@ -447,9 +448,16 @@ impl FormatEditor {
                                     .text_size(small)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(quiet);
-                                preview_legend(ui, theme);
+                                let help = format_text::example_view::LEGEND.to_string();
+                                let toggle = ui.toggle(&mut self.legend_open, "").small().icon(IconName::Info)
+                                    .aria_label(&help).response();
+                                ui.tooltip(&toggle, &help);
+                                page.tab_stop(&toggle);
                             });
 
+                        if self.legend_open {
+                            preview_legend(ui, theme);
+                        }
                         let primary: Vec<&Example> = preview.iter().filter(|example| !example.more).collect();
                         if two_col && primary.len() > 1 {
                             ui.row()

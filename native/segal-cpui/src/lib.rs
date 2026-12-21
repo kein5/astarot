@@ -24,6 +24,7 @@ mod rules;
 pub mod components;
 pub mod setting_surface;
 pub mod fonts;
+pub mod theme_preview;
 pub mod node_card;
 pub mod themes;
 pub mod title_bar;
@@ -39,6 +40,10 @@ pub use components::{
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, chosen_family, packaged_font,
+};
+pub use theme_preview::{
+    THEME_CARD_WIDTH_BASE, THEME_PREVIEW_HEIGHT_BASE, ThemeCardResponse, ThemePreviewCard,
+    paint_theme_preview, theme_preview_card,
 };
 pub use themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors, ThemePreset};
 pub use title_bar::{

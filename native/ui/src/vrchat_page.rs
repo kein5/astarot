@@ -309,7 +309,7 @@ impl VrchatPage {
         let blocked = self.reception.blocks_mute_sync();
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::VRCHAT_MORE, |ui, page| {
-                setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_MORE).to_string(), |ui| {
+                crate::setting_rows::page_rows(ui, theme, |ui| {
                     switch_row(
                         ui,
                         theme,

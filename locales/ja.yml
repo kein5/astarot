@@ -1266,6 +1266,7 @@ config_page:
             desc: "OSCが有効なVRChatがお使いのPCにあるかを表示し、見つからない間に送ったメッセージには「VRChatが見つかりません」と表示します。Discordの通話など、VRChatを使わないときはオフにしてください。オフの間もメッセージは送ります。"
         message_format_common:
             example_view:
+                legend: "プレビューの色の意味"
                 title: "プレビュー"
                 more_one: "ほかの例（{{count}}件）"
                 more_other: "ほかの例（{{count}}件）"
@@ -4984,6 +4985,10 @@ cpui:
             scaling_reset: "100%に戻す"
             foreground: "常に手前に表示"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
+            preview_title: "プレビュー"
+            preview_heading: "会話の例"
+            preview_sample: "12:34　こんにちは。噴水の前で会いませんか？"
+            preview_pending_font: "再起動後に反映"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:
             default: "既定（OS の日本語フォント）"

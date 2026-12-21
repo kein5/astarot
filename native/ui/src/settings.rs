@@ -4443,7 +4443,7 @@ impl SettingsApp {
                     });
                     // The way back from a size too small or too large to work with.
                     let reset_resp = ui
-                        .button(tr!(text::display::SCALING_RESET))
+                        .button(tr!(text::display::SCALING_RESET)).ghost()
                         .small()
                         .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
                         .aria_description(desc)
@@ -4458,6 +4458,83 @@ impl SettingsApp {
                 });
                 focused
             });
+
+            // Live preview of the current UI font and UI size (updates immediately while dragging
+            // the scaling slider, before the whole window rescales on release).
+            {
+                let p = theme.palette;
+                let ratio = (self.ui_scaling as f32 / theme.ui_scaling_percent.max(40) as f32).clamp(0.4, 2.5);
+                let preview_heading_size = (theme.typography.subheading * ratio).clamp(9.0, 36.0);
+                let preview_body_size = (theme.typography.body * ratio).clamp(8.0, 32.0);
+                let font_label = self
+                    .font_options
+                    .iter()
+                    .find(|(id, _)| id == &self.font_family)
+                    .map(|(_, label)| label.as_str())
+                    .unwrap_or(self.font_family.as_str());
+                // i18n-exempt: font family name joined with live scaling percentage
+                let meta_text = format!("{font_label}  {}%", self.ui_scaling);
+
+                ui.column()
+                    .w_fill()
+                    .py(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .p(theme.spacing.medium)
+                            .gap(theme.spacing.small)
+                            .bg(p.rail)
+                            .rounded(theme.radii.control)
+                            .children(|ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .flex_wrap()
+                                    .gap(theme.spacing.small)
+                                    .items_center()
+                                    .justify_between()
+                                    .children(|ui| {
+                                        ui.text(tr!(text::display::PREVIEW_TITLE))
+                                            .text_size(theme.typography.description)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.secondary_text);
+                                        ui.row().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+                                            ui.text(&meta_text)
+                                                .text_size(theme.typography.description)
+                                                .text_color(p.description_text);
+                                            if waits {
+                                                ui.row()
+                                                    .px(theme.spacing.small)
+                                                    .py(1.0)
+                                                    .bg(segal_cpui::tint_over(p.warning_tint, p.surface))
+                                                    .rounded(theme.radii.control)
+                                                    .children(|ui| {
+                                                        ui.text(tr!(text::display::PREVIEW_PENDING_FONT))
+                                                            .text_size(theme.typography.description)
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(p.state_warning);
+                                                    });
+                                            }
+                                        });
+                                    });
+                                ui.column()
+                                    .w_fill()
+                                    .p(theme.spacing.small + 2.0)
+                                    .gap(theme.spacing.xsmall)
+                                    .rounded(theme.radii.control)
+                                    .children(|ui| {
+                                        ui.text(tr!(text::display::PREVIEW_HEADING))
+                                            .w_fill()
+                                            .text_size(preview_heading_size)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text);
+                                        ui.text(tr!(text::display::PREVIEW_SAMPLE))
+                                            .w_fill()
+                                            .text_size(preview_body_size)
+                                            .text_color(p.secondary_text);
+                                    });
+                            });
+                    });
+            }
 
             // One row each, the item's name on the left and its switch in the control's place,
             // in the order of the Tauri app's pages. The switch carries no text of its own, so
