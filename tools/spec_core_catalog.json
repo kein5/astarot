@@ -5614,7 +5614,7 @@
     },
     {
       "key": "MANAGED_ROUTE_RENAME_NOTICE_PENDING",
-      "kind": "saved",
+      "kind": "immediate",
       "default": false
     },
     {

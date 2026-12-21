@@ -158,7 +158,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `CTRANSLATE2_LICENSE_NOTICE_SHOWN` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `LOCAL_ASR_MIGRATION` | `i64` | int (0 to super::LOCAL_ASR_MIGRATION_LATEST) | `2` | batched after 2 seconds | Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`). |
 | `VIRTUAL_MIC_NOTICE_PENDING` | `bool` | bool | `true` | batched after 2 seconds |  |
-| `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | batched after 2 seconds | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
+| `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | immediately | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
 | `FIRST_RUN_SETUP_PENDING` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | batched after 2 seconds | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | batched after 2 seconds |  |
@@ -425,7 +425,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `CTRANSLATE2_LICENSE_NOTICE_SHOWN` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `LOCAL_ASR_MIGRATION` | `i64` | int（0〜super::LOCAL_ASR_MIGRATION_LATEST） | `2` | 2秒後にまとめて | Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`). |
 | `VIRTUAL_MIC_NOTICE_PENDING` | `bool` | bool | `true` | 2秒後にまとめて |  |
-| `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | 2秒後にまとめて | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
+| `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | 即時 | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
 | `FIRST_RUN_SETUP_PENDING` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `FIRST_RUN_SETUP_AUTO_OPEN` | `bool` | bool | `true` | 2秒後にまとめて | The first-run setup still opens by itself once: a new install, until it has (#1572). |
 | `WORKFLOW_CARD_DISMISSED` | `bool` | bool | `false` | 2秒後にまとめて |  |
