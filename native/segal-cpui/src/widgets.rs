@@ -735,8 +735,8 @@ pub(crate) fn progress_fill(theme: &SegalTheme, tone: ReadoutTone) -> Color {
 /// A progress bar as wide as its container, named `label` for assistive technology.
 ///
 /// `fraction` is how far the work is, from 0 to 1. `None` is work of unknown length: a lit part
-/// crosses the bar, and stands still in its middle under reduced motion. The tone only repeats
-/// what the words beside the bar say.
+/// crosses the bar. With reduced motion or an unfocused window the segment stays in the
+/// middle. The tone only repeats what the words beside the bar say.
 pub fn progress(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -753,13 +753,15 @@ pub fn progress(
 
 fn indeterminate_progress(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, label: &str) -> Response {
     let (track, fill) = (theme.palette.track, progress_fill(theme, tone));
-    let still = theme.motion.reduced || ui.theme().motion <= 0.0;
+    // Xwayland can keep delivering frames while minimized. Leave the bar
+    // visible but still while another window has focus.
+    let still = theme.motion.reduced || ui.theme().motion <= 0.0 || !ui.window_focused();
     // Where the lit part starts, from just outside the left end to just outside the right one.
     let start = if still {
         (1.0 - PROGRESS_SEGMENT) / 2.0
     } else {
         let turn = ui.elapsed().as_secs_f32() / PROGRESS_PERIOD;
-        ui.request_repaint();
+        ui.request_repaint_after(std::time::Duration::from_millis(40));
         turn.fract() * (1.0 + PROGRESS_SEGMENT) - PROGRESS_SEGMENT
     };
     ui.canvas(Sizing::FILL, PROGRESS_HEIGHT)
@@ -813,6 +815,38 @@ mod tests {
     const ENGINE_LABEL: &str = "翻訳エンジン";
     const DOWNLOAD_LABEL: &str = "モデルの取得";
     const START_LABEL: &str = "サーバーの起動";
+
+    #[test]
+    fn unknown_progress_schedules_only_while_visible_and_moving() {
+        struct Bar(Option<SegalTheme>);
+        impl App for Bar {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if let Some(theme) = &self.0 {
+                    progress(ui, theme, ReadoutTone::Active, DOWNLOAD_LABEL, None);
+                }
+            }
+        }
+
+        for reduced in [false, true] {
+            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            let mut target = Offscreen::new(240., 48., 1.).unwrap();
+            let mut app = Bar(Some(theme));
+            let start = Instant::now();
+            for tick in 0..=25 {
+                ctx.set_window_focused(tick != 23);
+                let now = start + Duration::from_millis(tick * 40);
+                ctx.input.time = Some(now);
+                if tick == 25 {
+                    app.0 = None;
+                }
+                let out = ctx.frame(&mut target, &mut app);
+                let delay = out.wake.map(|at| at.saturating_duration_since(now));
+                assert!(!out.repaint);
+                assert_eq!(delay, (!reduced && tick != 23 && tick < 25).then_some(Duration::from_millis(40)));
+            }
+        }
+    }
 
     /// The six widgets side by side: a rail on the left and a page of the rest.
     struct Gallery {
