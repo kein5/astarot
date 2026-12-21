@@ -219,7 +219,8 @@ fn describe_node(
         NodeCardState::Running
     };
     let needs_confirm = requires_consent_kind(&node.kind);
-    let pending = needs_confirm && !node.consent_confirmed();
+    // Plugin grants are local to the device. Panel::decorate supplies their failures.
+    let pending = needs_confirm && node.kind != "core.plugin" && !node.consent_confirmed();
     let attention = if pending {
         Some(ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
     } else if super::catalog::missing_setup(&node.kind, config_summary) {

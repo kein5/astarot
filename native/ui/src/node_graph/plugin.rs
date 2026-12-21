@@ -417,9 +417,7 @@ mod tests {
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 
-    #[test]
-    fn plugin_unavailable_keeps_configured_switch_on_until_user_disables_it() {
-        let (_dir, link) = setup();
+    fn approved_plugin(link: &CoreLink) -> (Project, String, Panel) {
         let core = link.backend().core();
         let entry = core.install_plugin(None, None).unwrap();
         let mut p = core.default_project().duplicate("Saved".into());
@@ -433,10 +431,42 @@ mod tests {
         let mut p = core.save_project(p).unwrap();
         let shown = core.plugin_proposal(&p, &id).unwrap();
         core.approve_plugin(&mut p, &shown).unwrap();
-        let mut panel = Panel {
+        let panel = Panel {
             core: Arc::downgrade(core),
             ..Default::default()
         };
+        (p, id, panel)
+    }
+
+    #[test]
+    fn approved_plugin_keeps_its_stop_reason_without_a_consent_warning() {
+        use super::super::search::build_node_catalog_with_state;
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let (p, id, panel) = approved_plugin(&link);
+        let empty = Default::default();
+        for (emergency, expected) in [
+            (false, NodeCardState::StoppedByWorkflow),
+            (true, NodeCardState::EmergencyStopped),
+        ] {
+            let mut cards = build_node_catalog_with_state(&p, &p.config_summary, emergency, &empty, &empty);
+            panel.decorate(&p, &mut cards);
+            let card = cards.iter().find(|m| m.id == id).unwrap();
+            assert!(card.enabled);
+            assert_eq!(card.card_state, expected);
+            assert_eq!(card.attention, None);
+            assert_eq!(card.face(), (super::super::card_frame::CardStatusTone::Inactive, ""));
+            let stopped = format!("{} ・ {}", t::STATUS_PREFIX_STOPPED, card.summary);
+            assert_eq!(card.status_line, stopped);
+            assert!(super::super::canvas::node_aria_label(card, false).contains(&stopped));
+        }
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn plugin_unavailable_keeps_configured_switch_on_until_user_disables_it() {
+        let (_dir, link) = setup();
+        let (mut p, id, mut panel) = approved_plugin(&link);
         panel.unavailable.insert(id.clone(), "missing".into());
         for _ in 0..2 {
             let mut cards = super::super::search::build_node_catalog(&p);
@@ -444,6 +474,9 @@ mod tests {
             let card = cards.iter().find(|m| m.id == id).unwrap();
             assert!(card.enabled);
             assert!(matches!(card.card_state, NodeCardState::SelfOff));
+            let expected = panel.unavailable.get(&id).cloned().unwrap_or_else(|| t::PLUGIN_INVALID_GRANT.to_string());
+            assert_eq!(card.attention.as_ref(), Some(&expected));
+            assert!(card.status_line.starts_with(&expected));
             panel.unavailable.clear();
             panel.invalid.push(id.clone());
         }
