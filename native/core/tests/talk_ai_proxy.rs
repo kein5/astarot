@@ -237,7 +237,9 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
         "TALK_AI_PROXY_INSTRUCTIONS": "十分ほど席を外しています。",
         "TALK_AI_PROXY_NOTICE_ACK": 1,
     });
-    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    // The folder outlives the run: its files are read once the run has ended.
+    let folder = tempfile::tempdir().unwrap();
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, dir: Some(folder.path().to_path_buf()), ..Setup::default() };
     setup.services.voice = voice.platform();
     setup.services.transcription.capture = capture.factory();
     let ui = Ui::with(setup);
@@ -326,12 +328,14 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
     // CT-34 (docs/spec/contracts.md): nor any other file the core keeps, its settings included,
-    // once it has shut down. The note says 席を外しています too, so the answer is looked for whole.
+    // once the run has ended. Until then the settings saver may still write: on Windows a read
+    // of `config.json.lock` met its lock. The note says 席を外しています too, so the answer is
+    // looked for whole.
     ui.ok("/run/shutdown", None);
     ui.flush_log();
-    let kept = files_holding(&ui.dir, &["みおは今、席を外しています", "みお、いる"]);
-    assert!(kept.is_empty(), "the conversation reached {kept:?}");
     ui.stop();
+    let kept = files_holding(folder.path(), &["みおは今、席を外しています", "みお、いる"]);
+    assert!(kept.is_empty(), "the conversation reached {kept:?}");
 }
 
 /// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.

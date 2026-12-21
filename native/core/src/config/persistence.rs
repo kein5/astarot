@@ -709,7 +709,7 @@ impl Config {
                         state.file.retry_due = None;
                     }
                     drop(state);
-                    this.save_now();
+                    this.save_due();
                 }
                 Some(due) => {
                     let wait = (due - now).min(Duration::from_millis(500));
@@ -790,11 +790,31 @@ impl Config {
     }
 
     fn save(&self, only_if_changed: bool) -> SaveOutcome {
+        self.flush_secrets_left();
+        let _file = self.file_lock.lock().unwrap();
+        self.save_locked(only_if_changed)
+    }
+
+    /// The saver's save of what is due, unless the settings are closed. [`Config::close`] closes
+    /// them under the file's mutex: a save that finds them open is over before the close returns,
+    /// and one that finds them closed writes nothing.
+    fn save_due(&self) {
+        self.flush_secrets_left();
+        let _file = self.file_lock.lock().unwrap();
+        if !self.state.lock().unwrap().file.closed {
+            let _ = self.save_locked(false);
+        }
+    }
+
+    fn flush_secrets_left(&self) {
         let has_secrets = self.state.lock().unwrap().file.secrets.left();
         if has_secrets {
             self.flush_secrets();
         }
-        let _file = self.file_lock.lock().unwrap();
+    }
+
+    /// Writes the file; the caller holds the file's mutex.
+    fn save_locked(&self, only_if_changed: bool) -> SaveOutcome {
         let (snapshot, changes) = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
@@ -888,7 +908,9 @@ impl Config {
         file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
     }
 
-    /// Saves what is pending and stops the saver.
+    /// Saves what is pending and stops the saver. Once it returns, the saver writes the file no
+    /// more: a save it was writing is over, and it starts none ([`Config::save_due`]). A save a
+    /// caller asks for still writes.
     pub fn close(&self) {
         let pending = {
             let state = self.state.lock().unwrap();
@@ -897,6 +919,7 @@ impl Config {
         if pending || self.holds_unsaved_change() {
             self.save_now();
         }
+        let _file = self.file_lock.lock().unwrap();
         self.state.lock().unwrap().file.closed = true;
         self.wake.notify_all();
     }
@@ -1831,6 +1854,55 @@ mod persistence_api_tests {
         result.unwrap();
         assert!(config.holds_unsaved_change());
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    }
+
+    // A change saved at once leaves its delayed save due, and the saver may be writing that save
+    // when the settings close. The close returned without waiting for it, so the old run's
+    // settings could land on the file the next run on the folder had written.
+    #[test]
+    fn a_save_the_saver_is_writing_ends_before_the_close_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let path = dir.path().join("config.json");
+        let on_disk = || -> Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        // Another writer keeps the lock, which holds the saver's save where it writes for the
+        // 500 ms a save waits for the lock.
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.state.lock().unwrap().file.save_due = Some(Instant::now());
+        config.wake.notify_all();
+        // The saver holds the file's mutex while it writes. On a machine that stalls here its
+        // save may give the lock up first: it is over then, and counts as failed.
+        let limit = Instant::now() + Duration::from_secs(10);
+        while config.file_lock.try_lock().is_ok() && !config.holds_unsaved_change() {
+            assert!(Instant::now() < limit, "the saver did not start its save");
+            std::thread::yield_now();
+        }
+        config.close();
+        // The next run on the folder writes its settings, and the other writer lets go.
+        fs::write(&path, r#"{"UI_SCALING": 170}"#).unwrap();
+        drop(held);
+        // Whatever the old run still wrote is over once its file mutex is free.
+        drop(config.file_lock.lock().unwrap());
+        assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(170), "the old run's saver wrote after its close");
+    }
+
+    // The saver looks for a due save without the file's mutex, so the settings can close between
+    // its look and its save.
+    #[test]
+    fn a_save_the_saver_found_due_before_the_close_writes_nothing_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let path = dir.path().join("config.json");
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.close();
+        let next = r#"{"UI_SCALING": 170}"#;
+        fs::write(&path, next).unwrap();
+        config.save_due();
+        assert_eq!(fs::read_to_string(&path).unwrap(), next);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved, "a save a caller asks for still writes");
+        assert_ne!(fs::read_to_string(&path).unwrap(), next);
     }
 
     #[test]
