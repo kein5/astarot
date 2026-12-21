@@ -1267,6 +1267,7 @@ config_page:
             desc: "Shows whether a VRChat with OSC enabled is on your PC, and marks a message sent while none is found as \"VRChat not found\". Turn this off when you use ASTAROT without VRChat, for example on a Discord call. Messages are still sent while it is off."
         message_format_common:
             example_view:
+                legend: "Preview color key"
                 title: "Preview"
                 more_one: "More examples ({{count}})"
                 more_other: "More examples ({{count}})"
@@ -1275,6 +1276,7 @@ config_page:
                 translated_only_multi: "Translation only (multi-language)"
                 translated_only: "Translation only"
                 original_only: "Original only"
+                affixes: "Separators & affixes"
             settings:
                 title: "Settings"
                 original: "Original"
@@ -4997,6 +4999,10 @@ cpui:
             scaling_reset: "Back to 100%"
             foreground: "Always on top"
             resend_button_description: "Point at a message you sent to see its resend button"
+            preview_title: "Preview"
+            preview_heading: "Sample conversation"
+            preview_sample: "12:34  Hello! Shall we meet by the fountain?"
+            preview_pending_font: "Applies after restart"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
             default: "Default (system Japanese fonts)"
