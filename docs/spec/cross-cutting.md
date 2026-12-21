@@ -103,6 +103,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 - If reading even one value to save fails, partial settings are not saved. JSON serialization also rejects `NaN` and infinity, and on failure the last file that was saved successfully is kept. The notification and retries in this case are the same as for a write failure, and `reason` is `write_failed`.
 - When a write fails (disk full, permissions, read-only and so on), the changes stay in memory, `{reason, path}` is sent on `/run/config_save_failed`, and the write is retried every 30 seconds. `reason` is one of `disk_full`, `permission_denied`, `read_only` and `write_failed`. The UI shows a persistent notification. When a rewrite succeeds, `/run/config_save_recovered` is sent, and the UI says the settings were saved. While failures continue, only the first one is notified.
 - If a retry also fails, the next retry is scheduled 30 seconds later, and this continues until the save succeeds or the saver stops at shutdown. If the final save also fails, the app exits without saving those changes. A successful save cancels any retry that has not run yet.
+- At the end of a run the core saves what is pending and stops the saver (`Config::close`). A delayed save or a retry that the saver is writing at that moment finishes before the close returns, and the saver starts no save after it. A delayed save of the old run therefore does not replace what a run that starts next on the same storage location saves. A save that the stop itself asks for can still write after the close.
 - Until initialization and loading and applying the saved settings are finished, neither immediate nor delayed saves happen. If loading is interrupted, or the original file cannot be read or backed up, the original file is not replaced, and `/run/config_save_failed` reports `reason: load_failed`. In that case nothing is rewritten automatically, and saving stops until the file's content or permissions are fixed and the app restarts.
 - For details, see [Data formats and storage](data-and-persistence.md).
 
@@ -447,6 +448,7 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 - 保存値の取得に1つでも失敗したら、一部だけの設定は保存しない。JSONの直列化でも`NaN`・無限大を拒否し、失敗時は最後に保存できたファイルを保持する。この場合の通知と再試行は書き込み失敗と同じで、`reason`は`write_failed`である。
 - 書き込みに失敗したとき（容量不足、権限、読み取り専用など）は、変更をメモリーに残したまま`/run/config_save_failed`に`{reason, path}`を送り、30秒ごとに書き直す。`reason`は`disk_full`、`permission_denied`、`read_only`、`write_failed`のどれかである。UIは消えない通知を出す。書き直せたら`/run/config_save_recovered`を送り、UIは保存できたことを知らせる。失敗が続く間の通知は最初の1回だけである。
 - 再試行も失敗した場合は次の30秒後の再試行を予約し、保存に成功するか、終了時に保存スレッドが止まるまで続ける。最後の保存にも失敗すると、変更を保存できないままアプリが終了する。保存に成功したら未実行の再試行を取り消す。
+- 実行の終わりに、中核は未保存の変更を保存し、保存スレッドを止める（`Config::close`）。その時点で保存スレッドが書き込んでいる遅延保存や再試行は、closeが戻る前に終わる。closeのあとに、保存スレッドが新しく書き込むこともない。このため、同じ保存先で次に始まる実行が保存した設定を、前の実行の遅延保存が置き換えない。終了の処理が自分で頼む保存は、closeのあとにも書くことがある。
 - 初期化と保存済み設定の読み込み・適用が終わるまでは、即時保存も遅延保存も行わない。読み込みが中断した場合や、元のファイルを読み取れない・退避できない場合は、元のファイルを置き換えず、`/run/config_save_failed`の`reason: load_failed`で知らせる。この場合は自動で書き直さず、ファイルの内容や権限を直して再起動するまで保存を止める。
 - 詳しくは[データ形式と保存](data-and-persistence.md)。
 
