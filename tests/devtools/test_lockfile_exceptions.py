@@ -10,6 +10,11 @@ ws is not an exception either: site/motion/package.json overrides it to 8.23.0, 
 with the fix for GHSA-37g9-w4hg-h9qr, for @remotion/renderer (development only), which asks for
 exactly 8.21.0. A test fails once the renderer asks only for releases with the fix, or no longer
 asks for ws: then the override goes, and ws follows Remotion's updates again.
+
+parse5 is the same for the user guide: site/package.json overrides it to 8.1.1, the first release
+with the fix for GHSA-wp8c-jm64-5g84, for unhead (development only), which asks for ^7.3.0, and
+no 7.x release has the fix. The same test fails once unhead asks only for releases with the fix,
+or no longer asks for parse5.
 """
 import json
 from pathlib import Path
@@ -26,12 +31,13 @@ CROSS_SPAWN_PARENTS = {"site/motion": "execa"}
 # The first cross-spawn release with the fixes for GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh (both
 # 7.1.0) and GHSA-w3gc-668g-rf8f (7.1.1).
 CROSS_SPAWN_FIXED = (7, 1, 1)
-# The npm project that overrides ws (the folder of its package.json), and the package the override
-# is for.
-WS_PROJECT = "site/motion"
-WS_PARENT = "@remotion/renderer"
-# The first ws release with the fix for GHSA-37g9-w4hg-h9qr.
-WS_FIXED = (8, 23, 0)
+# The overrides for one package each: the npm project (the folder of its package.json), the package
+# the override is for, the overridden package and its first release with the fix. ws has the fix for
+# GHSA-37g9-w4hg-h9qr from 8.23.0, and parse5 the fix for GHSA-wp8c-jm64-5g84 from 8.1.1.
+PARENT_OVERRIDES = [
+    ("site/motion", "@remotion/renderer", "ws", (8, 23, 0)),
+    ("site", "unhead", "parse5", (8, 1, 1)),
+]
 
 
 def lock_files():
@@ -133,25 +139,28 @@ class CrossSpawnOverrideTests(unittest.TestCase):
                     self.assertGreaterEqual(version(release), CROSS_SPAWN_FIXED)
 
 
-class WsOverrideTests(unittest.TestCase):
-    def setUp(self):
-        self.packages, self.overrides = npm_project(WS_PROJECT)
+class ParentOverrideTests(unittest.TestCase):
+    def test_an_override_stays_only_while_its_parent_accepts_a_release_without_the_fix(self):
+        for folder, parent, name, fixed in PARENT_OVERRIDES:
+            with self.subTest(project=folder, package=name):
+                packages, overrides = npm_project(folder)
+                asked = packages.get(f"node_modules/{parent}", {}).get("dependencies", {}).get(name, "")
+                lowest = re.search(r"\d+\.\d+\.\d+", asked)
+                self.assertTrue(lowest and version(lowest.group()) < fixed,
+                                f"{parent} no longer accepts a {name} without the fix (it asks for "
+                                f"{asked or 'nothing'}): remove its {name} override from {folder}/package.json")
+                self.assertGreaterEqual(version(overrides[parent][name]), fixed)
 
-    def test_the_override_stays_only_while_the_renderer_accepts_a_release_without_the_fix(self):
-        asked = self.packages.get(f"node_modules/{WS_PARENT}", {}).get("dependencies", {}).get("ws", "")
-        lowest = re.search(r"\d+\.\d+\.\d+", asked)
-        self.assertTrue(lowest and version(lowest.group()) < WS_FIXED,
-                        f"{WS_PARENT} no longer accepts a ws without the fix (it asks for {asked or 'nothing'}): "
-                        f"remove its ws override from {WS_PROJECT}/package.json")
-        self.assertGreaterEqual(version(self.overrides[WS_PARENT]["ws"]), WS_FIXED)
-
-    def test_every_ws_in_the_lock_file_has_the_fix(self):
-        releases = {path: package["version"] for path, package in self.packages.items()
-                    if path.rsplit("node_modules/", 1)[-1] == "ws"}
-        self.assertTrue(releases, "the lock file has no ws: remove the override and these tests")
-        for path, release in releases.items():
-            with self.subTest(path=path):
-                self.assertGreaterEqual(version(release), WS_FIXED)
+    def test_every_overridden_package_in_the_lock_file_has_the_fix(self):
+        for folder, _, name, fixed in PARENT_OVERRIDES:
+            packages, _ = npm_project(folder)
+            releases = {path: package["version"] for path, package in packages.items()
+                        if path.rsplit("node_modules/", 1)[-1] == name}
+            with self.subTest(project=folder, package=name):
+                self.assertTrue(releases, f"the lock file has no {name}: remove the override and its row here")
+            for path, release in releases.items():
+                with self.subTest(project=folder, path=path):
+                    self.assertGreaterEqual(version(release), fixed)
 
 
 if __name__ == "__main__":
