@@ -72,7 +72,18 @@ pub(super) struct Sidebar {
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
     zoom_drag: bool,
+    stopped_on_press: bool,
     pub(super) focus_bell: bool,
+}
+
+impl Sidebar {
+    fn stop_requested(&mut self, pressed: bool, down: bool, released: bool, clicked: bool) -> bool {
+        // Suppress only the click paired with a Stop press. An unrelated release
+        // can arrive in the same frame as a keyboard or accessibility click.
+        let duplicate = released && self.stopped_on_press;
+        self.stopped_on_press = down && (pressed || self.stopped_on_press);
+        pressed || (clicked && !duplicate)
+    }
 }
 
 pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefusal) -> String {
@@ -532,7 +543,8 @@ impl NodeGraphViewState {
                     // Stop reachable across scopes, using the rendered button bounds.
                     let input = ui.input();
                     let pressed = input.pressed && input.pointer.is_some_and(|(x, y)| stop.rect().contains(x, y));
-                    if (pressed || (stop.clicked() && !input.released)) && !pending && !self.sidebar.offline {
+                    let available = !pending && !self.sidebar.offline;
+                    if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
                         self.request_stop(cx, actions);
                     }
                 });
@@ -1027,7 +1039,7 @@ impl LiveAudienceSummary {
         // A live processor with no confirmed output is not evidence of privacy.
         if ((tts_on || rvc_on) && !summary.local_speaker_live && !summary.virtual_mic_live)
             || summary.talk_live
-            || (mic_on && !mic_chatbox_live && !summary.mic_captions_live)
+            || (mic_on && !mic_chatbox_live)
         {
             summary.active_routes.push(words::UNCERTAIN.to_string());
             summary.has_external_audience = true;
@@ -1062,6 +1074,17 @@ impl LiveAudienceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stop_deduplicates_its_own_release_but_accepts_an_independent_click() {
+        let mut bar = Sidebar::default();
+        assert!(bar.stop_requested(true, true, false, false));
+        assert!(!bar.stop_requested(false, true, false, false));
+        assert!(!bar.stop_requested(false, false, true, true));
+        assert!(bar.stop_requested(false, false, false, true));
+        assert!(!bar.stop_requested(false, true, false, false));
+        assert!(bar.stop_requested(false, false, true, true));
+    }
+
     #[test]
     fn captions_require_a_running_source_and_both_route_switches() {
         let mut default = super::super::tests::sample_projects().default;

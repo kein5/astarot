@@ -401,9 +401,12 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
         return evaluate(&inputs);
     }
     let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str());
-    let mic_asr = graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false);
-    if !graph.edges.iter().any(|edge| edge.is_enabled() && mic_asr.contains(&edge.from[0])
-        && kind(&edge.from[0]) == Some("core.asr") && kind(&edge.to[0]) == Some("core.caption")) {
+    // Templates start with their nodes off. Only the links must be enabled.
+    if !graph.edges.iter().any(|edge| {
+        edge.is_enabled() && kind(&edge.from[0]) == Some("core.mic") && kind(&edge.to[0]) == Some("core.asr")
+            && graph.edges.iter().any(|out| out.is_enabled() && out.from[0] == edge.to[0]
+                && kind(&out.to[0]) == Some("core.caption"))
+    }) {
         return evaluate(&inputs);
     }
     inputs.focus = Focus { recognition: true, mic: true, translation: false, speech: false, rvc: false, ocr: false, virtual_mic: false };
@@ -628,6 +631,12 @@ mod tests {
         assert_eq!((progress.completed, progress.total), (3, 3));
         assert!(progress.next_step().is_none());
         assert_eq!(progress.features.len(), 1);
+        for pair in [("tpl.mic", "tpl.asr"), ("tpl.asr", "tpl.caption")] {
+            let mut disconnected = project.clone();
+            disconnected.graph.edges.iter_mut().find(|e| (e.from[0].as_str(), e.to[0].as_str()) == pair)
+                .unwrap().enabled = Some(false);
+            assert!(!for_workflow(inputs.clone(), Some(&disconnected)).original_captions);
+        }
         project.graph.set_node_enabled("tpl.tx", true).unwrap();
         assert!(!for_workflow(inputs, Some(&project)).original_captions);
     }
