@@ -8,7 +8,6 @@
 //! [`src-python/models/audio_routing/pipewire_gate.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/pipewire_gate.py
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,9 +26,6 @@ pub struct PipeWireGate {
     env: ProcessEnv,
     reader: GraphReader,
     observer: Mutex<Option<Subscription>>,
-    /// A preparation retired the units of the old route since [`Gate::retired_legacy`] last
-    /// asked (ADR-014, 2.8).
-    retired: Arc<AtomicBool>,
 }
 
 impl PipeWireGate {
@@ -40,7 +36,7 @@ impl PipeWireGate {
     }
 
     pub fn with_reader(helper: PathBuf, env: ProcessEnv, reader: GraphReader) -> Self {
-        Self { helper, env, reader, observer: Mutex::new(None), retired: Arc::new(AtomicBool::new(false)) }
+        Self { helper, env, reader, observer: Mutex::new(None) }
     }
 
     pub fn inspect(&self, after: Option<f64>) -> Result<GateState> {
@@ -94,18 +90,14 @@ impl Gate for PipeWireGate {
         *lock(&self.observer) = None;
     }
 
-    fn prepare(&self) -> Result<()> {
+    fn prepare(&self, retired: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
         let reader = self.reader.clone();
         let snapshot = Box::new(move || reader(None).map(|graph| (*graph).clone()));
-        let retired = self.retired.clone();
+        let retired = retired.clone();
         crate::pipewire::managed::ManagedMicrophone::new(snapshot, self.env.clone())
-            .on_retired(Box::new(move || retired.store(true, Ordering::SeqCst)))
+            .on_retired(Box::new(move || retired()))
             .ensure()
             .map(|_| ())
-    }
-
-    fn retired_legacy(&self) -> bool {
-        self.retired.swap(false, Ordering::SeqCst)
     }
 
     fn inspect_pair(&self) -> Result<GatePair> {

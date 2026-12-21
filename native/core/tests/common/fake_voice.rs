@@ -219,16 +219,14 @@ impl FakeGate {
 }
 
 impl Gate for FakeGate {
-    fn prepare(&self) -> Result<()> {
-        if self.retires.load(Ordering::SeqCst)
-            && let Some(stopped) = self.old_units_stopped.lock().unwrap().as_ref()
-        {
-            stopped();
+    fn prepare(&self, retired: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
+        if self.retires.swap(false, Ordering::SeqCst) {
+            retired();
+            if let Some(stopped) = self.old_units_stopped.lock().unwrap().as_ref() {
+                stopped();
+            }
         }
         Ok(())
-    }
-    fn retired_legacy(&self) -> bool {
-        self.retires.swap(false, Ordering::SeqCst)
     }
     fn inspect_pair(&self) -> Result<GatePair> {
         self.check()?;
