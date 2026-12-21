@@ -28,7 +28,7 @@ use astarot_core::config::Platform;
 use astarot_core::controller::resource_budget::Machine;
 use astarot_speech_server::server::Launch;
 use astarot_test_fakes::archive::zip;
-use astarot_voice_conversion::runtime::{Asset, Library, Runtime};
+use astarot_voice_conversion::runtime::{Asset, Library, Runtime, VERIFY_TIMEOUT};
 
 const OUTPUT: &str = "Windows WASAPI: CABLE Input (VB-Audio Virtual Cable)";
 
@@ -2442,13 +2442,24 @@ fn small_runtime(voice: &FakeVoice, asset_data: &[u8]) -> Runtime {
     }
 }
 
+/// Waits for the RVC runtime's setup to end, which must be as `phase`, and returns the state. Any
+/// other end fails at once with the job. A setup that has not ended at the limit fails with the
+/// job too. The limit is the time the product gives the worker's check, plus the 5 s that
+/// [`eventually`] gives a wait (#2447).
 fn wait_phase(run: &Run, phase: &str) -> Value {
-    let mut last = Value::Null;
-    eventually(&format!("the setup reaches {phase}"), || {
-        last = run.ui.ok("/get/data/vc_runtime_state", None);
-        last["jobs"]["rvc"]["phase"] == phase
-    });
-    last
+    let limit = Duration::from_secs(5) + VERIFY_TIMEOUT;
+    let started = std::time::Instant::now();
+    loop {
+        let state = run.ui.ok("/get/data/vc_runtime_state", None);
+        let job = &state["jobs"]["rvc"];
+        if job["phase"] == phase {
+            return state;
+        }
+        let ended = ["ready", "restart_required", "failed", "cancelled"].iter().any(|end| job["phase"] == *end);
+        assert!(!ended, "the setup ended, but not as {phase}: {job}");
+        assert!(started.elapsed() < limit, "the setup did not end as {phase} within {limit:?}: {job}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

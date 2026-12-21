@@ -35,7 +35,7 @@ const ACTIVE: [&str; 5] = ["queued", "libraries", "assets", "verifying", "cancel
 const STEPS: [&str; 3] = ["libraries", "assets", "verifying"];
 /// How long a check of what was installed may run: the worker loading the libraries and running
 /// one operation on the device, or llama.cpp's server listing its devices (#1348).
-const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
+pub const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The hosts the setup may fetch from: Hugging Face (the model downloads' hosts), NuGet's
 /// packages (ONNX Runtime), PyPI's files (NVIDIA's libraries) and GitHub's release downloads
