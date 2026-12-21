@@ -633,16 +633,11 @@ impl Downloads {
             (entry, cancel, done)
         };
         let result = (|| -> Result<Json, Stop> {
-            let destination = inner.destination(&entry);
-            directory(&destination)?;
-            for artifact in &entry.artifacts {
-                inner.verify(&destination.join(&artifact.filename), artifact.size, &artifact.sha256, &cancel)
-                    .inspect_err(|stop| {
-                        if matches!(stop, Stop::Failed(error) if is_damage(error)) {
-                            inner.state.lock().unwrap().damaged.insert(id.to_owned());
-                        }
-                    })?;
-            }
+            inner.verify_for_apply(&entry, &cancel).inspect_err(|stop| {
+                if matches!(stop, Stop::Failed(error) if is_damage(error)) {
+                    inner.state.lock().unwrap().damaged.insert(id.to_owned());
+                }
+            })?;
             let mut state = inner.state.lock().unwrap();
             inner.checkpoint(&cancel)?;
             state.damaged.remove(id);
@@ -798,12 +793,17 @@ impl Inner {
         }
     }
 
-    fn verify(&self, path: &Path, size: u64, sha256: &str, cancel: &AtomicBool) -> Result<(), Stop> {
-        verify_file_chunked(path, size, sha256, &mut || self.checkpoint(cancel), &mut |_| {}, CHUNK)
+    fn verify_for_apply(&self, entry: &Model, cancel: &AtomicBool) -> Result<(), Stop> {
+        let destination = self.destination(entry);
+        super::check_directory(&destination, false)?;
+        for artifact in &entry.artifacts {
+            let path = destination.join(&artifact.filename);
+            verify_file_chunked(&path, artifact.size, &artifact.sha256, &mut || self.checkpoint(cancel), &mut |_| {}, CHUNK)?;
+        }
+        Ok(())
     }
 
-    /// [`verify`](Self::verify) for a job, which counts the bytes hashed as received: a long hash of
-    /// published files shows how far it has come.
+    /// Counts the bytes hashed as received so a long check of published files shows progress.
     fn verify_counted(&self, path: &Path, size: u64, sha256: &str, cancel: &AtomicBool, job_id: &str, id: &str) -> Result<(), Stop> {
         verify_file_chunked(path, size, sha256, &mut || self.checkpoint(cancel), &mut |n| self.add_received(job_id, id, n), CHUNK)
     }
