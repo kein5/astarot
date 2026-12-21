@@ -772,7 +772,18 @@ mod tests {
         list: ItemList<usize>,
         on: [bool; 2],
         locked: bool,
+        /// The first row has a request in flight elsewhere.
+        busy: bool,
+        /// Why the second row's switch cannot be used.
+        reason: Option<&'static str>,
         changes: u32,
+    }
+
+    impl Rows {
+        fn new(theme: SegalTheme) -> Self {
+            let list = ItemList::default();
+            Self { theme, list, on: [true, false], locked: false, busy: false, reason: None, changes: 0 }
+        }
     }
 
     impl App for Rows {
@@ -783,8 +794,8 @@ mod tests {
                 name: NAMES[id],
                 detail: "2 ノード",
                 on: self.on[id],
-                busy: false,
-                toggle_disabled_reason: None,
+                busy: self.busy && id == 0,
+                toggle_disabled_reason: self.reason.filter(|_| id == 1),
                 commands: &[],
             });
             let labels =
@@ -820,7 +831,7 @@ mod tests {
     #[test]
     fn locked_switches_are_disabled_and_the_rows_stay_as_they_were() {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
-        let mut app = Rows { theme, list: ItemList::default(), on: [true, false], locked: false, changes: 0 };
+        let mut app = Rows::new(theme);
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
@@ -856,5 +867,24 @@ mod tests {
         assert_eq!(press(&mut app, far), free);
         press(&mut app, free.0[0].1);
         assert_eq!((app.on, app.changes), ([false, false], 1));
+    }
+
+    #[test]
+    fn a_busy_row_or_a_reason_disables_only_its_own_switch_without_the_lock() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+        let mut disabled = |app: &mut Rows| {
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, app);
+            }
+            seen(&ctx).0.iter().map(|s| s.0).collect::<Vec<_>>()
+        };
+        let mut app = Rows::new(theme);
+        assert_eq!(disabled(&mut app), [false, false]);
+        app.busy = true;
+        assert_eq!(disabled(&mut app), [true, false]);
+        (app.busy, app.reason) = (false, Some("モデルがありません"));
+        assert_eq!(disabled(&mut app), [false, true]);
     }
 }
