@@ -507,19 +507,12 @@ impl NodeGraphViewState {
                     item.name.clone()
                 };
                 let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-                let running = !self.sidebar.offline
-                    && self
-                        .sidebar
-                        .running
-                        .as_ref()
-                        .map_or(applied && cx.audience.any_live(), |current| {
-                            current.id == id
-                        });
-                let differs = self
-                    .sidebar
-                    .running
-                    .as_ref()
-                    .is_some_and(|current| current.id == id && current != item);
+                // A runtime snapshot takes precedence over the applied workflow fallback.
+                let current = self.sidebar.running.as_ref()
+                    .or_else(|| cx.audience.any_live().then_some(active))
+                    .filter(|current| current.id == id);
+                let running = !self.sidebar.offline && current.is_some();
+                let differs = running && current.is_some_and(|current| current != item);
                 let count = item.graph.nodes.len();
                 let exception = if missing.binary_search(&id).is_ok() {
                     Some(words::MISSING_SOURCE.to_string())
