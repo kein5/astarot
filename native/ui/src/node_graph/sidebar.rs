@@ -72,7 +72,18 @@ pub(super) struct Sidebar {
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
     zoom_drag: bool,
+    stopped_on_press: bool,
     pub(super) focus_bell: bool,
+}
+
+impl Sidebar {
+    fn stop_requested(&mut self, pressed: bool, down: bool, released: bool, clicked: bool) -> bool {
+        // Suppress only the click paired with a Stop press. An unrelated release
+        // can arrive in the same frame as a keyboard or accessibility click.
+        let duplicate = released && self.stopped_on_press;
+        self.stopped_on_press = down && (pressed || self.stopped_on_press);
+        pressed || (clicked && !duplicate)
+    }
 }
 
 pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefusal) -> String {
@@ -114,14 +125,17 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let t = cx.theme;
+        let inset = pane_inset(t);
         let width = if compact {
             70.
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
-            let available = (cx.width * 0.25).max(270.);
+            // Reserve the original 250 px of content, excluding the two insets.
+            let base = 250. + 2. * inset;
+            let available = (cx.width * 0.25).max(base);
             // Make room for scaled row controls without crowding the canvas.
-            (270. * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
+            (base * (t.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
         };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
@@ -149,8 +163,8 @@ impl NodeGraphViewState {
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
             // Two 32 px controls and a 4 px gap fit in the 70 px rail.
-            .px(if compact { 1. } else { 10. })
-            .py(if short { 2. } else { 10. })
+            .px(if compact { 1. } else { inset })
+            .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 // Both widths share a hit target. Keep it outside scrolling content.
@@ -160,7 +174,7 @@ impl NodeGraphViewState {
                     controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
                     controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { 9. } else { 0. }).children(|ui| {
+                        ui.row().w_fill().px(if compact { inset - 1. } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
                                 .aria_label(&label).tooltip(&label).response();
                             if fold.clicked() && !blocked {
@@ -218,7 +232,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, compact, blocked, actions);
+                self.page_buttons(ui, compact, inset, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -353,12 +367,15 @@ impl NodeGraphViewState {
         } else if cx.width < 800. {
             bar.font_size_sm = bar.font_size_sm.min(16.);
         }
-        bar.spacing = 4.;
+        // Keep the fixed-height stop row within the window even at double scale.
+        let tight_gap = t.spacing.xsmall.min(if narrow { 2. } else { 4. });
+        let gap = t.spacing.small.min(8.);
+        bar.spacing = tight_gap;
         ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
                 .h(BAR_HEIGHT)
-                .gap(if narrow { 2. } else { 8. })
+                .gap(if narrow { tight_gap } else { gap })
                 .items_center()
                 .bg(t.palette.rail)
                 .children(|ui| {
@@ -370,12 +387,16 @@ impl NodeGraphViewState {
                         Some((short, flow_text::STOPPING))
                     } else if failed {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
+                    } else if cx.audience.mic_live {
+                        Some((ng::CAPTURING, ng::CAPTURING))
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
                     } else if let Some(left) = self.sidebar.fallback_at
                         .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
                         ui.request_repaint_after(left);
                         Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
+                    } else if self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
+                        Some((ng::MIC_IDLE, ng::MIC_IDLE))
                     } else if !cx.audience.any_live() {
                         // Keep the idle state in the accessibility tree without painting a label.
                         ui.canvas(1., 1.).aria_role(Role::Status)
@@ -397,7 +418,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     }
-                    ui.row().w_fill().items_center().gap(if narrow { 2. } else if cx.width > 960. { 16. } else { 4. }).children(|ui| {
+                    ui.row().w_fill().items_center().gap(if cx.width > 960. { gap } else { tight_gap }).children(|ui| {
                         if !self.sidebar.offline && cx.audience.any_live() {
                             let detail = cx.audience.description();
                             if ui
@@ -437,7 +458,7 @@ impl NodeGraphViewState {
                         self.sidebar.notice_rect = Some(rect);
                         ui.overlay(cpui::Place::At(rect.x, rect.y))
                             .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
-                            ui.column().fill().p(10.).gap(6.).children(|ui| {
+                            ui.column().fill().p(pane_inset(t)).gap(gap).children(|ui| {
                                 let query = self.sidebar.notice_query.trim().to_lowercase();
                                 let matches = |text: &str| text.to_lowercase().contains(&query);
                                 let show_report = (report.is_some() || (failed && !pending))
@@ -462,7 +483,7 @@ impl NodeGraphViewState {
                                 }
                                 ui.request_repaint_after(std::time::Duration::from_secs(60));
                                 ui.scroll().fill().children(|ui| {
-                                    ui.column().w_fill().gap(8.).children(|ui| {
+                                    ui.column().w_fill().gap(gap).children(|ui| {
                                         if count == 0 {
                                             let reason = if query.is_empty() { ng::NO_NOTIFICATIONS } else { ng::NO_NOTICE_MATCH };
                                             ui.text(reason.to_string());
@@ -518,7 +539,12 @@ impl NodeGraphViewState {
                             .disabled(pending || self.sidebar.offline)
                             .response()
                     });
-                    if stop.clicked() && !pending && !self.sidebar.offline && !blocked {
+                    // Modal focus scopes consume ordinary widget clicks. Keep only
+                    // Stop reachable across scopes, using the rendered button bounds.
+                    let input = ui.input();
+                    let pressed = input.pressed && input.pointer.is_some_and(|(x, y)| stop.rect().contains(x, y));
+                    let available = !pending && !self.sidebar.offline;
+                    if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
                         self.request_stop(cx, actions);
                     }
                 });
@@ -530,6 +556,7 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         compact: bool,
+        inset: f32,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -538,11 +565,11 @@ impl NodeGraphViewState {
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
             // Align both buttons with the 70 px rail even when the list is open.
-            ui.row().w_fill().ml(if compact { 0. } else { -9. }).gap(4.).items_center().children(|ui| {
+            ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
                 let resources = ui.button("")
                     .small()
                     .ghost()
-                    .icon(IconName::Cpu)
+                    .icon(IconName::Layers)
                     .icon_only()
                     .aria_label(tr!(words::RESOURCES))
                     .tooltip(tr!(words::RESOURCES))
@@ -579,6 +606,12 @@ impl NodeGraphViewState {
         self.sidebar.page = Page::Graph;
     }
 
+    pub(crate) fn open_templates(&mut self) {
+        self.close_sidebar_page();
+        self.template_dialog.open_dialog();
+        self.sidebar.return_plus = true;
+    }
+
     fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
             && self.missing_draft_ids(cx.projects).is_empty()
@@ -600,8 +633,7 @@ impl NodeGraphViewState {
             self.sidebar.return_plus = false;
         }
         if add.clicked() && !blocked && !cx.projects.busy {
-            self.template_dialog.open_dialog();
-            self.sidebar.return_plus = true;
+            self.open_templates();
         }
     }
 
@@ -660,14 +692,16 @@ impl NodeGraphViewState {
                 } else {
                     None
                 };
-                let explain = exception.is_some() || draft.is_some();
+                let mic_route = running && applied && super::has_mic_recognition(active);
+                let explain = exception.is_some() || draft.is_some() || mic_route;
                 let detail = exception.unwrap_or_else(|| if running {
-                    tr!(
-                        words::LIVE,
-                        live = live.len(),
-                        count = active.graph.nodes.len()
-                    )
-                    .to_string()
+                    let nodes = tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string();
+                    if mic_route {
+                        let capture = if cx.audience.mic_live { ng::CAPTURING } else { ng::MIC_IDLE };
+                        format!("{capture}  {nodes}")
+                    } else {
+                        nodes
+                    }
                 } else {
                     tr!(words::OFF, count = count).to_string()
                 });
@@ -718,7 +752,7 @@ impl NodeGraphViewState {
                 name,
                 detail,
                 on: *on,
-                busy: blocked || projects.busy || projects.stopping,
+                busy: projects.busy || projects.stopping,
                 toggle_disabled_reason: if self.sidebar.offline {
                     Some(unknown.as_str())
                 } else if !*on && missing.binary_search(&id).is_ok() {
@@ -728,9 +762,9 @@ impl NodeGraphViewState {
                 } else {
                     None
                 },
-                commands: &commands[..if id == 0 || missing.binary_search(&id).is_ok() {
+                commands: &commands[..if id == 0 {
                     1
-                } else if is_unsaved_plan_id(id) {
+                } else if is_unsaved_plan_id(id) || missing.binary_search(&id).is_ok() {
                     2
                 } else {
                     3
@@ -974,6 +1008,10 @@ impl LiveAudienceSummary {
         let enabled = |id: &str| route_enabled(&default, project, id);
         let mic_chatbox_route_on = enabled("mic_chatbox");
         summary.mic_live = mic_on;
+        summary.mic_captions_live = mic_on && {
+            let snap = controller.snapshot();
+            snap.caption_overlay_available && snap.caption_overlay_enabled && snap.caption_overlay_note.is_none()
+        };
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
         summary.manual_chat_live =
@@ -1008,7 +1046,7 @@ impl LiveAudienceSummary {
         }
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
-        if captions_live(&default, project, listening_on, ocr_on) {
+        if summary.mic_captions_live || captions_live(&default, project, listening_on, ocr_on) {
             summary.active_routes.push(words::CAPTIONS.to_string());
         }
         summary
@@ -1036,6 +1074,17 @@ impl LiveAudienceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stop_deduplicates_its_own_release_but_accepts_an_independent_click() {
+        let mut bar = Sidebar::default();
+        assert!(bar.stop_requested(true, true, false, false));
+        assert!(!bar.stop_requested(false, true, false, false));
+        assert!(!bar.stop_requested(false, false, true, true));
+        assert!(bar.stop_requested(false, false, false, true));
+        assert!(!bar.stop_requested(false, true, false, false));
+        assert!(bar.stop_requested(false, false, true, true));
+    }
+
     #[test]
     fn captions_require_a_running_source_and_both_route_switches() {
         let mut default = super::super::tests::sample_projects().default;
@@ -1575,17 +1624,23 @@ impl NodeGraphViewState {
         });
         if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
             let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-            let label = item.feature.label().to_string();
-            if ui.button("").small().ghost().icon(IconName::Settings).icon_only()
-                .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
-                let target = match item.block.as_ref().map(|b| b.reason.as_str()) {
-                    Some("asr_engine") => NodeGraphAction::OpenSetting("transcription.engine"),
-                    Some("asr_models") => NodeGraphAction::OpenSetting("transcription.downloads"),
-                    Some("translation_model" | "translation_downloading") => NodeGraphAction::OpenSetting("translation.downloads"),
-                    _ => NodeGraphAction::OpenCommonSettings(Some(item.target)),
-                };
-                actions.push(target);
-            }
+            let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+                Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
+                Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
+                Some("translation_model" | "translation_downloading") =>
+                    (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
+                _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+            };
+            let label = label.to_string();
+            let mut link = ui.theme();
+            link.control_height_sm = link.control_height_sm.min(36.);
+            link.font_size_sm = link.font_size_sm.min(18.);
+            ui.with_theme(link, |ui| {
+                if ui.button(&label).small().ghost().icon_end(IconName::ChevronRight)
+                    .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
+                    actions.push(target);
+                }
+            });
         }
     }
 }

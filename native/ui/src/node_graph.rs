@@ -86,6 +86,7 @@ pub struct LiveAudienceSummary {
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
     pub mic_chatbox_live: bool,
     pub mic_live: bool,
+    pub mic_captions_live: bool,
     pub translation_live: bool,
     pub manual_chat_live: bool,
     pub talk_live: bool,
@@ -948,6 +949,9 @@ impl NodeGraphViewState {
             &holds,
             &live_nodes,
         );
+        if displayed_is_active && cx.audience.mic_live {
+            mark_independent_capture(&project_snapshot, &mut catalog, cx.audience);
+        }
         self.plugins.decorate(&project_snapshot, &mut catalog);
         for card in &mut catalog {
             if displayed_is_active && !live_nodes.contains(&card.id)
@@ -991,6 +995,7 @@ impl NodeGraphViewState {
                 }
                 ui.column()
                 .fill()
+                .p(if compact || cx.height < 380. { theme.spacing.xsmall } else { pane_inset(theme) })
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas).rounded(10.)
                 .children(|ui| {
@@ -1018,6 +1023,18 @@ impl NodeGraphViewState {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
                                 self.duplicate_button(ui, cx, unlocked, &project_snapshot);
+                                if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
+                                    && Self::is_applied(&project_snapshot, cx.projects) && has_mic_recognition(&project_snapshot)
+                                {
+                                    let mut link = ui.theme();
+                                    link.font_size_sm = link.font_size_sm.min(18.);
+                                    ui.with_theme(link, |ui| {
+                                        if ui.button(tr!(ng::OPEN_START)).small().primary()
+                                            .disabled(!can_edit_graph || self.canvas.input_blocked).clicked() {
+                                            actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
+                                        }
+                                    });
+                                }
                             });
                             self.render_recovery(ui, cx, &mut actions);
                             if shallow {
@@ -1344,84 +1361,88 @@ impl NodeGraphViewState {
         let can_add = unlocked && project.unresolved.is_empty();
 
         if shallow { ui.row() } else { ui.flow().w_fill() }
-            .gap(theme.spacing.xsmall)
+            .gap(pane_inset(theme))
             .items_center()
             .children(|ui| {
                 // Top-left "+ Add node" primary entry point per screen rules.
                 let mut tools = segal_cpui::IconTools::default();
                 let locked = ng::EDIT_LOCKED.to_string();
-                let add_btn = tools.command(ui, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), (!can_add).then_some(locked.as_str()));
-                if add_btn.clicked() && can_add {
-                    self.add_dialog.open(AddDialogMode::Palette);
-                }
-
-                let mut search_open = matches!(self.drawer, DetailDrawer::Search);
-                let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                if std::mem::take(&mut self.return_to_search) {
-                    ui.focus(&search_btn);
-                }
-                if search_btn.changed() {
-                    if search_open {
-                        self.open_search();
-                    } else {
-                        self.close_search();
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    let add_btn = tools.command(ui, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), (!can_add).then_some(locked.as_str()));
+                    if add_btn.clicked() && can_add {
+                        self.add_dialog.open(AddDialogMode::Palette);
                     }
-                }
 
-                // Keyboard 2-step wiring entry button for the selected or focused node.
-                let wire_source = self
-                    .selected_node_id()
-                    .or(self.canvas.roving_focus_id.as_deref())
-                    .map(str::to_owned);
-                let reason = ng::SELECT_FIRST.to_string();
-                let kb_wire_btn = tools.command(ui, IconName::Link, &ng::stage2::KEYBOARD_WIRE_BUTTON.to_string(),
-                    if !can_add {Some(&locked)} else if wire_source.is_none() {Some(&reason)} else {None});
-                if kb_wire_btn.clicked()
-                    && can_add
-                    && let Some(src_id) = wire_source
-                {
-                    if !self.canvas.start_keyboard_wire(&src_id, project) {
-                        self.toast = Some(GraphToast {
-                            tone: ReadoutTone::Info,
-                            message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
-                            can_undo: false,
-                            undo_target: None,
-                        });
+                    let mut search_open = matches!(self.drawer, DetailDrawer::Search);
+                    let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
+                    if std::mem::take(&mut self.return_to_search) {
+                        ui.focus(&search_btn);
                     }
-                }
+                    if search_btn.changed() {
+                        if search_open {
+                            self.open_search();
+                        } else {
+                            self.close_search();
+                        }
+                    }
 
-                if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), (!has_selection).then_some(reason.as_str())).clicked() && has_selection {
-                    self.center_on_selected(project);
-                }
-                ui.column().w(6.).children(|_| {});
-                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
-                    self.undo_current();
-                }
-                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
-                    self.redo_current();
-                }
-                ui.column().w(6.).children(|_| {});
-                if !compact {
-                    let wheel_label = if self.view_state.wheel_zoom {
-                        ng::WHEEL_ZOOM.to_string()
-                    } else {
-                        ng::WHEEL_PAN.to_string()
-                    };
-                    let wheel_btn = tools.command(ui, if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move }, &wheel_label, None);
-                    if wheel_btn.clicked() {
-                        self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                    // Keyboard 2-step wiring entry button for the selected or focused node.
+                    let wire_source = self
+                        .selected_node_id()
+                        .or(self.canvas.roving_focus_id.as_deref())
+                        .map(str::to_owned);
+                    let reason = ng::SELECT_FIRST.to_string();
+                    let kb_wire_btn = tools.command(ui, IconName::Link, &ng::stage2::KEYBOARD_WIRE_BUTTON.to_string(),
+                        if !can_add {Some(&locked)} else if wire_source.is_none() {Some(&reason)} else {None});
+                    if kb_wire_btn.clicked()
+                        && can_add
+                        && let Some(src_id) = wire_source
+                    {
+                        if !self.canvas.start_keyboard_wire(&src_id, project) {
+                            self.toast = Some(GraphToast {
+                                tone: ReadoutTone::Info,
+                                message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
+                                can_undo: false,
+                                undo_target: None,
+                            });
+                        }
+                    }
+
+                    if tools.command(ui, IconName::Locate, &ng::CENTER_SELECTION.to_string(), (!has_selection).then_some(reason.as_str())).clicked() && has_selection {
+                        self.center_on_selected(project);
+                    }
+                });
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
+                        self.undo_current();
+                    }
+                    if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
+                        self.redo_current();
+                    }
+                });
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    if !compact {
+                        let wheel_label = if self.view_state.wheel_zoom {
+                            ng::WHEEL_ZOOM.to_string()
+                        } else {
+                            ng::WHEEL_PAN.to_string()
+                        };
+                        let wheel_btn = tools.command(ui, if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move }, &wheel_label, None);
+                        if wheel_btn.clicked() {
+                            self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                            self.view_state_dirty = true;
+                        }
+                    }
+
+                    let animated = self.view_state.animate_edges && !theme.motion.reduced;
+                    let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
+                    let flow_button = tools.command(ui, if animated { IconName::Eye } else { IconName::EyeOff }, &flow,
+                        theme.motion.reduced.then_some(&ng::MOTION_OFF.to_string()));
+                    if flow_button.clicked() {
+                        self.view_state.animate_edges = !self.view_state.animate_edges;
                         self.view_state_dirty = true;
                     }
-                }
-
-                let animated = self.view_state.animate_edges && !theme.motion.reduced;
-                let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
-                let flow_button = tools.command(ui, if animated { IconName::Eye } else { IconName::EyeOff }, &flow,
-                    theme.motion.reduced.then_some(&ng::MOTION_OFF.to_string()));
-                if flow_button.clicked() {
-                    self.view_state.animate_edges = !self.view_state.animate_edges;
-                    self.view_state_dirty = true;
-                }
+                });
                 tools.finish(ui);
             });
     }
@@ -1637,10 +1658,12 @@ impl NodeGraphViewState {
             .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
         let project = self.current_project(cx.projects);
         let is_applied = Self::is_applied(&project, cx.projects);
-        // The active row already identifies the applied default. Keep every
-        // draft action, warning and named workflow editor in the workspace.
-        if self.current_plan_id == 0 && is_applied && !dirty && project.unresolved.is_empty()
-            && project.provider_matches(&cx.projects.default) && cx.projects.notice.is_none() && !self.sidebar.compact {
+        // The expanded list identifies the applied workflow. Keep its name
+        // on the compact rail, and keep notices independent of the action row.
+        let notice = self.project_notice(cx);
+        let provider_changed = !project.provider_matches(&cx.projects.default);
+        let show_state = self.sidebar.compact || !is_applied || dirty || !project.unresolved.is_empty() || provider_changed;
+        if !show_state && notice.is_none() {
             return;
         }
         let state_label = if !project.unresolved.is_empty() {
@@ -1654,10 +1677,11 @@ impl NodeGraphViewState {
         };
 
         ui.column().when(!shallow, |c| c.w_fill()).gap(theme.spacing.xsmall).children(|ui| {
-            if let Some((tone, message)) = self.project_notice(cx) {
+            if let Some((tone, message)) = notice {
                 status_readout(ui, theme, tone, &message);
             }
-            if !project.provider_matches(&cx.projects.default) {
+            if !show_state { return; }
+            if provider_changed {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
             }
 
@@ -1674,23 +1698,6 @@ impl NodeGraphViewState {
                             .text_color(if dirty { theme.palette.state_warning } else { theme.palette.secondary_text });
 
                     }
-                    if self.current_plan_id != 0 && project.unresolved.is_empty() {
-                        let mut next_name = self
-                            .drafts
-                            .get(&self.current_plan_id)
-                            .map_or_else(String::new, |d| d.project.name.clone());
-                        let name_resp = ui
-                            .text_input(&mut next_name)
-                            .w(inspector::INPUT_WIDTH_MEDIUM)
-                            .placeholder(tr!(ng::sidebar::NAME))
-                            .aria_label(tr!(ng::sidebar::NAME))
-                            .disabled(!unlocked)
-                            .response();
-                        if name_resp.changed() {
-                            self.rename_current_plan(next_name);
-                        }
-                    }
-
                     let current = self.current_project(cx.projects);
                     let base_available = self.has_base(cx.projects);
                     if dirty {
@@ -2674,6 +2681,12 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
             live.insert(node.id.clone());
         }
     }
+    if audience.mic_live {
+        live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], true));
+        if audience.mic_captions_live {
+            live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], true));
+        }
+    }
     if audience.mic_chatbox_live {
         live.extend(project.graph.nodes_between_kinds(&["core.mic"], &["core.chatbox"], true));
     }
@@ -2714,7 +2727,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 
     // A path can pass through an idle processor, e.g. TTS through bypassed RVC.
     for node in &project.graph.nodes {
-        if (node.kind == "core.translate" && !catalog::translation_enabled(node, project))
+        if (node.kind == "core.translate" && (!catalog::translation_enabled(node, project) || (audience.mic_captions_live && !audience.translation_live)))
             || (node.kind == "core.rvc" && !audience.rvc_live)
             || (TTS_KINDS.contains(&node.kind.as_str()) && !audience.tts_live)
         {
@@ -2722,6 +2735,32 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         }
     }
     live
+}
+
+// Match the two panes without crowding the workflow rows at high text scales.
+fn pane_inset(theme: &SegalTheme) -> f32 {
+    (theme.spacing.small + theme.spacing.xsmall).min(16.)
+}
+
+fn has_mic_recognition(project: &Project) -> bool {
+    !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
+}
+
+// The ASR page can capture independently of the graph. Never change
+// saved switches or light up an inactive wire to represent that capture.
+fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {
+    let path = project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false);
+    let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
+    for card in cards {
+        if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
+            card.attention = Some(format!("{}  {}", ng::OUTSIDE_CAPTURE, card.summary));
+            card.status_line = format!("{}  {}", ng::OUTSIDE_CAPTURE, card.status_line);
+        } else if card.kind == "core.caption" && audience.mic_captions_live && captions.contains(&card.id)
+            && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
+            card.attention = Some(ng::sidebar::CAPTIONS.to_string());
+            card.status_line = format!("{}  {}", ng::sidebar::CAPTIONS, card.status_line);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2812,6 +2851,40 @@ pub(crate) mod tests {
         }
         assert_eq!(host.0.current_plan_id(), 1);
         assert_eq!(host.0.current_project(&host.1).name, "Local edit");
+        // Right-click the orphaned row and rename its in-memory draft. The
+        // missing file must still be protected from Save and Delete.
+        let mut frames = |ctx: &mut Context, host: &mut Host| {
+            for _ in 0..3 { let _ = ctx.frame(&mut target, host); }
+        };
+        ctx.input.secondary = true;
+        frames(&mut ctx, &mut host);
+        let menu = ctx.accessibility();
+        let has_item = |label: String| menu.nodes.iter().any(|(_, n)|
+            n.role() == Role::MenuItem && n.label() == Some(&label));
+        assert!(has_item(ng::sidebar::RENAME.to_string()));
+        assert!(!has_item(ng::sidebar::REMOVE.to_string()));
+        ctx.input.push_key(Key::End);
+        frames(&mut ctx, &mut host);
+        ctx.input.push_key(Key::Enter);
+        frames(&mut ctx, &mut host);
+        for role in [Role::TextInput, Role::Button] {
+            for _ in 0..5 {
+                let tree = ctx.accessibility();
+                if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == role
+                    && n.label() == Some(&ng::sidebar::RENAME.to_string())) { break; }
+                ctx.input.push_key(Key::Tab);
+                frames(&mut ctx, &mut host);
+            }
+            if role == Role::TextInput {
+                ctx.input.push_key(Key::SelectAll);
+                frames(&mut ctx, &mut host);
+                ctx.input.text = "Recovered".into();
+            } else {
+                ctx.input.push_key(Key::Enter);
+            }
+            frames(&mut ctx, &mut host);
+        }
+        assert_eq!(host.0.current_project(&host.1).name, "Recovered");
         assert!(!host.0.has_base(&host.1));
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
             && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
@@ -3658,6 +3731,27 @@ pub(crate) mod tests {
         assert!(!live.contains("tx.mic") && !live.contains(&talk));
         let ai = LiveAudienceSummary { talk_live: true, ..Default::default() };
         assert_eq!(compute_live_node_ids(&project, &ai), BTreeSet::from([talk]));
+    }
+
+    #[test]
+    fn caption_cards_separate_host_capture_from_saved_switches() {
+        let mut project = sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        let mut cards = search::build_node_catalog(&project);
+        mark_independent_capture(&project, &mut cards, &audience);
+        assert!(compute_live_node_ids(&project, &audience).is_empty());
+        for id in ["tpl.mic", "tpl.asr"] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert!(!card.enabled);
+            assert!(card.face().1.starts_with(&ng::OUTSIDE_CAPTURE.to_string()));
+        }
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        assert!(compute_live_node_ids(&project, &LiveAudienceSummary::default()).is_empty());
+        assert_eq!(compute_live_node_ids(&project, &audience),
+            BTreeSet::from(["tpl.mic".into(), "tpl.asr".into(), "tpl.caption".into()]));
     }
 
     #[test]

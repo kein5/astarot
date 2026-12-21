@@ -2987,7 +2987,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
     let mic = ctx.accessibility().nodes.into_iter().find_map(|(_, n)| {
-        (n.role() == Role::Button && n.label() == Some("マイク入力")
+        (n.role() == Role::Button && n.label() == Some(&ng::SETUP_ENGINE.to_string())
             && n.description() == Some("音声認識エンジンが未選択です。")).then(|| n.bounds()).flatten()
     }).expect("the microphone action explains the missing engine");
     click_at(&mut ctx, &mut target, &mut app, (mic.x0 + mic.x1) as f32 / 2., (mic.y0 + mic.y1) as f32 / 2.);
@@ -3292,10 +3292,78 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
 }
 
 #[test]
+fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.audience = LiveAudienceSummary::default();
+    host.projects.saved.truncate(1);
+    let project = &mut host.projects.saved[0];
+    project.name = "字幕だけ".into();
+    project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+    let label = astarot_i18n::tr!(ng::sidebar::APPLIED, name = project.name.clone()).to_string();
+    host.projects.active = Some(project.clone());
+    host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    for width in [1280., 640.] {
+        host.width = width;
+        let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        assert_eq!(host.view.current_plan_id(), 1);
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::OPEN_START.to_string())));
+        assert_eq!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(label.as_str()))), width == 640.);
+        assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput
+            && n.label() == Some(&ng::sidebar::NAME.to_string())));
+        save_offscreen_png(&target, &format!("clean-workflow-{width}.png"));
+    }
+    run.shutdown();
+}
+
+#[test]
+fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
+    use astarot_ui::setup_progress::ReadinessSource;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let core = run.realtime.backend().core();
+    core.config().set("UI_SCALING", json!(200)).unwrap();
+    for i in 1..=6 {
+        core.save_project(core.default_project().duplicate(format!("配信用の字幕 {i}"))).unwrap();
+    }
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 8);
+    if app.first_run_mut().is_open() {
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+    }
+    app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(json!({
+        "transcription_send":{"ready":false,"reason":"asr_models"}
+    })), None);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    save_offscreen_png(&target, "setup-four-rows.png");
+    let tree = ctx.accessibility();
+    let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
+        (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
+    ).unwrap_or_else(|| panic!("missing {key}"));
+    let setup = button(ng::sidebar::CHECKLIST);
+    let shortcut = button(ng::SETUP_ASR_MODELS);
+    assert!(shortcut.y0 >= setup.y1 && shortcut.y1 <= button(ng::sidebar::RESOURCES).y0);
+    let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
+        (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
+    ).collect();
+    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 4, "{rows:?} {setup:?}");
+    run.shutdown();
+}
+
+#[test]
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 11), (720., 200, 5), (480., 100, 6), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 9), (720., 200, 5), (480., 100, 5), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -3341,7 +3409,9 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let rail = state.ends_with("rail");
             let fold = button(if rail { ng::sidebar::EXPAND } else { ng::sidebar::COLLAPSE });
             eprintln!("fold {height} {scale} {state} {fold:?}");
-            assert_eq!((fold.x0, fold.y0), (22., 22.));
+            // The 12 px window margin is separate from the two panes' shared inset.
+            let origin = 12. + if scale == 200 { 16. } else { 12. };
+            assert_eq!((fold.x0, fold.y0), (origin, origin));
             let side = if scale == 200 { 48. } else { 32. };
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
@@ -3493,5 +3563,48 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         assert!(!config.read(keys::WORKFLOW_CARD_DISMISSED));
         assert!(has_close(&ctx));
     }
+    run.shutdown();
+}
+
+#[test]
+fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    app.first_run_mut().open_checklist();
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(focused_label(&ctx), ng::sidebar::EMPTY.to_string());
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(app.node_graph().template_dialog.open);
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::APPLY_ROUTE.to_string());
+    let deadline = Instant::now() + TIMEOUT;
+    while app.poll_project_switch().is_some() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(app.setup_progress().total, 3);
+    let tree = ctx.accessibility();
+    let applied = astarot_i18n::tr!(ng::sidebar::APPLIED, name = core.saved_projects()[0].name.clone()).to_string();
+    assert!(!tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))
+        || (n.role() == Role::TextInput && n.label() == Some(&ng::sidebar::NAME.to_string()))));
+    for _ in 0..70 {
+        if focused_label(&ctx) == ng::OPEN_START.to_string() { break; }
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert_eq!(focused_label(&ctx), ng::OPEN_START.to_string());
+    ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert_eq!(app.settings_frame().revealed_setting().map(|e| e.id), Some("voice_route.start_stop"));
+    assert!(!core.active_features().contains(&true));
     run.shutdown();
 }

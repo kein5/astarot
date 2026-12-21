@@ -527,6 +527,7 @@ enum FieldRequest {
 #[derive(Default)]
 struct RealtimeActions {
     start_mic: bool,
+    open_mic_model: bool,
     stop_mic: bool,
     refresh_mics: bool,
     translation_toggled: bool,
@@ -1657,7 +1658,13 @@ impl SettingsApp {
     /// Evaluates current onboarding progress from the core's `feature_readiness` and existing state sources.
     pub fn setup_progress(&self) -> SetupProgress {
         let found = self.first_run_found();
-        self.setup_monitor.evaluate(&self.config, found.mic, found.virtual_mic, found.desktop_captions)
+        self.progress_for(&found)
+    }
+
+    fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
+        let inputs = self.setup_monitor.inputs(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
+        crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
 
     #[doc(hidden)]
@@ -1676,9 +1683,14 @@ impl SettingsApp {
     /// size).
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let found = self.first_run_found();
-        let progress = self.setup_monitor.evaluate(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let progress = self.progress_for(&found);
         let link = self.core_link.clone();
         let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found, &progress);
+        if outcome.create_workflow {
+            self.open_graph_workspace();
+            self.node_graph.open_templates();
+            ui.request_repaint();
+        }
         if outcome.restore_setup_card {
             self.set_setup_card_dismissed(ui, false);
             self.open_graph_workspace();
@@ -1742,7 +1754,7 @@ impl SettingsApp {
                     status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                 }
                 let device_missing = progress.step(SetupStepId::Device).status == StepStatus::NeedsSetup;
-                let vrchat_missing = suggested && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if device_missing || vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -1764,7 +1776,7 @@ impl SettingsApp {
                 }
             }
             PageId::Device if suggested => {
-                let vrchat_missing = progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let vrchat_missing = !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -2609,8 +2621,11 @@ impl App for SettingsApp {
         if let Some(target) = realtime_actions.open_page {
             self.frame.open_page(target);
         }
-        // Started or stopped here, Mic input takes no start that waited for the core's first
-        // answers: it would undo what was asked last.
+        if realtime_actions.open_mic_model {
+            self.frame.open_setting("transcription.mic_model");
+            ui.request_repaint();
+        }
+        // An explicit press supersedes a queued start.
         if realtime_actions.start_mic || realtime_actions.stop_mic {
             self.switches.forget_queued(Feature::MicInput);
             self.tray_mic_asked = false;
@@ -3090,6 +3105,19 @@ impl SettingsApp {
     /// Returns `true` only when a switch request was actually sent (false if blocked by the
     /// log-folder guard or ignored by [`FeatureSwitches::press`]).
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
+        // The panel, tray and hotkey share this path. A stop must always get through.
+        if feature == Feature::MicInput && self.mic_model_changing()
+            && self.switches.view(feature, inputs, now).starts_capture()
+        {
+            self.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::settings::translation::APPLYING.to_string(),
+                key: "mic_model_changing".into(),
+                sticky: false,
+                replaces: None,
+            });
+            return false;
+        }
         if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
             && self.switches.view(feature, inputs, now).starts_capture()
         {
@@ -3120,6 +3148,12 @@ impl SettingsApp {
             _ => {}
         }
         true
+    }
+
+    fn mic_model_changing(&mut self) -> bool {
+        self.transcription_page.downloads_mut().mic_model_changing()
+            || self.downloads.mic_model_changing()
+            || self.user_models.mic_model_changing()
     }
 
     /// Makes the press that waited for the core's first answers, once they are in.
@@ -4040,14 +4074,22 @@ impl SettingsApp {
                     .to_string();
                     status_readout(ui, theme, phase_tone, &summary);
 
-                    if let Some(ref err) = snap.last_error {
+                    let changing = self.mic_model_changing();
+                    if changing {
+                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
+                    }
+                    if !changing && let Some(ref err) = snap.last_error {
                         status_readout(
                             ui,
                             theme,
                             ReadoutTone::Failed,
                             &tr!(text::voice_route::ERROR, error = err).to_string(),
                         );
-                        if let Some(target) = snap.last_error_page.filter(|target| *target != page.id()) {
+                        if matches!(snap.last_error_code.as_deref(), Some("realtime_language_unsupported" | "realtime_language_auto_unsupported")) {
+                            let model = ui.button(tr!(astarot_i18n::keys::source_models::MIC)).small().response();
+                            page.tab_stop(&model);
+                            realtime_actions.open_mic_model = model.clicked();
+                        } else if let Some(target) = snap.last_error_page.filter(|target| *target != page.id()) {
                             let open = tr!(main_page::feature_settings::OPEN_PAGE, page = target.label().to_string()).to_string();
                             let button = ui.button(open).small().ghost().response();
                             page.tab_stop(&button);
@@ -4096,7 +4138,9 @@ impl SettingsApp {
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
                     let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let desc: &str = &if !known {
+                    let desc: &str = &if changing {
+                        text::translation::APPLYING.to_string()
+                    } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
                         block.words()
@@ -4113,7 +4157,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -6141,6 +6185,7 @@ mod tests {
         assert!(!app.user_models.models().is_empty(), "user models list loaded");
         assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
         assert!(app.user_models.is_busy());
+        assert!(app.mic_model_changing());
         assert!(!app.user_models.bundled_proposal().is_switching());
 
         // Navigate away from Advanced settings: only `poll_background_user_models` runs.
@@ -6152,6 +6197,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
+        assert!(!app.mic_model_changing());
         assert_eq!(
             app.user_models.bundled_proposal().phase(),
             Some(&crate::bundled_asr_proposal::Phase::Ask),

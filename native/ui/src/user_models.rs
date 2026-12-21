@@ -297,6 +297,10 @@ impl UserModels {
         self.request.is_pending()
     }
 
+    pub(crate) fn mic_model_changing(&self) -> bool {
+        self.is_busy() && matches!(&self.sent, Some(Sent::Apply { target }) if matches!(target.as_str(), "asr" | "vad"))
+    }
+
     /// Proposal to switch to the bundled ASR server after applying a user ASR model while external.
     pub fn bundled_proposal(&self) -> &BundledAsrProposal {
         &self.bundled_proposal
