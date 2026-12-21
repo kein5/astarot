@@ -367,10 +367,13 @@ impl NodeGraphViewState {
                         }
                     };
                     let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-                    let running = !self.sidebar.offline && applied && cx.audience.any_live();
+                    let has_live_output = !self.sidebar.offline && applied && cx.audience.any_live();
+                    let running = has_live_output && item == active;
                     let count = item.graph.nodes.len();
                     let detail = if missing.binary_search(&id).is_ok() {
                         words::MISSING_SOURCE.to_string()
+                    } else if has_live_output && !running {
+                        words::DIFFERENT.to_string()
                     } else if !item.unresolved.is_empty() {
                         ng::STATE_READ_ONLY.to_string()
                     } else if self.sidebar.offline

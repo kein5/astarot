@@ -5114,6 +5114,7 @@ node_graph:
         missing: "名前を入力してください。"
         emergency: "すべて停止"
         gpu: "GPU"
+        different: "別の版が動作中"
         missing_source: "保存元を読み込めません"
         broken: "ワークフロー{{id}}を読めません。元のファイルは残っています。"
         unreadable: "保存先を読めません。フォルダーとアクセス権を確認してください。"

@@ -5129,6 +5129,7 @@ node_graph:
         missing: "Enter a workflow name."
         emergency: "Stop all"
         gpu: "GPU"
+        different: "Running a different version"
         missing_source: "Cannot read the saved workflow"
         broken: "Cannot read workflow {{id}}. The original file is still there."
         unreadable: "Cannot read the workflow folder. Check the path and permissions."
