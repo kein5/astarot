@@ -15,7 +15,7 @@ For skills installed separately, the links below identify reference versions. Co
 
 ### impeccable for UI audits
 
-- Get [pbakaus/impeccable 4.13.19](https://github.com/pbakaus/impeccable/tree/6df22262fda8ad18dafced5b4f5ab5c77c5250e3/.agents/skills/impeccable) for UI work. Fetch the linked commit and use its complete skill directory, including the reference files and scripts. The tag was less than 14 days old at the December 21 review. This is an external review tool, outside the 14-day waiting period for package dependencies. Do not bundle it with the app.
+- Get [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for UI work. Check the [14-day waiting period](development.md) before installing or upgrading the tool, including when fetching it directly from GitHub.
 - What it does: audits and critiques the UI. It finds problems in the look, the operation and the accessibility.
 - When to use it: when you build, fix or finish screens (`native/ui/`) or the user-facing site. Audit the current state before a change, and critique the result after it.
 - Source: [DESIGN.md](../DESIGN.md) and `.impeccable/design.json`.
