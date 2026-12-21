@@ -5996,6 +5996,7 @@ version = "0.0.0"
 dependencies = [
  "cpui",
  "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

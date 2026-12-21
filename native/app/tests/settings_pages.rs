@@ -1600,14 +1600,18 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, "Theme").is_disabled());
+    stage.tab_to(Role::Button, "Theme  Dark Plum");
+    stage.key(Key::Space);
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Dark Plum").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
     let own = theme_of(&stage)["custom"].clone();
     assert_eq!(theme_of(&stage)["preset"], "dark_plum");
-    stage.tab_to(Role::ComboBox, "Theme");
-    stage.key(Key::Down);
+    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    stage.tab_to(Role::Button, "Midnight");
+    stage.key(Key::Space);
     stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
+    assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
     assert_eq!(theme_of(&stage)["custom"], own);
 
     // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
@@ -2939,8 +2943,17 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     stage.type_text("Talk AI");
     let results = stage.labels(Role::ListBoxOption);
     assert!(results.contains(&talk));
-    assert!(!results.contains(&proxy));
-    assert!(!results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()));
+    // Locked settings remain discoverable. Visiting one only focuses its prerequisite.
+    assert!(results.contains(&proxy), "{results:?}");
+    assert!(results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()), "{results:?}");
+    let before = features(&stage);
+    stage.type_text(proxy.strip_prefix("Talk AI").unwrap());
+    stage.frames(3);
+    stage.click(Role::ListBoxOption, &proxy);
+    stage.frames(4);
+    assert_eq!(stage.focused(), Some((Role::Switch, talk.clone())));
+    assert_eq!(features(&stage), before);
+    assert!(stage.find(Role::Switch, &proxy).is_none());
     stage.key(Key::Escape);
     stage.tab_to(Role::Switch, &talk);
     stage.key(Key::Space);
