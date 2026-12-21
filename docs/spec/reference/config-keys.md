@@ -125,7 +125,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_VR_TOOLTIP` | bool | `true` | batched after 2 seconds |
 | `OVERLAY_FONT_FAMILY` | str, custom validation | `""` | batched after 2 seconds |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | bool | `false` | batched after 2 seconds |
-| `SEND_MESSAGE_TO_VRC` | bool | `true` | batched after 2 seconds |
+| `SEND_MESSAGE_TO_VRC` | bool | `false` | batched after 2 seconds |
 | `ROUTE_SWITCHES` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | bool | `false` | batched after 2 seconds |
 | `LOGGER_FEATURE` | bool | `false` | batched after 2 seconds |
@@ -381,7 +381,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_VR_TOOLTIP` | bool | `true` | 2秒後にまとめて |
 | `OVERLAY_FONT_FAMILY` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | bool | `false` | 2秒後にまとめて |
-| `SEND_MESSAGE_TO_VRC` | bool | `true` | 2秒後にまとめて |
+| `SEND_MESSAGE_TO_VRC` | bool | `false` | 2秒後にまとめて |
 | `ROUTE_SWITCHES` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | bool | `false` | 2秒後にまとめて |
 | `LOGGER_FEATURE` | bool | `false` | 2秒後にまとめて |

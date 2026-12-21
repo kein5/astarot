@@ -82,6 +82,8 @@ fn start_with(platform: Platform, saved: Value, realtime_limits: RealtimeLimits)
         ("OSC_IP_ADDRESS", json!(VRCHAT)),
         ("OSC_PORT", json!(chatbox.local_addr().unwrap().port())),
         ("LOGGER_FEATURE", json!(true)),
+        // The user has turned "Send message to VRChat" on: what was heard is checked in the chat box.
+        ("SEND_MESSAGE_TO_VRC", json!(true)),
         // Received speech goes to the chat box too, so that both sources can be checked there.
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(true)),
         ("AUTH_KEYS", json!({ "DeepL_API": deepl_key() })),

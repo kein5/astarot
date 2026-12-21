@@ -295,13 +295,19 @@ impl Stage {
 fn the_vrchat_page_starts_with_whether_a_message_can_arrive() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vrchat);
-    // Sending is on by default and nothing was answered yet: VRChat is being looked for.
-    assert!(stage.says("Looking for VRChat…"));
-    assert_eq!(stage.node(Role::Switch, "Send message to VRChat").toggled(), Some(Toggled::True));
+    // Sending is off on a new install, and the page says so before anything about VRChat.
+    assert!(stage.says("Sending messages to VRChat is off."));
+    assert!(!stage.says("Looking for VRChat…"));
+    assert_eq!(stage.node(Role::Switch, "Send message to VRChat").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Switch, "Send only translated messages").toggled(), Some(Toggled::False));
     // Without a core no row takes a press: the saved value is shown, and nothing is sent.
     assert!(stage.node(Role::Switch, "Send message to VRChat").is_disabled());
 
+    // Turned on, with nothing answered yet: VRChat is being looked for.
+    stage.app.config.write(keys::SEND_MESSAGE_TO_VRC, true).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("Looking for VRChat…"));
+    assert_eq!(stage.node(Role::Switch, "Send message to VRChat").toggled(), Some(Toggled::True), "the row shows what is saved");
     stage.app.vrchat.set_for_test(Some("not_found"), OscReception::default());
     stage.frames(3);
     assert!(stage.says("No VRChat with OSC enabled was found on your PC."));

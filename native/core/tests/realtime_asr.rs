@@ -100,6 +100,11 @@ fn start_changed(
     let mut saved = saved;
     saved["OSC_IP_ADDRESS"] = json!("127.0.0.2");
     saved["OSC_PORT"] = json!(chatbox.local_addr().unwrap().port());
+    // The user has turned "Send message to VRChat" on, unless the test says otherwise: these tests
+    // are about what the chatbox gets then.
+    if saved.get("SEND_MESSAGE_TO_VRC").is_none() {
+        saved["SEND_MESSAGE_TO_VRC"] = json!(true);
+    }
     if configure {
         saved["REALTIME_ASR_SETTINGS"] = settings(&asr);
     }

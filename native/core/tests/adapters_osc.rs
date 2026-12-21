@@ -98,9 +98,9 @@ fn refused(ui: &Ui, endpoint: &str, data: Value) -> (String, Value) {
 #[test]
 fn typing_reaches_vrchat_and_turning_sending_off_ends_it() {
     let (socket, port) = vrchat();
-    // The real link of the adapters crate.
+    // The real link of the adapters crate. The user has turned sending to VRChat on.
     let ui = Ui::with(Setup {
-        saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port })),
+        saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port, "SEND_MESSAGE_TO_VRC": true })),
         services: Setup::default().services.with(|s| s.adapters.osc = Services::default().adapters.osc),
         ..Setup::default()
     });
@@ -154,7 +154,7 @@ fn oscquery_turned_off_starts_nothing_and_messages_still_go_out() {
     // #559: the user turned OSCQuery off. VRChat is on this PC, but nothing receives, advertises
     // or browses; mute sync cannot run and VRChat's presence is unknown.
     let (socket, port) = local_vrchat();
-    let run = start(json!({ "OSC_PORT": port, "OSC_QUERY": false }), false);
+    let run = start(json!({ "OSC_PORT": port, "OSC_QUERY": false, "SEND_MESSAGE_TO_VRC": true }), false);
     let ui = &run.ui;
     assert_eq!(ui.ready()["/get/data/osc_query"], false);
     // A choice made in the settings: no warning at start-up with nothing stopped.

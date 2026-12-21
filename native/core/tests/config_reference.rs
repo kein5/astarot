@@ -22,7 +22,9 @@
 //! offered since #565 (it will not be published): the list of local translation models has the
 //! others, and a saved choice of it loads as the default (no saved file here chose it). And a new
 //! install recognizes through the bundled server since #1266, where Python's default was the
-//! external one: [`with_bundled_realtime_for_new_installs`] adds that to what Python wrote.
+//! external one: [`with_bundled_realtime_for_new_installs`] adds that to what Python wrote. And
+//! sending to VRChat's chatbox starts off (decided on 2026-12-22), where Python's default was on:
+//! [`with_chatbox_sending_off_unless_saved`] adds that wherever the saved file holds no switch.
 
 use serde_json::{json, Map, Value};
 
@@ -310,6 +312,25 @@ fn changes(saved:&Map<String, Value>, defaults: &Map<String, Value>) -> Map<Stri
     saved.iter().filter(|(k, v)| defaults.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// The tenth intended difference (decided on 2026-12-22): "Send message to VRChat" starts off,
+/// where Python's default was on, so that nothing leaves for VRChat's chatbox from settings that
+/// say nothing about it. A saved switch is read as it is. Nothing saved, a file that could not be
+/// read, a file without the key and a value that is not a switch are all off.
+fn with_chatbox_sending_off_unless_saved(want: &mut Value, input: &Value) {
+    let saved = match input {
+        // Every default Python wrote, this switch on among them.
+        Value::String(text) if text == "the file no_file saved" => Some(true),
+        Value::Object(saved) if !saved.contains_key("raw") && !saved.contains_key("raw_bytes") => {
+            saved.get("SEND_MESSAGE_TO_VRC").and_then(Value::as_bool)
+        }
+        _ => None,
+    };
+    let Some(changed) = want["changed"].as_object_mut() else { return };
+    if saved.is_none() {
+        changed.insert("SEND_MESSAGE_TO_VRC".into(), json!(false));
+    }
+}
+
 fn check_platform(name: &str, platform: Platform) {
     let reference = reference();
     let expected = &reference["platforms"][name];
@@ -347,6 +368,7 @@ fn check_platform(name: &str, platform: Platform) {
         without_local_asr_migration(&mut want, &reference["inputs"][case]);
         with_bundled_realtime_for_new_installs(&mut want, &reference["inputs"][case], &expected["defaults"]);
         without_start_server_change(&mut want, defaults);
+        with_chatbox_sending_off_unless_saved(&mut want, &reference["inputs"][case]);
         let wanted_keys = moved_keys(&mut want);
         moved += wanted_keys.len();
         let kept_keys: Vec<(String, String)> = store.snapshot().into_iter().collect();

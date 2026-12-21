@@ -77,7 +77,15 @@ fn start_in(saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std
     start_route(saved, tokenizer, dir, None)
 }
 
-fn start_route(saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std::path::PathBuf>, planned: Option<bool>) -> Run {
+/// The user has turned "Send message to VRChat" on, unless `saved` says otherwise: these tests are
+/// about what is sent then. [`start_as_saved`] leaves the switch as a new install has it.
+fn start_route(mut saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std::path::PathBuf>, planned: Option<bool>) -> Run {
+    saved.as_object_mut().unwrap().entry("SEND_MESSAGE_TO_VRC").or_insert(json!(true));
+    start_as_saved(saved, tokenizer, dir, planned)
+}
+
+/// As [`start_route`], with nothing added to `saved` about sending to the chatbox.
+fn start_as_saved(saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std::path::PathBuf>, planned: Option<bool>) -> Run {
     let fake = FakeProviders::start();
     fake.key("/deepl-free", &deepl_key());
     let chatbox = UdpSocket::bind((VRCHAT, 0)).unwrap();
@@ -212,6 +220,49 @@ fn a_translated_message_follows_the_format_and_the_only_translated_switch() {
     assert_eq!(result["delivery_reason"], "vrchat_off");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
     assert!(!run.process_log().contains("deepl-free:EN-US"), "a translation reached the log");
+    run.ui.stop();
+}
+
+// Settings that say nothing about sending to VRChat send nothing there: typed chat, the lines the
+// recognition areas hand over and the typing indicator all wait for the user's switch.
+#[test]
+fn a_new_install_sends_nothing_to_the_chatbox_until_sending_is_turned_on() {
+    let run = start_as_saved(json!({}), None, None, None);
+    let core = run.ui.backend.core().clone();
+    let heard = |text: &str| Recognized { text: text.into(), language: Some("Japanese".into()), ..Recognized::default() };
+    assert_eq!(run.ui.ok("/get/data/send_message_to_vrc", None), false);
+    // The routes under the switch are on, as a new install has them: the switch alone holds.
+    let routes = run.ui.ok("/get/data/route_switches", None);
+    assert_eq!(routes["chat_chatbox"], json!({ "on": true, "translate": true }));
+    assert_eq!(routes["mic_chatbox"], json!({ "on": true, "translate": true }));
+
+    assert_eq!(run.ui.ok("/run/typing_message_box", None), true);
+    assert_eq!(run.chat("m-1", "first")["delivery_reason"], "vrchat_off");
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Mic, heard("spoken"), None);
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message")["result"]["delivery_reason"], "vrchat_off");
+    // The flow view says the same of both.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    for side in ["chat", "voice"] {
+        let chatbox = flow[side]["outputs"].as_array().unwrap().iter().find(|o| o["id"] == "chatbox").cloned().unwrap();
+        assert_eq!(chatbox, json!({ "id": "chatbox", "on": false, "reason": "vrchat_off" }), "{side}");
+    }
+
+    // The user turns it on. The first thing VRChat's chatbox gets is the message typed after that:
+    // nothing before it went out, the typing indicator included.
+    assert_eq!(run.ui.ok("/set/enable/send_message_to_vrc", None), true);
+    let result = run.chat("m-2", "second");
+    assert!(result.get("delivery_reason").is_none(), "{result}");
+    run.chatbox.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut buffer = [0u8; 4096];
+    let first = loop {
+        let (size, _) = run.chatbox.recv_from(&mut buffer).unwrap();
+        if let Some(message) = decode_packet(&buffer[..size]).unwrap().into_iter().find(|m| m.address.starts_with("/chatbox/")) {
+            break message;
+        }
+    };
+    assert_eq!((first.address.as_str(), first.args.first()), ("/chatbox/input", Some(&OscArg::String("second".into()))));
     run.ui.stop();
 }
 

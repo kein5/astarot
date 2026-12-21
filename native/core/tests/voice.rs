@@ -2826,6 +2826,11 @@ fn the_flow_panel_describes_where_voice_and_chat_go() {
     assert_eq!(flow["chat"]["outputs"][1], json!({ "id": "speech", "on": false, "reason": "chat_speech_off", "path": null, "content": null, "language": null }));
     assert_eq!(flow["voice"]["outputs"][1]["reason"], "mic_speech_off");
     assert_eq!(flow["voice"]["outputs"][2]["carried"], "vrchat_mic");
+    // Sending to VRChat is off on a new install, and the panel says so until the user turns it on.
+    assert_eq!(flow["chat"]["outputs"][0], json!({ "id": "chatbox", "on": false, "reason": "vrchat_off" }));
+    assert_eq!(flow["voice"]["outputs"][0], json!({ "id": "chatbox", "on": false, "reason": "vrchat_off" }));
+    assert_eq!(run.ui.ok("/set/enable/send_message_to_vrc", None), true);
+    let flow = run.ui.ok("/get/data/io_flow", None);
     assert_eq!(flow["chat"]["outputs"][0], json!({ "id": "chatbox", "on": true, "reason": null, "content": "original" }));
     let server = FakeTts::speechcpp(0.1);
     speaking(&run, &server);

@@ -9064,9 +9064,8 @@
         "outputs": [
           {
             "id": "chatbox",
-            "on": true,
-            "reason": null,
-            "content": "original"
+            "on": false,
+            "reason": "vrchat_off"
           },
           {
             "id": "speech",
@@ -9115,9 +9114,8 @@
         "outputs": [
           {
             "id": "chatbox",
-            "on": true,
-            "reason": null,
-            "content": "original"
+            "on": false,
+            "reason": "vrchat_off"
           },
           {
             "id": "speech",
