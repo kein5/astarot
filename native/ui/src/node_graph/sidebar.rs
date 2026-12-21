@@ -876,6 +876,7 @@ mod tests {
 
     #[test]
     fn phrase_recording_never_reads_as_idle_in_the_vr_log() {
+        let _lang = astarot_i18n::testing::use_language("ja");
         let summary = LiveAudienceSummary {
             recording_phrase: true,
             ..Default::default()
@@ -886,6 +887,7 @@ mod tests {
 
     #[test]
     fn active_voice_without_a_confirmed_destination_never_reads_as_idle() {
+        let _lang = astarot_i18n::testing::use_language("en");
         let summary = LiveAudienceSummary {
             tts_live: true,
             ..Default::default()
