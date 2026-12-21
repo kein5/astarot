@@ -2285,10 +2285,13 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
             ctx.input.time = Some(start + Duration::from_millis(i * 16));
             let _ = ctx.frame(&mut target, &mut app);
         }
+        let logger = astarot_i18n::keys::config_page::others::auto_export_message_logs::LABEL.to_string();
+        let mut saw_logger = false;
         for (_, node) in ctx.accessibility().nodes {
             if matches!(node.role(), Role::Button | Role::TextInput | Role::ComboBox | Role::Switch) {
                 let Some(b) = node.bounds() else { continue };
                 if b.y1 > 0.0 && b.y0 < 654.0 {
+                    saw_logger |= node.role() == Role::Switch && node.label() == Some(logger.as_str());
                     assert!(
                         b.x1 <= 870.5,
                         "{language}: {:?} {:?} overflows 870px window: {b:?}",
@@ -2298,6 +2301,7 @@ fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
                 }
             }
         }
+        assert!(saw_logger, "{language}: the log switch must be in the viewport");
         config.close();
     }
 }

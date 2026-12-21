@@ -1639,5 +1639,27 @@ fn tab_reaches_a_clipped_active_project_in_the_closed_panel_order() {
     let name = "Recording ".repeat(10);
     projects.active = Some(projects.default.duplicate(name.clone()));
     stage.frames(4);
-    stage.tab_to(Role::Label, &astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string());
+    let full = astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string();
+    stage.tab_to(Role::Label, &full);
+    assert_eq!(stage.tooltip(), Some(full));
+}
+
+#[test]
+fn tab_reaches_the_full_gpu_name_when_the_panel_clips_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let name = format!("{} 42", "Graphics adapter ".repeat(5));
+    let mut flow = IoFlow::new();
+    flow.set_for_test(None, Some(json!({
+        "state": "ready", "age_ms": 100, "gpus": [{
+            "name": name, "total": 8_u64 << 30, "used": 3_u64 << 30,
+            "app": { "speech": 0, "conversion": 0, "other": 0 }
+        }]
+    })), &[]);
+    let mut stage = with_switches(six());
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    stage.tab_to(Role::Button, "Inputs and outputs");
+    stage.key(Key::Space);
+    stage.tab_to(Role::Label, &name);
+    assert_eq!(stage.tooltip(), Some(name));
 }

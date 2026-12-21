@@ -2707,7 +2707,7 @@ impl App for SettingsApp {
         if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         } else {
-            self.show_notices(ui);
+            self.show_notices(ui, false);
         }
         if let Some(link) = self.core_link.clone() {
             self.show_startup_failure(ui, &theme, &link);
@@ -3392,17 +3392,20 @@ impl SettingsApp {
     /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
-    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+    fn show_notices(&mut self, ui: &mut Ui<'_>, show_success: bool) {
         for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
             if let Some(replaced) = replaces {
                 ui.close_toast(replaced);
             }
+            // A recovery still dismisses the failure in settings. Only the panel
+            // shows a separate success toast.
+            ui.request_repaint();
             let tone = match tone {
                 NoticeTone::Warning => ToastTone::Warning,
                 NoticeTone::Failed => ToastTone::Failed,
-                NoticeTone::Success => ToastTone::Success,
+                NoticeTone::Success if show_success => ToastTone::Success,
+                NoticeTone::Success => continue,
             };
-            ui.request_repaint();
             let shown = toast(ui, tone, text).key(key);
             if sticky {
                 shown.persistent();
@@ -3677,7 +3680,7 @@ impl SettingsApp {
         );
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
-        self.show_notices(ui);
+        self.show_notices(ui, true);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
@@ -5751,9 +5754,15 @@ mod tests {
         });
         for ms in (7050..=7600).step_by(50) { draw(&mut ctx, &mut app, ms); }
         assert!(!visible(&ctx, &failure));
-        assert!(visible(&ctx, "Recovered"));
-        for ms in (7650..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
-        assert!(!visible(&ctx, "Recovered"));
+        assert!(!visible(&ctx, "Recovered"), "settings closes the failure without a success toast");
+        app.notices.add(Notice {
+            tone: NoticeTone::Warning, key: "temporary".into(), text: "Temporary warning".into(),
+            sticky: false, replaces: None,
+        });
+        for ms in (7650..=8200).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, "Temporary warning"));
+        for ms in (8250..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, "Temporary warning"));
     }
 
     #[test]
