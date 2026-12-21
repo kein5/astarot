@@ -2746,6 +2746,12 @@ fn has_mic_recognition(project: &Project) -> bool {
     !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], false).is_empty()
 }
 
+// Whether switched-on nodes account for a microphone capture. The speech recognition page
+// can start one while every node is off.
+fn mic_recognition_on(project: &Project) -> bool {
+    !project.graph.nodes_between_kinds(&["core.mic"], &["core.asr"], true).is_empty()
+}
+
 // The ASR page can capture independently of the graph. Never change
 // saved switches or light up an inactive wire to represent that capture.
 fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {

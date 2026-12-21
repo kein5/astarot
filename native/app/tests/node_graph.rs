@@ -3608,3 +3608,57 @@ fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
     assert!(!core.active_features().contains(&true));
     run.shutdown();
 }
+
+#[test]
+fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.projects.saved.truncate(1);
+    let project = &mut host.projects.saved[0];
+    project.name = "字幕だけ".into();
+    project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+    host.projects.active = Some(project.clone());
+    host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    let on_card = format!("{}  ", ng::OUTSIDE_CAPTURE);
+    let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+    // The workflow is applied in every state. A template starts with every node off, and the
+    // speech recognition page can still start the capture.
+    let states = [
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音停止中  0/4 ノードが動作中".to_string()),
+        ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
+        ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
+    ];
+    for (state, audience, nodes_on, detail) in states {
+        host.audience = audience;
+        if nodes_on {
+            for project in [&mut host.projects.saved[0], host.projects.active.as_mut().unwrap()] {
+                for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+                    project.graph.set_node_enabled(id, true).unwrap();
+                }
+            }
+        }
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        save_offscreen_png(&target, &format!("capture-row-{state}.png"));
+        let tree = ctx.accessibility();
+        let texts = |n: &cpui::accesskit::Node| {
+            [n.label(), n.description(), n.value()].into_iter().flatten().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let row = tree.nodes.iter().find_map(|(_, n)| n.label().filter(|label| label.starts_with("2 / 2  ")))
+            .expect("the applied workflow has a row");
+        assert!(row.starts_with(&format!("2 / 2  字幕だけ  {detail}  ")), "{state}: {row}");
+        assert_eq!(row.contains("ノードが動作中"), state != "outside", "{state}: {row}");
+        // The microphone and speech recognition cards carry the same words before their summary.
+        let cards = tree.nodes.iter()
+            .filter(|(_, n)| !n.label().is_some_and(|label| label.starts_with("2 / 2  ")))
+            .flat_map(|(_, n)| texts(n))
+            .filter(|text| text.contains(&on_card))
+            .count();
+        eprintln!("capture row {state}: {row} / {cards} cards");
+        assert_eq!(cards, if state == "outside" { 2 } else { 0 }, "{state}");
+    }
+    run.shutdown();
+}

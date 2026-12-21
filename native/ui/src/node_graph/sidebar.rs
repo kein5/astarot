@@ -695,12 +695,10 @@ impl NodeGraphViewState {
                 let mic_route = running && applied && super::has_mic_recognition(active);
                 let explain = exception.is_some() || draft.is_some() || mic_route;
                 let detail = exception.unwrap_or_else(|| if running {
-                    let nodes = tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string();
                     if mic_route {
-                        let capture = if cx.audience.mic_live { ng::CAPTURING } else { ng::MIC_IDLE };
-                        format!("{capture}  {nodes}")
+                        capture_detail(active, cx.audience, live.len())
                     } else {
-                        nodes
+                        tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string()
                     }
                 } else {
                     tr!(words::OFF, count = count).to_string()
@@ -972,6 +970,22 @@ impl NodeGraphViewState {
     }
 }
 
+/// The second line of a running workflow that has a microphone path. `live` is the number of
+/// cards the canvas shows as running. A capture that no switched-on microphone path accounts
+/// for is named as on the cards, and a count of zero is left out beside it.
+fn capture_detail(project: &Project, audience: &LiveAudienceSummary, live: usize) -> String {
+    let nodes = tr!(words::LIVE, live = live, count = project.graph.nodes.len()).to_string();
+    if !audience.mic_live {
+        format!("{}  {nodes}", ng::MIC_IDLE)
+    } else if super::mic_recognition_on(project) {
+        format!("{}  {nodes}", ng::CAPTURING)
+    } else if live == 0 {
+        words::OUTSIDE_CAPTURE.to_string()
+    } else {
+        format!("{}  {nodes}", words::OUTSIDE_CAPTURE)
+    }
+}
+
 fn route_enabled(default: &Project, project: &Project, id: &str) -> bool {
     default.routes.get(id).on && project.routes.get(id).on
 }
@@ -1097,6 +1111,34 @@ mod tests {
                 assert!(!captions_live(&default, &project, false, false));
             }
         }
+    }
+
+    #[test]
+    fn a_capture_outside_the_nodes_is_named_instead_of_counted_as_theirs() {
+        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = super::super::tests::sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let idle = LiveAudienceSummary::default();
+        let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        let detail = |project: &Project, audience: &LiveAudienceSummary| {
+            capture_detail(project, audience, compute_live_node_ids(project, audience).len())
+        };
+        // A template starts with every node off, and the speech recognition page can still capture.
+        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        assert_eq!(detail(&project, &capturing), "ノード外で収音中");
+        // A microphone node alone does not recognize speech: its count stays beside the capture.
+        project.graph.set_node_enabled("tpl.mic", true).unwrap();
+        assert_eq!(detail(&project, &capturing), "ノード外で収音中  1/4 ノードが動作中");
+        // Switched-on nodes account for the capture, and the count is the cards shown as running.
+        for id in ["tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        assert_eq!(detail(&project, &capturing), "収音中  3/4 ノードが動作中");
+        assert_eq!(detail(&project, &idle), "収音停止中  0/4 ノードが動作中");
+        let live = compute_live_node_ids(&project, &capturing);
+        let cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        assert_eq!(cards.iter().filter(|card| card.card_state == catalog::NodeCardState::Running).count(), 3);
     }
 
     #[test]
