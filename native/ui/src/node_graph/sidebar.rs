@@ -569,7 +569,7 @@ impl NodeGraphViewState {
                 let resources = ui.button("")
                     .small()
                     .ghost()
-                    .icon(IconName::Cpu)
+                    .icon(IconName::Layers)
                     .icon_only()
                     .aria_label(tr!(words::RESOURCES))
                     .tooltip(tr!(words::RESOURCES))
@@ -762,9 +762,9 @@ impl NodeGraphViewState {
                 } else {
                     None
                 },
-                commands: &commands[..if id == 0 || missing.binary_search(&id).is_ok() {
+                commands: &commands[..if id == 0 {
                     1
-                } else if is_unsaved_plan_id(id) {
+                } else if is_unsaved_plan_id(id) || missing.binary_search(&id).is_ok() {
                     2
                 } else {
                     3
@@ -1624,17 +1624,23 @@ impl NodeGraphViewState {
         });
         if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
             let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-            let label = item.feature.label().to_string();
-            if ui.button("").small().ghost().icon(IconName::Settings).icon_only()
-                .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
-                let target = match item.block.as_ref().map(|b| b.reason.as_str()) {
-                    Some("asr_engine") => NodeGraphAction::OpenSetting("transcription.engine"),
-                    Some("asr_models") => NodeGraphAction::OpenSetting("transcription.downloads"),
-                    Some("translation_model" | "translation_downloading") => NodeGraphAction::OpenSetting("translation.downloads"),
-                    _ => NodeGraphAction::OpenCommonSettings(Some(item.target)),
-                };
-                actions.push(target);
-            }
+            let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+                Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
+                Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
+                Some("translation_model" | "translation_downloading") =>
+                    (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
+                _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+            };
+            let label = label.to_string();
+            let mut link = ui.theme();
+            link.control_height_sm = link.control_height_sm.min(36.);
+            link.font_size_sm = link.font_size_sm.min(18.);
+            ui.with_theme(link, |ui| {
+                if ui.button(&label).small().ghost().icon_end(IconName::ChevronRight)
+                    .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
+                    actions.push(target);
+                }
+            });
         }
     }
 }

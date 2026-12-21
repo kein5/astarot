@@ -1023,6 +1023,18 @@ impl NodeGraphViewState {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
                                 self.duplicate_button(ui, cx, unlocked, &project_snapshot);
+                                if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
+                                    && Self::is_applied(&project_snapshot, cx.projects) && has_mic_recognition(&project_snapshot)
+                                {
+                                    let mut link = ui.theme();
+                                    link.font_size_sm = link.font_size_sm.min(18.);
+                                    ui.with_theme(link, |ui| {
+                                        if ui.button(tr!(ng::OPEN_START)).small().primary()
+                                            .disabled(!can_edit_graph || self.canvas.input_blocked).clicked() {
+                                            actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
+                                        }
+                                    });
+                                }
                             });
                             self.render_recovery(ui, cx, &mut actions);
                             if shallow {
@@ -1646,10 +1658,12 @@ impl NodeGraphViewState {
             .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
         let project = self.current_project(cx.projects);
         let is_applied = Self::is_applied(&project, cx.projects);
-        // The active row already identifies the applied default. Keep every
-        // draft action, warning and named workflow editor in the workspace.
-        if self.current_plan_id == 0 && is_applied && !dirty && project.unresolved.is_empty()
-            && project.provider_matches(&cx.projects.default) && cx.projects.notice.is_none() && !self.sidebar.compact {
+        // The expanded list identifies the applied workflow. Keep its name
+        // on the compact rail, and keep notices independent of the action row.
+        let notice = self.project_notice(cx);
+        let provider_changed = !project.provider_matches(&cx.projects.default);
+        let show_state = self.sidebar.compact || !is_applied || dirty || !project.unresolved.is_empty() || provider_changed;
+        if !show_state && notice.is_none() {
             return;
         }
         let state_label = if !project.unresolved.is_empty() {
@@ -1663,10 +1677,11 @@ impl NodeGraphViewState {
         };
 
         ui.column().when(!shallow, |c| c.w_fill()).gap(theme.spacing.xsmall).children(|ui| {
-            if let Some((tone, message)) = self.project_notice(cx) {
+            if let Some((tone, message)) = notice {
                 status_readout(ui, theme, tone, &message);
             }
-            if !project.provider_matches(&cx.projects.default) {
+            if !show_state { return; }
+            if provider_changed {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
             }
 
@@ -1683,29 +1698,6 @@ impl NodeGraphViewState {
                             .text_color(if dirty { theme.palette.state_warning } else { theme.palette.secondary_text });
 
                     }
-                    if is_applied && !dirty && !cx.audience.mic_live && project.unresolved.is_empty()
-                        && has_mic_recognition(&project)
-                        && ui.button(tr!(ng::OPEN_START)).small().primary().disabled(!unlocked || self.canvas.input_blocked).clicked()
-                    {
-                        actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
-                    }
-                    if self.current_plan_id != 0 && project.unresolved.is_empty() {
-                        let mut next_name = self
-                            .drafts
-                            .get(&self.current_plan_id)
-                            .map_or_else(String::new, |d| d.project.name.clone());
-                        let name_resp = ui
-                            .text_input(&mut next_name)
-                            .w(inspector::INPUT_WIDTH_MEDIUM)
-                            .placeholder(tr!(ng::sidebar::NAME))
-                            .aria_label(tr!(ng::sidebar::NAME))
-                            .disabled(!unlocked)
-                            .response();
-                        if name_resp.changed() {
-                            self.rename_current_plan(next_name);
-                        }
-                    }
-
                     let current = self.current_project(cx.projects);
                     let base_available = self.has_base(cx.projects);
                     if dirty {
@@ -2859,6 +2851,40 @@ pub(crate) mod tests {
         }
         assert_eq!(host.0.current_plan_id(), 1);
         assert_eq!(host.0.current_project(&host.1).name, "Local edit");
+        // Right-click the orphaned row and rename its in-memory draft. The
+        // missing file must still be protected from Save and Delete.
+        let mut frames = |ctx: &mut Context, host: &mut Host| {
+            for _ in 0..3 { let _ = ctx.frame(&mut target, host); }
+        };
+        ctx.input.secondary = true;
+        frames(&mut ctx, &mut host);
+        let menu = ctx.accessibility();
+        let has_item = |label: String| menu.nodes.iter().any(|(_, n)|
+            n.role() == Role::MenuItem && n.label() == Some(&label));
+        assert!(has_item(ng::sidebar::RENAME.to_string()));
+        assert!(!has_item(ng::sidebar::REMOVE.to_string()));
+        ctx.input.push_key(Key::End);
+        frames(&mut ctx, &mut host);
+        ctx.input.push_key(Key::Enter);
+        frames(&mut ctx, &mut host);
+        for role in [Role::TextInput, Role::Button] {
+            for _ in 0..5 {
+                let tree = ctx.accessibility();
+                if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == role
+                    && n.label() == Some(&ng::sidebar::RENAME.to_string())) { break; }
+                ctx.input.push_key(Key::Tab);
+                frames(&mut ctx, &mut host);
+            }
+            if role == Role::TextInput {
+                ctx.input.push_key(Key::SelectAll);
+                frames(&mut ctx, &mut host);
+                ctx.input.text = "Recovered".into();
+            } else {
+                ctx.input.push_key(Key::Enter);
+            }
+            frames(&mut ctx, &mut host);
+        }
+        assert_eq!(host.0.current_project(&host.1).name, "Recovered");
         assert!(!host.0.has_base(&host.1));
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
             && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
