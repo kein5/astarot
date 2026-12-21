@@ -592,6 +592,13 @@ fn the_managed_route_follows_the_os_gate_on_linux() {
     assert_eq!(run.ui.request("/run/start_direct_voice", Some(json!({ "source": mic })))["status"], 200);
     assert_eq!(run.voice.passthrough_starts(), vec![None]);
     run.ui.ok("/run/stop_direct_voice", None);
+    // The gate answers again, and the worker applies the mute it could not confirm: at its next
+    // preparation of the route, which comes at most once in 2 s. Leaving the route waits only
+    // 3 s for a confirmed mute and is refused without one, so the route is left once it is
+    // muted (#2447).
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the mute", || route()["phase"] == "muted", || route().to_string());
+    assert!(*gate.source_muted.lock().unwrap());
     // Leaving the managed route while direct voice runs needs a stop first; then it is left.
     assert_eq!(run.settings(json!({ "routing": "external" }))["status"], 200);
     assert_eq!(error_code(&run.ui.request("/run/start_direct_voice", Some(json!({ "source": mic })))), "source_bridge_managed_required");
