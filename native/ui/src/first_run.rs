@@ -741,6 +741,27 @@ mod tests {
     use crate::setup_progress::{ReadinessSource, SetupInputs, evaluate};
 
     #[test]
+    fn a_long_consent_reserves_multiple_lines_without_ticking_the_box() {
+        struct Review(SegalTheme, bool, f32);
+        impl cpui::App for Review {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let (_, row) = ui.column().w(300.).children_with_response(|ui| {
+                    wrapped_checkbox(ui, &self.0, &mut self.1, "I have checked the download size and accept the license terms for this model.", false);
+                });
+                self.2 = row.rect().h;
+            }
+        }
+        let mut app = Review(SegalTheme::dark_studio().with_ui_scaling(200), false, 0.);
+        let mut ctx = cpui::Context::new(app.0.to_cpui_theme());
+        let mut target = cpui::Offscreen::new(320., 500., 1.).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.2 > 2. * app.0.typography.body, "consent height={}", app.2);
+        assert!(!app.1);
+    }
+
+    #[test]
     fn feature_status_words_reflect_core_readiness_states() {
         let waiting = evaluate(&SetupInputs::default());
         assert_eq!(feature_status_words(waiting.feature(Feature::Tts).unwrap()), None);

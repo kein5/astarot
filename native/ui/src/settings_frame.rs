@@ -965,6 +965,7 @@ impl SettingsFrame {
                     anchors: &mut self.page_anchor,
                     anchor_reset: &mut self.anchor_reset,
                     has_content: false,
+                    waiting_for_content: false,
                 };
                 page_ui.stops.begin();
                 page_ui.anchors.begin();
@@ -1035,6 +1036,7 @@ pub struct PageUi<'f> {
     anchors: &'f mut ScrollAnchor,
     anchor_reset: &'f mut bool,
     has_content: bool,
+    waiting_for_content: bool,
 }
 
 impl<'f> PageUi<'f> {
@@ -1087,6 +1089,14 @@ impl<'f> PageUi<'f> {
                 ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
             })
         });
+        // The section body may reveal a newly loaded item in this very frame.
+        // Observe focus loss first, except when the initial focus is still pending.
+        if let (Some(landing), Some(reveal)) = (&landing, self.reveal.as_mut()) {
+            if !reveal.focus && !landing.focused() {
+                reveal.landing = false;
+            }
+        }
+        self.waiting_for_content = false;
         let (result, response) = ui.key(("settings-section", name), |ui| {
             let container = ui.column().w_fill();
             let container = if marked {
@@ -1098,7 +1108,7 @@ impl<'f> PageUi<'f> {
         });
         self.anchors.add(&response, AnchorKind::Section);
         if let Some(reveal) = self.reveal.as_mut().filter(|reveal| led_here(reveal)) {
-            if std::mem::take(&mut reveal.scroll) {
+            if !self.waiting_for_content && std::mem::take(&mut reveal.scroll) {
                 *self.anchor_reset = true;
                 ui.scroll_into_view(&response);
             }
@@ -1106,13 +1116,25 @@ impl<'f> PageUi<'f> {
             if let Some(landing) = landing.filter(|_| reveal.landing) {
                 if std::mem::take(&mut reveal.focus) {
                     ui.focus(&landing);
-                } else if !landing.focused() {
-                    // The keyboard moved on: the landing place goes away.
-                    reveal.landing = false;
                 }
             }
         }
         result
+    }
+
+    /// A loading placeholder has no useful scroll destination. Reveal the first
+    /// loaded item once, unless the user already moved away from the landing.
+    pub(crate) fn reveal_item(&mut self, ui: &mut Ui<'_>, id: &str, first: Option<&Response>, loading: bool) {
+        let Some(reveal) = self.reveal.as_mut().filter(|r| r.entry.id == id && r.scroll) else { return };
+        if !reveal.landing || ui.input().scroll != 0.0 {
+            reveal.scroll = false;
+        } else if let Some(item) = first {
+            *self.anchor_reset = true;
+            ui.scroll_into_view(item);
+            reveal.scroll = false;
+        } else {
+            self.waiting_for_content = loading;
+        }
     }
 
     /// Tells the frame of a control of the page that takes the keyboard, in Tab order, so that
@@ -1357,6 +1379,63 @@ fn marked_text(ui: &mut Ui<'_>, theme: &SegalTheme, text: &str, query: &str, siz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_catalog_loaded_as_focus_moves_does_not_scroll_back_to_the_first_card() {
+        use cpui::{App, Context, Offscreen};
+
+        struct Catalog {
+            frame: SettingsFrame,
+            loaded: bool,
+            move_focus: bool,
+        }
+        impl App for Catalog {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let other = ui.button("Other control").response();
+                if self.move_focus {
+                    ui.focus(&other);
+                }
+                let frame = &mut self.frame;
+                let mut page = PageUi {
+                    id: PageId::AdvancedSettings,
+                    theme: SegalTheme::dark_studio(),
+                    usage: &Usage {
+                        purposes: None, environment: Environment::Both,
+                        features: serde_json::Value::Null, surfaced: vec![],
+                    },
+                    core: None,
+                    changed: Changed::NOTHING,
+                    advanced_open: &mut frame.advanced_open,
+                    folds_open: &mut frame.folds_open,
+                    reveal: &mut frame.reveal,
+                    stops: &mut frame.page_stops,
+                    anchors: &mut frame.page_anchor,
+                    anchor_reset: &mut frame.anchor_reset,
+                    has_content: false,
+                    waiting_for_content: false,
+                };
+                page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
+                    let card = self.loaded.then(|| ui.button("First card").response());
+                    page.reveal_item(ui, "models.catalog", card.as_ref(), !self.loaded);
+                });
+            }
+        }
+
+        for move_focus in [false, true] {
+            let mut app = Catalog { frame: SettingsFrame::new(), loaded: false, move_focus: false };
+            assert!(app.frame.open_setting("models.catalog"));
+            let mut ctx = Context::new(cpui::Theme::dark());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(400., 300., 1.).unwrap();
+            let _ = ctx.frame(&mut target, &mut app);
+            assert!(app.frame.reveal.unwrap().scroll);
+            app.loaded = true;
+            app.move_focus = move_focus;
+            let _ = ctx.frame(&mut target, &mut app);
+            assert_eq!(app.frame.anchor_reset, !move_focus, "focus moved: {move_focus}");
+            assert!(!app.frame.reveal.unwrap().scroll);
+        }
+    }
 
     #[test]
     fn setup_search_accepts_local_names_and_the_english_label() {

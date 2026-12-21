@@ -4897,6 +4897,7 @@ impl SettingsApp {
                         &mut |control| page.tab_stop(control),
                         Some(&mut open_page),
                     );
+                    self.downloads.reveal_catalog(ui, page);
                     self.downloads.register_scroll_anchors(page);
                 });
             });
