@@ -6,9 +6,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -22,6 +22,9 @@ enum Script {
 /// The handshake's target and `Authorization` header.
 type Handshake = Arc<Mutex<Option<(String, Option<String>)>>>;
 
+/// Why the service's thread ended, once it has.
+type Stopped = Arc<Mutex<Option<String>>>;
+
 /// The service: it accepts one connection, says `session.created`, keeps what the app sends and
 /// says what the test tells it to.
 struct FakeService {
@@ -29,7 +32,8 @@ struct FakeService {
     received: Arc<Mutex<Vec<Value>>>,
     handshake: Handshake,
     script: Sender<Script>,
-    closed: Arc<AtomicBool>,
+    stopped: Stopped,
+    thread: JoinHandle<()>,
 }
 
 impl FakeService {
@@ -39,11 +43,14 @@ impl FakeService {
     fn start(refuse: Option<u16>) -> FakeService {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://127.0.0.1:{}/v1/realtime", listener.local_addr().unwrap().port());
-        let (received, handshake, closed): (_, Handshake, _) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
+        let (received, handshake, stopped): (_, Handshake, Stopped) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
         let (script, scripted) = mpsc::channel::<Script>();
-        let (r, h, c) = (received.clone(), handshake.clone(), closed.clone());
-        std::thread::spawn(move || {
-            let Ok((stream, _)) = listener.accept() else { return };
+        let (r, h, s) = (received.clone(), handshake.clone(), stopped.clone());
+        let serve = move || -> String {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) => return format!("accepting the connection failed: {error}"),
+            };
             let check = move |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
                 let authorization = request.headers().get("authorization").map(|value| value.to_str().unwrap().to_string());
                 *h.lock().unwrap() = Some((request.uri().to_string(), authorization));
@@ -52,7 +59,10 @@ impl FakeService {
                     None => Ok(response),
                 }
             };
-            let Ok(mut socket) = tungstenite::accept_hdr(stream, check) else { return };
+            let mut socket = match tungstenite::accept_hdr(stream, check) {
+                Ok(socket) => socket,
+                Err(error) => return format!("the handshake failed: {error}"),
+            };
             socket.get_mut().set_read_timeout(Some(Duration::from_millis(10))).unwrap();
             let _ = socket.send(Message::text(json!({ "type": "session.created", "session": { "id": "sess_1", "type": "realtime" } }).to_string()));
             loop {
@@ -64,26 +74,24 @@ impl FakeService {
                         Script::Close => {
                             let _ = socket.close(None);
                             let _ = socket.flush();
-                            return;
+                            return "the test closed the connection".into();
                         }
                     }
                 }
                 match socket.read() {
                     Ok(Message::Text(text)) => r.lock().unwrap().push(serde_json::from_str(text.as_str()).unwrap()),
-                    Ok(Message::Close(_)) => {
-                        c.store(true, Ordering::SeqCst);
-                        return;
-                    }
+                    Ok(Message::Close(_)) => return "the app closed the connection".into(),
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                    Err(_) => {
-                        c.store(true, Ordering::SeqCst);
-                        return;
-                    }
+                    Err(error) => return format!("its read failed with {error:?}"),
                 }
             }
+        };
+        let thread = std::thread::spawn(move || {
+            let why = serve();
+            *s.lock().unwrap() = Some(why);
         });
-        FakeService { url, received, handshake, script, closed }
+        FakeService { url, received, handshake, script, stopped, thread }
     }
 
     fn say(&self, event: Value) {
@@ -93,11 +101,20 @@ impl FakeService {
     /// The first event of this type the app sent after the `skip` first ones of that type.
     fn sent(&self, kind: &str, skip: usize) -> Value {
         let mut found = None;
-        eventually(&format!("the app sends {kind}"), || {
+        let came = within_10_s(|| {
             found = self.received.lock().unwrap().iter().filter(|e| e["type"] == kind).nth(skip).cloned();
             found.is_some()
         });
+        assert!(came, "the app sends {kind} did not happen within 10 s: number {} of that type was awaited, the service had received {:?}, and {}", skip + 1, self.kinds(), self.running_or_stopped());
         found.unwrap()
+    }
+
+    fn running_or_stopped(&self) -> String {
+        match &*self.stopped.lock().unwrap() {
+            Some(why) => format!("it had stopped ({why})"),
+            None if self.thread.is_finished() => "it had stopped (its thread panicked)".into(),
+            None => "it was still running".into(),
+        }
     }
 
     fn kinds(&self) -> Vec<String> {
@@ -105,12 +122,19 @@ impl FakeService {
     }
 }
 
-fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+fn within_10_s(mut ok: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !ok() {
-        assert!(Instant::now() < deadline, "{what} did not happen within 10 s");
+        if Instant::now() >= deadline {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
+    true
+}
+
+fn eventually(what: &str, ok: impl FnMut() -> bool) {
+    assert!(within_10_s(ok), "{what} did not happen within 10 s");
 }
 
 struct App {
@@ -285,7 +309,7 @@ fn stopping_closes_the_socket_and_ends_the_conversation_at_once() {
     assert!(app.talk.take().unwrap().stop(Duration::from_secs(5)));
     assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     assert_eq!(app.closed(), Closed::Stopped);
-    eventually("the service sees the close", || fake.closed.load(Ordering::SeqCst));
+    eventually("the service sees the close", || fake.stopped.lock().unwrap().is_some());
 }
 
 #[test]
