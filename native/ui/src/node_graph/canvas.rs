@@ -39,7 +39,7 @@ pub const ZOOM_STEP: f32 = 0.20;
 /// Width at or below which the graph switches to vertical stacked lanes (Report C §2: 620px).
 pub const VERTICAL_BREAKPOINT: f32 = 620.0;
 
-/// Level-of-detail threshold below which secondary summary/port text is omitted for legibility
+/// Level-of-detail threshold below which port text is omitted for legibility
 /// and CPU rasterization budget (re-calibrated for variable-height 284 px cards on 50-node / 80-edge bench).
 pub const LOD_DETAIL_THRESHOLD: f32 = 0.55;
 
@@ -717,7 +717,7 @@ impl GraphCanvas {
                 // variable-height 3-tier focusable node widgets (Decision 366 Q5).
                 let vw = self.viewport.w.max(bg_resp.rect().w);
                 let vh = self.viewport.h.max(bg_resp.rect().h);
-                let show_detail = camera.zoom >= LOD_DETAIL_THRESHOLD;
+
                 let mut node_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
 
                 ui.stack()
@@ -759,7 +759,7 @@ impl GraphCanvas {
                                     is_selected,
                                     is_multi,
                                     is_roving,
-                                    show_detail,
+                                    camera.zoom,
                                     &connected_in,
                                     &connected_out,
                                     active_wire.as_ref(),
@@ -1589,7 +1589,7 @@ fn render_node_widget(
     selected: bool,
     multi_selected: bool,
     roving_tab_stop: bool,
-    show_detail: bool,
+    zoom: f32,
     connected_in: &BTreeSet<(&str, &str)>,
     connected_out: &BTreeSet<(&str, &str)>,
     active_wire: Option<&WireDragState>,
@@ -1659,7 +1659,11 @@ fn render_node_widget(
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
     let needs_confirm = meta.needs_confirm;
-    let theme_copy = *theme;
+    let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
+    let mut theme_copy = *theme;
+    // Keep the status line readable as port labels appear at 55%.
+    let size = theme.typography.description.max((10. / zoom).min(20.));
+    theme_copy.typography.description = size;
 
     let mut result = None;
     ui.column()
@@ -1719,6 +1723,17 @@ fn render_node_widget(
                     out_ports: &out_ports,
                 };
                 paint_card_frame(p, &theme_copy, &spec, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
+                // The 24 px middle tier can carry one line even when port labels
+                // no longer fit. Fit the text before applying the camera transform.
+                if !show_detail {
+                    let font = cpui::Font::ui(size.min(20.));
+                    let text = super::card_frame::fit_text_width(p, font, &status_line, CARD_WIDTH - 38.);
+                    let color = match spec.status_tone {
+                        super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
+                        _ => theme_copy.palette.text,
+                    };
+                    p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
+                }
             });
             result = Some(resp);
         });

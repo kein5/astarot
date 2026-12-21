@@ -965,26 +965,49 @@ impl NodeGraphViewState {
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
+                    // In a shallow window, let the open drawer own the workspace.
+                    // Escape or Close restores the same toolbar and draft.
+                    let focus_drawer = matches!(self.drawer, DetailDrawer::Search) && project_snapshot.unresolved.is_empty()
+                        && cx.height < 270. * (theme.ui_scaling_percent as f32 / 100.);
+                    if focus_drawer {
+                        ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                            Self::voice_actions(ui, cx, &mut actions);
+                        });
+                        if let Some((tone, message)) = self.project_notice(cx) {
+                            let color = if matches!(tone, ReadoutTone::Failed) {
+                                theme.palette.state_failed
+                            } else {
+                                theme.palette.text
+                            };
+                            // Long notices must not push the query out of the window.
+                            ui.scroll().w_fill().max_h(cx.height * 0.25).children(|ui| {
+                                ui.text(&message).w_fill().text_size(theme.typography.description)
+                                    .text_color(color).aria_role(cpui::accesskit::Role::Status).aria_label(&message);
+                            });
+                        }
+                    } else {
+                        self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
 
-                    self.render_recovery(ui, cx, &mut actions);
+                        self.render_recovery(ui, cx, &mut actions);
 
-                    // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
-                    self.render_canvas_toolbar(
-                        ui,
-                        theme,
-                        compact,
-                        &project_snapshot,
-                        &catalog,
-                        unlocked,
-                        &mut actions,
-                    );
+                        // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
+                        self.render_canvas_toolbar(
+                            ui,
+                            theme,
+                            compact,
+                            &project_snapshot,
+                            &catalog,
+                            unlocked,
+                            &mut actions,
+                        );
 
-                    // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
-                    self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
+                        // Optional active mode / selection / toast banners (placement, keyboard wire, multi-select, toast).
+                        self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
 
-                    // 4. Central area: canvas always gets 100% of the workspace width/height.
-                    // Detail and Search panels float as overlays and never push the graph by even 1px.
+                        // 4. Central area: canvas always gets 100% of the workspace width/height.
+                        // Detail and Search panels float as overlays and never push the graph by even 1px.
+                    }
+
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
                     let mut canvas_events = Vec::new();
                     let mut inspector_action = None;
@@ -993,7 +1016,7 @@ impl NodeGraphViewState {
 
                     // Compute overlay rect from last-frame canvas viewport (updated after layout).
                     let panel_rect = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer)
+                        self.compute_overlay_rect(right_drawer, focus_drawer)
                     } else {
                         None
                     };
@@ -1044,7 +1067,7 @@ impl NodeGraphViewState {
 
                         // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
                         let active_overlay = if drawer_open {
-                            self.compute_overlay_rect(right_drawer)
+                            self.compute_overlay_rect(right_drawer, focus_drawer)
                         } else {
                             None
                         };
@@ -1093,7 +1116,7 @@ impl NodeGraphViewState {
                     }
 
                     let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer)
+                        self.compute_overlay_rect(right_drawer, focus_drawer)
                     } else {
                         None
                     };
@@ -1148,7 +1171,9 @@ impl NodeGraphViewState {
                     }
 
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
-                    self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                    if !focus_drawer {
+                        self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
+                    }
                 });
             });
 
@@ -1660,6 +1685,27 @@ impl NodeGraphViewState {
         }
     }
 
+    fn project_notice(&self, cx: &NodeGraphContext<'_>) -> Option<(ReadoutTone, String)> {
+        // A successful command alone does not confirm that every output stopped.
+        if let Some(notice) = cx.projects.notice
+            && (notice != flow_text::STOPPED || self.has_stop_receipt())
+        {
+            let tone = match notice {
+                flow_text::STOP_FAILED
+                | flow_text::SAVE_FAILED
+                | flow_text::INVALID_PROJECT
+                | flow_text::FILE_ERROR
+                | flow_text::SHARE_FAILED
+                | flow_text::IMPORT_FAILED
+                | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
+                _ => ReadoutTone::Info,
+            };
+            let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
+            return Some((tone, message.to_string()));
+        }
+        None
+    }
+
     fn render_bottom_bar(
         &mut self,
         ui: &mut Ui<'_>,
@@ -1689,22 +1735,8 @@ impl NodeGraphViewState {
         };
 
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            // A successful command alone does not confirm that every output stopped.
-            if let Some(notice) = cx.projects.notice
-                && (notice != flow_text::STOPPED || self.has_stop_receipt())
-            {
-                let tone = match notice {
-                    flow_text::STOP_FAILED
-                    | flow_text::SAVE_FAILED
-                    | flow_text::INVALID_PROJECT
-                    | flow_text::FILE_ERROR
-                    | flow_text::SHARE_FAILED
-                    | flow_text::IMPORT_FAILED
-                    | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
-                    _ => ReadoutTone::Info,
-                };
-                let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
-                status_readout(ui, theme, tone, &message.to_string());
+            if let Some((tone, message)) = self.project_notice(cx) {
+                status_readout(ui, theme, tone, &message);
             }
             if !project.provider_matches(&cx.projects.default) {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
@@ -1802,10 +1834,15 @@ impl NodeGraphViewState {
     /// Computes the approved overlay rectangle anchored inside `self.canvas.viewport`.
     /// >= 960px: right 14, top 14, bottom 14, width = min(398, vp.w - 28).
     /// < 960px: left 12, right 12, bottom 12, height = min(vp.h * 0.52, 460).
-    fn compute_overlay_rect(&self, right_drawer: bool) -> Option<Rect> {
+    fn compute_overlay_rect(&self, right_drawer: bool, focus_drawer: bool) -> Option<Rect> {
         let vp = self.canvas.viewport;
         if vp.w <= 1.0 || vp.h <= 1.0 {
             return None;
+        }
+        // The short-window search needs the full remaining height for its first result.
+        if focus_drawer {
+            // CPUI clamps overlays to a four-pixel window inset.
+            return (vp.w > 8. && vp.h > 8.).then(|| Rect::new(vp.x + 4., vp.y + 4., vp.w - 8., vp.h - 8.));
         }
         if right_drawer {
             let max_w = (vp.w - OVERLAY_RIGHT_MARGIN * 2.0).max(0.0);
@@ -1841,7 +1878,7 @@ impl NodeGraphViewState {
     /// Returns the viewport-local unobstructed region when the detail panel is open.
     fn unobstructed_local_rect(&self, right_drawer: bool) -> Rect {
         let vp = self.canvas.viewport;
-        let Some(overlay) = self.compute_overlay_rect(right_drawer) else {
+        let Some(overlay) = self.compute_overlay_rect(right_drawer, false) else {
             return Rect::new(0.0, 0.0, vp.w, vp.h);
         };
         if right_drawer {
