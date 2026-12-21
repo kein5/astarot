@@ -10,7 +10,7 @@ use astarot_core::controller::messages::plan::free_graph::{
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
-use cpui::{Font, FontWeight, Key as CpuiKey, Response, Sizing, Ui};
+use cpui::{Font, FontWeight, Key as CpuiKey, Sizing, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use unicode_normalization::UnicodeNormalization;
 
@@ -284,20 +284,48 @@ pub enum SearchAction {
     Close,
 }
 
+#[derive(Debug)]
+struct PendingJump {
+    deferred_at: std::time::Duration,
+    query: String,
+    highlight: usize,
+    target: String,
+}
+
 /// Stateful Search & List panel (first-class keyboard & screen-reader path per Report C §3).
 #[derive(Debug, Default)]
 pub struct SearchPanel {
     pub query: String,
     pub highlight: usize,
+    pending_jump: Option<PendingJump>,
     focus_input: bool,
+    input_focused: bool,
+    close_focus: Option<cpui::Id>,
+    input_id: Option<cpui::Id>,
+    selection: Option<std::ops::Range<usize>>,
+    result_layout: Option<(bool, bool, f32, f32)>,
+    last_layout: Option<(f32, f32, f32)>,
 }
 
 impl SearchPanel {
+    pub(super) fn editing_query(&self) -> bool {
+        self.focus_input || self.input_focused
+    }
+
     pub fn request_focus(&mut self) {
+        // Reopening search preserves the query, but starts a new interaction.
+        self.pending_jump = None;
         self.focus_input = true;
     }
 
     pub fn clear(&mut self) {
+        self.pending_jump = None;
+        self.last_layout = None;
+        self.input_id = None;
+        self.selection = None;
+        self.input_focused = false;
+        self.close_focus = None;
+        self.result_layout = None;
         self.query.clear();
         self.highlight = 0;
     }
@@ -309,6 +337,24 @@ impl SearchPanel {
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
     ) -> Option<SearchAction> {
+        let width = ui.available_width();
+        self.show_in_rect(ui, theme, catalog, selected_id, cpui::Rect::new(0., 0., width, f32::INFINITY))
+    }
+
+    pub(super) fn show_in_rect(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        catalog: &[NodeMeta],
+        selected_id: Option<&str>,
+        rect: cpui::Rect,
+    ) -> Option<SearchAction> {
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let inline = rect.h < 144. * scale && rect.w >= 400. * scale;
+        let stacked = !inline && rect.w < 300. * scale;
+        let gap = if inline { 2. } else { theme.spacing.small };
+        let layout = (rect.w, rect.h, scale);
+        let resized = self.last_layout.replace(layout).is_some_and(|old| old != layout);
         let mut action = None;
         let mut matches = filter_catalog(catalog, &self.query);
         if matches.is_empty() {
@@ -319,40 +365,89 @@ impl SearchPanel {
 
         ui.column()
             .fill()
-            .p(theme.spacing.small)
-            .gap(theme.spacing.small)
+            .px(theme.spacing.small)
+            .py(gap)
+            .gap(gap)
             .bg(theme.palette.rail)
             .children(|ui| {
-                // Header row with title + count + close button.
-                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
                         .text_size(theme.typography.subheading)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .w_fill()
-                        .truncate();
+                        .font_weight(FontWeight::SEMIBOLD);
+                };
+                let count = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()))
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
-                    let close = ui
-                        .button(tr!(ng::INSPECTOR_CLOSE))
-                        .small()
-                        .outline()
-                        .response();
-                    if close.clicked() {
-                        action = Some(SearchAction::Close);
+                };
+                let mut track_close = |ui: &mut Ui<'_>, button: cpui::Response, action: &mut Option<SearchAction>| {
+                    // The header and the inline row give Close different parent IDs.
+                    let restore = self.close_focus.is_some_and(|old| old != button.id()) && !self.focus_input;
+                    if restore { ui.focus(&button); }
+                    self.close_focus = (restore || button.focused()).then_some(button.id());
+                    // The button was drawn before focus could move to its new parent.
+                    if button.clicked() || (restore && ui.input().preedit.is_empty()
+                        && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space))) {
+                        *action = Some(SearchAction::Close);
                     }
+                };
+                let close = |ui: &mut Ui<'_>| ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
+                if !inline {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        if stacked {
+                            ui.column().w_fill().children(|ui| {
+                                title(ui);
+                                count(ui);
+                            });
+                        } else {
+                            title(ui);
+                            ui.column().w_fill().children(|_| {});
+                            count(ui);
+                        }
+                        let button = close(ui);
+                        track_close(ui, button, &mut action);
+                    });
+                }
+                // CPUI stores Undo by widget ID. Keep the same keyed row and input
+                // even when the title and controls move onto the input row.
+                let field = ui.key("search-row", |ui| {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        if inline { title(ui); }
+                        let field = ui.key("query", |ui| {
+                            let field = ui.text_input(&mut self.query)
+                                .w_fill()
+                                .placeholder(if stacked || inline {
+                                    ng::SEARCH_PLACEHOLDER_SHORT.to_string()
+                                } else {
+                                    ng::SEARCH_PLACEHOLDER.to_string()
+                                })
+                                .aria_label(tr!(ng::SEARCH_LIST));
+                            if inline { field.small() } else { field }.response()
+                        });
+                        if inline { count(ui); }
+                        if inline {
+                            let button = close(ui);
+                            track_close(ui, button, &mut action);
+                        }
+                        field
+                    })
                 });
-
-                // Search input field.
-                let field: Response = ui
-                    .text_input(&mut self.query)
-                    .w_fill()
-                    .placeholder(tr!(ng::SEARCH_PLACEHOLDER))
-                    .aria_label(tr!(ng::SEARCH_LIST))
-                    .response();
-                if std::mem::take(&mut self.focus_input) {
+                ui.tooltip(&field, tr!(ng::SEARCH_PLACEHOLDER));
+                let previous = self.highlight;
+                let moved = self.input_id.replace(field.id()).is_some_and(|old| old != field.id());
+                let row_height = if inline { 26. } else { 34. } * scale.max(1.);
+                let geometry = (inline, stacked, row_height, scale);
+                let reflow = self.result_layout.replace(geometry).is_some_and(|old| old != geometry);
+                if std::mem::take(&mut self.focus_input) || (moved && self.input_focused) {
                     ui.focus(&field);
                 }
+                // CPUI keys the caret by parent. Preserve both ends when the input changes rows.
+                if moved && !field.changed() && let Some(selection) = self.selection.take() {
+                    ui.select_text(&field, selection);
+                } else {
+                    self.selection = ui.text_selection(&field).map(|s| s.anchor..s.caret);
+                }
+                self.input_focused = field.focused();
                 if field.changed() {
                     self.highlight = 0;
                     matches = filter_catalog(catalog, &self.query);
@@ -364,21 +459,20 @@ impl SearchPanel {
                     if ui.take_key(CpuiKey::Up) && !matches.is_empty() {
                         self.highlight = self.highlight.saturating_sub(1);
                     }
-                    if ui.take_key(CpuiKey::Escape) {
-                        action = Some(SearchAction::Close);
-                    }
                 }
-                if field.submitted() && ui.input().preedit.is_empty() {
-                    if let Some(target) = matches.get(self.highlight) {
-                        action = Some(SearchAction::JumpToNode(target.id.clone()));
-                    }
+                // Escape may already have blurred the text input.
+                if (field.focused() || field.lost_focus()) && ui.input().preedit.is_empty()
+                    && ui.take_key(CpuiKey::Escape)
+                {
+                    action = Some(SearchAction::Close);
                 }
 
                 // Ordered result list.
                 if matches.is_empty() {
                     status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
                 } else {
-                    ui.scroll().fill().children(|ui| {
+                    let mut focused_row = None;
+                    let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                         ui.column()
                             .w_fill()
                             .bg(theme.palette.surface)
@@ -387,7 +481,6 @@ impl SearchPanel {
                             .py(2.0)
                             .gap(0.0)
                             .children(|ui| {
-                                const ROW_HEIGHT: f32 = 34.0;
                                 const ROW_KEYS: [CpuiKey; 2] = [CpuiKey::Enter, CpuiKey::Space];
                                 for (idx, meta) in matches.iter().enumerate() {
                                     if idx > 0 {
@@ -418,7 +511,7 @@ impl SearchPanel {
 
                                     let resp = ui.key(("ng-search-row", meta.id.as_str()), |ui| {
                                         let r = ui
-                                            .canvas(Sizing::FILL, ROW_HEIGHT)
+                                            .canvas(Sizing::FILL, row_height)
                                             .keys(&ROW_KEYS)
                                             .aria_role(Role::Button)
                                             .aria_label(&aria)
@@ -440,7 +533,7 @@ impl SearchPanel {
 
                                                 let state_w = p.measure(state_font, &state_word).ceil();
                                                 let pill_w = state_w + 14.0;
-                                                let pill_h = 20.0;
+                                                let pill_h = 20.0 * scale.max(1.);
                                                 let pill_x = (w - 10.0 - pill_w).max(80.0);
                                                 let pill_y = (h - pill_h) * 0.5;
                                                 let pill_bg = if enabled {
@@ -460,7 +553,7 @@ impl SearchPanel {
                                                 );
                                                 p.text(
                                                     state_font,
-                                                    (pill_x + 7.0, pill_y + 3.0),
+                                                    (pill_x + 7.0, pill_y + (pill_h - desc_sz) * 0.5 - 1.0),
                                                     &state_word,
                                                     pill_fg,
                                                 );
@@ -468,7 +561,7 @@ impl SearchPanel {
                                                 let num_y = (h - desc_sz) * 0.5 - 1.0;
                                                 p.text(num_font, (10.0, num_y), &number_str, palette.secondary_text);
 
-                                                let title_x = 34.0;
+                                                let title_x = 18.0 + p.measure(num_font, &number_str).ceil();
                                                 let max_title_w = (pill_x - title_x - 8.0).max(24.0);
                                                 let fitted = fit_single_line(p, title_font, &display_title, max_title_w);
                                                 let title_y = (h - body_sz) * 0.5 - 1.0;
@@ -481,6 +574,10 @@ impl SearchPanel {
                                             });
                                         r
                                     });
+                                    ui.tooltip(&resp, &aria);
+                                    if resp.focused() {
+                                        focused_row = Some(idx);
+                                    }
                                     let activated = resp.clicked()
                                         || (resp.focused()
                                             && (ui.take_key(CpuiKey::Enter) || ui.take_key(CpuiKey::Space)));
@@ -491,6 +588,38 @@ impl SearchPanel {
                                 }
                             });
                     });
+                    if resized || field.changed() || (field.focused() && self.highlight != previous) {
+                        // Each result is followed by a one-pixel divider.
+                        let target = focused_row.unwrap_or(self.highlight);
+                        ui.set_scroll_offset(&area, (row_height + 1.) * target as f32);
+                    }
+                }
+
+                // Resolve Enter after edits, navigation and explicit row/Close actions.
+                let pending = self.pending_jump.take();
+                if action.is_none() && ui.input().preedit.is_empty()
+                    && let Some(target) = matches.get(self.highlight)
+                {
+                    // Tab moves focus after this pass.
+                    let valid = field.focused() && !field.changed() && !ui.input().keys.contains(&CpuiKey::Tab)
+                        && pending.as_ref().is_some_and(|jump| {
+                            jump.highlight == self.highlight && jump.query == self.query && jump.target == target.id
+                        });
+                    if field.submitted() || valid {
+                        // CPUI may lay out the panel several times in a single frame.
+                        let now = ui.elapsed();
+                        if moved || reflow || pending.is_some_and(|jump| jump.deferred_at == now) {
+                            self.pending_jump = Some(PendingJump {
+                                deferred_at: now,
+                                query: self.query.clone(),
+                                highlight: self.highlight,
+                                target: target.id.clone(),
+                            });
+                            ui.request_repaint();
+                        } else {
+                            action = Some(SearchAction::JumpToNode(target.id.clone()));
+                        }
+                    }
                 }
             });
 
@@ -591,4 +720,236 @@ mod tests {
             "same-frame text+Enter must jump to the first filtered translation node, not in.mic"
         );
     }
+    struct ResizeHost {
+        panel: SearchPanel,
+        catalog: Vec<NodeMeta>,
+        width: f32,
+        height: f32,
+        action: Option<SearchAction>,
+    }
+    impl cpui::App for ResizeHost {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let rect = cpui::Rect::new(0., 0., self.width, self.height);
+            ui.column().w(rect.w).h(rect.h).children(|ui| {
+                if let Some(action) = self.panel.show_in_rect(ui, &SegalTheme::dark_studio(), &self.catalog, None, rect) {
+                    self.action = Some(action);
+                }
+            });
+        }
+    }
+
+    fn focused_search() -> (ResizeHost, cpui::Context, cpui::Offscreen) {
+        let mut host = ResizeHost {
+            panel: SearchPanel::default(),
+            catalog: build_node_catalog(&sample_project()),
+            width: 398.,
+            height: 320.,
+            action: None,
+        };
+        host.panel.request_focus();
+        let mut ctx = cpui::Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(540., 360., 1.).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        (host, ctx, target)
+    }
+
+    #[test]
+    fn one_pixel_height_change_submits_immediately() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (mut host, mut ctx, mut target) = focused_search();
+        host.height = 321.;
+        ctx.input.push_key(cpui::Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("in.mic".into())));
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, None);
+    }
+
+    #[test]
+    fn reflow_submits_once_on_the_first_stable_frame() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        for repeat in [false, true] {
+            let (mut host, mut ctx, mut target) = focused_search();
+            host.width = 280.;
+            ctx.input.text = "翻訳".into();
+            ctx.input.push_key(cpui::Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, None);
+            host.width = 540.;
+            host.height = 128.;
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, None);
+            if repeat {
+                ctx.input.push_key(cpui::Key::Enter);
+            }
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode("tx.mic".into())));
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, None);
+        }
+    }
+
+    #[test]
+    fn reflow_discards_an_obsolete_submission() {
+        use cpui::Key;
+        let _lang = astarot_i18n::testing::use_language("en");
+        for change in ["query", "row", "target", "preedit", "escape", "reopen", "tab"] {
+            let (mut host, mut ctx, mut target) = focused_search();
+            host.width = 280.;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, None);
+            match change {
+                "query" => ctx.input.text = "mic".into(),
+                "row" => ctx.input.push_key(Key::Down),
+                "target" => { host.catalog.remove(0); }
+                "preedit" => ctx.input.preedit = "み".into(),
+                "escape" => ctx.input.push_key(Key::Escape),
+                "reopen" => host.panel.request_focus(),
+                "tab" => ctx.input.push_key(Key::Tab),
+                _ => unreachable!(),
+            }
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action.take(), (change == "escape").then_some(SearchAction::Close), "{change}");
+            ctx.input.preedit.clear();
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, None, "{change}");
+        }
+    }
+
+    #[test]
+    fn resizing_reveals_the_focused_result_after_tab() {
+        use cpui::{Context, Key, Offscreen, accesskit::Role};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = ResizeHost {
+            panel: SearchPanel::default(), catalog: build_node_catalog(&sample_project()),
+            width: 540., height: 320., action: None,
+        };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540., 360., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        for _ in 0..8 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let focus = tree.focus;
+        let label = tree.nodes.iter().find(|(id, _)| *id == focus).unwrap().1.label().unwrap().to_owned();
+        assert!(label.starts_with("08 "), "{label}");
+        assert_eq!(host.panel.highlight, 0);
+        host.height = 128.;
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        let row = &tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap().1;
+        assert_eq!(row.role(), Role::Button);
+        assert_eq!(row.label(), Some(label.as_str()));
+        let bounds = row.bounds().unwrap();
+        assert!(bounds.y0 >= 26. && bounds.y1 <= 128., "{bounds:?}");
+    }
+
+    #[test]
+    fn resizing_reveals_the_highlight_without_moving_it_or_submitting_stale_bounds() {
+        use cpui::{Context, Key, Offscreen, accesskit::Role};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut host = ResizeHost {
+            panel: SearchPanel::default(), catalog: build_node_catalog(&sample_project()),
+            width: 540., height: 128., action: None,
+        };
+        host.panel.request_focus();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(540., 360., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        for _ in 0..10 {
+            ctx.input.push_key(Key::Down);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert_eq!(host.panel.highlight, 10);
+        for height in [320., 128.] {
+            host.height = height;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert!(host.action.is_none());
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+            for _ in 0..2 { let _ = ctx.frame(&mut target, &mut host); }
+            assert_eq!(host.action, None);
+            assert_eq!(host.panel.highlight, 10);
+            let tree = ctx.accessibility();
+            let bounds = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == Role::Button && n.label()?.starts_with("11 ")).then(|| n.bounds()).flatten()
+            }).expect("highlighted result");
+            assert!(bounds.y0 >= 30. && bounds.y1 <= f64::from(height), "{bounds:?} in {height}");
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+        }
+
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        host.height = 321.;
+        ctx.input.push_key(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action.take(), Some(SearchAction::JumpToNode(host.catalog[10].id.clone())));
+
+        ctx.input.text = "abcde".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.push_key(Key::Left);
+        let _ = ctx.frame(&mut target, &mut host);
+        host.height = 128.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.text = "X".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdXe");
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Left);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.shift = false;
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.text = "Y".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdYe");
+        host.height = 128.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdXe");
+        host.height = 320.;
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        ctx.input.push_key(Key::Redo);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.panel.query, "abcdYe");
+
+        for _ in 0..8 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label() == Some(&ng::INSPECTOR_CLOSE.to_string())) {
+                break;
+            }
+        }
+        for height in [320., 128., 320.] {
+            host.height = height;
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label() == Some(&ng::INSPECTOR_CLOSE.to_string())), "close at {height}");
+        }
+        ctx.input.push_key(Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.action, Some(SearchAction::Close));
+        for height in [128., 320.] {
+            host.height = height;
+            host.action = None;
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.action, Some(SearchAction::Close), "Enter during resize to {height}");
+        }
+    }
+
 }

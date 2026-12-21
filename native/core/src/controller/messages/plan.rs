@@ -592,9 +592,16 @@ impl Project {
     }
 
     pub fn duplicate(&self, name: String) -> Self {
-        let mut copy = Self { id: 0, revision: 0, name, ..self.clone() };
-        copy.enforce_consent(true);
+        let mut copy = Self { name, ..self.clone() };
+        copy.reset_as_unsaved_copy();
         copy
+    }
+
+    /// Transfer a history snapshot to a new draft without cloning its graph or its grants.
+    pub fn reset_as_unsaved_copy(&mut self) {
+        self.id = 0;
+        self.revision = 0;
+        self.enforce_consent(true);
     }
 
     /// Run after legacy reconciliation. Wires and co-written route bits are not grants.
@@ -1032,32 +1039,42 @@ impl Core {
         state.save(&self.config().environment().state_dir)
     }
 
+    /// Enumerate once so a failed directory read is distinguishable from an empty library.
+    /// Keep valid files even if another entry cannot be decoded or enumerated.
+    pub fn workflow_library(&self) -> (Vec<Project>, Vec<u64>, Option<std::io::ErrorKind>) {
+        let mut projects = Vec::new();
+        let mut broken = Vec::new();
+        let mut error = None;
+        let entries = match std::fs::read_dir(&self.config().environment().state_dir) {
+            Ok(entries) => entries,
+            Err(e) => return (projects, broken, Some(e.kind())),
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    error = Some(e.kind());
+                    continue;
+                }
+            };
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".astarot-graph.json"))
+                .and_then(|s| s.parse().ok()) else { continue };
+            match self.read_project(id) {
+                Some(project) => projects.push(project),
+                None => broken.push(id),
+            }
+        }
+        workflow::sort(self, &mut projects);
+        (projects, broken, error)
+    }
+
     pub fn broken_plans(&self) -> Vec<u64> {
-        std::fs::read_dir(&self.config().environment().state_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let id = name.to_str()?.strip_suffix(".astarot-graph.json")?.parse().ok()?;
-                self.read_project(id).is_none().then_some(id)
-            })
-            .collect()
+        self.workflow_library().1
     }
 
     pub fn saved_projects(&self) -> Vec<Project> {
-        let mut projects: Vec<_> = std::fs::read_dir(&self.config().environment().state_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let id = name.to_str()?.strip_suffix(".astarot-graph.json")?.parse().ok()?;
-                self.read_project(id)
-            })
-            .collect();
-        workflow::sort(self, &mut projects);
-        projects
+        self.workflow_library().0
     }
 
     pub fn save_project(&self, mut draft: Project) -> std::io::Result<Project> {

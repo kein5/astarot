@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod inspector;
 mod plugin;
 pub mod search;
+mod sidebar;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -81,6 +82,7 @@ pub struct LiveAudienceSummary {
     pub active_routes: Vec<String>,
     pub has_external_audience: bool,
     pub recording_files: Option<u64>,
+    pub recording_phrase: bool,
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
     pub mic_chatbox_live: bool,
     pub mic_live: bool,
@@ -106,13 +108,13 @@ pub struct LiveAudienceSummary {
 
 impl LiveAudienceSummary {
     /// Same order as Core::running_features. Use the same sample for the graph and the host.
-    pub(crate) fn running_switches(&self) -> [bool; 6] {
+    pub fn running_switches(&self) -> [bool; 6] {
         [self.translation_live, self.mic_live, self.listening_live, self.ocr_live, self.tts_live, self.rvc_live]
     }
 
-    /// Manual chat can still be translating after Stop All has confirmed every switch off.
-    pub(crate) fn chat_only(&self) -> bool {
-        self.manual_chat_live && !self.running_switches().contains(&true)
+    /// Stop these tasks too, but neither supplies switches to resume.
+    pub(crate) fn only_chat_or_phrase(&self) -> bool {
+        (self.manual_chat_live || self.recording_phrase) && !self.running_switches().contains(&true)
             && !self.talk_live && self.recording_files.is_none()
     }
 
@@ -120,6 +122,7 @@ impl LiveAudienceSummary {
     pub fn any_live(&self) -> bool {
         !self.active_routes.is_empty()
             || self.recording_files.is_some()
+            || self.recording_phrase
             || self.mic_chatbox_live
             || self.mic_live || self.translation_live || self.manual_chat_live || self.talk_live
             || self.listening_live
@@ -145,6 +148,7 @@ pub struct NodeGraphContext<'a> {
 /// Actions requested by [`NodeGraphView`] for its host (`SettingsApp`) to execute.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeGraphAction {
+    ReloadWorkflows,
     OpenCommonSettings(Option<PageId>),
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
@@ -184,6 +188,8 @@ struct PlanDraft {
     project: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
+    recovered_from: Option<(u64, String)>,
+    recovery_full: bool,
     /// Monotonic edit sequence incremented on every edit, undo, or redo.
     edit_seq: u64,
 }
@@ -195,6 +201,8 @@ impl PlanDraft {
             project,
             undo: Vec::new(),
             redo: Vec::new(),
+            recovered_from: None,
+            recovery_full: false,
             edit_seq: 0,
         }
     }
@@ -205,6 +213,8 @@ impl PlanDraft {
             project,
             undo: Vec::new(),
             redo: Vec::new(),
+            recovered_from: None,
+            recovery_full: false,
             edit_seq: 0,
         }
     }
@@ -219,6 +229,7 @@ impl PlanDraft {
         }
         self.undo.push(snapshot);
         self.redo.clear();
+        self.recovery_full = false;
         self.edit_seq = self.edit_seq.wrapping_add(1);
     }
 
@@ -303,6 +314,7 @@ pub(crate) struct RecoveryDisplay {
 /// Inner heap-allocated state of [`NodeGraphView`].
 #[derive(Debug)]
 pub struct NodeGraphViewState {
+    sidebar: sidebar::Sidebar,
     plugins: plugin::Panel,
     /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
     current_plan_id: u64,
@@ -352,6 +364,7 @@ pub struct NodeGraphViewState {
 impl Default for NodeGraphViewState {
     fn default() -> Self {
         Self {
+            sidebar: sidebar::Sidebar::default(),
             plugins: Default::default(),
             current_plan_id: 0,
             next_unsaved_id: u64::MAX,
@@ -439,14 +452,57 @@ impl NodeGraphViewState {
     /// Called by the host when an external surface (control panel save or preset import) updates
     /// the plan library. Never deletes unsaved graph duplicates or overwrites dirty graph drafts.
     pub fn on_external_project_saved(&mut self, saved: Project) {
-        let saved_id = saved.id;
-        if let Some(existing) = self.drafts.get_mut(&saved_id) {
-            if existing.is_dirty() {
-                existing.base = Some(saved);
-            } else {
-                *existing = PlanDraft::new_saved(saved);
-            }
+        if self.refresh_saved(&saved) && self.current_plan_id == saved.id {
+            self.reset_graph_state();
         }
+    }
+
+    // Both library polling and explicit import callbacks can replace a clean draft.
+    // Redo replays whole projects, so keep the old timeline on a separate unsaved ID.
+    fn refresh_saved(&mut self, saved: &Project) -> bool {
+        let Some(old) = self.drafts.get(&saved.id) else { return false };
+        if old.is_dirty() || old.project == *saved || is_unsaved_plan_id(saved.id) {
+            return false;
+        }
+        if old.undo.is_empty() && old.redo.is_empty() {
+            self.drafts.insert(saved.id, PlanDraft::new_saved(saved.clone()));
+            return true;
+        }
+
+        // Reserve before changing any snapshot. The old timeline already owns the graphs.
+        let id = self.next_unsaved_id;
+        let old = self.drafts.get_mut(&saved.id).unwrap();
+        if !is_unsaved_plan_id(id) || old.undo.try_reserve(old.redo.len()).is_err()
+            || self.unsaved_order.try_reserve(1).is_err() || self.drafts.try_reserve(1).is_err()
+            || self.drafts.contains_key(&id)
+        {
+            self.drafts.get_mut(&saved.id).unwrap().recovery_full = true;
+            return false;
+        }
+        let fresh = PlanDraft::new_saved(saved.clone());
+        let old = std::mem::replace(self.drafts.get_mut(&saved.id).unwrap(), fresh);
+        let mut undo = old.undo;
+        let mut project = old.project;
+        for next in old.redo.into_iter().rev() {
+            undo.push(project);
+            project = next;
+        }
+        for snapshot in undo.iter_mut().chain([&mut project]) {
+            snapshot.reset_as_unsaved_copy();
+        }
+        let mut recovered = PlanDraft::new_unsaved(project);
+        recovered.recovered_from = old.base.map(|base| (saved.id, base.name));
+        recovered.undo = undo;
+        let duplicate = self.unsaved_order.iter().filter_map(|id| self.drafts.get(id)).any(|d| {
+            d.recovered_from == recovered.recovered_from && d.project == recovered.project
+                && d.undo == recovered.undo && d.redo.is_empty()
+        });
+        if !duplicate {
+            self.drafts.insert(id, recovered);
+            self.unsaved_order.push(id);
+            self.next_unsaved_id -= 1;
+        }
+        true
     }
 
     /// Currently opened plan ID (`0` = default, `u64::MAX` = unsaved duplicate).
@@ -529,7 +585,7 @@ impl NodeGraphViewState {
         // Repeat clicks still send StopAll, but idle frames cannot replace
         // a live snapshot while its acknowledgement is in flight.
         let preserve_existing = self.pending_stop_snapshot.is_some() || self.pre_stop_snapshot.is_some();
-        if !preserve_existing || (audience.any_live() && !audience.chat_only()) {
+        if !preserve_existing || (audience.any_live() && !audience.only_chat_or_phrase()) {
             let live_project = projects.active.as_ref().unwrap_or(&projects.default);
             self.pending_stop_snapshot =
                 Some(Self::capture_stop_snapshot_for_audience(live_project, audience));
@@ -539,13 +595,15 @@ impl NodeGraphViewState {
         self.confirmed_stop = None;
     }
 
-    pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, any_live: bool) {
+    pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
+        let any_live = audience.any_live();
         if self.stop_pending {
             if !stopping
                 && let Some((seq, ok)) = result
                 && seq > self.stop_pending_after
             {
                 self.stop_pending = false;
+                self.sidebar.unconfirmed = !ok || any_live;
                 if ok {
                     self.confirmed_stop = (!any_live).then_some(seq);
                     if let Some(snapshot) = self.pending_stop_snapshot.take() {
@@ -583,6 +641,17 @@ impl NodeGraphViewState {
     }
 
     fn ensure_draft(&mut self, projects: &Projects) {
+        // Refresh every open, unedited copy, including those behind another tab.
+        // Never advance the revision on which a local edit was based.
+        let mut reset = false;
+        for saved in &projects.saved {
+            if self.refresh_saved(saved) {
+                reset |= saved.id == self.current_plan_id;
+            }
+        }
+        if reset {
+            self.reset_graph_state();
+        }
         if self.current_plan_id == 0 {
             let fresh = projects.default.clone();
             self.drafts.insert(0, PlanDraft::new_saved(fresh));
@@ -596,9 +665,19 @@ impl NodeGraphViewState {
             return;
         }
         if !self.drafts.contains_key(&self.current_plan_id) {
-            let base = Self::base_project(self.current_plan_id, projects);
-            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
+            if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
+                self.drafts.insert(base.id, PlanDraft::new_saved(base.clone()));
+            } else {
+                // No saved file or cached draft. Never alias the default under a saved ID.
+                self.current_plan_id = 0;
+                self.drafts.insert(0, PlanDraft::new_saved(projects.default.clone()));
+            }
         }
+    }
+
+    fn is_applied(project: &Project, projects: &Projects) -> bool {
+        // A library refresh can replace a clean draft while the previous revision keeps running.
+        projects.active.as_ref().unwrap_or(&projects.default) == project
     }
 
     fn is_dirty(&self, projects: &Projects) -> bool {
@@ -611,8 +690,7 @@ impl NodeGraphViewState {
         let Some(draft) = self.drafts.get(&self.current_plan_id) else {
             return false;
         };
-        let base = Self::base_project(self.current_plan_id, projects);
-        draft.project != base
+        !self.has_base(projects) || draft.is_dirty()
     }
 
     fn current_viewport(&self) -> SavedViewport {
@@ -635,6 +713,12 @@ impl NodeGraphViewState {
     }
 
     fn reset_transient_workspace_state(&mut self) {
+        self.reset_graph_state();
+        self.template_dialog.close();
+    }
+
+    // An external revision invalidates graph edits, not a separate template in progress.
+    fn reset_graph_state(&mut self) {
         self.selected_node = None;
         self.drawer = DetailDrawer::Closed;
         self.previous_drawer = None;
@@ -646,7 +730,6 @@ impl NodeGraphViewState {
         self.canvas.inline_rename = None;
         self.canvas.multi_selected.clear();
         self.add_dialog.close();
-        self.template_dialog.close();
         self.pending_consent = None;
         self.toast = None;
     }
@@ -701,16 +784,30 @@ impl NodeGraphViewState {
             self.unsaved_order.retain(|&id| id != removed_id);
             self.unsaved_viewports.remove(&removed_id);
             self.switch_plan(0, projects);
-        } else if self.current_plan_id != 0 {
-            let base = Self::base_project(self.current_plan_id, projects);
-            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base));
+        } else if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
+            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base.clone()));
         }
+    }
+
+    fn missing_draft_ids(&self, projects: &Projects) -> Vec<u64> {
+        let mut ids: Vec<_> = self.drafts.keys().copied().filter(|&id| {
+            id != 0 && !is_unsaved_plan_id(id) && !projects.saved.iter().any(|p| p.id == id)
+        }).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    // A retry can remove the selected file while the confirmation dialog is open.
+    fn has_base(&self, projects: &Projects) -> bool {
+        self.current_plan_id == 0
+            || is_unsaved_plan_id(self.current_plan_id)
+            || projects.saved.iter().any(|p| p.id == self.current_plan_id)
     }
 
     fn promote_default_to_draft(&mut self, projects: &Projects) {
         let base = self.current_project(projects);
         let base_name = if base.name.is_empty() {
-            ng::PRESET_DEFAULT.to_string()
+            ng::sidebar::DEFAULT_NAME.to_string()
         } else {
             base.name.clone()
         };
@@ -749,13 +846,21 @@ impl NodeGraphViewState {
             .is_some_and(PlanDraft::redo)
     }
 
+    fn graph_history_keys(&mut self, ui: &mut Ui<'_>) {
+        if ui.take_key(Key::Undo) {
+            self.undo_current();
+        } else if ui.take_key(Key::Redo) {
+            self.redo_current();
+        }
+    }
+
     /// Renders the complete Stage 2 node graph workspace and returns host actions.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
         let theme = cx.theme;
         self.ensure_draft(cx.projects);
         let any_live = cx.audience.any_live();
-        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, any_live);
+        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
@@ -771,6 +876,7 @@ impl NodeGraphViewState {
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
+        let mut defer_history = false;
         if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
                 if self.pending_consent.is_some() {
@@ -780,11 +886,12 @@ impl NodeGraphViewState {
                 } else if self.add_dialog.is_open() {
                     self.add_dialog.close();
                 }
-            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0 {
-                if ui.take_key(Key::Undo) {
-                    self.undo_current();
-                } else if ui.take_key(Key::Redo) {
-                    self.redo_current();
+            } else if !modal_open && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
+            {
+                // Tab or a click can move focus to the query in this same input batch.
+                defer_history = matches!(self.drawer, DetailDrawer::Search);
+                if !defer_history {
+                    self.graph_history_keys(ui);
                 }
             }
         }
@@ -795,8 +902,7 @@ impl NodeGraphViewState {
         let dirty = self.is_dirty(cx.projects);
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
         let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
-            && self.current_plan_id == active_plan_id
-            && !dirty;
+            && !dirty && Self::is_applied(&project_snapshot, cx.projects);
         let workflow_running = displayed_is_active
             && any_live
             && !self.stop_pending
@@ -849,16 +955,19 @@ impl NodeGraphViewState {
         let mut consent_action = None;
 
         ui.stack().fill().children(|ui| {
-            ui.column()
+            ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
+                self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
+                if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
+                    return;
+                }
+                ui.column()
                 .fill()
                 .gap(theme.spacing.xsmall)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    // 1. Top bar (Workflow selector, + New, Duplicate | Emergency badge | Common settings, Mute, Stop speech, Stop all).
-                    self.render_top_bar(ui, cx, compact, unlocked, &project_snapshot, &mut actions);
+                    self.render_top_bar(ui, cx, unlocked, &project_snapshot, &mut actions);
 
-                    // 2. Always-visible live status & audience strip OR Emergency Stop banner (never hidden below 680px).
-                    self.render_live_audience_strip(ui, cx, compact, &mut actions);
+                    self.render_recovery(ui, cx, &mut actions);
 
                     // 3. Canvas toolbar (+ Add node, Search & list, Connect, To selection, Undo/Redo | Wheel, Zoom, Fit).
                     self.render_canvas_toolbar(
@@ -967,15 +1076,20 @@ impl NodeGraphViewState {
                                         }
                                     }
                                     DetailDrawer::Search => {
-                                        search_action = self.search.show(
+                                        search_action = self.search.show_in_rect(
                                             ui,
                                             theme,
                                             &catalog,
                                             selected_id_owned.as_deref(),
+                                            rect,
                                         );
                                     }
                                 });
                         }
+                    }
+
+                    if defer_history && !self.search.editing_query() {
+                        self.graph_history_keys(ui);
                     }
 
                     let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
@@ -1036,6 +1150,7 @@ impl NodeGraphViewState {
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
                     self.render_bottom_bar(ui, cx, dirty, unlocked, &mut actions);
                 });
+            });
 
             // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
             // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
@@ -1048,7 +1163,10 @@ impl NodeGraphViewState {
                             add_dialog_action = self.add_dialog.show(ui, theme);
                         }
                         if self.template_dialog.open {
-                            template_dialog_action = self.template_dialog.show(ui, theme);
+                            template_dialog_action = self.template_dialog.show(ui, theme, |name| {
+                                cx.projects.saved.iter().any(|p| p.name.trim() == name)
+                                    || self.drafts.values().any(|d| d.project.name.trim() == name)
+                            });
                         }
                         if let Some(pending) = self.pending_consent.as_mut() {
                             consent_action = show_consent_dialog(ui, theme, pending);
@@ -1057,6 +1175,10 @@ impl NodeGraphViewState {
             }
         });
 
+        if let Some(id) = self.sidebar.open.take() {
+            self.switch_plan(id, cx.projects);
+            ui.request_repaint();
+        }
         if let Some(action) = add_dialog_action {
             self.apply_add_dialog_action(
                 action,
@@ -1074,7 +1196,7 @@ impl NodeGraphViewState {
 
         // Confirmation dialog before discarding unsaved edits (DESIGN.md: safe initial focus).
         if ui.is_dialog_open(DISCARD_DIALOG) {
-            if unlocked && dirty {
+            if unlocked && dirty && self.has_base(cx.projects) {
                 let name = self.current_project(cx.projects).name;
                 let detail = if name.trim().is_empty() {
                     ng::STATE_DRAFT.to_string()
@@ -1106,71 +1228,16 @@ impl NodeGraphViewState {
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
-        compact: bool,
         unlocked: bool,
         project: &Project,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let theme = cx.theme;
-        let mut options: Vec<(String, String)> = Vec::new();
-        options.push(("0".to_owned(), ng::PRESET_DEFAULT.to_string()));
-        for p in &cx.projects.saved {
-            let label = if !p.unresolved.is_empty() {
-                format!("{} ({})", p.name, ng::STATE_READ_ONLY)
-            } else {
-                p.name.clone()
-            };
-            options.push((p.id.to_string(), label));
-        }
-        for &unsaved_id in &self.unsaved_order {
-            if let Some(draft) = self.drafts.get(&unsaved_id) {
-                let name = if draft.project.name.trim().is_empty() {
-                    ng::STATE_DRAFT.to_string()
-                } else {
-                    draft.project.name.clone()
-                };
-                options.push((unsaved_id.to_string(), format!("{name} ({})", ng::STATE_DRAFT)));
-            }
-        }
-
-        let mut chosen_key = self.current_plan_id.to_string();
-        let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
-        let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
-        let muted = cx.voice.muted();
-
         ui.flow()
             .w_fill()
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                // Left: Workflow selector + New from template + Duplicate button.
-                if !compact {
-                    ui.text(tr!(ng::ROUTE_PRESET))
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                }
-                let _sel = ui
-                    .select(&mut chosen_key, &options)
-                    .w(if compact { 148.0 } else { 200.0 })
-                    .disabled(!unlocked)
-                    .aria_label(tr!(ng::ROUTE_PRESET))
-                    .response();
-                if chosen_key != self.current_plan_id.to_string()
-                    && let Ok(parsed_id) = chosen_key.parse::<u64>()
-                {
-                    self.switch_plan(parsed_id, cx.projects);
-                }
-
-                let new_from_tpl = ui
-                    .button(tr!(ng::stage2::NEW_WORKFLOW))
-                    .small()
-                    .outline()
-                    .disabled(!unlocked)
-                    .response();
-                if new_from_tpl.clicked() && unlocked {
-                    self.template_dialog.open_dialog();
-                }
-
                 let dup = ui
                     .button(tr!(ng::DUPLICATE_PLAN))
                     .small()
@@ -1181,73 +1248,67 @@ impl NodeGraphViewState {
                     self.promote_default_to_draft(cx.projects);
                 }
 
-                let common = ui
-                    .button(tr!(ng::COMMON_SETTINGS))
-                    .small()
-                    .outline()
-                    .response();
-                if common.clicked() {
-                    actions.push(NodeGraphAction::OpenCommonSettings(None));
+                if self.has_stop_receipt() {
+                    ui.row()
+                        .bg(theme.palette.state_failed.alpha(0.18))
+                        .rounded(theme.radii.control)
+                        .border(1.0, theme.palette.state_failed)
+                        .px(theme.spacing.small)
+                        .py(3.0)
+                        .children(|ui| {
+                            ui.text(tr!(ng::EMERGENCY_STOPPED_BADGE))
+                                .text_size(theme.typography.description)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.palette.state_failed);
+                        });
                 }
 
-                let mut mute_on = muted;
-                let mute_label = if muted {
-                    voice_ui::TOPBAR_MUTED.to_string()
-                } else {
-                    voice_ui::MUTE_SHORT.to_string()
-                };
-                let mute_resp = ui
-                    .toggle(&mut mute_on, &mute_label)
-                    .small()
-                    .outline()
-                    .disabled(!can_mute)
-                    .aria_label(tr!(voice_ui::MUTE_ROW))
-                    .response();
-                if mute_resp.changed() && can_mute {
-                    actions.push(NodeGraphAction::ToggleMute);
-                }
-
-                let stop_theme = if can_stop_speech {
-                    danger_theme(&ui.theme(), theme)
-                } else {
-                    idle_danger_theme(&ui.theme(), theme)
-                };
-                let stop_speech = ui.with_theme(stop_theme, |ui| {
-                    ui.button(cx.voice.stop_words())
-                        .small()
-                        .outline()
-                        .aria_label(cx.voice.stop_name())
-                        .disabled(!can_stop_speech)
-                        .response()
-                });
-                if stop_speech.clicked() && can_stop_speech {
-                    actions.push(NodeGraphAction::StopSpeech);
-                }
-
-                let can_stop_all = !cx.projects.stopping;
-                let stop_all = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-                    ui.button(tr!(flow_text::STOP_ALL))
-                        .small()
-                        .outline()
-                        .disabled(!can_stop_all)
-                        .response()
-                });
-                if stop_all.clicked() && can_stop_all {
-                    self.begin_stop(cx.projects, cx.audience);
-                    actions.push(NodeGraphAction::StopAll);
-                }
+                Self::voice_actions(ui, cx, actions);
             });
     }
 
-    /// The latest stop receipt replaces the live status strip until activity resumes.
-    /// Remains visible below 680px so Emergency Stop and audience visibility are never hidden.
-    fn render_live_audience_strip(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &NodeGraphContext<'_>,
-        _compact: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
+    fn voice_actions(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        let theme = cx.theme;
+        let can_stop_speech = cx.voice_ready && cx.voice.can_stop();
+        let can_mute = cx.voice_ready && !cx.voice.resume_blocked();
+        let muted = cx.voice.muted();
+
+        let mut mute_on = muted;
+        let mute_label = if muted {
+            voice_ui::TOPBAR_MUTED.to_string()
+        } else {
+            voice_ui::MUTE_SHORT.to_string()
+        };
+        let mute_resp = ui
+            .toggle(&mut mute_on, &mute_label)
+            .small()
+            .outline()
+            .disabled(!can_mute)
+            .aria_label(tr!(voice_ui::MUTE_ROW))
+            .response();
+        if mute_resp.changed() && can_mute {
+            actions.push(NodeGraphAction::ToggleMute);
+        }
+
+        let stop_theme = if can_stop_speech {
+            danger_theme(&ui.theme(), theme)
+        } else {
+            idle_danger_theme(&ui.theme(), theme)
+        };
+        let stop_speech = ui.with_theme(stop_theme, |ui| {
+            ui.button(cx.voice.stop_words())
+                .small()
+                .outline()
+                .aria_label(cx.voice.stop_name())
+                .disabled(!can_stop_speech)
+                .response()
+        });
+        if stop_speech.clicked() && can_stop_speech {
+            actions.push(NodeGraphAction::StopSpeech);
+        }
+    }
+
+    fn render_recovery(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
         let theme = cx.theme;
         if !self.stop_pending && !cx.projects.stopping {
             if self.recovery.pending {
@@ -1268,44 +1329,11 @@ impl NodeGraphViewState {
                 });
             }
         }
-        if !(self.stop_pending || cx.projects.stopping || self.recovery.pending) && self.has_stop_receipt() {
-            status_readout(ui, theme, ReadoutTone::Info, &ng::EMERGENCY_STOPPED_BANNER.to_string());
-            return;
-        }
+    }
 
-        let (tone, message) = if self.stop_pending || cx.projects.stopping {
-            (ReadoutTone::Warning, flow_text::STOPPING.to_string())
-        } else if cx.audience.active_routes.is_empty() && cx.audience.recording_files.is_none() {
-            (ReadoutTone::Info, ng::LIVE_STRIP_IDLE.to_string())
-        } else {
-            let mut items = cx.audience.active_routes.clone();
-            if cx.audience.recording_files.is_some() {
-                items.push(ng::LIVE_AUDIENCE_RECORDING.to_string());
-            }
-            let joined = items.join(&flow_text::LIST_SEPARATOR.to_string());
-            let tone = if cx.audience.has_external_audience {
-                ReadoutTone::Warning
-            } else {
-                ReadoutTone::Active
-            };
-            (tone, tr!(ng::LIVE_STRIP_ACTIVE, routes = joined).to_string())
-        };
-
-        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                status_readout(ui, theme, tone, &message);
-            });
-            if let Some(run_id) = cx.audience.recording_files {
-                let stop_files = ui
-                    .button(tr!(flow_text::FILE_STOP))
-                    .small()
-                    .outline()
-                    .response();
-                if stop_files.clicked() {
-                    actions.push(NodeGraphAction::StopFiles(run_id));
-                }
-            }
-        });
+    fn request_stop(&mut self, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        self.begin_stop(cx.projects, cx.audience);
+        actions.push(NodeGraphAction::StopAll);
     }
 
     fn render_canvas_toolbar(
@@ -1469,6 +1497,10 @@ impl NodeGraphViewState {
         catalog: &[NodeMeta],
         projects: &Projects,
     ) {
+        if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full) {
+            let message = tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string();
+            status_readout(ui, theme, ReadoutTone::Warning, &message);
+        }
         // 1. Placement Mode top banner.
         if let Some(kind) = self.canvas.placing_kind.clone() {
             let kind_name = display_kind_name(&kind);
@@ -1641,10 +1673,9 @@ impl NodeGraphViewState {
             .projects
             .active
             .as_ref()
-            .map_or_else(|| ng::PRESET_DEFAULT.to_string(), |p| p.name.clone());
+            .map_or_else(|| ng::sidebar::DEFAULT_NAME.to_string(), |p| p.name.clone());
         let project = self.current_project(cx.projects);
-        let active_ref = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
-        let is_applied = active_ref == &project;
+        let is_applied = Self::is_applied(&project, cx.projects);
         let state_label = if !project.unresolved.is_empty() {
             ng::STATE_READ_ONLY
         } else if dirty {
@@ -1658,7 +1689,10 @@ impl NodeGraphViewState {
         };
 
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            if let Some(notice) = cx.projects.notice {
+            // A successful command alone does not confirm that every output stopped.
+            if let Some(notice) = cx.projects.notice
+                && (notice != flow_text::STOPPED || self.has_stop_receipt())
+            {
                 let tone = match notice {
                     flow_text::STOP_FAILED
                     | flow_text::SAVE_FAILED
@@ -1669,7 +1703,8 @@ impl NodeGraphViewState {
                     | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
                     _ => ReadoutTone::Info,
                 };
-                status_readout(ui, theme, tone, &notice.to_string());
+                let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
+                status_readout(ui, theme, tone, &message.to_string());
             }
             if !project.provider_matches(&cx.projects.default) {
                 status_readout(ui, theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
@@ -1680,7 +1715,7 @@ impl NodeGraphViewState {
                 .gap(theme.spacing.small)
                 .items_center()
                 .children(|ui| {
-                    ui.text(tr!(flow_text::ACTIVE_PROJECT, name = active_name))
+                    ui.text(tr!(ng::sidebar::APPLIED, name = active_name))
                         .text_size(theme.typography.description)
                         .font_weight(FontWeight::SEMIBOLD);
                     ui.text(state_label.to_string())
@@ -1699,8 +1734,8 @@ impl NodeGraphViewState {
                         let name_resp = ui
                             .text_input(&mut next_name)
                             .w(inspector::INPUT_WIDTH_MEDIUM)
-                            .placeholder(tr!(flow_text::PLAN_NAME))
-                            .aria_label(tr!(flow_text::PLAN_NAME))
+                            .placeholder(tr!(ng::sidebar::NAME))
+                            .aria_label(tr!(ng::sidebar::NAME))
                             .disabled(!unlocked)
                             .response();
                         if name_resp.changed() {
@@ -1709,7 +1744,9 @@ impl NodeGraphViewState {
                     }
 
                     let current = self.current_project(cx.projects);
+                    let base_available = self.has_base(cx.projects);
                     let can_save = unlocked
+                        && base_available
                         && dirty
                         && current.unresolved.is_empty()
                         && !current.name.trim().is_empty()
@@ -1719,15 +1756,16 @@ impl NodeGraphViewState {
                             .button(tr!(flow_text::DISCARD))
                             .small()
                             .outline()
-                            .disabled(!unlocked)
+                            .disabled(!unlocked || !base_available)
                             .response();
-                        if discard.clicked() && unlocked {
+                        if discard.clicked() && unlocked && base_available {
                             ui.open_dialog(DISCARD_DIALOG);
                         }
                     }
 
                     let save = ui
-                        .button(tr!(flow_text::SAVE_PLAN))
+                        .button(tr!(ng::sidebar::SAVE))
+                        .aria_label(tr!(flow_text::SAVE_PLAN))
                         .small()
                         .when(can_save, |b| b.primary())
                         .when(!can_save, |b| b.outline())
@@ -1741,6 +1779,8 @@ impl NodeGraphViewState {
                     }
 
                     let can_apply = unlocked
+                        && base_available
+                        && current.id == self.current_plan_id
                         && !dirty
                         && current.unresolved.is_empty()
                         && current.provider_matches(&cx.projects.default)
@@ -2048,6 +2088,7 @@ impl NodeGraphViewState {
     fn apply_template_dialog_action(&mut self, action: TemplateDialogAction, projects: &Projects) {
         self.template_dialog.close();
         if let TemplateDialogAction::Create { name, template } = action {
+            self.close_sidebar_page();
             self.create_workflow_from_template(name, template, projects);
         }
     }
@@ -2240,7 +2281,7 @@ impl NodeGraphViewState {
                     .map(str::to_owned)
                     .unwrap_or_else(|| display_kind_name(&node.kind));
                 let plan_name = if snap.name.is_empty() {
-                    ng::PRESET_DEFAULT.to_string()
+                    ng::sidebar::DEFAULT_NAME.to_string()
                 } else {
                     snap.name.clone()
                 };
@@ -2772,6 +2813,270 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unreadable_draft_can_be_reopened_from_the_list_without_overwriting_its_file() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let actions = self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                });
+                assert!(!actions.iter().any(|a| matches!(a,
+                    NodeGraphAction::SaveProject { .. } | NodeGraphAction::ApplyProject(_))));
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), sample_projects());
+        host.0.switch_plan(1, &host.1);
+        host.0.rename_current_plan("Local edit".into());
+        host.1.saved.remove(0);
+        host.0.switch_plan(2, &host.1);
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        let tree = ctx.accessibility();
+        let row = tree.nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            (n.role() == Role::Button && label.contains("Local edit")
+                && label.contains(&ng::STATE_DRAFT.to_string())
+                && label.contains(&ng::sidebar::MISSING_SOURCE.to_string())).then(|| n.bounds()).flatten()
+        }).expect("recoverable draft row");
+        ctx.input.pointer = Some(((row.x0 + 12.) as f32, ((row.y0 + row.y1) / 2.) as f32));
+        for (pressed, down, released) in [(false,false,false), (true,true,false), (false,false,true), (false,false,false)] {
+            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (pressed, down, released);
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        assert_eq!(host.0.current_plan_id(), 1);
+        assert_eq!(host.0.current_project(&host.1).name, "Local edit");
+        assert!(!host.0.has_base(&host.1));
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
+            && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
+    }
+
+    #[test]
+    fn external_refresh_recovers_the_redo_branch_without_carrying_consent() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        let source = &mut projects.saved[0];
+        for kind in ["core.talk_ai", "core.plugin"] {
+            source.graph.add_node(kind, [0, 0]).unwrap();
+        }
+        for node in &mut source.graph.nodes {
+            if matches!(node.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.plugin") {
+                node.confirm_consent();
+                node.settings.insert("enabled".into(), serde_json::json!(true));
+            }
+        }
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("First".into());
+        view.rename_current_plan("Last".into());
+        assert!(view.undo_current() && view.undo_current());
+        view.switch_plan(2, &projects);
+        projects.saved[0].revision += 1;
+        projects.saved[0].name = "External".into();
+        view.ensure_draft(&projects);
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert_eq!(view.current_plan_id(), 2);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+        assert!(view.drafts[&1].redo.is_empty());
+        assert_eq!(view.unsaved_order.len(), 1);
+        let id = view.unsaved_order[0];
+        view.switch_plan(id, &projects);
+        for name in ["Last", "First", "Plan A"] {
+            let p = view.current_project(&projects);
+            assert_eq!((p.id, p.revision, p.name.as_str()), (0, 0, name));
+            for kind in ["core.chatbox", "core.talk_ai", "core.plugin"] {
+                let node = p.graph.nodes.iter().find(|n| n.kind == kind).unwrap();
+                assert!(!node.consent_confirmed());
+                assert_eq!(node.explicit_enabled(), Some(false));
+            }
+            assert!(!p.routes.get("chat_chatbox").on);
+            if name != "Plan A" { assert!(view.undo_current()); }
+        }
+        assert!(view.redo_current() && view.redo_current());
+        assert_eq!(view.current_project(&projects).name, "Last");
+    }
+
+    #[test]
+    fn external_refresh_moves_undo_only_edits_without_cloning_the_graph() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Intermediate".into());
+        view.rename_current_plan("Plan A".into());
+        let old = &view.drafts[&1];
+        assert!(!old.is_dirty() && old.redo.is_empty());
+        let nodes = old.undo.last().unwrap().graph.nodes.as_ptr();
+        projects.saved[0].revision += 1;
+        view.ensure_draft(&projects);
+        let id = view.unsaved_order[0];
+        let copy = view.drafts.get_mut(&id).unwrap();
+        assert!(copy.undo());
+        assert_eq!(copy.project.name, "Intermediate");
+        assert_eq!(copy.project.graph.nodes.as_ptr(), nodes);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+    }
+
+    #[test]
+    fn recovery_capacity_failure_keeps_redo_until_a_copy_can_be_created() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Local".into());
+        assert!(view.undo_current());
+        projects.saved[0].revision += 1;
+        view.next_unsaved_id = 1;
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert!(view.drafts[&1].recovery_full);
+        assert_eq!(view.drafts[&1].redo[0].name, "Local");
+        assert_eq!(view.drafts[&1].project.revision, 1);
+        view.next_unsaved_id = u64::MAX;
+        view.on_external_project_saved(projects.saved[0].clone());
+        assert!(!view.drafts[&1].recovery_full);
+        view.rename_current_plan("Local".into());
+        assert!(view.undo_current());
+        projects.saved[0].revision += 1;
+        view.ensure_draft(&projects);
+        assert_eq!(view.unsaved_order.len(), 1);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+    }
+
+    #[test]
+    fn search_history_does_not_edit_the_open_workflow() {
+        use cpui::{App, Context, Key, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("en");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Edited".into());
+        view.open_search();
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(),
+                    projects: &self.1,
+                    voice: &VoiceState::default(),
+                    voice_ready: true,
+                    audience: &LiveAudienceSummary::default(),
+                    width: 1200.0,
+                    height: 700.0,
+                });
+            }
+        }
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        let mut host = Host(view, projects);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        ctx.input.text = "mic".into();
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.0.search.query, "mic");
+        for (key, query) in [(Key::Undo, ""), (Key::Redo, "mic")] {
+            ctx.input.push_key(key);
+            let _ = ctx.frame(&mut target, &mut host);
+            assert_eq!(host.0.current_project(&host.1).name, "Edited");
+            assert_eq!(host.0.search.query, query);
+        }
+        // Tab away and return with Undo in the same input batch.
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut host);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(!host.0.search.editing_query());
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Tab);
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        ctx.input.shift = false;
+        assert!(host.0.search.editing_query());
+        assert_eq!(host.0.current_project(&host.1).name, "Edited");
+        assert_eq!(host.0.search.query, "");
+        host.0.close_search();
+        ctx.input.push_key(Key::Undo);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(host.0.current_project(&host.1).name, host.1.saved[0].name);
+    }
+
+    #[test]
+    fn renamed_rows_distinguish_the_running_version() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host(NodeGraphView, Projects);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary { mic_live: true, ..Default::default() },
+                    width: 1280., height: 720.,
+                });
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), sample_projects());
+        host.1.active = Some(host.1.saved[0].clone());
+        host.1.saved[0].revision += 1;
+        host.1.saved[0].name = "New version".into();
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        for name in ["New version", "Draft version"] {
+            if name == "Draft version" {
+                host.0.switch_plan(1, &host.1);
+                host.0.rename_current_plan(name.into());
+            }
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|label|
+                label.contains(name) && label.contains(&ng::sidebar::DIFFERENT.to_string()))), "{name}");
+        }
+    }
+
+    #[test]
+    fn library_refresh_updates_clean_drafts_but_preserves_local_edits_and_missing_sources() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        projects.active = Some(projects.saved[0].clone());
+        assert!(NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
+        projects.saved[0].revision += 1;
+        projects.saved[0].name = "External".into();
+        view.template_dialog.open_dialog();
+        view.template_dialog.name = "Keep my name".into();
+        view.template_dialog.selected = WorkflowTemplate::Listening;
+        view.selected_node = Some("in.mic".into());
+        view.ensure_draft(&projects);
+        assert!(view.template_dialog.open);
+        assert_eq!(view.template_dialog.name, "Keep my name");
+        assert_eq!(view.template_dialog.selected, WorkflowTemplate::Listening);
+        assert!(view.selected_node.is_none());
+        assert_eq!(view.current_project(&projects), projects.saved[0]);
+        assert!(!NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
+        assert!(!view.is_dirty(&projects));
+        view.switch_plan(2, &projects);
+        view.rename_current_plan("Local".into());
+        let edited = view.current_project(&projects);
+        projects.saved[0].revision += 1;
+        projects.saved[1].revision += 1;
+        view.ensure_draft(&projects);
+        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+        assert_eq!(view.current_project(&projects), edited);
+        let removed = projects.saved.pop().unwrap();
+        view.switch_plan(1, &projects);
+        assert_eq!(view.missing_draft_ids(&projects), [2]);
+        view.switch_plan(2, &projects);
+        assert!(view.is_dirty(&projects));
+        assert!(!view.has_base(&projects));
+        assert_eq!(view.current_project(&projects), edited);
+        projects.saved.push(removed);
+        view.ensure_draft(&projects);
+        assert!(view.missing_draft_ids(&projects).is_empty());
+        assert_eq!(view.current_project(&projects), edited);
+        assert!(view.is_dirty(&projects));
+    }
+
+    #[test]
     fn external_save_and_multiple_unsaved_duplicates_never_drop_drafts_or_overwrite_default_camera() {
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
@@ -2815,6 +3120,7 @@ pub(crate) mod tests {
         let mut ext_a = projects.saved[0].clone();
         ext_a.name = "Panel Saved Plan A".into();
         view.on_external_project_saved(ext_a);
+        assert_eq!(view.drafts[&1].base.as_ref(), Some(&projects.saved[0]));
         assert_eq!(view.drafts[&1].project.name, "Graph Dirty Plan A");
 
         // Duplicate Plan A -> Draft B: Draft A MUST remain intact with its own ID, history, and camera!
@@ -2992,6 +3298,37 @@ pub(crate) mod tests {
         assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
         assert!(host.view.has_stop_receipt());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::EMERGENCY_STOPPED_BANNER.to_string()))));
+
+        host.audience.manual_chat_live = true;
+        host.view.begin_stop(&host.projects, &host.audience);
+        host.projects.last_stop = Some((2, true));
+        host.projects.notice = Some(flow_text::STOPPED);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            assert!(host.view.sidebar.unconfirmed);
+            assert!(tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|label|
+                label.contains(&ng::sidebar::UNCONFIRMED.to_string()) || label.contains(&ng::sidebar::STOP_UNCONFIRMED.to_string())
+            )));
+            assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOPPED.to_string())));
+            assert!(!host.view.has_stop_receipt());
+        }
+    }
+
+    #[test]
+    fn retry_without_the_selected_file_cannot_replace_its_draft_with_the_default() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.switch_plan(1, &projects);
+        view.rename_current_plan("Edited".into());
+        let saved = projects.saved.remove(0);
+        let edited = view.current_project(&projects);
+        view.discard_current_draft(&projects);
+        assert_eq!(view.current_project(&projects), edited);
+        assert!(view.is_dirty(&projects));
+        projects.saved.push(saved.clone());
+        view.discard_current_draft(&projects);
+        assert_eq!(view.current_project(&projects), saved);
     }
 
     #[test]
@@ -3293,6 +3630,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn stop_acknowledgement_checks_remaining_chat_and_keeps_failures_on_redraw() {
+        let projects = sample_projects();
+        for (ok, chat, unconfirmed) in [(true, true, true), (false, false, true), (true, false, false)] {
+            let mut graph = NodeGraphView::new();
+            let audience = LiveAudienceSummary { manual_chat_live: chat, ..Default::default() };
+            graph.begin_stop(&projects, &audience);
+            let result = Some((1, ok));
+            graph.observe_stop(false, result, &audience);
+            assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
+            assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+            assert!(!graph.stop_pending);
+            graph.observe_stop(false, result, &LiveAudienceSummary::default());
+            assert_eq!(graph.sidebar.unconfirmed, unconfirmed);
+            assert_eq!(graph.has_stop_receipt(), !unconfirmed);
+        }
+    }
+
+    #[test]
+    fn phrase_only_stop_preserves_the_last_confirmed_nodes() {
+        let projects = sample_projects();
+        let mut graph = NodeGraphView::new();
+        let idle = LiveAudienceSummary::default();
+        graph.begin_stop(&projects, &LiveAudienceSummary { listening_live: true, ..Default::default() });
+        graph.observe_stop(false, Some((1, true)), &idle);
+        let phrase = LiveAudienceSummary { recording_phrase: true, ..Default::default() };
+        graph.begin_stop(&projects, &phrase);
+        assert!(graph.stop_pending);
+        graph.observe_stop(false, Some((2, true)), &idle);
+        assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
+    }
+
+    #[test]
     fn a_second_stop_during_manual_chat_keeps_the_original_switches() {
         let projects = sample_projects();
         let mut graph = NodeGraphView::new();
@@ -3300,11 +3669,11 @@ pub(crate) mod tests {
             manual_chat_live: true, listening_live: true, ..Default::default()
         };
         graph.begin_stop(&projects, &audience);
-        graph.observe_stop(false, Some((1, true)), true);
+        graph.observe_stop(false, Some((1, true)), &audience);
         assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
         audience.listening_live = false;
         graph.begin_stop(&projects, &audience);
-        graph.observe_stop(false, Some((2, true)), false);
+        graph.observe_stop(false, Some((2, true)), &LiveAudienceSummary::default());
         assert!(graph.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.speaker"));
     }
 

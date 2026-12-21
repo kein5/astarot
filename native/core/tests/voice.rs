@@ -455,6 +455,29 @@ fn a_stop_cuts_the_speech_and_empties_the_queue_and_the_next_message_speaks() {
     run.ui.stop();
 }
 
+#[test]
+fn muting_local_speech_removes_the_speaker_destination_but_keeps_tts_on() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+    let answer = run.settings(json!({
+        "mode": "original", "output_device": "Windows WASAPI: Speakers", "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.enable()["status"], 200);
+    let routes = || run.ui.backend.core().voice_output_routes();
+    assert_eq!(routes(), (false, true));
+    run.ui.ok("/run/mute_voice", None);
+    eventually("local speech muted", || run.status()["muted"] == true);
+    assert_eq!(run.status()["tts_enabled"], true);
+    assert_eq!(routes(), (false, false));
+    // The bus goes silent before the route accepts a resume.
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the local mute", || route()["phase"] == "muted", || route().to_string());
+    run.ui.ok("/run/resume_voice", None);
+    eventually("speaker destination restored", || routes() == (false, true));
+    run.ui.stop();
+}
+
 // CT-21 (docs/spec/contracts.md): a stop leaves the mute as it was, off or on, and TTS on.
 #[test]
 fn a_stop_of_the_speech_leaves_the_mute_as_it_was() {
