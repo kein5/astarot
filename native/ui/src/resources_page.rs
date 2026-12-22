@@ -2348,6 +2348,63 @@ mod tests {
         assert!(!graph.preview_over_limit);
     }
 
+    /// What pointing `x` px into an 800 px bar for 8 GiB says of `segments`.
+    fn pointed_at(x: f32, segments: &[(&str, u64)]) -> Option<String> {
+        let segments: Vec<_> = segments
+            .iter()
+            .map(|&(label, bytes)| BarSegment {
+                label: label.into(),
+                bytes,
+                color: SegalTheme::default().palette.primary,
+                style: SegmentStyle::Solid,
+            })
+            .collect();
+        hit_test_segment(x, 800.0, (8 * GIB) as f64, &segments, 8 * GIB)
+    }
+
+    #[test]
+    fn pointing_at_a_bar_names_the_segment_there_with_its_amount_and_share() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 200, 100 and 50 px, and nothing after them.
+        let bar = [("Speech", 2 * GIB), ("App", GIB), ("Other", 512 * MIB)];
+        for (from, to, said) in [
+            (1.0, 199.0, Some("Speech: 2.0 GB (25% of 8.0 GB)")),
+            (201.0, 299.0, Some("App: 1.0 GB (13% of 8.0 GB)")),
+            (301.0, 349.0, Some("Other: 512 MB (6% of 8.0 GB)")),
+            (351.0, 799.0, None),
+        ] {
+            for x in [from, to] {
+                assert_eq!(pointed_at(x, &bar).as_deref(), said, "{x} px");
+            }
+        }
+        assert_eq!(pointed_at(1.0, &[]), None);
+    }
+
+    #[test]
+    fn a_thin_segment_can_be_pointed_at_and_one_past_the_end_is_cut_there() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        // 1 MiB is a tenth of a pixel. It takes up 2 px, and the next one starts after it.
+        let thin = [("Thin", MIB), ("App", GIB)];
+        for (x, said) in [
+            (1.5, Some("Thin: 1 MB (0% of 8.0 GB)")),
+            (2.5, Some("App: 1.0 GB (13% of 8.0 GB)")),
+            (101.5, Some("App: 1.0 GB (13% of 8.0 GB)")),
+            (102.5, None),
+        ] {
+            assert_eq!(pointed_at(x, &thin).as_deref(), said, "{x} px");
+        }
+        // An estimate can add up to more than the memory. The words keep the full amount.
+        let over = [("Speech", 6 * GIB), ("App", 4 * GIB)];
+        for (x, said) in [
+            (599.0, Some("Speech: 6.0 GB (75% of 8.0 GB)")),
+            (601.0, Some("App: 4.0 GB (50% of 8.0 GB)")),
+            (799.0, Some("App: 4.0 GB (50% of 8.0 GB)")),
+            (803.0, None),
+        ] {
+            assert_eq!(pointed_at(x, &over).as_deref(), said, "{x} px");
+        }
+    }
+
     #[test]
     fn delayed_readings_and_assessments_do_not_survive_navigation() {
         let now = Instant::now();
