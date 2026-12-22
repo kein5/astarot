@@ -282,8 +282,7 @@ fn a_child_process_started_during_a_download_does_not_keep_its_connection() {
         let mut request = [0u8; 1024];
         let _ = stream.read(&mut request);
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab").unwrap();
-        // The client's end, or nothing for 5 seconds.
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The client's end, whenever it comes.
         let _ = ended.send(stream.read(&mut [0u8; 16]).map_err(|error| error.kind()));
     });
     let cancel = Cancel::new();
@@ -297,13 +296,16 @@ fn a_child_process_started_during_a_download_does_not_keep_its_connection() {
     assert_eq!(response.body.read_up_to(98).unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
     let stopped = Instant::now();
     drop(response);
-    let end = end.recv().unwrap();
+    // 5 seconds from the stop for the end to come. A child that is slow to start takes none of them.
+    let end = end.recv_timeout(Duration::from_secs(5));
     let waited = stopped.elapsed();
     let child_running = child.try_wait().unwrap().is_none();
     let _ = child.kill();
-    let _ = child.wait();
-    assert_eq!(end, Ok(0), "the connection did not end with the download after {waited:?}");
-    assert!(child_running, "the child exited before the connection ended, so nothing was checked");
+    // A child that exits on its own lets go of a connection it kept, and can still look running just
+    // after: only a child the kill ended was running when the connection ended.
+    let child_killed = !child.wait().unwrap().success();
+    assert_eq!(end, Ok(Ok(0)), "the connection did not end with the download after {waited:?}");
+    assert!(child_running && child_killed, "the child exited before the connection ended, so nothing was checked");
 }
 
 #[test]
