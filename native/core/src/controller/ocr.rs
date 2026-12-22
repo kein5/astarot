@@ -24,7 +24,7 @@ use astarot_ocr_runtime::detection::{RegionValue, Surface};
 use astarot_ocr_runtime::failure::{Clock, Log as OcrLog, MonotonicClock};
 use astarot_ocr_runtime::pipeline::{
     CaptureFactory, CaptureStatus, Detector, Message, OcrPipeline, PipelineCore, PipelineHandle, PipelineOptions, ReaderFactory,
-    RuntimeStatus, Settings, StartError,
+    Reading, RuntimeStatus, Settings, StartError,
 };
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -103,6 +103,8 @@ pub struct OcrMessage {
     pub language: Option<String>,
     /// The message's id in the log: `transcription-ocr-<segment id>`.
     pub id: String,
+    /// How long it took to read, where this look at the screen read it.
+    pub reading: Option<Reading>,
 }
 
 impl std::fmt::Debug for OcrMessage {
@@ -133,6 +135,7 @@ pub fn pipeline_delivery(core: &Arc<Core>, message: &OcrMessage, current: &Guard
         language: message.language.clone(),
         id: Some(message.id.clone()),
         asr_ms: None,
+        reading: message.reading,
     };
     core.deliver_transcription(super::messages::Source::Ocr, recognized, Some(Arc::clone(current)));
 }
@@ -274,6 +277,7 @@ impl Core {
             text: message.text.clone(),
             language: message.language.clone().filter(|l| !l.is_empty()),
             id: format!("transcription-ocr-{}", message.segment_id),
+            reading: message.reading,
         };
         (self.services().ocr.delivery)(self, &line, &current);
         current()

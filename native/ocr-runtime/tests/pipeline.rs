@@ -15,7 +15,7 @@ use astarot_ocr_runtime::failure::{Clock, Failure, Log};
 use astarot_ocr_runtime::languages::OcrModelSpec;
 use astarot_ocr_runtime::models::DETECTOR_FILE_NAME;
 use astarot_ocr_runtime::pipeline::{
-    crop_key, CaptureStatus, CaptureView, DedupCache, Detector, FrameSource, Message, OcrPipeline, PipelineCore, PipelineHandle, PipelineOptions, Reader, ReaderFactory, RecognitionCache, Settings,
+    crop_key, CaptureStatus, CaptureView, DedupCache, Detector, FrameSource, Message, OcrPipeline, PipelineCore, PipelineHandle, PipelineOptions, Reader, ReaderFactory, Reading, RecognitionCache, Settings,
     Shared, StartError, ENGINE_BACKOFF_THRESHOLD, RECOGNITION_REFRESH_SEC,
 };
 use astarot_ocr_runtime::text::{merge_words, similar, text_key};
@@ -207,6 +207,9 @@ struct Harness {
     clock: Arc<FakeClock>,
     logs: Arc<Logs>,
     received: Arc<Mutex<Vec<String>>>,
+    readings: Arc<Mutex<Vec<Option<Reading>>>>,
+    /// How long the message pipeline takes over each message.
+    delivery_takes: Arc<Mutex<f64>>,
     delivery: Arc<Mutex<Delivery>>,
     callbacks: Arc<AtomicUsize>,
     reader: Arc<FakeReader>,
@@ -224,12 +227,17 @@ impl Harness {
         clock.set(100.0);
         let logs = Arc::new(Logs::default());
         let received = Arc::new(Mutex::new(Vec::new()));
+        let readings = Arc::new(Mutex::new(Vec::new()));
+        let delivery_takes = Arc::new(Mutex::new(0.0));
         let delivery = Arc::new(Mutex::new(Delivery::Accept));
         let callbacks = Arc::new(AtomicUsize::new(0));
         let callback = {
             let (received, delivery, callbacks) = (received.clone(), delivery.clone(), callbacks.clone());
+            let (readings, takes, clock) = (readings.clone(), delivery_takes.clone(), clock.clone());
             Box::new(move |message: &Message| {
                 callbacks.fetch_add(1, Ordering::SeqCst);
+                readings.lock().unwrap().push(message.reading);
+                clock.advance(*takes.lock().unwrap());
                 match *delivery.lock().unwrap() {
                     Delivery::Accept => {
                         received.lock().unwrap().push(message.text.clone());
@@ -255,7 +263,7 @@ impl Harness {
         let reader = FakeReader::returning("hello world");
         core.set_reader(Some(reader.clone()));
         core.set_capture(Some(Box::new(FakeCapture(capture.clone()))));
-        Harness { clock, logs, received, delivery, callbacks, reader, capture, detector, opened, core }
+        Harness { clock, logs, received, readings, delivery_takes, delivery, callbacks, reader, capture, detector, opened, core }
     }
 
     fn tick_now(&mut self) -> Result<(), Failure> {
@@ -1154,6 +1162,35 @@ fn the_region_s_lines_are_regrouped_into_bubbles_and_each_is_delivered() {
     assert_eq!(h.core.counts.bubble, 2);
     assert_eq!(h.detector.lock().unwrap().calls, 0);
     assert_eq!(h.core.runtime_status().detector.as_deref(), Some("region"));
+}
+
+#[test]
+fn a_message_says_how_long_its_text_took_to_read_and_how_long_it_waited_for_the_one_before_it() {
+    let mut h = Harness::new();
+    h.core.set_detector(None);
+    let clock = h.clock.clone();
+    let lines = vec![line("first bubble", 0.0), line("second bubble", 40.0)];
+    h.reader.set(Box::new(move |_| {
+        clock.advance(0.25);
+        Ok(lines.clone())
+    }));
+    *h.delivery_takes.lock().unwrap() = 0.5;
+    h.tick_now().unwrap();
+    assert_eq!(h.received(), vec!["first bubble", "second bubble"]);
+    let readings = [Reading { took_ms: 250.0, waited_ms: 0.0 }, Reading { took_ms: 250.0, waited_ms: 500.0 }];
+    assert_eq!(*h.readings.lock().unwrap(), readings.map(Some), "both were in one crop, read once");
+}
+
+#[test]
+fn a_message_from_an_earlier_reading_does_not_say_how_long_it_took() {
+    let mut h = Harness::new();
+    *h.delivery.lock().unwrap() = Delivery::Reject;
+    h.tick_now().unwrap();
+    *h.delivery.lock().unwrap() = Delivery::Accept;
+    h.tick(0.75);
+    assert_eq!((h.reader.calls(), h.received()), (1, vec!["hello world".to_string()]));
+    let readings = h.readings.lock().unwrap().clone();
+    assert_eq!(readings.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false]);
 }
 
 #[test]

@@ -21,7 +21,7 @@ pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
 use super::messages::plan::DeliveryInputs;
 use super::messages::plan::node_values::{NodeValues, TextSource};
-use super::messages::{SpeechStage, SpokenMessage};
+use super::messages::{SpeechStage, SpokenMessage, Upstream};
 use super::resource_budget;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
@@ -565,15 +565,15 @@ impl Voice {
         options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure(crate::errors::Area::Tts, code)));
         options.converted_router = Some(Arc::new(ConvertedSpeechRouter::new(Arc::new(Speaker(direct.clone())))));
         let started = weak.clone();
-        options.on_first_audio = Some(Arc::new(move |event, timestamp, converted, asked| {
-            // The flow panel: when this message became audible, how long its synthesis took,
-            // and by which path.
+        options.on_first_audio = Some(Arc::new(move |event, start| {
+            // The flow panel: when this message became audible, how long it waited in the queue
+            // and its synthesis took, and by which path.
             if let Some(core) = started.upgrade() {
                 // The avatar link (#382): speech is heard now.
                 core.avatar_speech_heard();
                 if let Some(voice) = core.voice().cloned() {
-                    let conversion = if converted { voice.direct.health().round_trip_ms } else { None };
-                    voice.traces.speech_started(&event.event_id, timestamp, converted, conversion, Some(timestamp - asked));
+                    let conversion = if start.converted { voice.direct.health().round_trip_ms } else { None };
+                    voice.traces.speech_started(&event.event_id, start, conversion);
                 }
             }
         }));
@@ -2439,45 +2439,56 @@ impl Core {
 
     // ------------------------------------------------------------ the flow panel
 
-    /// Begins a message's trace (`_beginIoTrace`): the microphone's and typed chat.
-    /// The flow panel's trace of a message (`_beginIoTrace`). A realtime microphone final is
-    /// timed from when it arrived (`received_ns`), with its wait before the message pipeline
-    /// took it; a recorder's from the start of its recognition (`asr_ms`).
+    /// Begins a message's trace (`_beginIoTrace`). A realtime final is timed from when it arrived,
+    /// with its wait before the message pipeline took it; a recorder's line from the start of its
+    /// recognition; a line of the chat from the start of its reading.
     pub(crate) fn io_trace_begin(
         &self,
         kind: &str,
         message: &str,
         id: Option<&str>,
         started_ns: i64,
-        asr_ms: Option<u64>,
-        received_ns: Option<i64>,
+        upstream: Upstream,
     ) -> Option<Arc<IoTrace>> {
         let voice = self.voice()?;
         #[cfg(test)]
         self.received_by("trace");
         let trace_id = id.map(str::to_owned).unwrap_or_else(uuid_text);
-        match kind {
-            "chat" => Some(voice.traces.begin(&trace_id, "chat", message, "send", started_ns)),
-            "mic" => Some(match (received_ns.filter(|received| (1..=started_ns).contains(received)), asr_ms) {
-                (Some(received), _) => {
-                    let trace = voice.traces.begin(&trace_id, "voice", message, "final", received);
-                    trace.stage("wait", Some((started_ns - received) as f64 / 1e6));
-                    trace
-                }
-                (None, Some(asr)) => {
-                    let trace = voice.traces.begin(&trace_id, "voice", message, "recognition", started_ns - (asr as i64) * 1_000_000);
-                    trace.stage("recognition", Some(asr as f64));
-                    trace
-                }
-                (None, None) => voice.traces.begin(&trace_id, "voice", message, "received", started_ns),
-            }),
-            _ => None,
-        }
+        let input = match kind {
+            "chat" => "chat",
+            "mic" => "voice",
+            "speaker" => "speaker",
+            "ocr" => "ocr",
+            _ => return None,
+        };
+        let begin = |origin, before_ms: f64| voice.traces.begin(&trace_id, input, message, origin, started_ns - (before_ms * 1e6) as i64);
+        Some(match upstream {
+            _ if kind == "chat" => begin("send", 0.),
+            Upstream::Final { received_ns } if (1..=started_ns).contains(&received_ns) => {
+                let waited = (started_ns - received_ns) as f64 / 1e6;
+                let trace = begin("final", waited);
+                trace.stage("wait", Some(waited));
+                trace
+            }
+            Upstream::Recognized { ms } => {
+                let trace = begin("recognition", ms as f64);
+                trace.stage("recognition", Some(ms as f64));
+                trace
+            }
+            Upstream::Read(reading) => {
+                let trace = begin("reading", reading.took_ms + reading.waited_ms);
+                trace.stage("reading", Some(reading.took_ms));
+                trace.stage("wait", Some(reading.waited_ms));
+                trace
+            }
+            Upstream::Final { .. } | Upstream::Unknown => begin("received", 0.),
+        })
     }
 
-    /// The chatbox's outcome on a trace: sent, superseded, or off.
+    /// The chatbox's outcome on a trace: sent, superseded, or off. What others said goes there
+    /// only where the user asked for it, so that it is off is not told.
     pub(crate) fn io_trace_chatbox(trace: Option<&Arc<IoTrace>>, sent: Option<bool>) {
-        if let Some(trace) = trace {
+        if let Some(trace) = trace.filter(|trace| sent.is_some() || trace.own()) {
             let state = match sent {
                 Some(true) => "sent",
                 Some(false) => "superseded",

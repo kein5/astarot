@@ -3449,6 +3449,7 @@ io_flow:
             failed: "VRAMの使用量を読めませんでした。"
     stage:
         recognition: "音声認識"
+        reading: "文字の読み取り"
         wait: "待ち"
         translate: "翻訳"
         deliver: "出力へ渡す"
@@ -3492,6 +3493,7 @@ io_flow:
     origin:
         final: "音声認識の確定からの時間です。話し終えた時刻はアプリにはわかりません。"
         recognition: "音声認識を始めてからの時間です"
+        reading: "文字の読み取りを始めてからの時間です"
         received: "認識した文を受け取ってからの時間です"
         send: "送信を受け付けてからの時間です"
     state:
@@ -5115,6 +5117,7 @@ node_graph:
         time_origin:
             final: "音声認識の確定から"
             recognition: "音声認識の開始から"
+            reading: "文字の読み取りの開始から"
             received: "認識した文の受け取りから"
             send: "送信の受け付けから"
         time_sent: "{{time}} で送信"

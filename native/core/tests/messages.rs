@@ -415,7 +415,7 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
     let mark = run.ui.lines().len();
     let read =
-        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), asr_ms: None };
+        Recognized { text: "hello".into(), language: None, id: Some("transcription-ocr-7".into()), ..Recognized::default() };
     assert!(core.deliver_transcription(Source::Ocr, read, None));
     let pushed = run.ui.wait_endpoint(mark, "/run/transcription_ocr_message");
     assert_eq!(pushed["result"]["id"], "transcription-ocr-7");

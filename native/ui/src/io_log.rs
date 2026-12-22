@@ -9,9 +9,9 @@
 //! - A realtime line comes in steps on `/run/realtime_caption`: its final text, then its
 //!   translations, then its outcome. The steps share a connection and an item. The text while
 //!   someone speaks is no entry.
-//! - `/run/io_trace` says where a line of the microphone or of the message box went, and when. Typed
-//!   text and its translations are known from it alone. Speech that starts later sends the trace
-//!   again.
+//! - `/run/io_trace` says how long each step of a line took, and where one of the microphone or of
+//!   the message box went. Typed text and its translations are known from it alone. Speech that
+//!   starts later sends the trace again.
 //! - `/run/word_filter` says which line the word filter took. Of a recorder's line and one read in
 //!   the chat it is all there is.
 //!
@@ -522,7 +522,8 @@ impl IoLog {
         entry.line = Some(line);
     }
 
-    /// Where a line of the user's own went. A recorder's line has no id, and is told by its text.
+    /// The times of a line, and where one of the user's own went. A recorder's line has no id, and is
+    /// told by its text.
     fn traced(&mut self, result: &Value, at: &LocalTime) {
         let Some(trace) = Trace::parse(result) else { return };
         if let Some(entry) = self.of_line(trace.id()) {
@@ -531,7 +532,12 @@ impl IoLog {
             }
             return;
         }
-        let kind = if trace.input() == Input::Voice { Kind::Mic } else { Kind::Typed };
+        let kind = match trace.input() {
+            Input::Voice => Kind::Mic,
+            Input::Chat => Kind::Typed,
+            Input::Speaker => Kind::Heard,
+            Input::Ocr => Kind::Read,
+        };
         // A realtime line, timed from its final text, has an id. A line held for the user to check
         // went nowhere, so no trace is of it.
         let recorder = result["origin"] != "final";
@@ -548,7 +554,8 @@ impl IoLog {
             entry.trace = Some(trace);
             return;
         }
-        if trace.text().trim().is_empty() {
+        // What others said comes whole before its times: one that is gone is not listed again.
+        if trace.text().trim().is_empty() || !trace.input().own() {
             return;
         }
         let entry = self.add(kind, trace.text(), at.clone());
@@ -814,6 +821,25 @@ mod tests {
             step("outcome", "1", json!({ "outcome": "delivered", "reason": "vrchat_off" })),
         ]);
         assert_eq!(mark(&log, 0), Some(("送信オフ".into(), Tone::Plain)));
+    }
+
+    #[test]
+    fn what_others_said_and_wrote_takes_its_times() {
+        let mut log = IoLog::default();
+        let whole = |id: Value, text: &str| json!({ "id": id, "original": { "message": text }, "translations": [{ "message": "やあ" }] });
+        heard(&mut log, &[
+            step("final", "1", json!({ "source": "speaker", "text": "Hello" })),
+            trace("c1:1", "speaker", "Hello", json!({})),
+            // A recorder's line has no id.
+            ("/run/transcription_receive_speaker_message", whole(json!(null), "Hey")),
+            trace("a", "speaker", "Hey", json!({})),
+            ("/run/transcription_ocr_message", whole(json!("transcription-ocr-1"), "Hi")),
+            trace("transcription-ocr-1", "ocr", "Hi", json!({})),
+            // Its line gave way to newer ones.
+            trace("transcription-ocr-0", "ocr", "Earlier", json!({})),
+        ]);
+        let timed: Vec<_> = log.entries().iter().map(|entry| (entry.kind, entry.text.as_str(), entry.trace.as_ref().and_then(Trace::measured))).collect();
+        assert_eq!(timed, [(Kind::Heard, "Hello", Some(4)), (Kind::Heard, "Hey", Some(4)), (Kind::Read, "Hi", Some(4))]);
     }
 
     #[test]

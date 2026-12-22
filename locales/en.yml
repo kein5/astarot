@@ -3459,6 +3459,7 @@ io_flow:
             failed: "Could not read the VRAM in use."
     stage:
         recognition: "Speech recognition"
+        reading: "Reading the text"
         wait: "Waiting"
         translate: "Translation"
         deliver: "Handing to outputs"
@@ -3500,8 +3501,9 @@ io_flow:
         tts_off: "Text to speech (TTS) is off"
         muted: "Muted"
     origin:
-        final: "Counted from the final recognition result. The app does not know when you stopped speaking."
+        final: "Counted from the final recognition result. The app does not know when the speech ended."
         recognition: "Counted from the start of speech recognition"
+        reading: "Counted from when reading the text began"
         received: "Counted from when the recognized text arrived"
         send: "Counted from when the chat was accepted"
     state:
@@ -5129,6 +5131,7 @@ node_graph:
         time_origin:
             final: "from the final recognition result"
             recognition: "from the start of speech recognition"
+            reading: "from when reading the text began"
             received: "from when the recognized text arrived"
             send: "from when the chat was accepted"
         time_sent: "sent at {{time}}"
