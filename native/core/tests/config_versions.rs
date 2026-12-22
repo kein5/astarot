@@ -266,6 +266,47 @@ fn a_saved_file_keeps_its_recognition_server_and_a_new_install_takes_the_bundled
     config.close();
 }
 
+// CT-18 (docs/spec/contracts.md): settings with no valid value for the key start with sending to
+// the chatbox off, and a saved choice is read as it is.
+#[test]
+fn sending_to_the_chatbox_starts_off_and_a_saved_choice_is_kept() {
+    // Settings that say nothing about sending to VRChat's chatbox read as off: a new install, a
+    // file that could not be read, a file without the key and a value that is not a switch. A
+    // saved switch is read as it is, so an update turns it off for no one who had it on.
+    let cases: [(Option<&str>, bool); 8] = [
+        (None, false),
+        (Some("{}"), false),
+        (Some("{not json"), false),
+        (Some(r#"{"UI_LANGUAGE": "ja"}"#), false),
+        (Some(r#"{"SEND_MESSAGE_TO_VRC": "true"}"#), false),
+        (Some(r#"{"SEND_MESSAGE_TO_VRC": 1}"#), false),
+        (Some(r#"{"SEND_MESSAGE_TO_VRC": false}"#), false),
+        (Some(r#"{"SEND_MESSAGE_TO_VRC": true}"#), true),
+    ];
+    for (file, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(text) = file {
+            std::fs::write(dir.path().join("config.json"), text).unwrap();
+        }
+        let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+        assert_eq!(config.get("SEND_MESSAGE_TO_VRC"), want, "{file:?}");
+        assert_eq!(read(dir.path())["SEND_MESSAGE_TO_VRC"], want, "{file:?}: the file says what holds");
+        config.close();
+    }
+
+    // Turned on here, it is on at the next start too.
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+    assert_eq!(config.get("SEND_MESSAGE_TO_VRC"), false);
+    config.set("SEND_MESSAGE_TO_VRC", json!(true)).unwrap();
+    config.save_now();
+    config.close();
+    drop(config);
+    let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+    assert_eq!(config.get("SEND_MESSAGE_TO_VRC"), true, "the choice made here stays");
+    config.close();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_others_may_read_is_written_at_start_for_the_owner_only() {

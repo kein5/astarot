@@ -1302,7 +1302,8 @@ mod handover {
         capture.set_default(Source::Mic, Some("mic"));
         let mut setup = Setup {
             platform,
-            saved: Some(json!({"SELECTED_TRANSCRIPTION_ENGINE": "Groq_Whisper", "OSC_IP_ADDRESS": ip, "OSC_PORT": chatbox.local_addr().unwrap().port(), "REALTIME_ASR_SETTINGS": {
+            // The user has turned sending to the chatbox on: the finals are counted there.
+            saved: Some(json!({"SELECTED_TRANSCRIPTION_ENGINE": "Groq_Whisper", "OSC_IP_ADDRESS": ip, "OSC_PORT": chatbox.local_addr().unwrap().port(), "SEND_MESSAGE_TO_VRC": true, "REALTIME_ASR_SETTINGS": {
                 "version": 1, "server": "external", "base_url": asr.base(), "model": "haas-ja",
                 "mic": {"language": "ja", "follow_default": true}
             }})),

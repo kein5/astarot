@@ -52,7 +52,19 @@ fn start_with(saved: Value, lists: astarot_audio_routing::snapshot::RawLists) ->
 }
 
 /// [`start_with`], with `stop_wait` for how long turning a recorder off waits for its engine.
-fn start_waiting(saved: Value, lists: astarot_audio_routing::snapshot::RawLists, stop_wait: Duration) -> Run {
+///
+/// The user has turned "Send message to VRChat" on, unless `saved` says otherwise: what stays off
+/// the chatbox in these tests is held back by something else. [`start_as_saved`] leaves the switch
+/// as a new install has it.
+fn start_waiting(mut saved: Value, lists: astarot_audio_routing::snapshot::RawLists, stop_wait: Duration) -> Run {
+    if saved.get("SEND_MESSAGE_TO_VRC").is_none() {
+        saved["SEND_MESSAGE_TO_VRC"] = json!(true);
+    }
+    start_as_saved(saved, lists, stop_wait)
+}
+
+/// As [`start_waiting`], with nothing added to `saved` about sending to the chatbox.
+fn start_as_saved(saved: Value, lists: astarot_audio_routing::snapshot::RawLists, stop_wait: Duration) -> Run {
     let asr = FakeAsr::start();
     let capture = FakeCapture::new();
     let audio = FakeAudio::with(lists);
@@ -178,6 +190,37 @@ fn a_recognised_utterance_reaches_the_ui_the_chatbox_and_the_log_but_not_the_dia
     let log = run.process_log();
     assert!(!log.contains("[latency][mic]") && !log.contains("[ASR-stats]"), "{log}");
     assert!(!log.contains("こんにちは"), "recognised text reached process.log");
+    run.ui.stop();
+}
+
+// CT-18 (docs/spec/contracts.md): the settings screen's Start turns `transcription_send` on and
+// asks for nothing else, so "Send message to VRChat" is what stands between a new install and the
+// chatbox. It starts off.
+#[test]
+fn starting_recognition_on_a_new_install_sends_nothing_to_the_chatbox_until_sending_is_turned_on() {
+    let run = start_as_saved(cloud(), devices(), astarot_transcription::recorder::STOP_WAIT);
+    assert_eq!(run.ui.ok("/get/data/send_message_to_vrc", None), false);
+    // The routes under the switch are on, as a new install has them: the switch alone holds.
+    assert_eq!(run.ui.ok("/get/data/route_switches", None)["mic_chatbox"], json!({ "on": true, "translate": true }));
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
+    // The line is shown, and its row says a setting kept it from VRChat.
+    assert_eq!(run.heard(mark, "/run/transcription_send_mic_message")["result"], json!({
+        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "vrchat_off",
+    }));
+    run.ui.wait_from(mark, "the flow panel's trace", |l| l["endpoint"] == "/run/io_trace" && l["result"]["input"] == "voice");
+
+    // The user turns sending on. The first text the chatbox gets is the line heard after that:
+    // the one before it was never sent.
+    assert_eq!(run.ui.ok("/set/enable/send_message_to_vrc", None), true);
+    *run.asr.behaviour.text.lock().unwrap() = "おはよう".into();
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
+    let message = run.heard(mark, "/run/transcription_send_mic_message")["result"].clone();
+    assert_eq!(message["original"]["message"], "おはよう");
+    assert!(message.get("delivery_reason").is_none(), "{message}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("おはよう"));
     run.ui.stop();
 }
 
