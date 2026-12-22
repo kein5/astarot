@@ -337,7 +337,7 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
 
 ## Checking UI text and translations
 
-Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. Linux CI checks translations against the Segal revision pinned in Cargo.toml. The four old frontend checks run only on test fixtures.
+Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. The check for untranslated strings also reads the UI kit in `native/segal-cpui`. The four old frontend checks run only on test fixtures.
 
 ## Checking prose (docs/writing)
 
@@ -882,7 +882,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 
 ## UIの文言と翻訳の検査
 
-`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。Linux の CI は Cargo.toml で固定した Segal の翻訳も確認します。旧画面専用の検査4件は試験用の入力だけに適用します。
+`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。未翻訳の文字列の検査は、画面の部品のキット（`native/segal-cpui`）のソースも対象にします。旧画面専用の検査4件は試験用の入力だけに適用します。
 
 ## 文章の検査（docs/writing）
 
