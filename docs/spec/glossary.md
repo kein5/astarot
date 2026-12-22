@@ -2,7 +2,7 @@
 
 [日本語版](#用語集日本語版)
 
-> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes). Where the last column gives a path in that UI's folder or a React hook, the name is from 0.8.x.
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes). Where the last column gives a path in that UI's folder or a React hook, the name is from 0.8.x.
 
 Words used in the specification and the code. Names shown on screen follow `locales/en.yml`, under the same keys that the Japanese version takes from `locales/ja.yml`.
 
@@ -30,10 +30,10 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | First-run setup | The dialog that prepares the models of the features chosen, with one consent for their downloads (#557). It opens by itself once on a new install and from "Open First-run setup" on the first screen. The UI and the user guide call it by this name in English (#1606, decided on 2026-11-30) | `first_run_setup`, `FirstRunSetupController` |
 | Mic input, Listening | What is captioned: your voice from the microphone, and the sound you hear. The main switches use these names, and so do the settings of each source (#1519) | `transcription_send`, `transcription_receive` |
 | Microphone, Speaker | The devices: chosen on the Device page, and for the realtime captions on the speech recognition page (#1519) | `mic_*`, `speaker_*` |
-| VR UI | The wrist launcher and windows you operate inside VR | `vr_panel` |
+| VR UI | Up to 0.9.0, the wrist launcher and windows you operated inside VR. It was removed to be rebuilt | `vr_panel` |
 | Quick Chat | An input-only window that opens with a hotkey | `quick_chat` |
 | Avatar parameters | An experimental feature: the values ASTAROT sends the user's own avatar over OSC and hears from its menu's toggles (#382) | `AVATAR_PARAMETERS`, `controller/avatar.rs` |
-| Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the hexagram overlay's control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
+| Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
 | Proxy conversation | An experimental feature of Talk AI: while a session is open, the talk AI answers people around the user who call the user by name, through the user's speech into the virtual microphone (#980, #1563) | `talk_ai_proxy`, `TALK_AI_PROXY_*`, `controller/talk_ai/proxy.rs`, `native/talk-ai/src/proxy/` |
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `native/adapters/src/osc/` (`tinyoscquery` up to 0.5) |
 | VRC mic mute sync | The feature that excludes speech recorded during VRChat mute even when recognition finishes after unmute | `vrc_mic_mute_sync` |
@@ -44,7 +44,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Applied, running | The workflow that decides the routes now, and whether an input or output of it works | `select_project`, `running_workflow` |
 | Stop all | Stops the routes, translation, downloads and the speech servers ASTAROT started, and reports whether each has stopped | `stop_workflow_targets`, `StopReport` |
 | Plugin | A program the user registered on this PC, which receives final text from a workflow ([Final text plugins](external-interfaces.md#final-text-plugins)) | `core.plugin`, `plugins/` |
-| Control panel | The small window with the feature switches, the input field and the state of the applied workflow. The tray and the hexagram open it | `native/ui/src/panel.rs` |
+| Control panel | The small window with the feature switches, the input field and the state of the applied workflow. The tray opens it | `native/ui/src/panel.rs` |
 | Resources | The page with the memory in use and the memory the choices are expected to need | `native/ui/src/resources_page.rs` |
 | Talk AI | The feature for a spoken conversation with a realtime AI service or a local server (UC-23) | `talk_ai`, `native/talk-ai` |
 
@@ -52,7 +52,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 
 # 用語集（日本語版）
 
-> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。右端の列のうち、そのUIのフォルダーのパスとReactのフックは、0.8.xの名前である。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。右端の列のうち、そのUIのフォルダーのパスとReactのフックは、0.8.xの名前である。
 
 仕様書とコードで使う言葉。画面の名前は`locales/ja.yml`に合わせる。
 
@@ -80,10 +80,10 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 初期設定 | 選んだ機能のモデルを、ダウンロードへの1回の同意で準備するダイアログ（#557）。新しく入れたときに1回だけ自分で開き、そのあとは最初の画面の「初期設定を開く」から開く。英語の画面とマニュアルでは「First-run setup」と呼ぶ（#1606、2026-11-30の決定） | `first_run_setup`、`FirstRunSetupController` |
 | マイク入力、聞き取り | 字幕にするもの。マイクからの自分の声と、聞こえている音。メイン画面のスイッチの名前で、入力ごとの設定もこの名前で呼ぶ（#1519） | `transcription_send`、`transcription_receive` |
 | マイク、スピーカー | 機器。「デバイス」のページと、音声認識のページのリアルタイム字幕で選ぶ（#1519） | `mic_*`、`speaker_*` |
-| VR UI | VRの中で操作する手首のランチャーとウィンドウ | `vr_panel` |
+| VR UI | 0.9.0まであった、VRの中で操作する手首のランチャーとウィンドウ。作り直すために外した | `vr_panel` |
 | チャット入力の小窓 | ホットキーで開く入力専用のウィンドウ | `quick_chat` |
 | アバターのパラメーター | 実験的機能。ASTAROTがOSCで自分のアバターに送り、そのメニューのトグルから受け取る値（#382） | `AVATAR_PARAMETERS`、`controller/avatar.rs` |
-| 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
+| 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーかコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
 | 代理会話 | おしゃべりAIの実験的機能。セッションが開いている間、利用者の名前を呼んだ周りの人に、おしゃべりAIが利用者の読み上げで仮想マイクへ答える（#980、#1563） | `talk_ai_proxy`、`TALK_AI_PROXY_*`、`controller/talk_ai/proxy.rs`、`native/talk-ai/src/proxy/` |
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `native/adapters/src/osc/`（0.5までは`tinyoscquery`） |
 | VRCマイクミュート同期 | VRChatでミュート中に録ったマイク音声の認識結果を、解除後に届いても送らない機能 | `vrc_mic_mute_sync` |
@@ -94,6 +94,6 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 適用中、動作中 | 今の経路を決めているワークフローと、その入力か出力が動いているか | `select_project`、`running_workflow` |
 | すべて停止 | 経路、翻訳、ダウンロード、ASTAROTが起動した音声サーバーを止め、それぞれ止まったかを知らせる | `stop_workflow_targets`、`StopReport` |
 | プラグイン | 利用者がそのPCに登録したプログラム。ワークフローから確定した文を受け取る（[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)） | `core.plugin`、`plugins/` |
-| 操作パネル | 機能のスイッチ、入力欄、適用中のワークフローの状態を出す小さなウィンドウ。トレイと六芒星から開く。コントロールパネルとも呼ぶ | `native/ui/src/panel.rs` |
+| 操作パネル | 機能のスイッチ、入力欄、適用中のワークフローの状態を出す小さなウィンドウ。トレイから開く。コントロールパネルとも呼ぶ | `native/ui/src/panel.rs` |
 | リソース | 使用中のメモリと、設定で選んだものが使う見込みのメモリを出すページ | `native/ui/src/resources_page.rs` |
 | おしゃべりAI | リアルタイムのAIサービスかローカルサーバーと、声で会話する機能（UC-23） | `talk_ai`、`native/talk-ai` |

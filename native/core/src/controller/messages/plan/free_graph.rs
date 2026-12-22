@@ -250,7 +250,7 @@ impl NodeConfigSummary {
             irodori_model: tts_profile.model.clone(),
             irodori_device: tts_profile.device.clone(),
             tts_engine: voice.speech.japanese_engine,
-            caption_vr: overlay.small_log || overlay.large_log || overlay.vr_panel,
+            caption_vr: overlay.small_log || overlay.large_log,
             caption_desktop: overlay.desktop,
             caption_multiline: overlay.large_log,
             osc_port: adapters.osc_port,

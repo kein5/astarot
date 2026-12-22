@@ -3,8 +3,7 @@
 //! A bitmap selected into a device context belongs to it until another object is selected in its
 //! place: `GetDIBits` must not read it then, and `DeleteObject` cannot free it. [`SelectedObject`]
 //! selects an object and selects the one it replaced back when it is dropped, on every way out of
-//! the scope that holds it. `native/vr-overlay/src/gdi.rs` is the same guard for the VR panel's
-//! capture; the two crates share no Windows code.
+//! the scope that holds it.
 
 use windows::Win32::Graphics::Gdi::{HDC, HGDIOBJ, SelectObject};
 

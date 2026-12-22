@@ -734,7 +734,7 @@ fn the_overlay_and_speech_hooks_get_each_message_and_a_failure_is_reported() {
     run.ui.stop();
 }
 
-/// #1077: the VR panel's route switches of the chatbox. Each of the voice and typed chat has its
+/// #1077: the route switches of the chatbox. Each of the voice and typed chat has its
 /// own: off, its chatbox is not sent (said as sending to VRChat off); without its translation, the
 /// original goes alone. The other route is not touched, and the switches are saved.
 #[test]

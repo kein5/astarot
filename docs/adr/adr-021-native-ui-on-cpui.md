@@ -3,9 +3,10 @@ date: 2026-12-09
 status: accepted
 era: rust-core
 validity: current
+validity_note: 2（決定）の3のうち、VR UIの振る舞いを保つという部分だけは、ADR-027が変えた。ほかの決定は有効。
 implementation_status: partial
 implementation_checked: 2026-12-23
-implementation_note: 0.9.0からCPUI版だけを配布し、Tauri版はmainから削除した。Waylandのグローバルホットキーは0.9.0のあとにmainへ入った。VRでの経路の切り替え、デスクトップの会話ログ、音声認識辞書の編集は2026-12-23の時点でない。
+implementation_note: 0.9.0からCPUI版だけを配布し、Tauri版はmainから削除した。Waylandのグローバルホットキーは0.9.0のあとにmainへ入った。0.9.0のVR UI（VRのログ）は、作り直すために2026-12-23にmainから外した。VRでの経路の切り替え、デスクトップの会話ログ、音声認識辞書の編集は2026-12-23の時点でない。
 evidence:
   - docs/adr/adr-021-native-ui-on-cpui.md
   - docs/adr/adr-010-frontend-stack.md
@@ -15,7 +16,6 @@ evidence:
   - Cargo.lock
   - native/platform
   - native/ui
-  - native/ui-vr
   - native/overlay
   - native/i18n
   - native/app
@@ -52,6 +52,8 @@ This ADR applies to the app in this repository, ASTAROT. The premises at the tim
 > - **Missing in 0.9.0**: switching routes from the VR panel, hotkeys on a Wayland session, Talk AI, the conversation log on the desktop and the editor of the speech recognition dictionary. The release notes told people who use the Routes window to stay on 0.8.0.
 > - **Since then on `main`**: hotkeys on Wayland (PR #2269) and Talk AI (Issue #2197). The others were still missing on 2026-12-23.
 > - **Section 7**: 0.9.0 answered the first item, and the Tauri app was removed from `main` on 2026-12-13 (PR #2220). That also ended the move of its UI to TypeScript. The notes at the top of [ADR-016](adr-016-user-guide-site-on-rspress.md) and [ADR-017](adr-017-integration-tests-through-the-core.md) answer the second and third items. How the overlays are drawn is still open in Issue #1892.
+
+> **Decision note** (2026-12-23): [ADR-027](adr-027-remove-vr-ui-until-rebuilt.md) changed one part of section 2 (Decision), item 3: the app no longer keeps the behavior of the VR UI of 0.8.x and 0.9.0. The VR UI was removed and is to be rebuilt. The rest of item 3 still holds, for the rebuilt VR UI too.
 
 ## 1. Context
 
@@ -166,6 +168,8 @@ Status: 採用。保守担当者は 2026-12-05 に移行を決め、最初の段
 > - **0.9.0に欠けていたもの**：VRパネルでの経路の切り替え、Waylandのセッションでのホットキー、おしゃべりAI、デスクトップの会話ログ、音声認識の辞書の編集。経路のウィンドウを使う人には、リリースノートで0.8.0を使い続けるよう案内した。
 > - **そのあと`main`に入ったもの**：Waylandのホットキー（PR #2269）とおしゃべりAI（Issue #2197）。ほかは2026-12-23の時点でまだない。
 > - **7節**：1つめの項目は0.9.0で答えた。Tauriのアプリは2026-12-13に`main`から削除し（PR #2220）、そのUIのTypeScriptへの移行も終わりになった。2つめと3つめの項目には、[ADR-016](adr-016-user-guide-site-on-rspress.md)と[ADR-017](adr-017-integration-tests-through-the-core.md)の冒頭の注記が答えている。オーバーレイの描き方は、Issue #1892でまだ決まっていない。
+
+> **決定の注記**（2026-12-23）：[ADR-027](adr-027-remove-vr-ui-until-rebuilt.md) が、2（決定）の 3 の一部を変えた。0.8.x と 0.9.0 の VR UI の振る舞いは、もう保たない。VR UI は取り除き、作り直す。3 のほかの内容は、作り直した VR UI を含めて、いまも有効である。
 
 ## 1. Context（背景）
 

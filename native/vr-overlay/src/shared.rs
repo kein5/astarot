@@ -8,7 +8,7 @@
 //! [`src-python/models/openvr_session.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/openvr_session.py
 
 use crate::math::{Mat34, Mat4, Vec3};
-use crate::runtime::{ApplicationError, ControllerState, Device, Hand, Handle, Intersection, SceneApp, Session, TextureSlot, Vr, VrError};
+use crate::runtime::{ApplicationError, ControllerState, Device, Hand, Handle, Intersection, SceneApp, Session, Vr, VrError};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -91,10 +91,6 @@ impl Session for SharedSession {
     fn set_caption(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> {
         self.with(|s| s.set_caption(overlay, rgba, width, height))
     }
-    fn set_shared_texture(&mut self, slot: TextureSlot, overlays: &[Handle], bgra: &[u8], width: u32, height: u32, texture: (u32, u32))
-    -> Result<(u32, u32), VrError> {
-        self.with(|s| s.set_shared_texture(slot, overlays, bgra, width, height, texture))
-    }
     fn set_alpha(&mut self, overlay: Handle, alpha: f32) -> Result<(), VrError> {
         self.with(|s| s.set_alpha(overlay, alpha))
     }
@@ -106,9 +102,6 @@ impl Session for SharedSession {
     }
     fn set_sort_order(&mut self, overlay: Handle, order: u32) -> Result<(), VrError> {
         self.with(|s| s.set_sort_order(overlay, order))
-    }
-    fn set_texture_bounds(&mut self, overlay: Handle, bounds: [f32; 4]) -> Result<(), VrError> {
-        self.with(|s| s.set_texture_bounds(overlay, bounds))
     }
     fn set_transform_absolute(&mut self, overlay: Handle, pose: &Mat34) -> Result<(), VrError> {
         self.with(|s| s.set_transform_absolute(overlay, pose))
@@ -133,9 +126,6 @@ impl Session for SharedSession {
     }
     fn poses(&mut self) -> Vec<Option<Mat4>> {
         self.with(|s| s.poses())
-    }
-    fn headset_worn(&mut self) -> bool {
-        self.with(|s| s.headset_worn())
     }
     fn scene_application(&mut self) -> Result<Option<SceneApp>, VrError> {
         self.with(|s| s.scene_application())
@@ -265,7 +255,7 @@ mod tests {
         assert_eq!(session.tip_offset(2), Some(crate::math::IDENTITY));
         assert_eq!(fake.with(|s| s.controller_reads), 2);
         // A shown overlay one metre ahead is hit at its centre.
-        let handle = session.create_overlay("vrct.panel", "panel").unwrap();
+        let handle = session.create_overlay("vrct.log", "log").unwrap();
         let ahead = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -1.0]];
         session.set_transform_absolute(handle, &ahead).unwrap();
         session.set_width(handle, 0.5).unwrap();
@@ -273,8 +263,5 @@ mod tests {
         let hit = session.intersect(handle, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]).expect("hit");
         assert!((hit.distance - 1.0).abs() < 1e-9);
         assert!((hit.uv.0 - 0.5).abs() < 1e-9 && (hit.uv.1 - 0.5).abs() < 1e-9);
-        // The resize frame's texture slot reaches the runtime.
-        session.set_shared_texture(TextureSlot::Ghost, &[handle], &[0u8; 16], 2, 2, (2, 2)).unwrap();
-        assert_eq!(fake.with(|s| s.textures.get(&handle).map(|t| t.0)), Some(TextureSlot::Ghost));
     }
 }

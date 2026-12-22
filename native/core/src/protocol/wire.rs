@@ -29,8 +29,7 @@ pub struct Request {
 /// and the request in it, can tell this answer from the others.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReplyTo {
-    /// `Some("vr_panel")` when the main window relays a request of the VR panel, `Some("settings")`
-    /// for the settings window's (#1236).
+    /// `Some("settings")` for the settings window's (#1236).
     pub origin: Option<Value>,
     /// The UI's name for this one request, repeated unchanged (#1327): a string of at most
     /// `REQUEST_ID_MAX_LEN` bytes. Anything else is left out of the answer.

@@ -60,8 +60,7 @@ impl Default for Setup {
             raw: None,
             // The OSC link without mDNS: no test joins UDP 5353 on every interface. The
             // translation providers never leave this PC: a saved key is not sent anywhere. No
-            // audio device is listed or watched. No VR runtime: a SteamVR that does not run, and
-            // no VR panel page.
+            // audio device is listed or watched. No VR runtime: a SteamVR that does not run.
             services: Services::default().with(|s| {
                 s.adapters.osc = fake_osc::factory(false).0;
                 s.translation.transport = astarot_translation::http::loopback_only();
@@ -69,7 +68,6 @@ impl Default for Setup {
                 s.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
                 s.audio = fake_audio::FakeAudio::new().platform();
                 s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
-                s.vr.panel_surface = None;
                 s.vr.steamvr_poll = Duration::from_millis(20);
                 // No real microphone or speaker, and no recognition service beyond this PC.
                 s.transcription.capture = fake_capture::FakeCapture::new().factory();

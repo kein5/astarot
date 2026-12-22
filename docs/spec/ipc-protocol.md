@@ -2,7 +2,7 @@
 
 [日本語版](#ipcプロトコルuiと中核日本語版)
 
-> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens exchange messages with the core through `native/ui/src/core_link.rs`. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
 
@@ -47,13 +47,13 @@ flowchart LR
 |---|---|---|
 | `endpoint` | String | The endpoint requested |
 | `data` | String (optional) | The value passed through `JSON.stringify`, then encoded as Base64. Omitted in requests that have no value |
-| `origin` | String (optional) | Who the request is for: `vr_panel` for a request the main window relays for the VR panel (the core allows only its list), `settings` for the settings window's (set by the shell). Omitted for the main window's own |
+| `origin` | String (optional) | Who the request is for: `settings` for the settings window's (set by the shell). Omitted for the main window's own. The core refuses any other value with 403 `request_origin_refused` |
 | `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on every request something in the UI waits on (see "Requests in flight" below): the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`), language writes, and the reads and writes of a control held pending. A command nothing waits on has none. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
 
 - Each line holds one JSON object and ends with a newline (`src-ui/logics/common/ipcClient.ts`).
 - The core decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
 - An endpoint then reads the value as the Python handler did: `str(data)`, `int(data)` or `float(data)`, or its own shape. The rules for reading one value are in `native/core/src/protocol/` only (`coerce.rs` and the typed inputs of `input.rs`); a handler receives the value as its type.
-- The typed inputs of `input.rs` also read, field by field, the objects that the overlays' settings and the VR UI's window and layout messages take. A missing or unknown field refuses the object. What a field of the wrong type does is the endpoint's rule: the subtitle logs and the desktop captions keep that field's saved value, a VR UI window closes, and the other objects are refused.
+- The typed inputs of `input.rs` also read, field by field, the objects that the overlays' settings take. A missing or unknown field refuses the object. What a field of the wrong type does is the endpoint's rule: the subtitle logs and the desktop captions keep that field's saved value, and the other objects are refused.
 - The typed inputs also read the settings of the speech servers, the speech, the direct voice and realtime recognition. Each of these objects is read by its own normalization, which also reads it from `config.json`. An unknown field, or a field of the wrong type, refuses the object. A missing field keeps its saved value in the speech servers' settings (a profile's row field by field), the speech settings, the direct voice's settings and realtime recognition's settings (a source's row and the vocabulary field by field), so that a request changes only what it names (AR-07 in [Read-decide-write atomicity](atomicity.md)). In realtime recognition's settings, `null` sets a field back to its default where the settings take `null` (for example `silence_duration_ms` and `vad_threshold`). The `profile_order` that the Settings page sends back with the speech servers' settings is left out. In the direct voice's settings, the retired engine Seed-VC is refused before any other field is read. In realtime recognition's settings, the type of `start_server`, which the versions before #1396 saved, is checked, and the field is left out.
 - The typed inputs also read the fields that realtime recognition's other requests and the main transcription switches use. These requests do not read their other fields. A request that names a source (`/get/data/realtime_asr_endpoints`, `/run/start_realtime_asr`, `/run/stop_realtime_asr`) is refused unless it is an object whose `source` is `mic` or `speaker`. `/get/data/realtime_asr_models` answers with the models of Mic input's server when the request names no source. The generation of `/run/start_realtime_asr` is the `_realtime_generation` that the receiver stamps on it. The main switches read the `reason` that Settings gives (`settings_pause` to turn one off, `settings_resume` to turn it on again) and the stamped generation, and Mic input's ON also reads the stamped count of mute sync losses. Any other request to a main switch is a plain ON or OFF.
 - The typed inputs also read the requests of the speech servers, TTS and the voice changer: the start and stop of a bundled server (`/run/start_speech_server`, `/run/stop_speech_server`), TTS's switch (`/run/enable_tts`), the options of a model (`/get/data/tts_model_options`), the check of a speech engine (`/get/data/tts_engine_voices`), the start of the direct voice (`/run/start_direct_voice`), a voice audition (`/run/start_voice_audition`), and the setup of a runtime and its cancel (`/run/start_vc_runtime_setup`, `/run/cancel_vc_runtime_setup`). A missing or unknown field, a field of the wrong type, or a value out of its range refuses the request. There are two exceptions. The start of the direct voice does not read its other fields, and its generation is the `_direct_generation` that the receiver stamps on it. The check of in-app VOICEVOX (`voicevox_core`) does not read its `url`. In the setup of a runtime, the setup itself refuses a request without consent (`consent_required`) and an `id` or `version` that the catalog does not list (`vc_runtime_changed`).
@@ -128,9 +128,9 @@ A line that something in the UI waits on is a request in flight (#1327). That is
 
 The tracker is the only clock of these waits. A late answer settles nothing and goes to the receive routes as any other line. The control still knows its own line by the `request_id`, so a late refusal does not put back a write sent after it. Writes are never resent.
 
-A page that says sooner that an answer is late gives that shorter time with its request (`late` in `RequestOptions`), and the tracker's clock says when it has passed. It says so once, and only while the request still waits: not after its answer, a failed send or the session's stop. The request goes on waiting, and an answer that comes after that time is still taken. These pages say it this way: the audition and a saved phrase's recording (5 seconds), the stop (4 seconds), a model download command (10 seconds from that command's own send) and a form's save (5 seconds). A request that the VR UI hands to the main window is not waited on in the VR UI, so the VR UI never hears it.
+A page that says sooner that an answer is late gives that shorter time with its request (`late` in `RequestOptions`), and the tracker's clock says when it has passed. It says so once, and only while the request still waits: not after its answer, a failed send or the session's stop. The request goes on waiting, and an answer that comes after that time is still taken. These pages say it this way: the audition and a saved phrase's recording (5 seconds), the stop (4 seconds), a model download command (10 seconds from that command's own send) and a form's save (5 seconds).
 
-Timers that do not wait for the answer of one request stay where they are. The switches of the speech and of direct voice wait 5 seconds for the voice's state to show what was asked, and longer while a bundled speech server starts. Their answer can come before that: the stop of direct voice is answered at once and ends later. The VR UI's language screen waits 30 seconds for the main window it relays to, and Quick Chat waits 5 seconds for a Tauri command, which is not a request to the core.
+Timers that do not wait for the answer of one request stay where they are. The switches of the speech and of direct voice wait 5 seconds for the voice's state to show what was asked, and longer while a bundled speech server starts. Their answer can come before that: the stop of direct voice is answered at once and ends later. Quick Chat waits 5 seconds for a Tauri command, which is not a request to the core.
 
 ### Error body
 
@@ -358,7 +358,7 @@ Turning on Talk AI reveals the separate proxy switch under Experimental. Both sw
 
 # IPCプロトコル（UIと中核）（日本語版）
 
-> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して中核とやり取りします。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
 
@@ -403,13 +403,13 @@ flowchart LR
 |---|---|---|
 | `endpoint` | 文字列 | 要求するエンドポイント |
 | `data` | 文字列（省略可） | 値を`JSON.stringify`したものをBase64にした文字列。値がない要求では省略する |
-| `origin` | 文字列（省略可） | 要求の出どころ。メインウィンドウがVR UIの代わりに送る要求は`vr_panel`（中核はその一覧のものだけを受け付ける）、設定ウィンドウの要求は`settings`（シェルが付ける）。メインウィンドウ自身の要求では省略する |
+| `origin` | 文字列（省略可） | 要求の出どころ。設定ウィンドウの要求は`settings`（シェルが付ける）。メインウィンドウ自身の要求では省略する。ほかの値は、中核が403の`request_origin_refused`で断る |
 | `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、UIのどこかが応答を待つ要求に付ける（後述の「処理中の要求」）。呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）、言語の書き込み、待機中の制御の読み取りと書き込みが当たる。何も待たない命令には付けない。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
 
 - 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/ipcClient.ts`）。
 - 中核は`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
 - そのあと、エンドポイントはPythonのハンドラーと同じように値を読む（`str(data)`、`int(data)`、`float(data)`、またはエンドポイント自身の形）。1つの値を読む決まりは`native/core/src/protocol/`の中だけにある（`coerce.rs`と`input.rs`の型付きの入力）。ハンドラーは値をその型で受け取る。
-- オーバーレイの設定と、VR UIのウィンドウとレイアウトの知らせが受け取るオブジェクトも、`input.rs`の型付きの入力が項目ごとに読む。足りない項目か知らない項目があれば、そのオブジェクトを断る。型の違う項目をどう扱うかはエンドポイントの決まりで、字幕のログとデスクトップの字幕はその項目の保存した値を残し、VR UIのウィンドウは閉じ、ほかのオブジェクトは断る。
+- オーバーレイの設定が受け取るオブジェクトも、`input.rs`の型付きの入力が項目ごとに読む。足りない項目か知らない項目があれば、そのオブジェクトを断る。型の違う項目をどう扱うかはエンドポイントの決まりで、字幕のログとデスクトップの字幕はその項目の保存した値を残し、ほかのオブジェクトは断る。
 - 音声サーバー、読み上げ、直接音声、リアルタイム認識の設定も、型付きの入力が読む。これらのオブジェクトは、それぞれ自身の正規化で読む。`config.json`から読むときも同じ正規化を使う。知らない項目か型の違う項目があれば、そのオブジェクトを断る。足りない項目は、音声サーバーの設定（プロファイルの行は項目ごと）、読み上げの設定、直接音声の設定、リアルタイム認識の設定（音源の行と語彙は項目ごと）では保存した値を残し、要求は書いた項目だけを変える（[読み→判断→書き込みの原子性](atomicity.md#読み判断書き込みの原子性日本語版)のAR-07）。リアルタイム認識の設定では、設定が`null`を受け取る項目（たとえば`silence_duration_ms`と`vad_threshold`）を`null`にすると、その項目は既定の値に戻る。音声サーバーの設定と一緒に設定画面が送り返す`profile_order`は除く。直接音声の設定では、ほかの項目を読む前に、廃止したエンジンのSeed-VCを断る。リアルタイム認識の設定では、#1396より前の版が保存した`start_server`の型を確かめ、その項目は除く。
 - リアルタイム認識のほかの要求と、文字起こしのメインスイッチが使う項目も、型付きの入力が読む。これらの要求は、ほかの項目を読まない。音源を指定する要求（`/get/data/realtime_asr_endpoints`、`/run/start_realtime_asr`、`/run/stop_realtime_asr`）は、`source`が`mic`か`speaker`のオブジェクトでなければ断る。`/get/data/realtime_asr_models`は、音源の指定がない要求には、マイク入力のサーバーのモデルを返す。`/run/start_realtime_asr`の世代は、受信側が付ける`_realtime_generation`である。メインスイッチは、設定画面が渡す`reason`（オフにする`settings_pause`と、オンに戻す`settings_resume`）と、付けられた世代を読む。マイク入力のオンは、付けられたミュートの同期を失った回数も読む。それ以外のメインスイッチへの要求は、ふつうのオンかオフとして扱う。
 - 音声サーバー、読み上げ、ボイスチェンジャーの要求も、型付きの入力が読む。内蔵のサーバーの開始と停止（`/run/start_speech_server`、`/run/stop_speech_server`）、読み上げのスイッチ（`/run/enable_tts`）、モデルのオプション（`/get/data/tts_model_options`）、読み上げエンジンの確認（`/get/data/tts_engine_voices`）、直接音声の開始（`/run/start_direct_voice`）、試聴（`/run/start_voice_audition`）、実行環境の取得とその取り消し（`/run/start_vc_runtime_setup`、`/run/cancel_vc_runtime_setup`）である。足りない項目、知らない項目、型の違う項目、範囲の外の値があれば、その要求を断る。例外は2つある。直接音声の開始は、ほかの項目を読まず、世代は受信側が付ける`_direct_generation`である。アプリ内のVOICEVOX（`voicevox_core`）の確認は、`url`を読まない。実行環境の取得では、同意のない要求（`consent_required`）と、カタログにない`id`か`version`（`vc_runtime_changed`）を、取得の側が断る。
@@ -484,9 +484,9 @@ UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）�
 
 待ち時間を数えるのはこの追跡だけである。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。制御は自分の行を`request_id`でまだ覚えているので、遅れて届いた断りで、そのあとに送った書き込みを戻さない。書き込みは再送しない。
 
-応答が遅れていると早めに伝える画面は、その短い時間を要求と一緒に渡し（`RequestOptions`の`late`）、時間が過ぎたことは追跡の時計が知らせる。知らせは1回だけで、要求がまだ待っている間に限る。応答、送信の失敗、セッションの停止のあとには知らせない。要求はそのあとも待ち、その時間のあとに届いた応答も受け取る。この形で遅れを伝えるのは、試聴と定型文の録音（5秒）、停止（4秒）、モデルの取得の命令（その命令を送ってから10秒）、フォームの保存（5秒）である。VR UIがメインウィンドウへ渡す要求はVR UIでは待たないので、VR UIにこの知らせは来ない。
+応答が遅れていると早めに伝える画面は、その短い時間を要求と一緒に渡し（`RequestOptions`の`late`）、時間が過ぎたことは追跡の時計が知らせる。知らせは1回だけで、要求がまだ待っている間に限る。応答、送信の失敗、セッションの停止のあとには知らせない。要求はそのあとも待ち、その時間のあとに届いた応答も受け取る。この形で遅れを伝えるのは、試聴と定型文の録音（5秒）、停止（4秒）、モデルの取得の命令（その命令を送ってから10秒）、フォームの保存（5秒）である。
 
-1つの要求の応答を待つのではない時計は、もとの場所に残す。読み上げとダイレクトボイスのスイッチは、声の状態が求めた向きを示すまで5秒待ち、同梱の音声サーバーが起動している間はさらに待つ。応答はそれより先に来ることがある。ダイレクトボイスの停止はすぐに答え、あとで止まり終わる。VR UIの言語の画面は、中継先のメインウィンドウを30秒待つ。Quick Chatの5秒はTauriのコマンドを待つもので、中核への要求ではない。
+1つの要求の応答を待つのではない時計は、もとの場所に残す。読み上げとダイレクトボイスのスイッチは、声の状態が求めた向きを示すまで5秒待ち、同梱の音声サーバーが起動している間はさらに待つ。応答はそれより先に来ることがある。ダイレクトボイスの停止はすぐに答え、あとで止まり終わる。Quick Chatの5秒はTauriのコマンドを待つもので、中核への要求ではない。
 
 ### エラーの本体
 
