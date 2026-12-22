@@ -80,10 +80,10 @@ fn a_setting_this_version_does_not_know_is_written_back_as_it_was() {
 }
 
 #[test]
-fn the_settings_of_the_removed_local_whisper_are_not_written_back() {
-    // The local Whisper engine and its options went in #288: a saved file of that time still
-    // names them, and the migration leaves them out of the file (`lifecycle.rs`). They must not
-    // come back as unknown keys kept for a newer version.
+fn the_settings_of_removed_features_are_not_written_back() {
+    // The local Whisper engine and its options went in #288, and the hexagram's overlay after
+    // them: a saved file of that time still names their settings. They must not come back as
+    // unknown keys kept for a newer version.
     let retired = json!({
         "WHISPER_WEIGHT_TYPE": "small",
         "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE": { "device": "cpu", "device_index": 0 },
@@ -92,6 +92,13 @@ fn the_settings_of_the_removed_local_whisper_are_not_written_back() {
         "SPEAKER_NO_REPEAT_NGRAM_SIZE": 3,
         // The notice of the move to speech.cpp, retired in 0.6.0 (#288).
         "LOCAL_ASR_NOTICE_PENDING": true,
+        // The hexagram's overlay, on and moved away from its defaults.
+        "TRAY_COMPANION_HEXAGRAM": true,
+        "TRAY_COMPANION_EDGE": "left",
+        "TRAY_COMPANION_MONITOR": "DP-1",
+        "TRAY_COMPANION_WHEEL_HINT_SHOWN": true,
+        "TRAY_COMPANION_POSITION": "end",
+        "TRAY_COMPANION_ROTATION": 4,
     });
     assert_eq!(retired.as_object().unwrap().len(), RETIRED_KEYS.len());
     let known: Vec<&str> = astarot_core::config::schema::keys().iter().map(|key| key.name).collect();

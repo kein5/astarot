@@ -116,8 +116,8 @@ class SpecCatalogTests(unittest.TestCase):
             "b()": ("bool", "bool"),
             "plain(Ty::Num)": ("number", "number"),
             "int_in(0, 30)": ("int (0 to 30)", "int（0〜30）"),
-            'one_of("TRAY_COMPANION_EDGE_LIST")': ("str (one of `TRAY_COMPANION_EDGE_LIST`)",
-                                                   "str（`TRAY_COMPANION_EDGE_LIST`のどれか）"),
+            'one_of("SELECTABLE_UI_LANGUAGE_LIST")': ("str (one of `SELECTABLE_UI_LANGUAGE_LIST`)",
+                                                      "str（`SELECTABLE_UI_LANGUAGE_LIST`のどれか）"),
             'in_populated("SELECTABLE_OPENAI_MODEL_LIST")': (
                 "str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty)",
                 "str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない）"),

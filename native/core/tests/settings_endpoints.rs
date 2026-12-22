@@ -648,7 +648,6 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true }))), on);
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], on);
-    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], false, "the old id turns nothing on");
     ui.stop();
 }
 
@@ -856,114 +855,6 @@ fn the_theme_starts_as_dark_plum_and_keeps_the_preset_and_the_own_colours_chosen
     ui.stop();
     let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "THEME": saved })), ..Setup::default() });
     assert_eq!(ui.ready()["/get/data/theme"], saved);
-    ui.stop();
-}
-
-#[test]
-fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
-    let ui = Ui::with(Setup::default());
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(false));
-    assert_eq!(ui.ok("/set/enable/tray_companion_hexagram", None), json!(true));
-    assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false }));
-    ui.stop();
-}
-
-/// #355: the tray companion graduated from the experimental features, and only its hexagram kept a
-/// switch (2026-11-29 decision on #1453). Whoever had the feature on keeps the hexagram, and the
-/// file names it by its own key from then on.
-#[test]
-fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
-    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
-    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false }));
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false }));
-    ui.stop();
-
-    // Off there, absent, or a file that names the setting itself: nothing is carried over.
-    for saved in [
-        json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": false } }),
-        json!({ "EXPERIMENTAL_FEATURES": { "talk_ai": true } }),
-        json!({ "UI_LANGUAGE": "ja" }),
-        json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": "true" } }),
-        json!({ "TRAY_COMPANION_HEXAGRAM": false, "EXPERIMENTAL_FEATURES": { "tray_companion": true } }),
-    ] {
-        let ui = Ui::with(Setup { saved: Some(saved.clone()), ..Setup::default() });
-        assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(false), "{saved}");
-        ui.stop();
-    }
-    let ui = Ui::with(Setup { saved: Some(json!({ "TRAY_COMPANION_HEXAGRAM": true, "EXPERIMENTAL_FEATURES": { "tray_companion": false } })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(true));
-    ui.stop();
-}
-
-#[test]
-fn the_tray_companion_edge_is_one_of_the_four_and_starts_at_the_right() {
-    let ui = Ui::with(Setup::default());
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_edge"], json!("right"));
-    assert_eq!(ui.ok("/set/data/tray_companion_edge", Some(json!("bottom"))), json!("bottom"));
-    let answer = ui.request("/set/data/tray_companion_edge", Some(json!("middle")));
-    assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_EDGE"], json!("bottom"));
-    ui.stop();
-}
-
-// #1502: where along its edge the hexagram is, and how far it was turned, are kept.
-#[test]
-fn the_hexagram_keeps_its_place_along_the_edge_and_how_far_it_was_turned() {
-    let ui = Ui::with(Setup::default());
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_position"], json!("center"));
-    assert_eq!(snapshot["/get/data/tray_companion_rotation"], json!(0));
-    assert_eq!(ui.ok("/set/data/tray_companion_position", Some(json!("end"))), json!("end"));
-    assert_eq!(ui.ok("/set/data/tray_companion_rotation", Some(json!(5))), json!(5));
-    for (endpoint, value) in [
-        ("/set/data/tray_companion_position", json!("middle")),
-        ("/set/data/tray_companion_rotation", json!(6)),
-        ("/set/data/tray_companion_rotation", json!(-1)),
-        ("/set/data/tray_companion_rotation", json!("2")),
-    ] {
-        assert_eq!(error_code(&ui.request(endpoint, Some(value))), "VALIDATION_CONFIG_VALUE_INVALID", "{endpoint}");
-    }
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_POSITION"], json!("end"));
-    assert_eq!(ui.saved()["TRAY_COMPANION_ROTATION"], json!(5));
-    ui.stop();
-}
-
-#[test]
-fn the_hexagram_tells_of_the_wheel_until_it_has_been_told_once() {
-    let ui = Ui::with(Setup::default());
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_wheel_hint_shown"], json!(false));
-    assert_eq!(ui.ok("/set/data/tray_companion_wheel_hint_shown", Some(json!(true))), json!(true));
-    let answer = ui.request("/set/data/tray_companion_wheel_hint_shown", Some(json!("yes")));
-    assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_WHEEL_HINT_SHOWN"], json!(true));
-    ui.stop();
-}
-
-#[test]
-fn the_tray_companion_monitor_is_a_name_and_starts_empty_for_the_primary_one() {
-    let ui = Ui::with(Setup::default());
-    let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion_monitor"], json!(""));
-    assert_eq!(ui.ok("/set/data/tray_companion_monitor", Some(json!("\\\\.\\DISPLAY2"))), json!("\\\\.\\DISPLAY2"));
-    for bad in [json!("a\nb"), json!(1), json!("x".repeat(257))] {
-        let answer = ui.request("/set/data/tray_companion_monitor", Some(bad.clone()));
-        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
-    }
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION_MONITOR"], json!("\\\\.\\DISPLAY2"));
     ui.stop();
 }
 

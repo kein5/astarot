@@ -362,25 +362,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/llm_translation_instructions", OPEN, keys::LLM_TRANSLATION_INSTRUCTIONS);
     let instructions = store(core, keys::LLM_TRANSLATION_INSTRUCTIONS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/llm_translation_instructions", OPEN, instructions);
-    // The tray companion's hexagram (#355), the one switch it kept when it left the experimental
-    // features.
-    b.switch("tray_companion_hexagram", keys::TRAY_COMPANION_HEXAGRAM, true);
-    b.get("/get/data/tray_companion_edge", OPEN, keys::TRAY_COMPANION_EDGE);
-    let edge = store(core, keys::TRAY_COMPANION_EDGE, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_edge", OPEN, edge);
-    b.get("/get/data/tray_companion_monitor", OPEN, keys::TRAY_COMPANION_MONITOR);
-    let monitor = store(core, keys::TRAY_COMPANION_MONITOR, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_monitor", OPEN, monitor);
-    b.get("/get/data/tray_companion_wheel_hint_shown", OPEN, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN);
-    let hinted = store(core, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_wheel_hint_shown", OPEN, hinted);
-    // Where along its edge the hexagram is, and how far it was turned (#1502).
-    b.get("/get/data/tray_companion_position", OPEN, keys::TRAY_COMPANION_POSITION);
-    let position = store(core, keys::TRAY_COMPANION_POSITION, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_position", OPEN, position);
-    b.get("/get/data/tray_companion_rotation", OPEN, keys::TRAY_COMPANION_ROTATION);
-    let rotation = store(core, keys::TRAY_COMPANION_ROTATION, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/tray_companion_rotation", OPEN, rotation);
     b.get("/get/data/mic_avg_logprob", OPEN, keys::MIC_AVG_LOGPROB);
     let logprob = threshold(core, keys::MIC_AVG_LOGPROB, "Mic average logprob must be finite and between -2 and 0");
     b.add("/set/data/mic_avg_logprob", OPEN, logprob);

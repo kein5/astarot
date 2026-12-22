@@ -75,7 +75,7 @@ An item that concerns several pages is placed on every page it concerns (VRC mic
 | Page | Main contents | How it is saved |
 |---|---|---|
 | Device | Audio route, choice of microphone and speakers, input sensitivity, VRC mic mute sync | At once |
-| Appearance | UI language, UI size, theme, the tray companion's hexagram (its switch, edge and monitor), log text size, transparency, font, send button, clearing the input field after sending, hiragana and romaji | At once |
+| Appearance | UI language, UI size, theme, log text size, transparency, font, send button, clearing the input field after sending, hiragana and romaji | At once |
 | Translation | The built-in translation model and its device, the translation catalog, keys and models of external APIs, local LLMs | Choices at once, keys and URLs on Enter or when focus leaves them |
 | Speech recognition (ASR) | Silence time, queued messages, mic input word filter, confirming recognized lines before sending, engine (local (speech.cpp), four cloud engines), cloud keys and models, realtime speech recognition, the bundled ASR server | Choices at once, keys, URLs and the server's paths on Enter or when focus leaves them |
 | Text to speech (TTS) | The source to read aloud, output device, monitor, server and voice per language (speech.cpp, in-app VOICEVOX, external engines), model and runtime downloads | Choices at once, addresses and voices on Enter or when focus leaves the form |
@@ -179,7 +179,7 @@ flowchart LR
 | ページ | 主な内容 | 保存のしかた |
 |---|---|---|
 | デバイス | 音声経路、マイクとスピーカーの選択、入力の感度、VRCマイクミュート同期 | 即時 |
-| デザイン | UIの言語、UIの大きさ、テーマ、トレイのコンパニオンの六芒星（スイッチ、端、モニター）、ログの文字の大きさ、透明度、フォント、送信ボタン、送信後に入力欄を空にする、ひらがな・ローマ字 | 即時 |
+| デザイン | UIの言語、UIの大きさ、テーマ、ログの文字の大きさ、透明度、フォント、送信ボタン、送信後に入力欄を空にする、ひらがな・ローマ字 | 即時 |
 | 翻訳 | 内蔵翻訳のモデルと実行デバイス、翻訳のカタログ、外部APIのキーとモデル、ローカルLLM | 選択は即時、キーとURLはEnterか欄を離れたとき |
 | 音声認識（ASR） | 無音時間、待機数、ワードフィルター、認識した文を送る前に確かめる設定、エンジン（ローカル（speech.cpp）、クラウド4種）、クラウドのキーとモデル、リアルタイム音声認識、同梱ASRサーバー | 選択は即時、キーとURLとサーバーのパスはEnterか欄を離れたとき |
 | テキスト読み上げ（TTS） | 読み上げの元、出力デバイス、モニター、言語ごとのサーバーと声（speech.cpp、アプリ内のVOICEVOX、外部エンジン）、モデルと実行環境の取得 | 選択は即時、アドレスと声はEnterかフォームを離れたとき |

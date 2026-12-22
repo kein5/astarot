@@ -395,17 +395,6 @@ groups! {
         catalog_layout: String = CATALOG_LAYOUT,
         /// `preset` and the `custom` colors (#965).
         theme: Value = THEME,
-        /// The screen edge the tray companion's hexagram hides at.
-        tray_companion_edge: String = TRAY_COMPANION_EDGE,
-        /// The monitor it shows on; empty for the primary one.
-        tray_companion_monitor: String = TRAY_COMPANION_MONITOR,
-        tray_companion_wheel_hint_shown: bool = TRAY_COMPANION_WHEEL_HINT_SHOWN,
-        /// `start`, `center` or `end` along the hexagram's edge (#1502).
-        tray_companion_position: String = TRAY_COMPANION_POSITION,
-        /// How far the hexagram was turned, in points of 60° (0 to 5, #1502).
-        tray_companion_rotation: i64 = TRAY_COMPANION_ROTATION,
-        /// The tray companion's hexagram at a screen edge (#355).
-        tray_companion_hexagram: bool = TRAY_COMPANION_HEXAGRAM,
     }
 
     /// The hotkeys, and the saved phrases they send.
@@ -755,9 +744,6 @@ groups! {
         compute_mode: String = COMPUTE_MODE,
         compute_devices: Vec<Value> = SELECTABLE_COMPUTE_DEVICE_LIST,
         send_message_button_types: Vec<String> = SEND_MESSAGE_BUTTON_TYPE_LIST,
-        tray_companion_edges: Vec<String> = TRAY_COMPANION_EDGE_LIST,
-        /// Where along its edge the hexagram can be (#1502).
-        tray_companion_positions: Vec<String> = TRAY_COMPANION_POSITION_LIST,
     }
 }
 

@@ -151,7 +151,6 @@ pub fn compute_layer_placement(spec: &OverlayWindowSpec) -> LayerPlacement {
 pub const fn layer_namespace(kind: OverlayKind) -> &'static str {
     match kind {
         OverlayKind::Caption => "astarot-caption",
-        OverlayKind::CompanionHexagram => "astarot-companion",
         OverlayKind::Avatar => "astarot-avatar",
     }
 }
@@ -1018,10 +1017,6 @@ mod tests {
     #[test]
     fn layer_namespaces_are_distinct_per_kind() {
         assert_eq!(layer_namespace(OverlayKind::Caption), "astarot-caption");
-        assert_eq!(
-            layer_namespace(OverlayKind::CompanionHexagram),
-            "astarot-companion"
-        );
         assert_eq!(layer_namespace(OverlayKind::Avatar), "astarot-avatar");
     }
 

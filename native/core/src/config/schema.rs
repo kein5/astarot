@@ -802,9 +802,8 @@ fn hotkeys() -> Check {
 /// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
 /// `saved_phrases` is #445, `talk_ai_proxy` the talk AI's proxy conversation (#1563), and
 /// `avatar_parameters` the avatar link (#382). A feature that graduates leaves both lists, and a
-/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here: the
-/// tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
-/// `TRAY_COMPANION_HEXAGRAM`. Talk AI uses a new id (`talk_ai_conversation`, #2197) so a legacy
+/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here.
+/// Talk AI uses a new id (`talk_ai_conversation`, #2197) so a legacy
 /// `talk_ai` value cannot opt anyone in. Consent is still required for each start. A saved id that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
@@ -970,8 +969,6 @@ pub fn keys() -> Vec<Key> {
         readonly("COMPUTE_MODE"),
         readonly("SELECTABLE_COMPUTE_DEVICE_LIST"),
         readonly("SEND_MESSAGE_BUTTON_TYPE_LIST"),
-        readonly("TRAY_COMPANION_EDGE_LIST"),
-        readonly("TRAY_COMPANION_POSITION_LIST"),
         runtime("ENABLE_TRANSLATION", b()),
         runtime("ENABLE_TRANSCRIPTION_SEND", b()),
         runtime("ENABLE_TRANSCRIPTION_RECEIVE", b()),
@@ -1064,27 +1061,6 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
-        // screen edge that brings the main switches out. The tray icon and the control panel are
-        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
-        // the app reads it from config.json at launch before the core answers. It was the
-        // experimental feature `tray_companion`; a saved one is carried over
-        // (`Config::migrate_tray_companion`).
-        immediate("TRAY_COMPANION_HEXAGRAM", b()),
-        // The screen edge the tray companion's hexagram hides at.
-        key("TRAY_COMPANION_EDGE", one_of("TRAY_COMPANION_EDGE_LIST")),
-        // The monitor it shows on, by the system's name for it; empty for the primary monitor.
-        key("TRAY_COMPANION_MONITOR", managed(Ty::Str, false, |v, _| {
-            v.as_str().is_some_and(|s| s.chars().count() <= 256 && !s.chars().any(char::is_control))
-        })),
-        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
-        key("TRAY_COMPANION_WHEEL_HINT_SHOWN", b()),
-        // Where along its edge the hexagram is: a quarter of the way, halfway or three quarters
-        // (#1502, decision 9).
-        key("TRAY_COMPANION_POSITION", one_of("TRAY_COMPANION_POSITION_LIST")),
-        // How far the hexagram was turned, in points (0 to 5, 60° each), so that it comes out as
-        // the user left it (#1502, decision 7).
-        key("TRAY_COMPANION_ROTATION", managed(Ty::Int, false, |v, _| v.as_i64().is_some_and(|v| (0..6).contains(&v)))),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
             v.as_i64().is_some_and(|v| v >= 0 && v <= ctx.get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0))
         })),
@@ -1322,8 +1298,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("COMPUTE_MODE", json!(compute_mode)),
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
         ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(["show", "hide", "show_and_disable_enter_key"])),
-        ("TRAY_COMPANION_EDGE_LIST", json!(["right", "left", "top", "bottom"])),
-        ("TRAY_COMPANION_POSITION_LIST", json!(["start", "center", "end"])),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),
@@ -1400,12 +1374,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
-        ("TRAY_COMPANION_HEXAGRAM", json!(false)),
-        ("TRAY_COMPANION_EDGE", json!("right")),
-        ("TRAY_COMPANION_MONITOR", json!("")),
-        ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),
-        ("TRAY_COMPANION_POSITION", json!("center")),
-        ("TRAY_COMPANION_ROTATION", json!(0)),
         ("SPEAKER_THRESHOLD", json!(300)),
         ("SPEAKER_AUTOMATIC_THRESHOLD", json!(false)),
         ("SPEAKER_RECORD_TIMEOUT", json!(3)),

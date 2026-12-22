@@ -1,5 +1,5 @@
 //! `/get/data/resource_usage`: what the app uses of the PC now, for the resource readout of the
-//! main window, the VR panel and the hexagram (#1924), read in the background.
+//! main window and the VR panel (#1924), read in the background.
 //!
 //! Nothing is read until a window asks, and nothing is read on a timer: each request answers the
 //! latest reading at once and starts a new one when that reading is older than

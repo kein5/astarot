@@ -13,7 +13,7 @@ What the columns mean:
 - UI receiver (frozen 0.8.x snapshot, independent of CPUI): the browser hook that handles a 200 answer, as recorded in `tests/contracts/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (604: get 267, set 153, delete 13, enable 54, disable 57, run 60)
+## Requests (591: get 261, set 148, delete 13, enable 53, disable 56, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -149,19 +149,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/llm_translation_temperature` | set | accepted | useTranslation.setSuccessLLMTranslationTemperature |  |
 | `/get/data/llm_translation_instructions` | get | accepted | useTranslation.updateFromBackendLLMTranslationInstructions | masked in the log |
 | `/set/data/llm_translation_instructions` | set | accepted | useTranslation.setSuccessLLMTranslationInstructions | masked in the log |
-| `/get/data/tray_companion_hexagram` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
-| `/set/enable/tray_companion_hexagram` | enable | accepted | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/set/disable/tray_companion_hexagram` | disable | accepted | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/get/data/tray_companion_edge` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | set | accepted | useTrayCompanion.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | set | accepted | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | set | accepted | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
-| `/get/data/tray_companion_position` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
-| `/set/data/tray_companion_position` | set | accepted | useTrayCompanion.setSuccessTrayCompanionPosition |  |
-| `/get/data/tray_companion_rotation` | get | accepted | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
-| `/set/data/tray_companion_rotation` | set | accepted | useTrayCompanion.setSuccessTrayCompanionRotation |  |
 | `/get/data/mic_avg_logprob` | get | accepted | useTranscription.updateFromBackendMicAvgLogprob |  |
 | `/set/data/mic_avg_logprob` | set | accepted | useTranscription.setSuccessMicAvgLogprob |  |
 | `/get/data/mic_no_speech_prob` | get | accepted | useTranscription.updateFromBackendMicNoSpeechProb |  |
@@ -747,10 +734,16 @@ In the archived browser UI, if one of these arrives with status 200, the UI writ
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (66)
+## Routes only in the UI (79)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
+- `/get/data/tray_companion_edge`
+- `/get/data/tray_companion_hexagram`
+- `/get/data/tray_companion_monitor`
+- `/get/data/tray_companion_position`
+- `/get/data/tray_companion_rotation`
+- `/get/data/tray_companion_wheel_hint_shown`
 - `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
@@ -810,12 +803,19 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/talk_ai_avatar_overlay`
 - `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
+- `/set/data/tray_companion_edge`
 - `/set/data/tray_companion_hexagram`
+- `/set/data/tray_companion_monitor`
+- `/set/data/tray_companion_position`
+- `/set/data/tray_companion_rotation`
+- `/set/data/tray_companion_wheel_hint_shown`
 - `/set/data/vrc_mic_mute_sync`
 - `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
+- `/set/disable/tray_companion_hexagram`
 - `/set/disable/tray_companion_wheel_hint_shown`
+- `/set/enable/tray_companion_hexagram`
 - `/set/enable/tray_companion_wheel_hint_shown`
 
 ---
@@ -831,7 +831,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先（0.8.xの凍結記録。CPUIは対象外）: 200の応答を処理するブラウザー版のフック（`tests/contracts/route_manifest.json`に記録）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（604件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 60）
+## 要求（591件: 取得 261、設定 148、削除 13、有効化 53、無効化 56、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -967,19 +967,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/llm_translation_temperature` | 設定 | 可 | useTranslation.setSuccessLLMTranslationTemperature |  |
 | `/get/data/llm_translation_instructions` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationInstructions | ログで伏せる |
 | `/set/data/llm_translation_instructions` | 設定 | 可 | useTranslation.setSuccessLLMTranslationInstructions | ログで伏せる |
-| `/get/data/tray_companion_hexagram` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
-| `/set/enable/tray_companion_hexagram` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/set/disable/tray_companion_hexagram` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
-| `/get/data/tray_companion_edge` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
-| `/get/data/tray_companion_position` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
-| `/set/data/tray_companion_position` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionPosition |  |
-| `/get/data/tray_companion_rotation` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
-| `/set/data/tray_companion_rotation` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionRotation |  |
 | `/get/data/mic_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendMicAvgLogprob |  |
 | `/set/data/mic_avg_logprob` | 設定 | 可 | useTranscription.setSuccessMicAvgLogprob |  |
 | `/get/data/mic_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendMicNoSpeechProb |  |
@@ -1565,10 +1552,16 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（66件）
+## UIだけにあるルート（79件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
+- `/get/data/tray_companion_edge`
+- `/get/data/tray_companion_hexagram`
+- `/get/data/tray_companion_monitor`
+- `/get/data/tray_companion_position`
+- `/get/data/tray_companion_rotation`
+- `/get/data/tray_companion_wheel_hint_shown`
 - `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
@@ -1628,10 +1621,17 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/talk_ai_avatar_overlay`
 - `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
+- `/set/data/tray_companion_edge`
 - `/set/data/tray_companion_hexagram`
+- `/set/data/tray_companion_monitor`
+- `/set/data/tray_companion_position`
+- `/set/data/tray_companion_rotation`
+- `/set/data/tray_companion_wheel_hint_shown`
 - `/set/data/vrc_mic_mute_sync`
 - `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
+- `/set/disable/tray_companion_hexagram`
 - `/set/disable/tray_companion_wheel_hint_shown`
+- `/set/enable/tray_companion_hexagram`
 - `/set/enable/tray_companion_wheel_hint_shown`

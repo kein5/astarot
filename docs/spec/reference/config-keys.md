@@ -10,11 +10,11 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 - Type and validation: common forms (`int_in`, `one_of` and others) are put into words. Any other form shows the name of the function that validates the value, or "custom validation". The details are in `schema.rs`.
 - Default: the value in memory on Windows. The file can omit fields that keep their defaults. Values that depend on the PC are shown as placeholders (`<app>` is the app's folder, `<data>` the folder for models and other data, `<state>` the folder for settings and logs, `<token>` a value made at the first start). The compute devices for translation are those of a PC with a CPU only.
-- The eight `TRAY_COMPANION_*` entries remain in the schema. CPUI does not read them. `VERSION` tracks the checked-out source. Under ADR-020 D4, only release branches get version bumps. The core starts with no hotkeys. CPUI assigns Ctrl+Shift+Q to `HOTKEYS.open_quick_chat` once if both are free, then sets `QUICK_CHAT_HOTKEY_MIGRATED` to `true` even if it kept the existing keys.
+- `VERSION` tracks the checked-out source. Under ADR-020 D4, only release branches get version bumps. The core starts with no hotkeys. CPUI assigns Ctrl+Shift+Q to `HOTKEYS.open_quick_chat` once if both are free, then sets `QUICK_CHAT_HOTKEY_MIGRATED` to `true` even if it kept the existing keys.
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (184)
+## Keys saved in config.json (178)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -69,12 +69,6 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `USAGE_ENVIRONMENT` | `String` | str, custom validation | `"both"` | immediately | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str, custom validation | `"grid"` | batched after 2 seconds | `grid` or `list`. |
 | `THEME` | `Value` | validated by `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
-| `TRAY_COMPANION_HEXAGRAM` | `bool` | bool | `false` | immediately | The tray companion's hexagram at a screen edge (#355). |
-| `TRAY_COMPANION_EDGE` | `String` | str (one of `TRAY_COMPANION_EDGE_LIST`) | `"right"` | batched after 2 seconds | The screen edge the tray companion's hexagram hides at. |
-| `TRAY_COMPANION_MONITOR` | `String` | str, custom validation | `""` | batched after 2 seconds | The monitor it shows on; empty for the primary one. |
-| `TRAY_COMPANION_WHEEL_HINT_SHOWN` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `TRAY_COMPANION_POSITION` | `String` | str (one of `TRAY_COMPANION_POSITION_LIST`) | `"center"` | batched after 2 seconds | `start`, `center` or `end` along the hexagram's edge (#1502). |
-| `TRAY_COMPANION_ROTATION` | `i64` | int, custom validation | `0` | batched after 2 seconds | How far the hexagram was turned, in points of 60° (0 to 5, #1502). |
 | `SPEAKER_THRESHOLD` | `i64` | int, custom validation | `300` | batched after 2 seconds |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | validated by `asr_timeout` | `3` | batched after 2 seconds | In seconds. |
@@ -213,7 +207,7 @@ Old entries can remain in `config.json` until the store accepts them.
 | `PAPAGO_CLIENT_ID` | `String` | str, custom validation | `""` | OS credential store |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
 
-## Keys not saved (45)
+## Keys not saved (43)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
@@ -240,8 +234,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `COMPUTE_MODE` | `String` |  | `"cpu"` | read-only | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | read-only |  |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | read-only |  |
-| `TRAY_COMPANION_EDGE_LIST` | `Vec<String>` |  | `["right", "left", "top", "bottom"]` | read-only |  |
-| `TRAY_COMPANION_POSITION_LIST` | `Vec<String>` |  | `["start", "center", "end"]` | read-only | Where along its edge the hexagram can be (#1502). |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | not saved |  |
@@ -275,11 +267,11 @@ State that exists only while the app runs, lists of choices and read-only values
 
 - 型・検証: よく使う形（`int_in`、`one_of`など）は言葉にした。それ以外は、検証に使う関数の名前か「独自の検証」で、中身は`schema.rs`にある。
 - 既定値: Windowsで中核がメモリーに持つ値。保存時に既定値のままのフィールドを省くことがある。PCで決まるものは仮の値で示す（`<app>`はアプリのフォルダー、`<data>`はモデルなどのデータのフォルダー、`<state>`は設定とログのフォルダー、`<token>`は最初の起動で作る値）。翻訳の計算機器はCPUだけの場合。
-- スキーマに残る`TRAY_COMPANION_*`の8項目はCPUIでは読みません。`VERSION`は作業中のソースの版。ADR-020のD4に従いリリースブランチでだけ版を上げる。中核では既定のホットキーはない。CPUIでは初回に限り、小窓にキーがなくCtrl+Shift+Qが空いていれば`HOTKEYS.open_quick_chat`に割り当てる。割り当てを変えなかった場合も`QUICK_CHAT_HOTKEY_MIGRATED`を`true`にする。
+- `VERSION`は作業中のソースの版。ADR-020のD4に従いリリースブランチでだけ版を上げる。中核では既定のホットキーはない。CPUIでは初回に限り、小窓にキーがなくCtrl+Shift+Qが空いていれば`HOTKEYS.open_quick_chat`に割り当てる。割り当てを変えなかった場合も`QUICK_CHAT_HOTKEY_MIGRATED`を`true`にする。
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（184件）
+## config.jsonに保存するキー（178件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -334,12 +326,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `USAGE_ENVIRONMENT` | `String` | str、独自の検証 | `"both"` | 即時 | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str、独自の検証 | `"grid"` | 2秒後にまとめて | `grid` or `list`. |
 | `THEME` | `Value` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
-| `TRAY_COMPANION_HEXAGRAM` | `bool` | bool | `false` | 即時 | The tray companion's hexagram at a screen edge (#355). |
-| `TRAY_COMPANION_EDGE` | `String` | str（`TRAY_COMPANION_EDGE_LIST`のどれか） | `"right"` | 2秒後にまとめて | The screen edge the tray companion's hexagram hides at. |
-| `TRAY_COMPANION_MONITOR` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The monitor it shows on; empty for the primary one. |
-| `TRAY_COMPANION_WHEEL_HINT_SHOWN` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `TRAY_COMPANION_POSITION` | `String` | str（`TRAY_COMPANION_POSITION_LIST`のどれか） | `"center"` | 2秒後にまとめて | `start`, `center` or `end` along the hexagram's edge (#1502). |
-| `TRAY_COMPANION_ROTATION` | `i64` | int、独自の検証 | `0` | 2秒後にまとめて | How far the hexagram was turned, in points of 60° (0 to 5, #1502). |
 | `SPEAKER_THRESHOLD` | `i64` | int、独自の検証 | `300` | 2秒後にまとめて |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | 検証 `asr_timeout` | `3` | 2秒後にまとめて | In seconds. |
@@ -478,7 +464,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `PAPAGO_CLIENT_ID` | `String` | str、独自の検証 | `""` | OSの資格情報ストア |  |
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
 
-## 保存しないキー（45件）
+## 保存しないキー（43件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -505,8 +491,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `COMPUTE_MODE` | `String` |  | `"cpu"` | 読み取り専用 | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | 読み取り専用 |  |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | 読み取り専用 |  |
-| `TRAY_COMPANION_EDGE_LIST` | `Vec<String>` |  | `["right", "left", "top", "bottom"]` | 読み取り専用 |  |
-| `TRAY_COMPANION_POSITION_LIST` | `Vec<String>` |  | `["start", "center", "end"]` | 読み取り専用 | Where along its edge the hexagram can be (#1502). |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
