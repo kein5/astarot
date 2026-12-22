@@ -219,13 +219,13 @@ Keep GPU measurements and limits on Resources. When the live caption preview can
 
 Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
 
-Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line names a draft, its recovery source or a pending change. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
 
 An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
 
-A workflow row leads with a mark for its state, in the shapes of the graph cards. Draw a pale ring when nothing is running, a square in the active color while nodes run, three bars while the microphone is captured and an exclamation mark in the warning color for a problem. The bars take the warning color when no switched-on node accounts for the capture. Draw every mark in the same box at the same place, so that a change of state moves nothing. Only the bars move. They have their color in the frame the capture starts and grow in the fast motion. With reduced motion, draw them at rest. Use the second line only for what a mark cannot say: the reason for a problem, a capture outside the nodes, a draft or its recovery source. Keep the words of the state in the tooltip and accessible name, with the node counts.
+A workflow row leads with a mark for its state, in the shapes of the graph cards. Draw a pale ring when nothing is running, a square in the active color while nodes run, three bars while the microphone is captured and an exclamation mark in the warning color for a problem. The bars take the warning color when no switched-on node accounts for the capture. Draw every mark in the same box at the same place, so that a change of state moves nothing. Only the bars move. They have their color in the frame the capture starts and grow in the fast motion. With reduced motion, draw them at rest. Do not write the state on the row. Keep its words in the tooltip and accessible name, with the node counts. The reason for a problem and a capture outside the nodes are among those words. Use the second line only for a draft, its recovery source and a pending change.
 
 Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
 
@@ -501,13 +501,13 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
 
-100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、処理中の知らせを2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
 
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 
 停止中のノードには淡い輪を描きます。読み上げ名とツールチップには状態を残します。稼働中は四角と文字で示します。異常、準備不足、同意待ちには感嘆符と理由を出します。
 
-ワークフローの行では、名前の前に状態の印を置きます。形はグラフのカードにそろえます。何も動いていないときは淡い輪を描きます。ノードが動いているあいだは稼働中の色の四角を、マイクを収音しているあいだは3本の棒を、問題があるときは警告の色の感嘆符を描きます。オンにしたノードの外で収音が始まったときは、棒を警告の色にします。どの印も同じ大きさの枠に同じ位置で描き、状態が変わっても何も動かないようにします。動くのは棒だけです。収音が始まったフレームで棒に色を付け、速い動きで伸ばします。動きを減らす設定では、伸びきった棒を最初から描きます。2段目には、印で表せないことだけを出します。問題の理由、ノードの外での収音、下書き、復元元がこれに当たります。状態の言葉は、ノード数と同じくツールチップと読み上げ名に残します。
+ワークフローの行では、名前の前に状態の印を置きます。形はグラフのカードにそろえます。何も動いていないときは淡い輪を描きます。ノードが動いているあいだは稼働中の色の四角を、マイクを収音しているあいだは3本の棒を、問題があるときは警告の色の感嘆符を描きます。オンにしたノードの外で収音が始まったときは、棒を警告の色にします。どの印も同じ大きさの枠に同じ位置で描き、状態が変わっても何も動かないようにします。動くのは棒だけです。収音が始まったフレームで棒に色を付け、速い動きで伸ばします。動きを減らす設定では、伸びきった棒を最初から描きます。行には状態を文字で書きません。状態の言葉は、ノード数と同じくツールチップと読み上げ名に残します。問題の理由と、ノードの外での収音もこの言葉に入ります。2段目に出すのは、下書き、復元元、処理中の知らせだけです。
 
 長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
 

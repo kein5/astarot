@@ -694,12 +694,9 @@ impl NodeGraphViewState {
                 };
                 let mic_route = running && applied && super::has_mic_recognition(active);
                 let capture = mic_route.then(|| Capture::read(active, cx.audience));
+                // The mark stands for the state, a problem and a capture outside the nodes among
+                // them. Their words stay in the detail, which the tooltip and a reader have.
                 let mark = row_mark(exception.is_some(), running, capture, live.len());
-                // The mark says the rest. A line is kept for a problem's reason and for a
-                // capture that the nodes do not account for.
-                let reason = exception
-                    .clone()
-                    .or_else(|| (capture == Some(Capture::Outside)).then(|| words::OUTSIDE_CAPTURE.to_string()));
                 let detail = exception.unwrap_or_else(|| if running {
                     if mic_route {
                         capture_detail(active, cx.audience, live.len())
@@ -712,22 +709,21 @@ impl NodeGraphViewState {
                 // Keep the source out of the middle-ellipsized title.
                 if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
                     let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
-                    let note = reason.map_or_else(|| from.clone(), |reason| format!("{from}  {reason}"));
                     let title = format!("{}  {name}", ng::STATE_DRAFT);
-                    return RowState { title, detail: format!("{from}  {detail}"), running, mark, note: Some(note) };
+                    let detail = format!("{from}  {detail}");
+                    return RowState { title, detail, running, mark, note: Some(from) };
                 }
                 if draft.is_some() && t.ui_scaling_percent >= 150 {
                     let draft = ng::STATE_DRAFT.to_string();
-                    let note = reason.map_or_else(|| draft.clone(), |reason| format!("{draft} · {reason}"));
                     let detail = format!("{draft} · {detail}");
-                    return RowState { title: name, detail, running, mark, note: Some(note) };
+                    return RowState { title: name, detail, running, mark, note: Some(draft) };
                 }
                 let title = if draft.is_some() {
                     format!("{}  {name}", ng::STATE_DRAFT)
                 } else {
                     name
                 };
-                RowState { title, detail, running, mark, note: reason }
+                RowState { title, detail, running, mark, note: None }
             })
             .collect();
         let rename = words::RENAME.to_string();

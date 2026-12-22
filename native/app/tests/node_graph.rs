@@ -3753,15 +3753,15 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
     let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
     let translating = LiveAudienceSummary { translation_live: true, ..Default::default() };
     let nodes = |live: usize| astarot_i18n::tr!(ng::sidebar::LIVE, live = live, count = 4).to_string();
-    // What the reader hears and the tooltip shows, the nodes switched on, the color of the mark
-    // and whether a second line is drawn. The workflow is the applied one in every state.
+    // What the reader hears and the tooltip shows, the nodes switched on and the color of the
+    // mark. The workflow is the applied one in every state.
     let states = [
-        ("off", LiveAudienceSummary::default(), &[][..], astarot_i18n::tr!(ng::sidebar::OFF, count = 4).to_string(), None, false),
-        ("unknown", LiveAudienceSummary::default(), &[], ng::sidebar::UNKNOWN_SHORT.to_string(), Some("amber"), true),
-        ("idle", translating.clone(), &[], format!("{}  {}", ng::MIC_IDLE, nodes(0)), None, false),
-        ("running", translating, &["tpl.tx"], format!("{}  {}", ng::MIC_IDLE, nodes(1)), Some("green"), false),
-        ("outside", capturing.clone(), &["tpl.tx"], ng::sidebar::OUTSIDE_CAPTURE.to_string(), Some("amber"), true),
-        ("capturing", capturing.clone(), &["tpl.mic", "tpl.asr", "tpl.tx", "tpl.caption"], format!("{}  {}", ng::CAPTURING, nodes(3)), Some("green"), false),
+        ("off", LiveAudienceSummary::default(), &[][..], astarot_i18n::tr!(ng::sidebar::OFF, count = 4).to_string(), None),
+        ("unknown", LiveAudienceSummary::default(), &[], ng::sidebar::UNKNOWN_SHORT.to_string(), Some("amber")),
+        ("idle", translating.clone(), &[], format!("{}  {}", ng::MIC_IDLE, nodes(0)), None),
+        ("running", translating, &["tpl.tx"], format!("{}  {}", ng::MIC_IDLE, nodes(1)), Some("green")),
+        ("outside", capturing.clone(), &["tpl.tx"], ng::sidebar::OUTSIDE_CAPTURE.to_string(), Some("amber")),
+        ("capturing", capturing.clone(), &["tpl.mic", "tpl.asr", "tpl.tx", "tpl.caption"], format!("{}  {}", ng::CAPTURING, nodes(3)), Some("green")),
     ];
     // What is drawn before a row's name: each pixel that is not the row's background as (x, y,
     // color), from the corner of the mark's box.
@@ -3794,9 +3794,9 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
     let read = |ctx: &Context, target: &Offscreen, scale: f32| {
         let (label, row) = row_at(ctx, "2 / 2  ");
         let switch = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
-            (n.role() == Role::Switch && n.label() == Some("字幕だけ")).then(|| n.bounds()).flatten()
+            (n.role() == Role::Switch && n.label() == Some("字幕だけ")).then(|| (n.is_disabled(), n.bounds().unwrap()))
         }).expect("the applied workflow has a switch");
-        (label, row, switch, mark(target, row, scale))
+        (label, row, switch.1, mark(target, row, scale), switch.0)
     };
     let second_line = |target: &Offscreen, row: cpui::accesskit::Rect, scale: f32| {
         // The lower half of the second line is below a name that has the row to itself.
@@ -3825,7 +3825,7 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
         let mut place = None;
         let mut shapes = Vec::new();
         let off_words = astarot_i18n::tr!(ng::sidebar::OFF, count = host.projects.default.graph.nodes.len()).to_string();
-        for (state, audience, on, detail, color, line) in &states {
+        for (state, audience, on, detail, color) in &states {
             host.audience = audience.clone();
             // A stop that could not be confirmed leaves the state unknown.
             host.projects.last_stop = (*state == "unknown").then_some((1, false));
@@ -3836,9 +3836,10 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
             }
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
             save_offscreen_png(&target, &format!("row-mark-{state}-scale{scale}.png"));
-            let (label, row, switch, ink) = read(&ctx, &target, s);
+            let (label, row, switch, ink, disabled) = read(&ctx, &target, s);
             // The words and the count are the ones the row had on its second line before.
             assert!(label.starts_with(&format!("2 / 2  字幕だけ  {detail}  ")), "{state}: {label}");
+            assert!(!disabled, "{state} at {scale}%");
             // Neither the row nor its switch moves or grows with the state.
             assert_eq!(place.get_or_insert((row, switch)), &(row, switch), "{state} at {scale}%");
             assert!(!ink.is_empty(), "{state} at {scale}% has no mark");
@@ -3846,7 +3847,8 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
                 "{state} at {scale}% leaves the mark's box: {ink:?}");
             let has = |color: u32| ink.iter().any(|&(.., drawn)| drawn == color);
             assert_eq!((has(green), has(amber)), (*color == Some("green"), *color == Some("amber")), "{state} at {scale}%");
-            assert_eq!(second_line(&target, row, s), *line, "{state} at {scale}%");
+            // The mark alone tells the state: no state writes on the row.
+            assert!(!second_line(&target, row, s), "{state} at {scale}%");
             // A capture or a problem of the applied workflow marks no other row.
             let (other, other_row) = row_at(&ctx, "1 / 2  ");
             let other_ink = mark(&target, other_row, s);
@@ -3865,6 +3867,33 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
         for (a, b) in [(0, 1), (0, 3), (0, 5), (1, 3), (1, 5), (3, 5)] {
             assert_ne!(shapes[a], shapes[b], "{} and {} look alike at {scale}%", states[a].0, states[b].0);
         }
+        let (place, problem) = (place.unwrap(), shapes[1].clone());
+
+        // A workflow that cannot be switched shows the mark of a problem and writes no reason on
+        // its row. The reader and the tooltip have the reason.
+        host.audience = LiveAudienceSummary::default();
+        host.projects.saved[0].unresolved.push("external".into());
+        host.projects.active.as_mut().unwrap().unresolved.push("external".into());
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        save_offscreen_png(&target, &format!("row-mark-read-only-scale{scale}.png"));
+        let (label, row, switch, ink, disabled) = read(&ctx, &target, s);
+        assert!(label.starts_with(&format!("2 / 2  字幕だけ  {}  ", ng::STATE_READ_ONLY)), "{label}");
+        assert!(disabled, "a read-only workflow keeps its switch off at {scale}%");
+        assert_eq!((row, switch), place, "{scale}%");
+        assert!(ink.iter().all(|&(.., drawn)| drawn == amber), "{ink:?}");
+        let mut shape: Vec<_> = ink.into_iter().map(|(x, y, _)| (x, y)).collect();
+        shape.sort_unstable();
+        assert_eq!(shape, problem, "{scale}%");
+        assert!(!second_line(&target, row, s), "{scale}%");
+
+        // A change on its way is the one thing the row still writes below a name with no draft.
+        // It shows that the look at the second line above can see one.
+        host.projects.busy = true;
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        save_offscreen_png(&target, &format!("row-mark-pending-scale{scale}.png"));
+        let (_, row, switch, ..) = read(&ctx, &target, s);
+        assert_eq!((row, switch), place, "{scale}%");
+        assert!(second_line(&target, row, s), "{scale}%");
     }
 
     // A workflow with no path from a microphone to speech recognition has no part in a capture
@@ -3885,7 +3914,7 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
     let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
     for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
     save_offscreen_png(&target, "row-mark-no-mic-path.png");
-    let (label, row, _, ink) = read(&ctx, &target, 1.);
+    let (label, row, _, ink, _) = read(&ctx, &target, 1.);
     assert!(label.starts_with(&format!("2 / 2  字幕だけ  {}  ", nodes(1))), "{label}");
     assert_eq!(ink.len(), 81, "the row shows the running square: {ink:?}");
     assert!(ink.iter().all(|&(.., color)| color == green), "{ink:?}");
@@ -3913,7 +3942,7 @@ fn workflow_rows_tell_their_state_by_a_mark_and_keep_its_words_for_a_reader() {
         let mut frame = |host: &mut LargeGraphHost, ms: u64| {
             ctx.input.time = Some(start + Duration::from_millis(ms));
             let _ = ctx.frame(&mut target, host);
-            let (_, row, switch, ink) = read(&ctx, &target, 1.);
+            let (_, row, switch, ink, _) = read(&ctx, &target, 1.);
             let motion = if reduced { "-reduced" } else { "" };
             save_offscreen_png(&target, &format!("row-mark-capture{motion}-{ms:04}ms.png"));
             (row, switch, ink)

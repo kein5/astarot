@@ -67,15 +67,16 @@ pub enum ItemMark {
     /// A square in the active color: the item is running.
     Running,
     /// Three bars in the active color: the item is taking sound in now. With `attention` the
-    /// bars take the warning color, for a capture the row's second line has to explain.
+    /// bars take the warning color, for a capture the item's own parts do not account for.
     Capturing { attention: bool },
-    /// An exclamation mark in the warning color. The second line says why.
+    /// An exclamation mark in the warning color. The tooltip and the accessible name say why.
     Attention,
 }
 
 /// How one row shows its state. The mark keeps its place whether or not a second line is
-/// drawn. Use the second line only for what a mark cannot say, such as the reason for a
-/// problem. Without a mark the row keeps no room for one.
+/// drawn. The row draws a second line only for the note, so a row with a mark and no note
+/// keeps its words, the reason of a switch that cannot be used among them, in the tooltip and
+/// the accessible name. Without a mark the row keeps no room for one.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ItemFace<'a> {
     pub mark: Option<ItemMark>,
@@ -307,8 +308,9 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.show_with_details(ui, theme, rows, selected, compact, labels, |_| false)
     }
 
-    /// Choose which source rows need a visible second line. All details
-    /// remain available to assistive technology and in the tooltip.
+    /// Choose which source rows need a visible second line. A row whose switch cannot be used
+    /// always has one, and says why in the short words of its detail. All details remain
+    /// available to assistive technology and in the tooltip.
     #[allow(clippy::too_many_arguments)]
     pub fn show_with_details<'a, Action: Copy>(
         &mut self,
@@ -320,12 +322,17 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         labels: ItemLabels<'_>,
         show_detail: impl Fn(usize) -> bool,
     ) -> Option<ItemEvent<Id, Action>> {
-        let face = |index: usize| ItemFace { mark: None, note: show_detail(index).then_some(rows[index].detail) };
+        let face = |index: usize| {
+            let row = &rows[index];
+            let explain = show_detail(index) || row.toggle_disabled_reason.is_some();
+            ItemFace { mark: None, note: explain.then_some(row.detail) }
+        };
         self.show_with_faces(ui, theme, rows, selected, compact, labels, face)
     }
 
-    /// Give each source row a leading mark for its state, and a second line only where the
-    /// mark is not enough. The whole detail stays in the accessible name and the tooltip.
+    /// Give each source row a leading mark for its state, and a second line only for the
+    /// note of its face. The whole detail stays in the accessible name and the tooltip, and so
+    /// does the reason of a switch that cannot be used.
     #[allow(clippy::too_many_arguments)]
     pub fn show_with_faces<'a, Action: Copy>(
         &mut self,
@@ -408,9 +415,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 let busy = row.busy || self.pending.contains(&id);
                 let disabled = busy || row.toggle_disabled_reason.is_some() || self.locked;
                 let face = face(source_index);
-                // A switch that cannot be used always says why, in the short words of the detail.
-                let reason = row.toggle_disabled_reason.map(|_| row.detail);
-                let visible = face.note.or(reason).or(busy.then_some(labels.pending));
+                let visible = face.note.or(busy.then_some(labels.pending));
                 let mark = face.mark;
                 let view = RowView {
                     context: self.context,
@@ -964,11 +969,13 @@ mod tests {
         theme: SegalTheme,
         list: ItemList<usize>,
         face: ItemFace<'static>,
+        /// Why the second row's switch cannot be used.
+        reason: Option<&'static str>,
     }
 
     impl Marked {
         fn new(theme: SegalTheme, mark: ItemMark) -> Self {
-            Self { theme, list: ItemList::default(), face: ItemFace { mark: Some(mark), note: None } }
+            Self { theme, list: ItemList::default(), face: ItemFace { mark: Some(mark), note: None }, reason: None }
         }
     }
 
@@ -981,7 +988,7 @@ mod tests {
                 detail: "収音中  2/2 ノードが動作中",
                 on: true,
                 busy: false,
-                toggle_disabled_reason: None,
+                toggle_disabled_reason: self.reason.filter(|_| id == 1),
                 commands: &[],
             });
             let labels = ItemLabels {
@@ -1147,6 +1154,46 @@ mod tests {
             // A mark and its gap take 16 px at 100% from the name, whatever the font's own margin.
             assert_eq!(starts, vec![start + 16 * scale; starts.len()], "{scale}x");
         }
+    }
+
+    #[test]
+    fn a_face_alone_decides_the_second_line_and_a_row_without_one_explains_a_switch_it_cannot_use() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
+        // The line the second row's name starts at, whether its switch is disabled, and what
+        // a reader hears.
+        let mut marked = |reason: Option<&'static str>, note: Option<&'static str>| {
+            let mut app = Marked::new(theme, ItemMark::Attention);
+            (app.reason, app.face.note) = (reason, note);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let (switches, names) = seen(&ctx);
+            (name_ink(&ctx, &target, 12 + 11).1, switches[1].0, names[1].0.clone())
+        };
+        let alone = marked(None, None);
+        let disabled = marked(Some("読み取り専用"), None);
+        let noted = marked(Some("読み取り専用"), Some("下書き"));
+        // The mark stands for the reason. The name keeps the row's middle, and the words go to
+        // the reader and the tooltip.
+        assert_eq!(disabled.0, alone.0, "a reason alone draws no second line beside a mark");
+        assert!(disabled.1 && !alone.1);
+        assert!(disabled.2.contains("読み取り専用"), "{}", disabled.2);
+        assert!(!alone.2.contains("読み取り専用"), "{}", alone.2);
+        assert!(noted.0 < alone.0, "a note takes the second line");
+
+        // Without faces, a row whose switch cannot be used says why on its second line.
+        let mut plain = |reason: Option<&'static str>| {
+            let mut app = Rows::new(theme);
+            app.reason = reason;
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            name_ink(&ctx, &target, 0).1
+        };
+        let (free, explained) = (plain(None), plain(Some("読み取り専用")));
+        assert!(explained < free, "the name moves up for the reason: {explained} and {free}");
     }
 
     #[test]
