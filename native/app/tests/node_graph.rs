@@ -3369,7 +3369,6 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         let tree = ctx.accessibility();
         let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten());
         let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
-        // At a large scale the rail's list button reaches past the rail. Look at its middle.
         let (x, y) = ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.);
         let (w, h) = (r.width().min(48.) / 2., r.height().min(48.) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
@@ -3392,8 +3391,6 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         }
         let both = [
             (ng::stage2::NEW_WORKFLOW, IconName::Plus),
-            (ng::sidebar::CHECKLIST, IconName::List),
-            (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown),
             (ng::sidebar::RESOURCES, IconName::Layers),
             (ng::COMMON_SETTINGS, IconName::Settings),
             (ng::NOTIFICATIONS, IconName::Bell),
@@ -3403,14 +3400,15 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         ];
         // Keep the keyboard's ring off the button that folds the sidebar.
         click_at(&mut ctx, &mut target, &mut app, 700., 700.);
-        for (key, icon) in both.into_iter().chain([(ng::sidebar::COLLAPSE, IconName::Sidebar)]) {
+        for (key, icon) in both.into_iter().chain([(ng::sidebar::COLLAPSE, IconName::Sidebar), (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown)]) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
         }
         click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
         click_at(&mut ctx, &mut target, &mut app, 700., 700.);
         ctx.input.pointer = None;
         step_frames(&mut ctx, &mut target, &mut app, 12);
-        for (key, icon) in both.into_iter().chain([(ng::sidebar::EXPAND, IconName::Sidebar), (ng::sidebar::WORKFLOWS, IconName::List)]) {
+        // The icon of the workflows has its mark over it: `rail.rs` looks at that one.
+        for (key, icon) in both.into_iter().chain([(ng::sidebar::EXPAND, IconName::Sidebar)]) {
             check(&target, &ctx, key, icon, side, &format!("{percent}% folded"));
         }
 
@@ -4345,11 +4343,12 @@ fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     ).unwrap_or_else(|| panic!("missing {key}"));
     let setup = button(ng::sidebar::CHECKLIST);
     let shortcut = button(ng::SETUP_ASR_MODELS);
-    assert!(shortcut.y0 >= setup.y1 && shortcut.y1 <= button(ng::sidebar::RESOURCES).y0);
+    // Over the disc, which stands where the rail has it.
+    assert!(shortcut.y1 <= setup.y0 && setup.y1 <= button(ng::sidebar::RESOURCES).y0);
     let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
         (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
     ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 3, "{rows:?} {setup:?}");
+    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= shortcut.y0).count(), 3, "{rows:?} {shortcut:?}");
     run.shutdown();
 }
 
@@ -4357,7 +4356,7 @@ fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 9), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -4403,10 +4402,10 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let rail = state.ends_with("rail");
             let fold = button(if rail { ng::sidebar::EXPAND } else { ng::sidebar::COLLAPSE });
             eprintln!("fold {height} {scale} {state} {fold:?}");
-            // The 12 px window margin is separate from the two panes' shared inset.
-            let origin = 12. + if scale == 200 { 16. } else { 12. };
-            assert_eq!((fold.x0, fold.y0), (origin, origin));
-            let side = if scale == 200 { 48. } else { 32. };
+            // The 12 px window margin is separate from the inset over the button, and its middle is
+            // that of the rail, also with the list open.
+            let (inset, side) = if scale == 200 { (16., 40.) } else { (12., 36.) };
+            assert_eq!((fold.x0, fold.y0), (12. + (70. - side) / 2., 12. + inset));
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
             assert_eq!(baseline.get_or_insert((fold, pages)), &(fold, pages));

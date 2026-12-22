@@ -274,6 +274,25 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         self.show_with_details(ui, theme, rows, selected, compact, labels, |_| false)
     }
 
+    /// Call in a frame that shows `button` in the list's place, such as the icon of a rail. The
+    /// button takes the keyboard from the row that had it, and `first` gets it when the button
+    /// opens the list again. Returns whether it asks for the list.
+    pub fn folded(&mut self, ui: &mut Ui<'_>, button: &cpui::Response, first: Option<Id>) -> bool {
+        let changed = !std::mem::replace(&mut self.compact, true);
+        self.popup = None;
+        self.moving = None;
+        if changed && self.focus.is_some() {
+            ui.focus(button);
+        }
+        if !changed && !button.focused() && !button.clicked() {
+            self.focus = None;
+        }
+        if button.clicked() && self.focus.is_none() {
+            self.request = first.map(|id| (id, Part::Name));
+        }
+        button.clicked()
+    }
+
     /// Choose which source rows need a visible second line. All details
     /// remain available to assistive technology and in the tooltip.
     #[allow(clippy::too_many_arguments)]
@@ -287,12 +306,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         labels: ItemLabels<'_>,
         show_detail: impl Fn(usize) -> bool,
     ) -> Option<ItemEvent<Id, Action>> {
-        let index = |id| rows.iter().position(|r| r.id == id);
-        let changed = self.compact != compact;
-        self.compact = compact;
         if compact {
-            self.popup = None;
-            self.moving = None;
             let open = ui
                 .button("")
                 .ghost()
@@ -301,17 +315,11 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 .aria_label(labels.open)
                 .tooltip(labels.open)
                 .response();
-            if changed && self.focus.is_some() {
-                ui.focus(&open);
-            }
-            if !changed && !open.focused() && !open.clicked() {
-                self.focus = None;
-            }
-            if open.clicked() && self.focus.is_none() {
-                self.request = selected.or_else(|| rows.first().map(|r| r.id)).map(|id| (id, Part::Name));
-            }
-            return open.clicked().then_some(ItemEvent::Open);
+            let first = selected.or_else(|| rows.first().map(|r| r.id));
+            return self.folded(ui, &open, first).then_some(ItemEvent::Open);
         }
+        let index = |id| rows.iter().position(|r| r.id == id);
+        let changed = std::mem::take(&mut self.compact);
         if changed {
             self.request = self.request.or(self.focus);
         }

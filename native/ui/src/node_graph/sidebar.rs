@@ -28,6 +28,7 @@ enum Prompt {
 }
 const DIALOG: &str = "sidebar-confirm";
 
+use super::rail::{self, Column, Mark, Shown, Words};
 use card_frame::{CardIconGlyph, draw_kind_icon, draw_kind_icon_zoomed};
 use crate::drawn_button::drawn_button;
 use crate::io_flow::{MemoryLine, format_bytes};
@@ -36,13 +37,6 @@ use cpui::accesskit::Role;
 use ng::sidebar as words;
 
 pub(super) const BAR_HEIGHT: f32 = 52.;
-/// How wide the sidebar is as a rail of icons.
-const RAIL_WIDTH: f32 = 70.;
-/// The rail's own padding. A control that needs the whole rail, such as the button that
-/// stops files, fills what is left.
-const RAIL_INSET: f32 = 1.;
-/// One 32 px control and the 4 px gap under it.
-const RAIL_STEP: f32 = 36.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -65,7 +59,7 @@ pub(super) struct Sidebar {
     memory_lines: Vec<MemoryLine>,
     rows: Rows,
     pub(super) collapsed: bool,
-    running: Option<Project>,
+    pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
     message: Option<astarot_i18n::Key>,
     undo: bool,
@@ -122,11 +116,6 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     }
 }
 
-/// The side of the button that folds the sidebar, in both widths.
-fn fold_size(theme: &cpui::Theme) -> f32 {
-    theme.control_height_sm.clamp(32., 48.)
-}
-
 /// The side of every icon in the sidebar and in the bottom bar.
 const ICON_SIDE: f32 = 20.;
 
@@ -163,9 +152,18 @@ fn icon_and_words(p: &mut cpui::Painter<'_>, theme: &SegalTheme, icon: IconName,
     p.text(font, (words_x.round(), ((h - size * 1.35) / 2.).round()), words, color);
 }
 
-/// Marks the button of the screen that is open.
-fn current_page<'u, 'a>(button: cpui::Element<'u, 'a, cpui::Button>) -> cpui::Element<'u, 'a, cpui::Button> {
-    button.variant(cpui::ButtonVariant::Secondary).aria_description(words::SELECTED.to_string())
+/// A button of the sidebar's column that shows `icon` alone and says `hint`.
+fn icon_button(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    column: Column,
+    icon: IconName,
+    words: Words<'_>,
+    current: bool,
+    enabled: bool,
+) -> cpui::Response {
+    let side = icon_side(theme);
+    column.button(ui, theme, words, current, enabled, |p, ink| p.icon(icon, rail::icon_box(p, side), ink))
 }
 
 impl NodeGraphViewState {
@@ -177,7 +175,7 @@ impl NodeGraphViewState {
 
     /// The width the sidebar leaves to the settings in a window `width` wide.
     pub(crate) fn width_beside_sidebar(&self, theme: &SegalTheme, width: f32, height: f32) -> f32 {
-        let side = if self.sidebar_folds(width, height) { RAIL_WIDTH } else { super::sidebar_width(theme, width) };
+        let side = if self.sidebar_folds(width, height) { rail::WIDTH } else { super::sidebar_width(theme, width) };
         (width - 2. * super::EDGE - side - theme.spacing.small).max(1.)
     }
 
@@ -229,16 +227,15 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let inset = pane_inset(t);
-        let width = if compact { RAIL_WIDTH } else { super::sidebar_width(t, cx.width) };
+        let width = if compact { rail::WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         // Leave space for a complete row, including its controls, and for the second page button
         // under the first.
-        let reserved = 192.
+        let reserved = 240.
             + setup
-            + RAIL_STEP
             + if cx.audience.recording_files.is_some() {
                 44.
             } else {
@@ -253,35 +250,35 @@ impl NodeGraphViewState {
         if changed && !compact && self.sidebar.page == Page::List {
             self.sidebar.page = Page::Graph;
         }
+        // A window without room for the names has the rail alone.
+        let by_hand = !short && cx.width >= COMPACT_BREAKPOINT;
+        let padding = if compact { rail::INSET } else { inset };
+        let column = Column::new(t, padding, short);
         ui.column()
             .w(width)
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
-            .px(if compact { RAIL_INSET } else { inset })
+            .px(padding)
             .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
                 // Both widths share a hit target. Keep it outside scrolling content.
-                if !short && cx.width >= COMPACT_BREAKPOINT {
+                if by_hand {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
-                    let mut controls = icon_buttons(ui.theme(), icon_side(t));
-                    controls.control_height_sm = fold_size(&controls);
-                    ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { inset - RAIL_INSET } else { 0. }).children(|ui| {
-                            let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
-                                .aria_label(&label).tooltip(&label).response();
-                            if fold.clicked() && !blocked {
-                                self.sidebar.refocus = compact;
-                                actions.push(NodeGraphAction::Collapse(!compact));
-                            }
-                        });
+                    let say = Words { name: &label, description: "", hint: &label };
+                    column.show(ui, |ui| {
+                        if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
+                            self.sidebar.refocus = compact;
+                            actions.push(NodeGraphAction::Collapse(!compact));
+                        }
                     });
                 }
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
-                        if self.sidebar.page != Page::List {
-                            self.workflow_list(ui, cx, blocked, actions);
-                        }
+                        column.show(ui, |ui| {
+                            self.workflow_list(ui, cx, Some(column), blocked, actions);
+                            self.plus(ui, cx, Some(column), blocked);
+                        });
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
@@ -301,21 +298,18 @@ impl NodeGraphViewState {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
                             }
-                            self.plus(ui, cx, blocked);
+                            self.plus(ui, cx, None, blocked);
                         });
                         if tight {
                             ui.column()
                                 .w_fill()
                                 .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
-                                .children(|ui| self.workflow_list(ui, cx, blocked, actions));
+                                .children(|ui| self.workflow_list(ui, cx, None, blocked, actions));
                         } else {
-                            self.workflow_list(ui, cx, blocked, actions);
+                            self.workflow_list(ui, cx, None, blocked, actions);
                         }
                     }
-                    if compact {
-                        self.plus(ui, cx, blocked);
-                    }
-                    self.setup_card(ui, t, compact, created, blocked, actions);
+                    self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -325,7 +319,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, t, compact, inset, blocked, actions);
+                self.page_buttons(ui, t, column, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -609,61 +603,41 @@ impl NodeGraphViewState {
         open
     }
 
+    /// The resources and the settings, one above the other in the column of the fold button: folding
+    /// the sidebar moves neither. The button that stops a file recording, when it is under them, has
+    /// another height in the rail and moves both by the difference.
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
-        compact: bool,
-        inset: f32,
+        column: Column,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let fold = fold_size(&ui.theme());
-        let mut controls = icon_buttons(ui.theme(), icon_side(theme));
-        controls.control_height_sm = 32.;
-        ui.with_theme(controls, |ui| {
-            // One above the other in the fold button's column, with the list open as in the
-            // rail: folding the sidebar moves neither. The button that stops a file recording,
-            // when it is under them, has another height in the rail and moves both by the
-            // difference.
-            let left = if compact { inset - RAIL_INSET } else { 0. };
-            ui.column().w(fold).ml(left).gap(4.).items_center().children(|ui| {
-                let in_settings = self.sidebar.page == Page::Settings;
-                let resources = ui.button("")
-                    .small()
-                    .ghost()
-                    .when(self.sidebar.page == Page::Resources, current_page)
-                    .icon(IconName::Layers)
-                    .icon_only()
-                    .aria_label(tr!(words::RESOURCES))
-                    .tooltip(tr!(words::RESOURCES))
-                    .response();
-                if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_resources) {
-                    ui.focus(&resources);
-                }
-                if resources.clicked() && !blocked {
-                    self.sidebar.page = Page::Resources;
-                }
-                let settings = ui
-                    .button("")
-                    .small()
-                    .ghost()
-                    .when(in_settings, current_page)
-                    .icon(IconName::Settings)
-                    .icon_only()
-                    .aria_label(tr!(ng::COMMON_SETTINGS))
-                    .tooltip(tr!(ng::COMMON_SETTINGS))
-                    .response();
-                if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_settings) {
-                    ui.focus(&settings);
-                }
-                if settings.clicked() && !blocked && !in_settings {
-                    self.sidebar.return_settings = true;
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(
-                        PageId::Appearance,
-                    )));
-                }
-            });
+        column.show(ui, |ui| {
+            let in_settings = self.sidebar.page == Page::Settings;
+            let page = |ui: &mut Ui<'_>, icon: IconName, name: String, current: bool| {
+                let selected = if current { words::SELECTED.to_string() } else { String::new() };
+                icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, true)
+            };
+            let in_resources = self.sidebar.page == Page::Resources;
+            let resources = page(ui, IconName::Layers, words::RESOURCES.to_string(), in_resources);
+            if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_resources) {
+                ui.focus(&resources);
+            }
+            if resources.clicked() && !blocked {
+                self.sidebar.page = Page::Resources;
+            }
+            let settings = page(ui, IconName::Settings, ng::COMMON_SETTINGS.to_string(), in_settings);
+            if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_settings) {
+                ui.focus(&settings);
+            }
+            if settings.clicked() && !blocked && !in_settings {
+                self.sidebar.return_settings = true;
+                actions.push(NodeGraphAction::OpenCommonSettings(Some(
+                    PageId::Appearance,
+                )));
+            }
         });
     }
 
@@ -684,23 +658,29 @@ impl NodeGraphViewState {
         self.sidebar.return_plus = true;
     }
 
-    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
+    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, rail: Option<Column>, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
             && self.missing_draft_ids(cx.projects).is_empty()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
-        let add = ui.with_theme(icon_buttons(ui.theme(), icon_side(cx.theme)), |ui| {
-            ui.button("")
-                .icon(IconName::Plus)
-                .icon_only()
-                .small()
-                .ghost()
-                .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
-                .aria_description(&hint)
-                .tooltip(&hint)
-                .disabled(cx.projects.busy)
-                .response()
-        });
+        let name = ng::stage2::NEW_WORKFLOW.to_string();
+        let add = if let Some(column) = rail {
+            let say = Words { name: &name, description: &hint, hint: &hint };
+            icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy)
+        } else {
+            ui.with_theme(icon_buttons(ui.theme(), icon_side(cx.theme)), |ui| {
+                ui.button("")
+                    .icon(IconName::Plus)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .aria_label(&name)
+                    .aria_description(&hint)
+                    .tooltip(&hint)
+                    .disabled(cx.projects.busy)
+                    .response()
+            })
+        };
         if self.sidebar.return_plus && !blocked {
             ui.focus(&add);
             self.sidebar.return_plus = false;
@@ -710,10 +690,12 @@ impl NodeGraphViewState {
         }
     }
 
+    /// The workflows: a row for each, or in the `rail` the one icon they share.
     fn workflow_list(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
+        rail: Option<Column>,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
@@ -730,7 +712,6 @@ impl NodeGraphViewState {
                 .iter()
                 .filter_map(|id| self.drafts.get(id).map(|d| (*id, &d.project))),
         );
-        let compact = self.sidebar.compact && self.sidebar.page != Page::List;
         let data: Vec<_> = rows
             .iter()
             .map(|&(id, p)| {
@@ -792,6 +773,29 @@ impl NodeGraphViewState {
                 (title, detail, running, explain)
             })
             .collect();
+        if let Some(column) = rail {
+            let on = rows.iter().zip(&data).find(|(_, row)| row.2);
+            let shown = if let Some((&(id, p), (name, detail, ..))) = on {
+                let item = self.drafts.get(&id).map_or(p, |d| &d.project);
+                let runs = self.sidebar.running.as_ref().unwrap_or(active);
+                let mark = if runs != item || !item.unresolved.is_empty() {
+                    Mark::Attention
+                } else if live.is_empty() {
+                    Mark::Stopped
+                } else {
+                    Mark::Running
+                };
+                Shown { mark, hint: format!("{name}\n{detail}") }
+            } else if self.sidebar.offline || self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok) {
+                let applied = projects.active.as_ref().map_or(0, |p| p.id);
+                let name = rows.iter().position(|&(id, _)| id == applied).map_or("", |at| data[at].0.as_str());
+                Shown { mark: Mark::Unknown, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
+            } else {
+                Shown { mark: Mark::Off, hint: String::new() }
+            };
+            self.rail_list(ui, t, column, &shown, blocked);
+            return;
+        }
         let rename = words::RENAME.to_string();
         let duplicate = ng::DUPLICATE_PLAN.to_string();
         let delete = words::REMOVE.to_string();
@@ -845,32 +849,25 @@ impl NodeGraphViewState {
         self.sidebar.rows.0.context_actions();
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
-        // The rail has one button in the list's place, which shows an icon.
-        let base = ui.theme();
-        let event = ui.with_theme(if compact { icon_buttons(base, icon_side(t)) } else { base }, |ui| {
-            self.sidebar.rows.0.show_with_details(
-                ui,
-                t,
-                &items,
-                Some(self.current_plan_id),
-                compact,
-                ItemLabels {
-                    open: &words::WORKFLOWS.to_string(),
-                    selected: &words::SELECTED.to_string(),
-                    pending: &words::PENDING.to_string(),
-                    menu: &ng::ROW_ACTIONS.to_string(),
-                    reorder: &words::REORDER.to_string(),
-                    moving: &words::MOVING.to_string(),
-                },
-                |index| data[index].3,
-            )
-        });
+        let event = self.sidebar.rows.0.show_with_details(
+            ui,
+            t,
+            &items,
+            Some(self.current_plan_id),
+            false,
+            ItemLabels {
+                open: &words::WORKFLOWS.to_string(),
+                selected: &words::SELECTED.to_string(),
+                pending: &words::PENDING.to_string(),
+                menu: &ng::ROW_ACTIONS.to_string(),
+                reorder: &words::REORDER.to_string(),
+                moving: &words::MOVING.to_string(),
+            },
+            |index| data[index].3,
+        );
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
-        }
-        if compact {
-            return;
         }
         if let Some(key) = self.sidebar.message {
             status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
@@ -886,6 +883,36 @@ impl NodeGraphViewState {
             && !blocked
         {
             actions.push(NodeGraphAction::ReloadWorkflows);
+        }
+    }
+
+    /// The rail's one icon for all workflows, with the mark of the one that is on. It opens the
+    /// list, and leads from there and from the other screens back to the graph.
+    fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) {
+        let name = words::WORKFLOWS.to_string();
+        let listed = self.sidebar.page == Page::List;
+        let current = !matches!(self.sidebar.page, Page::Resources | Page::Settings);
+        let selected = words::SELECTED.to_string();
+        let says: Vec<_> = [current.then_some(selected.as_str()), Some(shown.hint.as_str())]
+            .into_iter().flatten().filter(|part| !part.is_empty()).collect();
+        let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
+        let say = Words { name: &name, description: &says.join("\n"), hint };
+        let side = icon_side(theme);
+        let open = column.button(ui, theme, say, current, true, |p, ink| {
+            p.icon(IconName::List, rail::icon_box(p, side), ink);
+            rail::paint_mark(p, theme, shown.mark);
+        });
+        // While the list is open, it stands on a page of its own and keeps its own focus.
+        let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id)) };
+        if asked && !blocked {
+            self.sidebar.message = None;
+            if listed {
+                self.sidebar.page = Page::Graph;
+            } else {
+                self.sidebar.page = Page::List;
+                self.sidebar.rows.0.focus_row(self.current_plan_id);
+            }
+            ui.request_repaint();
         }
     }
 
@@ -1012,7 +1039,7 @@ impl NodeGraphViewState {
             }
             match self.sidebar.page {
                 Page::Resources => column(ui, true, &mut |ui| self.resource_cards(ui, cx, blocked, actions)),
-                Page::List if compact => self.workflow_list(ui, cx, blocked, actions),
+                Page::List if compact => self.workflow_list(ui, cx, None, blocked, actions),
                 Page::Audience => column(ui, true, &mut |ui| {
                     let detail = if self.sidebar.offline { words::UNKNOWN.to_string() } else { cx.audience.description() };
                     ui.text(detail).w_fill();
@@ -1778,18 +1805,22 @@ impl NodeGraphViewState {
         }
     }
 
+    /// How far the setup is: a disc in the column with the next step in its hint. `closes` adds the
+    /// way to put the card away, which a rail leaves to the open sidebar if there is one.
+    #[allow(clippy::too_many_arguments)]
     fn setup_card(
         &self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        column: Column,
         compact: bool,
+        closes: bool,
         created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         use crate::setup_progress::SetupStepId;
         use astarot_i18n::keys::cpui::first_run as first;
-        use cpui::IconName;
         let Some(progress) = &self.sidebar.setup else {
             return;
         };
@@ -1799,8 +1830,7 @@ impl NodeGraphViewState {
             total = progress.total
         )
         .to_string();
-        let next = progress.next_step();
-        let detail = next.map_or_else(
+        let next = progress.next_step().map_or_else(
             || first::STATE_READY.to_string(),
             |step| {
                 let name = match step.id {
@@ -1809,72 +1839,83 @@ impl NodeGraphViewState {
                     SetupStepId::Vrchat => first::STEP_VRCHAT,
                     SetupStepId::Captions => first::STEP_CAPTIONS,
                 };
-                format!(
-                    "{}\n{}",
-                    name,
-                    crate::first_run::step_status_label(step.status)
-                )
+                format!("{name}  {}", crate::first_run::step_status_label(step.status))
             },
         );
-        let hint = format!("{title}\n{detail}");
-        let mut tools = segal_cpui::IconTools::default();
-        let mut style = icon_buttons(ui.theme(), icon_side(theme));
-        if compact {
-            style.control_height_sm = 32.;
-        }
-        ui.with_theme(style, |ui| {
-        if compact {
-            ui.row().w_fill().children(|ui| {
-                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
-            });
-        }
-        ui.row().w_fill().gap(4.).items_center().children(|ui| {
-            let open = ui.button("").ghost().small().icon(if next.is_none() {IconName::Check} else {IconName::List})
-                .icon_only().aria_label(tr!(words::CHECKLIST)).aria_description(&hint).tooltip(&hint).response();
-            if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
-            if !compact {
-                ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
-            }
-            let close = words::CLOSE_SETUP.to_string();
-            if tools.command(ui, IconName::ChevronDown, &close, blocked.then_some(close.as_str())).clicked() && !blocked {
+        let side = icon_side(theme);
+        let close = |ui: &mut Ui<'_>, actions: &mut Vec<NodeGraphAction>| {
+            let name = words::CLOSE_SETUP.to_string();
+            let say = Words { name: &name, description: "", hint: &name };
+            if icon_button(ui, theme, column, IconName::ChevronDown, say, false, !blocked).clicked() && !blocked {
                 actions.push(NodeGraphAction::SetupCard(true));
             }
-        });
-        tools.finish(ui);
-        });
-        if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
-            let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-            let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
-                Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
-                Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
-                Some("translation_model" | "translation_downloading") =>
-                    (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
-                _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
-            };
-            let label = label.to_string();
-            let mut link = ui.theme();
-            link.control_height_sm = link.control_height_sm.min(36.);
-            link.font_size_sm = link.font_size_sm.min(18.);
-            ui.with_theme(link, |ui| {
-                let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
-                // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
-                let width = (words + icon_side(theme) + 3.25 * link.spacing).ceil();
-                let open = drawn_button(
-                    ui,
-                    theme,
-                    (width.into(), link.control_height_sm),
-                    |p| icon_and_words(p, theme, IconName::ChevronRight, false, &label),
-                    |ui| {
-                        ui.button("").small().ghost().w_fill()
-                            .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()
-                    },
-                );
-                if open.clicked() && !blocked {
-                    actions.push(target);
+        };
+        // What else belongs to the card stands over the disc, which keeps its place.
+        if compact && closes {
+            column.show(ui, |ui| close(ui, actions));
+        } else if !compact && created {
+            self.setup_shortcut(ui, theme, progress, blocked, actions);
+        }
+        column.show(ui, |ui| {
+            ui.row().w_fill().gap(4.).items_center().children(|ui| {
+                let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
+                let hint = format!("{}\n{next}", ng::SETUP_SHORT);
+                let say = Words { name: &name, description: &says, hint: &hint };
+                let open = column.button(ui, theme, say, false, true, |p, ink| {
+                    rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
+                });
+                if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
+                if !compact {
+                    ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
+                    close(ui, actions);
                 }
             });
-        }
+        });
+    }
+
+    /// The way to the setting the first feature that is not ready waits for.
+    fn setup_shortcut(
+        &self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        progress: &crate::setup_progress::SetupProgress,
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) else {
+            return;
+        };
+        let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
+        let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+            Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
+            Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
+            Some("translation_model" | "translation_downloading") =>
+                (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
+            _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+        };
+        let label = label.to_string();
+        let mut link = ui.theme();
+        link.control_height_sm = link.control_height_sm.min(36.);
+        link.font_size_sm = link.font_size_sm.min(18.);
+        ui.with_theme(link, |ui| {
+            let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
+            // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
+            let width = (words + icon_side(theme) + 3.25 * link.spacing).ceil();
+            let open = drawn_button(
+                ui,
+                theme,
+                (width.into(), link.control_height_sm),
+                |p| icon_and_words(p, theme, IconName::ChevronRight, false, &label),
+                |ui| {
+                    ui.button("").small().ghost().w_fill()
+                        .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()
+                },
+            );
+            if open.clicked() && !blocked {
+                actions.push(target);
+            }
+        });
     }
 }
 

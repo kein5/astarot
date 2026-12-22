@@ -1,0 +1,440 @@
+//! The sidebar folded to a rail of icons, and the buttons that keep their place in one column
+//! whether the sidebar is folded or open. The workflows share one icon there. Its mark tells how
+//! the workflow that is on does; which one that is, the hint beside the rail says.
+use super::*;
+use cpui::{Align, Color, FillRule, Painter, Path, Rect, Response, Side};
+use crate::drawn_button::drawn_button;
+use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
+
+/// How wide the rail is.
+pub(super) const WIDTH: f32 = 70.;
+/// The rail's own padding. A control that needs the whole rail, such as the button that stops
+/// files, fills what is left.
+pub(super) const INSET: f32 = 1.;
+/// The room between two buttons of the column.
+const GAP: f32 = 4.;
+
+/// The column of square buttons in the sidebar. Its middle is the rail's, with the sidebar folded
+/// or open, so that folding moves none of the buttons.
+#[derive(Clone, Copy)]
+pub(super) struct Column {
+    /// The side of a button.
+    pub side: f32,
+    left: f32,
+}
+
+impl Column {
+    /// The column in a sidebar with this padding. The buttons stop at 40 px: the rail does not grow,
+    /// and the open list needs the height more. In a `short` window, which has no button to fold the
+    /// sidebar, they are smaller, so that all of them stay over the bottom bar.
+    pub fn new(theme: &SegalTheme, padding: f32, short: bool) -> Self {
+        let side = if short { 32. } else { (36. * theme.ui_scaling_percent as f32 / 100.).clamp(36., 40.) };
+        Self { side, left: (WIDTH - side) / 2. - padding }
+    }
+
+    pub fn show(self, ui: &mut Ui<'_>, buttons: impl FnOnce(&mut Ui<'_>)) {
+        // At a large UI size it starts a little over the open sidebar's padding.
+        ui.column().w_fill().ml(self.left.max(0.)).offset(self.left.min(0.), 0.).gap(GAP).children(buttons);
+    }
+
+    /// One of the buttons. `face` paints its icon in the color it is given. The button of the screen
+    /// that is open has a fill of its own. The hint opens beside the column, never over the button
+    /// below.
+    pub fn button(
+        self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        words: Words<'_>,
+        current: bool,
+        enabled: bool,
+        face: impl FnOnce(&mut Painter<'_>, Color),
+    ) -> Response {
+        let side = self.side;
+        let p = theme.palette;
+        let mut style = ui.theme();
+        style.control_height_sm = side;
+        let mut colors = *theme;
+        if !enabled {
+            colors.palette.secondary_hover = p.secondary_hover.alpha(0.);
+        }
+        let ink = if current { p.text } else { p.secondary_text };
+        let ink = if enabled { ink } else { ink.alpha(style.disabled_opacity) };
+        let radius = style.radius;
+        let response = ui.with_theme(style, |ui| {
+            let face = |painter: &mut Painter<'_>| {
+                if current {
+                    painter.rounded(Rect::new(0., 0., side, side), radius, p.selected);
+                }
+                face(painter, ink);
+            };
+            drawn_button(ui, &colors, (side.into(), side), face, |ui| {
+                let button = ui.button("").small().ghost().w_fill().aria_label(words.name).disabled(!enabled);
+                if words.description.is_empty() { button.response() } else { button.aria_description(words.description).response() }
+            })
+        });
+        ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
+        response
+    }
+}
+
+/// What a button of the column says.
+#[derive(Clone, Copy)]
+pub(super) struct Words<'a> {
+    pub name: &'a str,
+    /// What assistive technology reads after the name. Empty when the name says it all.
+    pub description: &'a str,
+    /// The words beside the button while the pointer rests on it or the keyboard is on it.
+    pub hint: &'a str,
+}
+
+/// The box of an icon in the middle of a button.
+pub(super) fn icon_box(painter: &Painter<'_>, side: f32) -> Rect {
+    let (w, h) = painter.size();
+    Rect::new(((w - side) / 2.).round(), ((h - side) / 2.).round(), side, side)
+}
+
+/// How the workflow that is on does, as the rail's one workflow icon tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mark {
+    /// No workflow is on: a pale ring.
+    Off,
+    /// One is on and none of its nodes runs: a ring in the warning color.
+    Stopped,
+    /// One is on and running: a ring in the active color.
+    Running,
+    /// One is on and needs a look: an exclamation mark in the warning color.
+    Attention,
+    /// Nobody could confirm what runs: an exclamation mark in the failed color.
+    Unknown,
+}
+
+/// The workflow the mark stands for, in the words its row has in the open list.
+pub(super) struct Shown {
+    pub mark: Mark,
+    pub hint: String,
+}
+
+/// Paints `mark` over the lower right corner of the button, on a round patch of the sidebar's own
+/// ground, so that its color is the same whatever lies under it.
+pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: Mark) {
+    let p = theme.palette;
+    let (w, h) = painter.size();
+    let s = (w / 36.).max(1.);
+    let patch = 7. * s;
+    let (x, y) = (w - patch, h - patch);
+    painter.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, p.canvas);
+    let color = match mark {
+        Mark::Off => p.secondary_text.alpha(INACTIVE_OPACITY),
+        Mark::Stopped | Mark::Attention => p.state_warning,
+        Mark::Running => STATUS_ACTIVE_GREEN,
+        Mark::Unknown => p.state_failed,
+    };
+    if matches!(mark, Mark::Attention | Mark::Unknown) {
+        let (stem, dot, gap) = (7. * s, 3. * s, 1. * s);
+        let (left, top) = ((x - dot / 2.).round(), (y - (stem + gap + dot) / 2.).round());
+        painter.rounded(Rect::new(left, top, dot, stem), dot / 2., color);
+        painter.rounded(Rect::new(left, top + stem + gap, dot, dot), dot / 2., color);
+    } else {
+        let line = 2. * s;
+        painter.circle((x, y), (10. * s - line) / 2., line, color);
+    }
+}
+
+/// Paints how far the setup is: a disc in as many parts as it has steps, or a check when all are
+/// done. The words beside it name the next step.
+pub(super) fn paint_setup(painter: &mut Painter<'_>, theme: &SegalTheme, icon: f32, (done, total): (usize, usize), ink: Color) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let at = icon_box(painter, icon);
+    if done >= total {
+        painter.icon(IconName::Check, at, ink);
+        return;
+    }
+    // Clear, so that the parts left to do also show on the fill under the pointer.
+    let left = theme.palette.secondary_text.alpha(0.3);
+    let (x, y) = (at.x + at.w / 2., at.y + at.h / 2.);
+    // As large as the line icons look in the same box.
+    let r = icon * 0.4;
+    let part = TAU / total as f32;
+    for step in 0..total {
+        let (from, to) = (step as f32 * part - FRAC_PI_2, (step + 1) as f32 * part - FRAC_PI_2);
+        let middle = from + part / 2.;
+        // Each part steps out of the middle, which leaves an even gap.
+        let (ox, oy) = (x + middle.cos() * 1.2, y + middle.sin() * 1.2);
+        let k = 4. / 3. * (part / 4.).tan() * r;
+        let at = |angle: f32| (ox + angle.cos() * r, oy + angle.sin() * r);
+        let ((sx, sy), (ex, ey)) = (at(from), at(to));
+        let mut path = Path::new();
+        path.move_to(ox, oy)
+            .line_to(sx, sy)
+            .cubic_to(sx - from.sin() * k, sy + from.cos() * k, ex + to.sin() * k, ey - to.cos() * k, ex, ey)
+            .close();
+        painter.fill_path(&path, FillRule::NonZero, if step < done { theme.palette.primary_hover } else { left });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup_progress::{SetupInputs, SetupProgress, StepStatus, evaluate};
+    use cpui::accesskit::{Node, Role};
+    use cpui::{App, Context, Offscreen};
+    use ng::sidebar as words;
+    use std::time::Duration;
+
+    struct Stage {
+        view: NodeGraphView,
+        projects: Projects,
+        audience: LiveAudienceSummary,
+        theme: SegalTheme,
+        size: (f32, f32),
+        done: Vec<NodeGraphAction>,
+    }
+
+    impl App for Stage {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let cx = NodeGraphContext {
+                theme: &self.theme,
+                projects: &self.projects,
+                voice: &VoiceState::default(),
+                voice_ready: true,
+                audience: &self.audience,
+                width: self.size.0,
+                height: self.size.1,
+            };
+            self.done.extend(self.view.show(ui, &cx));
+        }
+    }
+
+    /// The workspace with its sidebar folded, and what has been drawn of it.
+    struct Shown(Stage, Context, Offscreen, Instant);
+
+    impl Shown {
+        fn new(size: (f32, f32), scale: i64) -> Self {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
+            let mut view = NodeGraphView::new();
+            view.sidebar.collapsed = true;
+            let projects = super::super::tests::sample_projects();
+            let stage = Stage { view, projects, audience: LiveAudienceSummary::default(), theme, size, done: Vec::new() };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut shown = Self(stage, ctx, Offscreen::new(size.0, size.1, 1.).unwrap(), Instant::now());
+            shown.frames(3);
+            shown
+        }
+
+        fn frames(&mut self, count: usize) {
+            for _ in 0..count {
+                self.3 += Duration::from_millis(400);
+                self.1.input.time = Some(self.3);
+                let _ = self.1.frame(&mut self.2, &mut self.0);
+            }
+        }
+
+        fn button(&self, key: astarot_i18n::Key) -> Option<Node> {
+            let name = key.to_string();
+            let nodes = self.1.accessibility().nodes;
+            nodes.into_iter().map(|(_, n)| n).find(|n| n.role() == Role::Button && n.label() == Some(&name))
+        }
+
+        fn place(&self, key: astarot_i18n::Key) -> Rect {
+            let r = self.button(key).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("no {key}"));
+            Rect::new(r.x0 as f32, r.y0 as f32, r.width() as f32, r.height() as f32)
+        }
+
+        fn click(&mut self, key: astarot_i18n::Key) {
+            let r = self.place(key);
+            self.1.input.pointer = Some((r.x + r.w / 2., r.y + r.h / 2.));
+            (self.1.input.pressed, self.1.input.down) = (true, true);
+            self.frames(1);
+            (self.1.input.pressed, self.1.input.down, self.1.input.released) = (false, false, true);
+            self.frames(1);
+            self.1.input.released = false;
+            self.1.input.pointer = None;
+            self.frames(3);
+        }
+
+        /// The words of the hint that opens on the button.
+        fn hint(&mut self, key: astarot_i18n::Key) -> (String, Rect) {
+            let r = self.place(key);
+            self.1.input.pointer = Some((r.x + r.w / 2., r.y + r.h / 2.));
+            self.frames(4);
+            let nodes = self.1.accessibility().nodes;
+            let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip).expect("a hint");
+            let text = nodes.iter().find(|(id, _)| tip.children().contains(id)).and_then(|(_, n)| n.value()).expect("its words").to_owned();
+            let at = tip.bounds().expect("its place");
+            self.1.input.pointer = None;
+            self.frames(2);
+            (text, Rect::new(at.x0 as f32, at.y0 as f32, at.width() as f32, at.height() as f32))
+        }
+
+        fn pixel(&self, x: f32, y: f32) -> [u8; 3] {
+            let shot = self.2.snapshot();
+            let argb = shot.pixels[y as usize * shot.width as usize + x as usize];
+            [16, 8, 0].map(|shift| (argb >> shift) as u8)
+        }
+    }
+
+    #[test]
+    fn the_one_icon_tells_how_the_workflow_that_is_on_does() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let ground = SegalTheme::dark_studio().palette.canvas;
+        for (mark, state) in [
+            (Mark::Off, None),
+            (Mark::Stopped, Some("  0/")),
+            (Mark::Running, Some("収音中  ")),
+            (Mark::Attention, Some("別の版が動作中")),
+            (Mark::Unknown, Some("状態不明")),
+        ] {
+            let mut shown = Shown::new((1000., 600.), 100);
+            let plan = shown.0.projects.saved[0].clone();
+            shown.0.projects.active = Some(plan.clone());
+            match mark {
+                Mark::Off => {}
+                Mark::Stopped => shown.0.view.sidebar.running = Some(plan),
+                Mark::Running => {
+                    shown.0.audience.mic_live = true;
+                    shown.0.view.sidebar.running = Some(plan);
+                }
+                Mark::Attention => {
+                    let mut older = plan;
+                    older.graph.nodes.pop();
+                    shown.0.view.sidebar.running = Some(older);
+                }
+                Mark::Unknown => shown.0.projects.last_stop = Some((1, false)),
+            }
+            shown.frames(2);
+            // The graph on the screen is another one: the hint names only the one that is on.
+            assert_eq!(shown.0.view.current_plan_id(), 0);
+            let (hint, _) = shown.hint(words::WORKFLOWS);
+            let says = shown.button(words::WORKFLOWS).unwrap().description().unwrap().to_owned();
+            if let Some(state) = state {
+                let (name, detail) = hint.split_once('\n').expect("two lines");
+                assert_eq!(name, "Plan A", "{mark:?}");
+                assert!(detail.contains(state) && !detail.contains('\n'), "{mark:?}: {hint}");
+                assert_eq!(says, format!("{}\n{hint}", words::SELECTED), "{mark:?}");
+            } else {
+                assert_eq!(hint, words::WORKFLOWS.to_string());
+                assert_eq!(says, words::SELECTED.to_string());
+            }
+            let r = shown.place(words::WORKFLOWS);
+            let (x, y) = (r.x + r.w - 7., r.y + r.h - 7.);
+            let p = shown.0.theme.palette;
+            let (at, color) = match mark {
+                Mark::Off => ((x + 3.5, y), segal_cpui::tint_over(p.secondary_text.alpha(INACTIVE_OPACITY), ground)),
+                Mark::Stopped => ((x + 3.5, y), p.state_warning),
+                Mark::Running => ((x + 3.5, y), STATUS_ACTIVE_GREEN),
+                Mark::Attention => ((x, y - 3.), p.state_warning),
+                Mark::Unknown => ((x, y - 3.), p.state_failed),
+            };
+            let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 40.);
+            assert!(near(shown.pixel(at.0, at.1), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(at.0, at.1));
+            // Round it the ground of the sidebar shows, also on the fill of the open screen.
+            assert!(near(shown.pixel(x - 5.5, y), ground), "{mark:?}: {:?}", shown.pixel(x - 5.5, y));
+        }
+    }
+
+    #[test]
+    fn the_icon_opens_the_list_and_leads_back_to_the_graph() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1000., 600.), 100);
+        let rows = |shown: &Shown| shown.1.accessibility().nodes.iter().filter(|(_, n)| n.label().is_some_and(|l| l.contains(" / 3  "))).count();
+        let open = |shown: &Shown, key: astarot_i18n::Key| {
+            shown.button(key).unwrap().description().is_some_and(|d| d.contains(&words::SELECTED.to_string()))
+        };
+        let before = [words::WORKFLOWS, ng::stage2::NEW_WORKFLOW, words::RESOURCES].map(|key| shown.place(key));
+        assert_eq!(rows(&shown), 0);
+        shown.click(words::WORKFLOWS);
+        assert_eq!(rows(&shown), 3);
+        assert!(open(&shown, words::WORKFLOWS));
+        // The icon keeps its place over the list, and leads back.
+        assert_eq!([words::WORKFLOWS, ng::stage2::NEW_WORKFLOW, words::RESOURCES].map(|key| shown.place(key)), before);
+        shown.click(words::WORKFLOWS);
+        assert_eq!(rows(&shown), 0);
+        assert!(open(&shown, words::WORKFLOWS) && !open(&shown, words::RESOURCES));
+        shown.click(words::RESOURCES);
+        assert!(open(&shown, words::RESOURCES) && !open(&shown, words::WORKFLOWS));
+        // From another screen it opens the list, as before.
+        shown.click(words::WORKFLOWS);
+        assert_eq!(rows(&shown), 3);
+    }
+
+    fn setup(done: usize) -> SetupProgress {
+        let mut progress = evaluate(&SetupInputs::default());
+        for (at, step) in progress.steps.iter_mut().enumerate() {
+            step.status = if at < done { StepStatus::Ready } else { StepStatus::NeedsSetup };
+        }
+        progress.completed = done;
+        progress.total = 4;
+        progress.original_captions = false;
+        progress
+    }
+
+    #[test]
+    fn folding_moves_none_of_the_buttons_of_the_column() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for scale in [100, 125, 150, 200] {
+            let mut shown = Shown::new((1280., 900.), scale);
+            shown.0.view.guidance(Some(setup(2)), None);
+            shown.frames(2);
+            let column = [words::CHECKLIST, words::RESOURCES, ng::COMMON_SETTINGS];
+            let folded = column.map(|key| shown.place(key));
+            let fold = shown.place(words::EXPAND);
+            let order = [fold, shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW), folded[0], folded[1], folded[2]];
+            for pair in order.windows(2) {
+                assert!(pair[1].y >= pair[0].y + pair[0].h, "{scale}%: {order:?}");
+            }
+            for r in order {
+                let side = if scale == 100 { 36. } else { 40. };
+                assert_eq!((r.x + r.w / 2., r.w, r.h), (WIDTH / 2., side, side), "{scale}%: {order:?}");
+            }
+            shown.0.view.sidebar.collapsed = false;
+            shown.frames(3);
+            assert_eq!(column.map(|key| shown.place(key)), folded, "{scale}%");
+            assert_eq!(shown.place(words::COLLAPSE), fold, "{scale}%");
+        }
+    }
+
+    #[test]
+    fn the_disc_names_the_next_step_without_numbers() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1000., 600.), 100);
+        for done in [0, 2, 4] {
+            shown.0.view.guidance(Some(setup(done)), None);
+            shown.frames(2);
+            let (hint, at) = shown.hint(words::CHECKLIST);
+            assert!(hint.starts_with(&format!("{}\n", ng::SETUP_SHORT)) && !hint.contains(|c: char| c.is_ascii_digit()), "{hint}");
+            // Assistive technology reads the numbers the disc draws.
+            let says = shown.button(words::CHECKLIST).unwrap().description().unwrap().to_owned();
+            assert!(says.contains(&done.to_string()) && says.ends_with(hint.split_once('\n').unwrap().1), "{says}");
+            // Beside the button, not over the one below.
+            let button = shown.place(words::CHECKLIST);
+            assert!(at.x >= button.x + button.w && at.y < button.y + button.h && at.y + at.h > button.y, "{at:?} {button:?}");
+            // The upper right part is the first step, the upper left one the last.
+            let (x, y) = (button.x + button.w / 2., button.y + button.h / 2.);
+            let p = shown.0.theme.palette;
+            let bright = |shown: &Shown, dx: f32| u32::from(shown.pixel(x + dx, y - 3.)[0]) > ((p.border.r + p.primary_hover.r) / 2. * 255.) as u32;
+            if done < 4 {
+                assert_eq!((bright(&shown, 3.), bright(&shown, -3.)), (done > 0, false), "{done}");
+                // Also under the pointer a part left to do stands out from the fill round the disc.
+                shown.1.input.pointer = Some((x, y));
+                shown.frames(1);
+                assert_ne!(shown.pixel(x - 3., y - 3.), shown.pixel(x - 12., y - 3.), "{done}");
+                shown.1.input.pointer = None;
+            }
+        }
+    }
+
+    #[test]
+    fn the_button_that_stops_files_stays_at_the_foot_of_the_rail() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for size in [(1280., 720.), (640., 480.), (400., 300.)] {
+            let mut shown = Shown::new(size, 100);
+            shown.0.audience.recording_files = Some(7);
+            shown.frames(2);
+            let (stop, settings) = (shown.place(astarot_i18n::keys::io_flow::FILE_STOP), shown.place(ng::COMMON_SETTINGS));
+            assert!(stop.y >= settings.y + settings.h && stop.y + stop.h <= size.1 - super::super::sidebar::BAR_HEIGHT, "{size:?}: {stop:?} {settings:?}");
+            shown.click(astarot_i18n::keys::io_flow::FILE_STOP);
+            assert!(shown.0.done.iter().any(|action| matches!(action, NodeGraphAction::StopFiles(7))), "{size:?}");
+        }
+    }
+}

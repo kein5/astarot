@@ -7,6 +7,7 @@ pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
 mod plugin;
+mod rail;
 pub mod search;
 mod sidebar;
 
