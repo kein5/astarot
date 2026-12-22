@@ -231,9 +231,9 @@ An idle graph card shows a pale ring. Keep the full state in its accessible name
 
 Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
 
-The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans and what the chosen one sends in one column. Each route shows its endpoints in words, with separate lines for the output and its translation. The panel chooses, applies, imports and exports plans. Plans are edited and saved on the graph page only, and a line under the plan says so. The VR log keeps the plan and Stop all above the scrolling captions.
+The CPUI control panel keeps the selected workflow and Stop all beside the speech controls. Inputs and outputs lists the workflows and what the chosen one sends in one column. Each route shows its endpoints in words, with separate lines for the output and its translation. The panel chooses, applies, imports and exports workflows. They are edited and saved on the graph page only. A line under the chosen workflow says so, and the button below it opens that workflow in the graph, which asks about unsaved edits first. The VR log keeps the workflow and Stop all above the scrolling captions.
 
-The panel lists the files a plan saves by input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+The panel lists the files a workflow saves by input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
 
 Talk AI starts off. Its switch under Experimental explains where voice and screen images go and how charges depend on the service plan. Turning it on shows the page, hotkeys and proxy switch. Each conversation still needs consent. Game and Stream are uses. Each has its own device picker with the same options. Both start on the system output. The review lists the service address and each use with its device. A virtual microphone or an output the app cannot verify as local requires an extra acknowledgement, even for Game. Only verified local playback needs just the usual consent to send microphone audio to the service. Changing either device clears the acknowledgement. Cancelling, leaving the page or starting a conversation resets the choices.
 
@@ -337,7 +337,7 @@ Motion uses the tokens in `variables.css`: `--vox_motion_fast` (120 ms), `--vox_
 - A path field that takes files can have a drop place above it (`FileDropZone`). It wakes while files are dragged over the window, lifts under the pointer, and on a drop fills the fields and says what went where. The fields stay the way to type a path, and a drop saves at once.
 - A path field has a button beside it that picks the path on the user's PC (#1231). 「ファイルを選択」 / "Choose file" opens the system's file picker, which shows only the kinds of file the field takes when the field names them, and 「フォルダーを選択」 / "Choose folder" opens the folder picker; the button's accessible name also names the field. The field fills the field column beside the button, whose right edge is the row's; a column too narrow for both puts the button under the field, at the same edge. The picker opens in the folder of the field's path. A picked path fills the field as typing does and is saved when the field's form saves a typed one; a cancel changes nothing; a picker that cannot open is said under the field, which stays the way to type or paste a path. The conversation log destination keeps its row of buttons under its field (#1115), and its pick saves at once.
 - In CPUI, the setup guide shows the current state of each feature and a way back from its page. Ending the guide does not start a feature. The panel names switches that are starting or stopping. After five seconds without a receipt, Quick Chat offers to resume editing and warns about duplicate messages.
-- Before discarding plan edits, clearing a conversation, cancelling a model download or quitting during work, ask for confirmation with focus on the safe action. Name what will be lost. The caption reset label names both layouts.
+- Before discarding workflow edits, clearing a conversation, cancelling a model download or quitting during work, ask for confirmation with focus on the safe action. Name what will be lost. The caption reset label names both layouts.
 
 There is no splash screen. While the engine starts, the main page is drawn at its real layout but is inert and busy: values the engine has not sent yet are flat placeholders of their own size (`[data-skeleton]`, `--vox_skeleton`), so nothing moves when they arrive. Their pulse is slow and faint and stops under reduced motion. The first screen's setup list says how far the start has come and which models it is fetching. A failed start is a dialog over that page with the reason, the next step, a retry and a quit action; it is not modal, so the title bar stays usable.
 
@@ -515,9 +515,9 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
 
-CPUIのコントロールパネルでは、音声の操作欄に適用中の計画と「すべて停止」を表示します。「入力と出力」では、計画の一覧と、選んだ計画の出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文の行を分けます。パネルでできるのは計画の選択、適用、取り込み、書き出しです。計画の編集と保存はグラフのページだけで行い、計画の下にそのことを示します。VRでは、ログをスクロールしても計画と「すべて停止」が上部に残ります。
+CPUIのコントロールパネルでは、音声の操作欄に適用中のワークフローと「すべて停止」を表示します。「入力と出力」では、ワークフローの一覧と、選んだワークフローの出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文の行を分けます。パネルでできるのはワークフローの選択、適用、取り込み、書き出しです。編集と保存はグラフのページだけで行います。選んだワークフローの下にそのことを示し、続くボタンでそのワークフローをグラフに開きます。未保存の編集があれば、グラフが先に確認します。VRでは、ログをスクロールしてもワークフローと「すべて停止」が上部に残ります。
 
-パネルには、計画が保存するファイルを入力元と形式ごとに並べます。保存を開始できるのは適用中のコピーだけです。保存中はデスクトップのパネルとVRのログに「保存中」と表示し、「すべて停止」の横に「保存を停止」を置きます。共有欄では書き出す前にJSONの内容を表示します。
+パネルには、ワークフローが保存するファイルを入力元と形式ごとに並べます。保存を開始できるのは適用中のコピーだけです。保存中はデスクトップのパネルとVRのログに「保存中」と表示し、「すべて停止」の横に「保存を停止」を置きます。共有欄では書き出す前にJSONの内容を表示します。
 
 おしゃべりAIは既定でオフです。「実験的機能」のスイッチに音声と画像の送信先を示し、料金は契約によって変わることを伝えます。オンにすると設定ページ、ホットキー、代理会話のスイッチが現れます。会話を始めるたびに同意を取ります。用途はゲームと配信です。用途ごとに同じ機器の一覧から出力先を選べます。初期値はどちらもシステムの出力先です。開始前に接続先のアドレスと用途ごとの機器を示します。ゲームでも、仮想マイクや種類を確認できない機器に応答を流すには、別に同意が必要です。手元での再生と確認できた機器ではマイク音声をサービスに送る通常の同意だけが必要です。どちらかの機器を変えたら共有の同意を取り直します。取り消したとき、ページを離れたとき、対話を始めたときに選択を初期値に戻します。
 
@@ -621,7 +621,7 @@ CPUIの設定画面とワークフロー画面では、読み上げ中や順番�
 - ファイルを受け取るパスの入力欄は、その上にドロップする場所（`FileDropZone`）を持てます。この場所はファイルをウィンドウの上にドラッグしている間は受け付ける見た目になり、ポインターの下で浮き上がります。ドロップすると入力欄を埋めて、どれがどこに入ったかを伝えます。パスを打つ方法は入力欄のままで、ドロップするとすぐに保存します。
 - パスの入力欄は、その横に、お使いのPCのパスを選ぶボタンを持ちます（#1231）。「ファイルを選択」はシステムのファイル選択を開き、欄が受け付ける種類を挙げているときはその種類のファイルだけを出します。「フォルダーを選択」はフォルダー選択を開きます。ボタンのアクセシブルネームは欄の名前も挙げます。欄はボタンの横で入力欄の列を埋め、ボタンの右端は行の右端にそろえます。列が狭くて両方が並ばないときは、ボタンを欄の下の同じ右端に置きます。選択画面は欄のパスのフォルダーで開きます。選んだパスは入力したときと同じように欄に入り、入力したパスを保存するときと同じときに保存されます。選択をやめた場合は何も変わりません。選択画面を開けなかったときは欄の下でそう伝え、欄はパスを入力したり貼り付けたりする手段のまま残ります。会話ログの保存先は、欄の下のボタンの並びをそのまま使い（#1115）、選んだフォルダーはすぐに保存します。
 - CPUIの初期設定には各機能の状態を表示します。機能のページから案内に戻れます。案内を終えても機能は起動しません。パネルには起動中と停止中の区別を表示します。入力の小窓で送信を5秒間確認できない場合は重複送信に注意を促し、編集に戻れるようにします。
-- 計画の変更を破棄するときや会話の記録を消すときは確認します。モデルの取得を中止するときや作業中に終了するときも同じです。失うものを明記して「戻る」にフォーカスを置きます。字幕の初期化では対象の両方を項目名に示します。
+- ワークフローの変更を破棄するときや会話の記録を消すときは確認します。モデルの取得を中止するときや作業中に終了するときも同じです。失うものを明記して「戻る」にフォーカスを置きます。字幕の初期化では対象の両方を項目名に示します。
 
 スプラッシュ画面はありません。エンジンが起動する間、メインのページは本来のレイアウトで描きますが、操作を受け付けず、処理中として扱います。エンジンがまだ送っていない値は、その値と同じ大きさの平らな仮の表示（`[data-skeleton]`、`--vox_skeleton`）にするので、値が届いても何も動きません。仮の表示の明滅はゆっくりで薄く、動きを減らす設定では止めます。最初の画面の準備の一覧は、起動がどこまで進んだかと、どのモデルを取得しているかを伝えます。起動に失敗したときは、そのページの上に、理由、次の手順、再試行と終了の操作を持つダイアログを出します。このダイアログはモーダルではないので、タイトルバーは使えるままです。
 

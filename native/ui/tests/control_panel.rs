@@ -1410,7 +1410,7 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = plan_stage(300., 560.);
     let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    let mut plan = projects.default.duplicate("日本語の長い会話用の計画".into());
+    let mut plan = projects.default.duplicate("日本語の長い会話用のワークフロー".into());
     plan.id = 1;
     plan.routes.get_mut("speaker_caption").unwrap().on = true;
     plan.files[0] = files::TXT;
@@ -1423,13 +1423,16 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
     assert!(shown(&stage, &words::PROJECT_DEFAULT.to_string()));
     assert!(stage.says(&words::SHARE_FILES_NONE.to_string()) && !stage.says(&recorded));
     assert!(stage.node(Role::Button, &words::APPLY_PLAN.to_string()).is_disabled(), "the default runs already");
+    stage.tab_to(Role::Button, &words::OPEN_IN_GRAPH.to_string());
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(0)]);
     stage.tab_to(Role::Button, &plan.name);
     stage.key(Key::Space);
     assert!(shown(&stage, &plan.name));
     assert!(stage.says(&format!("{} · {}", words::SPEAKER_EDGE, words::EDGE_ON)));
     assert!(stage.says(&recorded) && !stage.says(&words::FILE_CHAT_SCOPE.to_string()));
 
-    // Nothing here changes a plan: the words say where to, and the button beside them leads there.
+    // Nothing here changes a plan: the words say where to, and the button under them leads there.
     assert!(stage.says(&words::EDIT_IN_GRAPH.to_string()));
     for (role, label) in [(Role::Button, words::SAVE_PLAN), (Role::Button, words::DISCARD), (Role::Button, graph::DUPLICATE_PLAN)] {
         assert!(stage.find(role, &label.to_string()).is_none(), "{label}");
@@ -1443,6 +1446,24 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
     stage.tab_to(Role::Button, &graph::OPEN_ROUTE_GRAPH.to_string());
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::OpenRouteGraph]);
+    let in_graph = words::OPEN_IN_GRAPH.to_string();
+    stage.tab_to(Role::Button, &in_graph);
+    let rect = stage.rect(Role::Button, &in_graph);
+    assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(plan.id)]);
+    // A look at the plan waits for no running operation, and needs no plan this version can run.
+    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
+    projects.busy = true;
+    projects.saved[0].unresolved = vec!["future.node".into()];
+    stage.frames(3);
+    assert!(!stage.says(&words::EDIT_IN_GRAPH.to_string()), "a plan with unknown parts is read-only there too");
+    stage.click(Role::Button, &in_graph);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(plan.id)]);
+    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
+    projects.busy = false;
+    projects.saved[0].unresolved.clear();
+    stage.frames(3);
 
     stage.tab_to(Role::Button, &words::APPLY_PLAN.to_string());
     stage.key(Key::Space);
@@ -1462,9 +1483,9 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
 
     // The file changed or went since: the panel shows what is there now.
     let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
-    projects.saved[0].name = "書き換えた計画".into();
+    projects.saved[0].name = "書き換えた配信用".into();
     stage.frames(3);
-    assert!(shown(&stage, "書き換えた計画"));
+    assert!(shown(&stage, "書き換えた配信用"));
     stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saved.clear();
     stage.frames(3);
     assert!(shown(&stage, &words::PROJECT_DEFAULT.to_string()));

@@ -114,6 +114,16 @@ impl NodeGraphViewState {
         true
     }
 
+    /// Opens the workflow `id`, or the default as 0. Unsaved edits of another one are asked about
+    /// first; the open one stays as it is.
+    pub fn open_workflow(&mut self, id: u64) {
+        if id == self.current_plan_id() {
+            self.close_sidebar_page();
+        } else {
+            self.ask_to_leave(Leaving::Open(id));
+        }
+    }
+
     /// The latest step wins: closing the app while the question is up asks about closing.
     pub(super) fn ask_to_leave(&mut self, leaving: Leaving) {
         if let Some(before) = self.leaving.take() {
@@ -321,7 +331,7 @@ impl NodeGraphViewState {
 mod tests {
     use super::*;
     use crate::node_graph::canvas::InlineRenameState;
-    use crate::node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphView, is_unsaved_plan_id};
+    use crate::node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphView, PendingConsent, is_unsaved_plan_id};
     use crate::settings_frame::PageId;
     use crate::voice_controls::VoiceState;
     use astarot_core::controller::messages::plan::Project;
@@ -608,6 +618,40 @@ mod tests {
                     assert_eq!(desk.open().0, if matches!(step, Leaving::Open(_)) { 2 } else { 0 });
                 }
             }
+        }
+    }
+
+    /// The panel is a window of its own, so it can ask while a consent covers the graph.
+    #[test]
+    fn a_consent_still_being_read_does_not_follow_to_the_workflow_the_panel_opens() {
+        for edited in [true, false] {
+            let mut desk = Desk::new();
+            if !edited {
+                desk.host.view.discard_edits(&desk.host.projects);
+            }
+            let consent = PendingConsent {
+                plugin: None,
+                route: None,
+                node_id: "out.chatbox".into(),
+                node_kind: "core.chatbox".into(),
+                node_name: "VRChat".into(),
+                plan_name: "Plan A".into(),
+                checks: [true; 3],
+            };
+            desk.host.view.pending_consent = Some(consent);
+            // The open one is there already, and so is its consent.
+            desk.host.view.open_workflow(1);
+            desk.frames();
+            assert!(!desk.asks() && desk.host.view.pending_consent.is_some());
+            desk.host.view.open_workflow(2);
+            desk.frames();
+            assert_eq!(desk.asks(), edited);
+            if edited {
+                desk.press(ng::leave::discard::SWITCH);
+            }
+            let (id, open) = desk.open();
+            assert_eq!((id, desk.host.view.pending_consent.is_some()), (2, false));
+            assert_eq!(&open, desk.saved(2).unwrap());
         }
     }
 

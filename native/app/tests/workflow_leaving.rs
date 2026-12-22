@@ -349,6 +349,57 @@ fn a_workflow_saved_elsewhere_never_replaces_edits_and_leaves_no_copy() {
 }
 
 #[test]
+fn the_panel_opens_the_workflow_it_shows_once_the_edits_are_saved_or_discarded() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    let (talk, stream) = (desk.saved("Talk"), desk.saved("Stream"));
+    // By keyboard, which scrolls to what it reaches.
+    let press = |stage: &mut Stage<SettingsApp>, label: &str| {
+        let button = Some((Role::Button, label.to_owned()));
+        for _ in 0..200 {
+            if stage.focused() == button {
+                return stage.key(Key::Space);
+            }
+            stage.key(Key::Tab);
+        }
+        panic!("Tab never reached {label}");
+    };
+    let from_panel = |desk: &mut Desk, name: &str| desk.in_panel(|stage| {
+        if stage.find(Role::Button, name).is_none() {
+            press(stage, &flow_text::OPEN.to_string());
+        }
+        press(stage, name);
+        press(stage, &flow_text::OPEN_IN_GRAPH.to_string());
+    });
+    desk.press("Talk");
+    desk.edit();
+    // The one that is open already: there is nothing to leave.
+    from_panel(&mut desk, "Talk");
+    assert!(!desk.asks("Talk") && !desk.shows_changer() && desk.can_undo());
+
+    from_panel(&mut desk, "Stream");
+    assert_eq!(desk.open(), talk.id);
+    desk.go_back("Talk");
+    from_panel(&mut desk, "Stream");
+    desk.press(&ng::leave::save::SWITCH.to_string());
+    assert_eq!(desk.open(), stream.id);
+    assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+
+    desk.edit();
+    from_panel(&mut desk, &flow_text::PROJECT_DEFAULT.to_string());
+    desk.press(&ng::leave::discard::SWITCH.to_string());
+    assert_eq!((desk.open(), desk.saved("Stream")), (0, stream.clone()));
+
+    // From the settings, where no edit can be waiting, it is there at once.
+    desk.press(&ng::COMMON_SETTINGS.to_string());
+    assert!(!desk.stage.app.is_graph_workspace());
+    from_panel(&mut desk, "Stream");
+    assert!(desk.stage.app.is_graph_workspace() && !desk.asks("Stream"));
+    assert_eq!(desk.open(), stream.id);
+    desk.end();
+}
+
+#[test]
 fn the_panel_offers_no_save_and_leaves_the_open_edits_alone() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk", "Stream"]);

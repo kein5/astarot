@@ -274,7 +274,7 @@ mod tests {
     fn a_stopped_plan_does_not_imply_that_typed_chat_has_finished() {
         let _language = astarot_i18n::testing::use_language("en");
         assert_eq!(plan_heading("A", 0, true), "Processing typed chat");
-        assert_eq!(plan_heading("A", 0, false), "Selected plan · A");
+        assert_eq!(plan_heading("A", 0, false), "Selected workflow · A");
         assert_eq!(plan_heading("A", 1, true), "A · 1 active");
     }
 

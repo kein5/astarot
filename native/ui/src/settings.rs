@@ -3871,6 +3871,11 @@ impl SettingsApp {
                     self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
+                PanelAction::OpenInGraph(id) => {
+                    self.node_graph.open_workflow(id);
+                    self.graph_workspace = true;
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
                 PanelAction::Talk(control, generation) => {
                     self.apply_command(AppCommand::Talk(control, generation));
                 }

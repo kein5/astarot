@@ -60,6 +60,8 @@ pub enum PanelAction {
     OpenSettingsPage(PageId),
     /// Open the node graph canvas in the main window.
     OpenRouteGraph,
+    /// Open this workflow on it, by its id: 0 is the default. Unsaved edits are asked about first.
+    OpenInGraph(u64),
     /// Choose a language preset, 0 to 2.
     SetPreset(usize),
     /// Choose your language, by its key.
@@ -539,11 +541,14 @@ impl ControlPanel {
             }
         }
         ui.text(tr!(words::SHOWN_PLAN, name = name(item))).w_fill();
-        if !item.unresolved.is_empty() {
-            for kind in &item.unresolved { ui.text(tr!(words::UNRESOLVED, name = kind)).w_fill(); }
-            return;
+        for kind in &item.unresolved { ui.text(tr!(words::UNRESOLVED, name = kind)).w_fill(); }
+        let editable = item.unresolved.is_empty();
+        if editable { ui.text(words::EDIT_IN_GRAPH).w_fill(); }
+        // It only shows the workflow, so it waits for nothing.
+        if button(ui, &mut self.stops, words::OPEN_IN_GRAPH.to_string(), true) {
+            actions.push(PanelAction::OpenInGraph(item.id));
         }
-        ui.text(words::EDIT_IN_GRAPH).w_fill();
+        if !editable { return; }
         ui.text(item.languages()).w_fill();
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();
         if !item.provider_matches(&view.default) || view.active.as_ref().is_some_and(|p| !p.provider_matches(&view.default)) { ui.text(tr!(words::PROVIDER_CHANGED)).w_fill(); }

@@ -1232,13 +1232,7 @@ impl NodeGraphViewState {
                 self.sidebar.page = Page::List;
                 self.sidebar.rows.0.focus_row(self.current_plan_id());
             }
-            ItemEvent::Select(id) => {
-                if id == self.current_plan_id() {
-                    self.close_sidebar_page();
-                } else {
-                    self.ask_to_leave(Leaving::Open(id));
-                }
-            }
+            ItemEvent::Select(id) => self.open_workflow(id),
             ItemEvent::Toggle { id, on } => {
                 if on {
                     actions.push(NodeGraphAction::StartWorkflow(id, Box::new(item(id)), None));
