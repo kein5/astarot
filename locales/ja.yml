@@ -5223,6 +5223,7 @@ node_graph:
         empty: "テンプレートから作成"
         off: "{{count}} ノード ・ オフ"
         live: "{{live}}/{{count}} ノードが動作中"
+        outside_capture: "ノード外で収音中"
         selected: "表示中"
         audience: "今、誰に聞こえるか"
         unknown: "状態が分かりません。相手に聞こえているかもしれません。"

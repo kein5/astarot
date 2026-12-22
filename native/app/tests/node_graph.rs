@@ -3608,3 +3608,122 @@ fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
     assert!(!core.active_features().contains(&true));
     run.shutdown();
 }
+
+#[test]
+fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.projects.saved.truncate(1);
+    let project = &mut host.projects.saved[0];
+    project.name = "字幕だけ".into();
+    project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+    host.projects.active = Some(project.clone());
+    host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    let on_card = format!("{}  ", ng::OUTSIDE_CAPTURE);
+    let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+    // The workflow is applied in every state. A template starts with every node off, and the
+    // speech recognition page can still start the capture.
+    let states = [
+        ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "収音停止中  0/4 ノードが動作中".to_string()),
+        ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),
+        ("counted", capturing, true, "収音中  3/4 ノードが動作中".to_string()),
+    ];
+    for (state, audience, nodes_on, detail) in states {
+        host.audience = audience;
+        if nodes_on {
+            for project in [&mut host.projects.saved[0], host.projects.active.as_mut().unwrap()] {
+                for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+                    project.graph.set_node_enabled(id, true).unwrap();
+                }
+            }
+        }
+        for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+        save_offscreen_png(&target, &format!("capture-row-{state}.png"));
+        let tree = ctx.accessibility();
+        let texts = |n: &cpui::accesskit::Node| {
+            [n.label(), n.description(), n.value()].into_iter().flatten().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let row = tree.nodes.iter().find_map(|(_, n)| n.label().filter(|label| label.starts_with("2 / 2  ")))
+            .expect("the applied workflow has a row");
+        assert!(row.starts_with(&format!("2 / 2  字幕だけ  {detail}  ")), "{state}: {row}");
+        assert_eq!(row.contains("ノードが動作中"), state != "outside", "{state}: {row}");
+        // The microphone and speech recognition cards carry the same words before their summary.
+        let cards = tree.nodes.iter()
+            .filter(|(_, n)| !n.label().is_some_and(|label| label.starts_with("2 / 2  ")))
+            .flat_map(|(_, n)| texts(n))
+            .filter(|text| text.contains(&on_card))
+            .count();
+        eprintln!("capture row {state}: {row} / {cards} cards");
+        assert_eq!(cards, if state == "outside" { 2 } else { 0 }, "{state}");
+    }
+    run.shutdown();
+}
+
+#[test]
+fn workflow_switches_are_disabled_under_a_dialog_and_work_again_after_it_closes() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.projects.saved.truncate(2);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    let names = [
+        ng::sidebar::DEFAULT_NAME.to_string(),
+        host.projects.saved[0].name.clone(),
+        host.projects.saved[1].name.clone(),
+    ];
+    // Each row's switch as (disabled, bounds), and each row as (label, bounds), from the top.
+    let list = |ctx: &Context| {
+        let tree = ctx.accessibility();
+        let mut switches: Vec<_> = tree.nodes.iter()
+            .filter(|(_, n)| n.role() == Role::Switch && n.label().is_some_and(|label| names.iter().any(|name| name == label)))
+            .map(|(_, n)| (n.is_disabled(), n.bounds().unwrap()))
+            .collect();
+        switches.sort_by(|a, b| a.1.y0.total_cmp(&b.1.y0));
+        let rows: Vec<_> = (1..=3).map(|index| {
+            let prefix = format!("{index} / 3  ");
+            tree.nodes.iter().find_map(|(_, n)| {
+                let label = n.label().filter(|label| label.starts_with(&prefix))?;
+                Some((label.to_owned(), n.bounds().unwrap()))
+            }).unwrap()
+        }).collect();
+        (switches, rows)
+    };
+    let (free, rows) = list(&ctx);
+    assert_eq!(free.len(), 3);
+    assert!(free.iter().all(|(disabled, _)| !disabled));
+    save_offscreen_png(&target, "row-switches-free.png");
+
+    let plus = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(&ng::stage2::NEW_WORKFLOW.to_string())).then(|| n.bounds()).flatten()
+    }).expect("the list offers a new workflow");
+    click_graph_control(&mut ctx, &mut target, &mut host, plus);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(host.view.template_dialog.open);
+    save_offscreen_png(&target, "row-switches-under-dialog.png");
+    let (covered, covered_rows) = list(&ctx);
+    assert!(covered.iter().all(|(disabled, _)| *disabled), "a switch that takes no press is drawn disabled: {covered:?}");
+    // Only the switches change: the rows keep their lines and their place.
+    assert_eq!(covered_rows, rows);
+    assert_eq!(covered.iter().map(|s| s.1).collect::<Vec<_>>(), free.iter().map(|s| s.1).collect::<Vec<_>>());
+    click_graph_control(&mut ctx, &mut target, &mut host, covered[0].1);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert_eq!(host.stops, 0);
+    assert!(host.view.template_dialog.open);
+
+    ctx.input.push_key(Key::Escape);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(!host.view.template_dialog.open);
+    assert_eq!(list(&ctx), (free.clone(), rows));
+    // The default workflow is running, so its switch stops it.
+    click_graph_control(&mut ctx, &mut target, &mut host, free[0].1);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert_eq!(host.stops, 1);
+    run.shutdown();
+}

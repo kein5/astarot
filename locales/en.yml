@@ -5238,6 +5238,7 @@ node_graph:
         empty: "Start from a template"
         off: "{{count}} nodes · Off"
         live: "{{live}}/{{count}} nodes running"
+        outside_capture: "Recording outside the nodes"
         selected: "Open"
         audience: "Who can hear you now?"
         unknown: "Status unknown. Others may hear you."
