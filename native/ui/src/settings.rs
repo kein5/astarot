@@ -5900,6 +5900,7 @@ mod tests {
         use astarot_i18n::keys::cpui::safeguard;
         use cpui::accesskit::Role;
 
+        let _language = astarot_i18n::testing::use_language("en");
         let (_dir, mut app) = settings_for_test();
         app.graph_workspace = true;
         app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({

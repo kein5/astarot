@@ -4724,6 +4724,8 @@ cpui:
             verified: "Version {{version}} was downloaded and its signature was verified."
             # A version that is out, whose release has no file this copy can install itself.
             by_hand: "This version cannot be installed from this screen. Get it from its release page."
+            # The user went back to unsaved edits instead of restarting for the update.
+            restart_waits: "Version {{version}} is ready. The next restart of ASTAROT updates to it."
             saved_at: "Downloaded file:"
             # The file a download kept was removed before it was installed.
             fetched_file_gone: "The downloaded file is no longer there. Download it again."
@@ -5350,7 +5352,9 @@ node_graph:
         title_new: 'Save "{{name}}"?'
         lost: "Edits you do not save are lost."
         lost_new: "This workflow is lost if you do not save it."
+        lost_original: "The original keeps none of these edits if you do not save them."
         copy: "Either way, the copy has what you see now."
+        gone: "The workflow you chose could not be found, so the current one stays open."
         stay: "Keep editing"
         save:
             switch: "Save and switch"
@@ -5363,6 +5367,7 @@ node_graph:
             switch: "Discard and switch"
             create: "Discard and create"
             duplicate: "Discard and duplicate"
+            duplicate_open: "Duplicate without saving"
             page: "Discard and open settings"
             quit: "Discard and quit"
             restart: "Discard and restart"

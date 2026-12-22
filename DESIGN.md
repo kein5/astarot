@@ -221,7 +221,7 @@ Keep the sidebar toggle at the top left, above the workflow heading. Use the sam
 
 Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line marks unsaved edits or explains a problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
 
-Workflow edits need a save. The graph keeps one open workflow, and nothing unsaved waits behind another workflow, the settings or a later start. When a step would leave unsaved edits, show one dialog over the graph with three buttons: go back, discard or save. Name the workflow in the title and the step in the button ("Save and switch", "Discard and quit"). For a workflow that was never saved, say that the workflow itself would be lost, not only its edits. Put the first focus on the button that goes back, and let Escape and a press outside do the same. Going back leaves the edits, the undo steps and the selection as they were. When saving is refused, say why and leave the other two buttons usable. Closing the window to the tray asks nothing, because the edits stay open.
+Workflow edits need a save. The graph keeps one open workflow, and nothing unsaved waits behind another workflow, the settings or a later start. When a step would leave unsaved edits, show one dialog over the graph with three buttons: go back, discard or save. Name the workflow in the title and the step in the button ("Save and switch", "Discard and quit"). A copy of the open workflow takes the edits either way, so its button says "Duplicate without saving". For a workflow that was never saved, say that the workflow itself would be lost, not only its edits. Put the first focus on the button that goes back, and let Escape and a press outside do the same. Going back leaves the edits, the undo steps and the selection as they were. When saving is refused, say why and leave the other two buttons usable. Closing the window to the tray asks nothing, because the edits stay open.
 
 When the file of the open workflow changes elsewhere, load it only if no edit would be lost. Otherwise keep the edits, say that the file changed and offer a copy.
 
@@ -505,7 +505,7 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 100%では高さ44pxの行にワークフロー名とスイッチを置きます。未保存の印や問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
 
-ワークフローの編集には保存が必要です。グラフで開くワークフローは1つだけです。未保存の編集を、別のワークフローや設定の裏にも次の起動にも残しません。未保存の編集を残したまま離れる操作には、グラフの上に確認を1つ出します。ボタンは「編集に戻る」、破棄、保存の3つです。題にはワークフロー名を、ボタンには続く操作を書きます（「保存して切り替える」「破棄して終了」）。まだ一度も保存していないワークフローでは、編集ではなくワークフロー自体が失われることを伝えます。最初のフォーカスは「編集に戻る」に置き、Escと枠の外を押したときも同じ動きにします。戻ったときは、編集内容も取り消しの履歴も選択もそのまま残します。保存できないときは理由を示し、ほかの2つのボタンは使えるままにします。ウィンドウを閉じてトレイに残すときは、編集も開いたままなので何も聞きません。
+ワークフローの編集には保存が必要です。グラフで開くワークフローは1つだけです。未保存の編集を、別のワークフローや設定の裏にも次の起動にも残しません。未保存の編集を残したまま離れる操作には、グラフの上に確認を1つ出します。ボタンは「編集に戻る」、破棄、保存の3つです。題にはワークフロー名を、ボタンには続く操作を書きます（「保存して切り替える」「破棄して終了」）。開いているワークフローの複製には、どちらを選んでも編集が入ります。そのためボタンには破棄と書かず、「保存せずに複製」とします。まだ一度も保存していないワークフローでは、編集ではなくワークフロー自体が失われることを伝えます。最初のフォーカスは「編集に戻る」に置き、Escと枠の外を押したときも同じ動きにします。戻ったときは、編集内容も取り消しの履歴も選択もそのまま残します。保存できないときは理由を示し、ほかの2つのボタンは使えるままにします。ウィンドウを閉じてトレイに残すときは、編集も開いたままなので何も聞きません。
 
 開いているワークフローのファイルがほかの場所で変わったときは、失う編集がないときだけ読み込み直します。編集があれば残し、ファイルが変わったことを示して複製を案内します。
 

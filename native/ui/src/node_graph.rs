@@ -2739,6 +2739,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_newer_file_replaces_the_open_workflow_only_while_it_has_no_edits() {
+        let _language = astarot_i18n::testing::use_language("en");
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
         view.open_plan(1, &projects);

@@ -70,6 +70,13 @@ impl EditSession {
         Self { origin: Origin::New { untouched: Some(Box::new(project.clone())) }, ..Self::new(project) }
     }
 
+    /// A copy of everything in `self`, the edits that were undone included. `copy_of` makes the
+    /// copy of each step, so that going back to one brings back none of its grants.
+    pub(super) fn copy_with_history(&self, copy_of: impl Fn(&Project) -> Project) -> Self {
+        let steps = |steps: &[Project]| steps.iter().map(&copy_of).collect();
+        Self { undo: steps(&self.undo), redo: steps(&self.redo), ..Self::new(copy_of(&self.project)) }
+    }
+
     pub(super) fn id(&self) -> u64 {
         match &self.origin {
             Origin::New { .. } => UNSAVED_ID,
@@ -87,6 +94,11 @@ impl EditSession {
             Origin::New { .. } => None,
             Origin::Saved { file, .. } => Some(file),
         }
+    }
+
+    /// Whether the file the edits began from can no longer be saved over.
+    pub(super) fn has_lost_its_file(&self) -> bool {
+        matches!(self.file(), Some(SavedFile::Changed | SavedFile::Missing))
     }
 
     pub(super) fn is_missing(&self) -> bool {
@@ -301,5 +313,30 @@ mod tests {
         session.forget_history();
         assert!(!session.undo());
         assert_eq!(session.project.name, "Other");
+    }
+
+    #[test]
+    fn a_copy_with_its_history_brings_back_no_grant() {
+        let consented = |project: &mut Project, yes: bool| {
+            let sink = project.graph.nodes.iter_mut().find(|n| n.kind == "core.chatbox").unwrap();
+            sink.settings.insert("consentConfirmed".into(), yes.into());
+            sink.settings.insert("consentVersion".into(), 1.into());
+            sink.settings.insert("enabled".into(), yes.into());
+        };
+        let agreed = |project: &Project| project.graph.nodes.iter().any(|n| n.kind == "core.chatbox" && n.consent_confirmed());
+        let mut session = EditSession::open(saved());
+        for _ in 0..2 {
+            session.push_undo(session.project.clone());
+            consented(&mut session.project, true);
+        }
+        assert!(session.undo());
+        assert!(agreed(&session.project) && agreed(&session.redo[0]) && !session.undo.is_empty());
+
+        let mut copy = session.copy_with_history(|step| step.duplicate(format!("Copy of {}", step.name)));
+        assert!(copy.is_new() && copy.undo() && copy.redo() && copy.redo());
+        for step in copy.undo.iter().chain(&copy.redo).chain([&copy.project]) {
+            assert!(!agreed(step));
+            assert_eq!((step.id, step.revision, step.name.as_str()), (0, 0, "Copy of Plan A"));
+        }
     }
 }

@@ -4711,6 +4711,8 @@ cpui:
             verified: "バージョン{{version}}をダウンロードし、署名を確認しました。"
             # A version that is out, whose release has no file this copy can install itself.
             by_hand: "この版は、この画面からは入れられません。リリースのページから入手してください。"
+            # The user went back to unsaved edits instead of restarting for the update.
+            restart_waits: "バージョン{{version}}は準備できています。次にASTAROTを再起動すると更新されます。"
             saved_at: "ダウンロードしたファイル:"
             # The file a download kept was removed before it was installed.
             fetched_file_gone: "ダウンロードしたファイルが見つかりません。もう一度ダウンロードしてください。"
@@ -5335,7 +5337,9 @@ node_graph:
         title_new: "「{{name}}」を保存しますか？"
         lost: "保存しないと、編集した内容は失われます。"
         lost_new: "保存しないと、このワークフローは失われます。"
+        lost_original: "保存しないと、元のワークフローに編集は残りません。"
         copy: "どちらを選んでも、複製には今の画面の内容が入ります。"
+        gone: "選んだワークフローが見つからないため、今のワークフローを開いたままにしました。"
         stay: "編集に戻る"
         save:
             switch: "保存して切り替える"
@@ -5348,6 +5352,7 @@ node_graph:
             switch: "破棄して切り替える"
             create: "破棄して作成"
             duplicate: "破棄して複製"
+            duplicate_open: "保存せずに複製"
             page: "破棄して設定を開く"
             quit: "破棄して終了"
             restart: "破棄して再起動"

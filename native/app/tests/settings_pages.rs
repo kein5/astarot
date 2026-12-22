@@ -893,6 +893,78 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     assert!(link.shutdown(TIMEOUT));
 }
 
+/// A copy that installs its updates, on which 9.9.10 is out.
+struct InstallsAnother;
+
+impl UpdateService for InstallsAnother {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.10".into(), notes_url: None, installable: true }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        version: &str,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        astarot_platform::UpdateFetchResult::Verified { version: version.into(), path: "ASTAROT_setup.exe".into() }
+    }
+    fn install_update(&self, version: &str) -> astarot_platform::UpdateInstallResult {
+        astarot_platform::UpdateInstallResult::Ready { version: version.into() }
+    }
+}
+
+#[test]
+fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let updater: Arc<dyn UpdateService> = Arc::new(InstallsAnother);
+    let mut page = UpdaterPage::new();
+    let until_free = |page: &mut UpdaterPage| {
+        eventually("what the page started ends", || {
+            page.poll(None, config);
+            *page.status() == UpdateStatus::Installing || !page.is_busy()
+        });
+    };
+    assert!(page.check(&updater, UpdateChannel::Stable, true));
+    until_free(&mut page);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+    until_free(&mut page);
+    assert!(page.install(&updater, None));
+    eventually("the install is ready", || {
+        page.poll(None, config);
+        page.take_restart()
+    });
+    page.put_off_restart();
+
+    // Another channel is chosen meanwhile, and the core finds another version on it.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the core checks the beta channel", || {
+        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == "beta")
+    });
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Verified);
+    assert_eq!(page.offered().expect("the version that waits").version, "9.9.10");
+    assert!(page.install(&updater, None) && page.take_restart());
+    assert!(link.shutdown(TIMEOUT));
+}
+
 #[test]
 fn with_the_check_at_start_off_nothing_is_asked_and_nothing_is_offered() {
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));

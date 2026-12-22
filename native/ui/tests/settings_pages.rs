@@ -820,33 +820,23 @@ fn a_restart_put_off_is_offered_again_without_installing_twice() {
     stage.click(Role::Button, install);
     assert!(stage.until_installed());
     for _ in 0..2 {
-        // The user went back to unsaved edits instead: the page is usable again.
+        // The user went back to unsaved edits instead: the page offers the restart again.
         stage.app.updater_page.put_off_restart();
         stage.frames(2);
         assert!(!stage.app.updater_page.take_restart());
-        assert!(!stage.node(Role::Button, "Check for updates").is_disabled());
+        assert!(stage.says("Version 9.9.9 is ready. The next restart of ASTAROT updates to it."));
+        // Nothing newer is looked for: this version is in place, or goes there at the restart.
+        assert!(stage.node(Role::Button, "Check for updates").is_disabled());
+        let updater: Arc<dyn UpdateService> = Arc::clone(&stage.app.updater);
+        for asked_by_user in [true, false] {
+            assert!(!stage.app.updater_page.check(&updater, UpdateChannel::Stable, asked_by_user));
+        }
+        assert!(!stage.app.updater_page.fetch(&updater, UpdateChannel::Stable));
+        assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
         stage.click(Role::Button, install);
         assert!(stage.until_installed());
     }
     assert_eq!(*installed.lock().unwrap(), ["9.9.9"], "what was put aside is not replaced");
-
-    // Another version is installed as any other.
-    stage.app.updater_page.put_off_restart();
-    stage.app.updater = Arc::new(FakeUpdater {
-        check: UpdateCheckResult::Available { version: "9.9.10".into(), notes_url: None, installable: true },
-        fetch: UpdateFetchResult::Verified { version: "9.9.10".into(), path: "ASTAROT_setup.exe".into() },
-        install: UpdateInstallResult::Ready { version: "9.9.10".into() },
-        installed: Arc::clone(&installed),
-        ..FakeUpdater::installer()
-    });
-    stage.frames(2);
-    stage.click(Role::Button, "Check for updates");
-    stage.until_idle();
-    stage.click(Role::Button, "Download 9.9.10 and check its signature");
-    stage.until_idle();
-    stage.click(Role::Button, "Update to 9.9.10 and restart");
-    assert!(stage.until_installed());
-    assert_eq!(*installed.lock().unwrap(), ["9.9.9", "9.9.10"]);
 }
 
 #[test]
