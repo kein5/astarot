@@ -217,7 +217,7 @@ Keep the graph commands in groups on one line when they fit. Use a tinted surfac
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
 
-Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
+Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left. The collapsed rail keeps every control in one column under the toggle, one above the other. When the sidebar is open, the workflow heading leads with the list icon in that column, and the setup card and the page buttons start there.
 
 Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
 
@@ -497,7 +497,7 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 
 GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
 
-サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
+サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。畳んだレールでは、すべての操作部品を開閉ボタンの下の1列に縦に並べます。開いたときは、ワークフローの見出しの先頭に同じ列で一覧のアイコンを置き、準備カードとページ切り替えもその列から始めます。
 
 100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
 

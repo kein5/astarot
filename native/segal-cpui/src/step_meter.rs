@@ -19,8 +19,10 @@ pub fn step_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, completed: u
         let x = (width - p.measure(font, &count)).max(0.);
         let y = height / 2.;
         let ink = if total > 0 && completed == total { colors.success } else { colors.primary_hover };
-        p.text(font, (x, y - 7. * scale), &count, colors.secondary_text);
         let span = x - 10. * scale;
+        // Too narrow for a bar: the count stands alone, in the middle.
+        let x = if span < 10. { x / 2. } else { x };
+        p.text(font, (x, y - 7. * scale), &count, colors.secondary_text);
         if total == 0 || span < 10. {
             return;
         }

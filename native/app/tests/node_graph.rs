@@ -1899,8 +1899,15 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         let settings = button(&ng::COMMON_SETTINGS.to_string());
-        assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
-        assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
+        if w < 680. || h < 380. {
+            // The rail has one column: the two page buttons stand one above the other in it.
+            assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
+            assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
+            assert!(settings.x1 <= 70. && settings.y1 <= h as f64 - 52., "{shot} {settings:?}");
+        } else {
+            assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
+            assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
+        }
         assert!(settings.width() >= 32. && settings.height() >= 32.);
         assert!(resources.width() >= 32. && resources.height() >= 32.);
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
@@ -3399,6 +3406,82 @@ fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
 }
 
 #[test]
+fn rail_controls_stand_in_the_fold_buttons_column_and_the_heading_icon_with_them() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for scale in [100, 125, 150, 200] {
+        let run = TestRealtime::isolated(false, |_| {});
+        let core = run.realtime.backend().core();
+        core.config().set("UI_SCALING", json!(scale)).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 8);
+        if app.first_run_mut().is_open() {
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }
+        let bounds = |ctx: &Context, role: Role, key: astarot_i18n::Key| {
+            let tree = ctx.accessibility();
+            let found = tree.nodes.iter().find_map(|(_, n)| {
+                (n.role() == role && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
+            });
+            found.unwrap_or_else(|| panic!("{scale}: missing {key}"))
+        };
+        let middle = |r: cpui::accesskit::Rect| (r.x0 + r.x1) / 2.;
+
+        // Open: the heading has the list icon under the fold button, and its words after it.
+        let fold = bounds(&ctx, Role::Button, ng::sidebar::COLLAPSE);
+        let plus = bounds(&ctx, Role::Button, ng::stage2::NEW_WORKFLOW);
+        let snap = target.snapshot();
+        let pixel = |x: f64, y: f64| snap.pixels[y as usize * snap.width as usize + x as usize];
+        let ground = pixel(fold.x0, plus.y0);
+        let drawn: Vec<f64> = (fold.x0 as usize..fold.x1 as usize)
+            .map(|x| x as f64)
+            .filter(|&x| (plus.y0 as usize..plus.y1 as usize).any(|y| pixel(x, y as f64) != ground))
+            .collect();
+        let (left, right) = (drawn[0], drawn[drawn.len() - 1] + 1.);
+        assert!(right - left >= 10. && left >= fold.x0 + 4. && right <= fold.x1 - 4., "{scale}: {left} {right} {fold:?}");
+        assert!(((left + right) / 2. - middle(fold)).abs() <= 1., "{scale}: {left} {right} {fold:?}");
+        for x in fold.x1 as usize..fold.x1 as usize + 4 {
+            assert!((plus.y0 as usize..plus.y1 as usize).all(|y| pixel(x as f64, y as f64) == ground), "{scale}: {x}");
+        }
+        save_offscreen_png(&target, &format!("heading-icon-{scale}.png"));
+        // The setup card and the page buttons start in the same column.
+        for key in [ng::sidebar::CHECKLIST, ng::sidebar::RESOURCES] {
+            assert!((middle(bounds(&ctx, Role::Button, key)) - middle(fold)).abs() <= 0.5, "{scale}: {key}");
+        }
+
+        // Folded: every control of the rail has its middle where the fold button has its own.
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
+        step_frames(&mut ctx, &mut target, &mut app, 6);
+        save_offscreen_png(&target, &format!("rail-column-{scale}.png"));
+        let meter = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::ProgressIndicator).then(|| n.bounds()).flatten()
+        });
+        let meter = meter.unwrap_or_else(|| panic!("{scale}: the setup card has its meter"));
+        let column = [
+            bounds(&ctx, Role::Button, ng::sidebar::EXPAND),
+            bounds(&ctx, Role::Button, ng::sidebar::WORKFLOWS),
+            bounds(&ctx, Role::Button, ng::stage2::NEW_WORKFLOW),
+            meter,
+            bounds(&ctx, Role::Button, ng::sidebar::CHECKLIST),
+            bounds(&ctx, Role::Button, ng::sidebar::CLOSE_SETUP),
+            bounds(&ctx, Role::Button, ng::sidebar::RESOURCES),
+            bounds(&ctx, Role::Button, ng::COMMON_SETTINGS),
+        ];
+        assert_eq!(column[0], fold, "{scale}: the fold button stays under the pointer");
+        for (index, control) in column.iter().enumerate() {
+            assert!((middle(*control) - middle(fold)).abs() <= 0.5, "{scale}: control {index} {control:?} {fold:?}");
+        }
+        // One above the other, inside the sidebar's height.
+        assert!(column.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "{scale}: {column:?}");
+        assert!(column[7].y1 <= 720. - 52., "{scale}: {column:?}");
+        run.shutdown();
+    }
+}
+
+#[test]
 fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -3492,7 +3575,19 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let side = if scale == 200 { 48. } else { 32. };
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
-            assert_eq!(baseline.get_or_insert((fold, pages)), &(fold, pages));
+            // Both page buttons are in the fold button's column in the rail, one above the
+            // other. With the list open the second one is beside the first.
+            let [resources, settings, stop] = pages;
+            let middle = |r: cpui::accesskit::Rect| (r.x0 + r.x1) / 2.;
+            assert_eq!(middle(resources), middle(fold), "{state}");
+            if rail {
+                assert_eq!((middle(settings), settings.y0 - resources.y1), (middle(fold), 4.), "{state}");
+            } else {
+                assert_eq!((settings.x0 - resources.x1, settings.y0), (4., resources.y0), "{state}");
+            }
+            // The fold button, the stop button and the foot of the page buttons stay where they are.
+            let fixed = (fold, settings.y1, stop);
+            assert_eq!(baseline.get_or_insert(fixed), &fixed);
         }
         run.shutdown();
     }

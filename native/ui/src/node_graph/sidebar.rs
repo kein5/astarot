@@ -110,6 +110,60 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     }
 }
 
+const RAIL_WIDTH: f32 = 70.;
+/// The rail's own padding. A control that needs the whole rail, such as the button that
+/// stops files, fills what is left.
+const RAIL_INSET: f32 = 1.;
+/// One 32 px control and the 4 px gap under it.
+const RAIL_STEP: f32 = 36.;
+
+/// The one column that holds every control of the compact rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RailColumn {
+    /// From the rail's padding to the column. Negative where the scaled list button is wider
+    /// than the room the rail has around the fold button.
+    left: f32,
+    /// The width of the widest control, the button that opens the list.
+    slot: f32,
+}
+
+impl RailColumn {
+    /// From the rail's padding to the middle of the column.
+    fn center(self) -> f32 {
+        self.left + self.slot / 2.
+    }
+}
+
+/// The side of the button that folds the sidebar, in both widths.
+fn fold_size(theme: &cpui::Theme) -> f32 {
+    theme.control_height_sm.clamp(32., 48.)
+}
+
+/// The column has its middle where the fold button has its own with the list open, so that
+/// button stays under the pointer when the sidebar folds, at every scale.
+fn rail_column(theme: &cpui::Theme, inset: f32) -> RailColumn {
+    let slot = theme.control_height;
+    RailColumn { left: inset - RAIL_INSET - (slot - fold_size(theme)) / 2., slot }
+}
+
+/// A row for one control: centered in the rail's column, or as wide as the open sidebar.
+fn rail_cell<'u, 'a>(ui: &'u mut Ui<'a>, rail: Option<RailColumn>) -> cpui::Container<'u, 'a> {
+    match rail {
+        Some(rail) => ui.row().w(rail.slot).ml(rail.left).justify_center(),
+        None => ui.row().w_fill(),
+    }
+}
+
+/// Controls that share a row with the list open. The rail has one column, so there they go
+/// one above the other in it.
+fn rail_group<'u, 'a>(ui: &'u mut Ui<'a>, rail: Option<RailColumn>) -> cpui::Container<'u, 'a> {
+    let group = match rail {
+        Some(rail) => ui.column().w(rail.slot).ml(rail.left),
+        None => ui.row().w_fill(),
+    };
+    group.gap(4.).items_center()
+}
+
 impl NodeGraphViewState {
     pub(crate) fn sidebar_memory(&mut self, memory: Option<(u64, Option<u64>)>, online: bool) {
         self.sidebar.memory = if online { memory } else { None };
@@ -127,7 +181,7 @@ impl NodeGraphViewState {
         let t = cx.theme;
         let inset = pane_inset(t);
         let width = if compact {
-            70.
+            RAIL_WIDTH
         } else if cx.width < RIGHT_DRAWER_BREAKPOINT {
             230.
         } else {
@@ -139,11 +193,19 @@ impl NodeGraphViewState {
         };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
+        let rail = compact.then(|| rail_column(&ui.theme(), inset));
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
+        // In the rail the second page button is under the first, and so is the setup card's.
+        let stacked = match (compact, self.sidebar.setup.is_some()) {
+            (false, _) => 0.,
+            (true, false) => RAIL_STEP,
+            (true, true) => 2. * RAIL_STEP,
+        };
         // Leave space for a complete row, including its controls.
         let reserved = 192.
             + setup
+            + stacked
             + if cx.audience.recording_files.is_some() {
                 44.
             } else {
@@ -162,8 +224,7 @@ impl NodeGraphViewState {
             .w(width)
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
-            // Two 32 px controls and a 4 px gap fit in the 70 px rail.
-            .px(if compact { 1. } else { inset })
+            .px(if compact { RAIL_INSET } else { inset })
             .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
@@ -171,10 +232,10 @@ impl NodeGraphViewState {
                 if !short && cx.width >= COMPACT_BREAKPOINT {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let mut controls = ui.theme();
-                    controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
+                    controls.control_height_sm = fold_size(&controls);
                     controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { inset - 1. } else { 0. }).children(|ui| {
+                        rail_cell(ui, rail).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
                                 .aria_label(&label).tooltip(&label).response();
                             if fold.clicked() && !blocked {
@@ -187,13 +248,18 @@ impl NodeGraphViewState {
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
                         if self.sidebar.page != Page::List {
-                            self.workflow_list(ui, cx, blocked, actions);
+                            rail_cell(ui, rail).children(|ui| self.workflow_list(ui, cx, blocked, actions));
                         }
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        ui.row().w_fill().items_center().children(|ui| {
+                        ui.row().w_fill().gap(4.).items_center().children(|ui| {
+                            // The icon of the rail's list button, in the rail's column.
+                            let column = fold_size(&ui.theme());
+                            ui.row().w(column).justify_center().children(|ui| {
+                                ui.icon(IconName::List).text_color(t.palette.secondary_text);
+                            });
                             ui.text(if scale > 1.4 {
                                 words::LIST.to_string()
                             } else {
@@ -220,9 +286,9 @@ impl NodeGraphViewState {
                         }
                     }
                     if compact {
-                        self.plus(ui, cx, blocked);
+                        rail_cell(ui, rail).children(|ui| self.plus(ui, cx, blocked));
                     }
-                    self.setup_card(ui, t, compact, created, blocked, actions);
+                    self.setup_card(ui, t, rail, created, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -232,7 +298,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, compact, inset, blocked, actions);
+                self.page_buttons(ui, rail, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -555,17 +621,18 @@ impl NodeGraphViewState {
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
-        compact: bool,
-        inset: f32,
+        rail: Option<RailColumn>,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let mut controls = ui.theme();
+        let fold = fold_size(&controls);
         controls.control_height_sm = 32.;
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
-            // Align both buttons with the 70 px rail even when the list is open.
-            ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
+            // With the list open the first button is where it is in the rail, under the fold
+            // button, and the second one beside it.
+            rail_group(ui, rail).when(rail.is_none(), |row| row.ml((fold - 32.) / 2.)).children(|ui| {
                 let resources = ui.button("")
                     .small()
                     .ghost()
@@ -1604,7 +1671,7 @@ impl NodeGraphViewState {
         &self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
-        compact: bool,
+        rail: Option<RailColumn>,
         created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
@@ -1639,21 +1706,28 @@ impl NodeGraphViewState {
             },
         );
         let hint = format!("{title}\n{detail}");
+        let compact = rail.is_some();
         let mut tools = segal_cpui::IconTools::default();
         let mut style = ui.theme();
         if compact {
             style.control_height_sm = 32.;
             style.font_size_sm = 16.;
         }
+        // With the list open the first button is wider than the fold button at the largest
+        // scales. Its middle stays in that button's column.
+        let column = (fold_size(&style) - style.control_height_sm) / 2.;
         ui.with_theme(style, |ui| {
-        if compact {
-            ui.row().w_fill().children(|ui| {
+        if let Some(rail) = rail {
+            // The meter takes the widest span that has the column in its middle.
+            let half = rail.center().min(RAIL_WIDTH - 2. * RAIL_INSET - rail.center());
+            ui.row().w(2. * half).ml(rail.center() - half).children(|ui| {
                 segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
             });
         }
-        ui.row().w_fill().gap(4.).items_center().children(|ui| {
+        rail_group(ui, rail).children(|ui| {
             let open = ui.button("").ghost().small().icon(if next.is_none() {IconName::Check} else {IconName::List})
-                .icon_only().aria_label(tr!(words::CHECKLIST)).aria_description(&hint).tooltip(&hint).response();
+                .icon_only().when(!compact, |b| b.ml(column))
+                .aria_label(tr!(words::CHECKLIST)).aria_description(&hint).tooltip(&hint).response();
             if open.clicked() && !blocked { actions.push(NodeGraphAction::Checklist); }
             if !compact {
                 ui.text(tr!(ng::SETUP_SHORT)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
