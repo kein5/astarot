@@ -17,11 +17,11 @@ use cpui::accesskit::Role;
 use cpui::{
     Color, CursorIcon, FontWeight, Key, LineCap, Path, Rect, Response, Sizing, StrokeStyle, Ui,
 };
-use segal_cpui::SegalTheme;
+use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
-    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout, CardStatusTone,
-    DRAWER_BAR_HEIGHT, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
+    DRAWER_BAR_HEIGHT, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
     card_drawer_bar, card_height, drawer_bar_top,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
@@ -402,7 +402,8 @@ pub struct GraphCanvas {
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
-    pub(super) notice_rect: Option<Rect>,
+    /// What stands over the graph and is not a part of it: the notifications, and the words of a stop.
+    pub(super) notice_rects: [Option<Rect>; 3],
     /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
@@ -1189,7 +1190,7 @@ impl GraphCanvas {
         }
         let pointer = ui.input().pointer;
         let pointer_over_panel = covered || pointer.is_some_and(|(x, y)| {
-            [self.notice_rect, self.overlay_rect].into_iter().flatten().any(|r| r.contains(x, y))
+            self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
         });
         let tools_rect = self.tools_rect;
         let over_tools = |(x, y): (f32, f32)| tools_rect.is_some_and(|r| r.contains(x, y));
@@ -1575,7 +1576,7 @@ impl GraphCanvas {
                                 WIRE_SNAP_RADIUS,
                                 self.camera,
                                 viewport,
-                                &[self.notice_rect, self.overlay_rect, self.tools_rect],
+                                &[self.notice_rects[0], self.notice_rects[1], self.notice_rects[2], self.overlay_rect, self.tools_rect],
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
@@ -1863,12 +1864,12 @@ fn render_node_widget(
     let layout = CardSettingsLayout::new(theme);
     let problem = settings.state.first_problem(&rows);
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
-    let (tone, status_line) = match &problem {
-        Some(problem) => (CardStatusTone::Warning, problem.as_str()),
+    let (mark, status_line) = match &problem {
+        Some(problem) => (ItemMark::Attention, problem.as_str()),
         None => meta.face(show_detail),
     };
-    let card_state = meta.card_state;
     let toggle_on = meta.enabled;
+    let turn = segal_cpui::mark_turn(ui, theme, mark);
     let feedback = CardFeedback::sample(ui, selected, toggle_on);
     let needs_confirm = meta.needs_confirm;
     let mut theme_copy = *theme;
@@ -1939,13 +1940,15 @@ fn render_node_widget(
                     icon_color,
                     needs_confirm_badge: needs_confirm,
                     toggle_on,
-                    inactive_dimmed: card_state.is_dimmed(),
+                    // What has to be put right stays as clear as what runs.
+                    inactive_dimmed: mark == ItemMark::Off,
                     selected,
                     multi_selected,
                     hovered,
                     focused,
                     show_detail,
-                    status_tone: tone,
+                    mark,
+                    turn,
                     status_text: status_line,
                     level_meter: level,
                     in_ports: &in_ports,
@@ -1961,12 +1964,12 @@ fn render_node_widget(
                 // no longer fit. Fit the text before applying the camera transform.
                 if !show_detail && !status_line.is_empty() {
                     let font = cpui::Font::ui(size.min(20.));
-                    let text = super::card_frame::fit_text_width(p, font, status_line, width - 38.);
-                    let color = match spec.status_tone {
-                        CardStatusTone::Warning => theme_copy.palette.state_warning,
+                    let text = super::card_frame::fit_text_width(p, font, status_line, width - STATUS_TEXT_X - 12.);
+                    let color = match mark {
+                        ItemMark::Attention | ItemMark::Failed => mark.color(&theme_copy),
                         _ => theme_copy.palette.secondary_text,
                     };
-                    p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
+                    p.text(font, (PORT_OVERHANG + STATUS_TEXT_X, 56.), &text, color);
                 }
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {

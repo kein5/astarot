@@ -201,7 +201,7 @@ impl Panel {
 }
 impl NodeGraphViewState {
     pub(super) fn plugin_warning(&mut self, message: String) {
-        self.toast = Some(GraphToast {
+        self.tell(GraphToast {
             tone: ReadoutTone::Warning,
             message,
             can_undo: false,
@@ -454,7 +454,7 @@ mod tests {
             assert!(card.enabled);
             assert_eq!(card.card_state, expected);
             assert_eq!(card.attention, None);
-            assert_eq!(card.face(true), (super::super::card_frame::CardStatusTone::Inactive, card.status_line.as_str()));
+            assert_eq!(card.face(true), (segal_cpui::ItemMark::Off, card.status_line.as_str()));
             let stopped = format!("{} ・ {}", t::STATUS_PREFIX_STOPPED, card.summary);
             assert_eq!(card.status_line, stopped);
             assert!(super::super::canvas::node_aria_label(card, false).contains(&stopped));

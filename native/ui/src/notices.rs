@@ -39,6 +39,7 @@ pub const STARTUP_STEPS: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeTone {
+    Info,
     Warning,
     Failed,
     Success,

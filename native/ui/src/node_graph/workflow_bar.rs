@@ -1,15 +1,19 @@
-//! The shown workflow at the left of the bottom bar: its name, what became of its changes, and the
-//! steps that come next. The bar has one step at a time to press: save, then apply, then start.
-use super::sidebar::{BAR_HEIGHT, Command};
+//! The shown workflow at the left of the bottom bar: its mark and its name, the steps that come
+//! next, and what it does. The bar has one step at a time to press: save, then apply, then start.
+use super::bar_notices::LEAST_ROOM;
+use super::sidebar::Command;
 use super::*;
-use cpui::Font;
+use cpui::{Font, accesskit::Role};
 use segal_cpui::ItemEvent;
 
-/// The most room the name takes in a bar that no open sidebar stands over.
-const NAME_WIDTH: f32 = 240.;
+/// The most room the name takes.
+const NAME_WIDTH: f32 = 220.;
+
+/// The side of the workflow's mark.
+pub(super) const MARK: f32 = 14.;
 
 /// The room a step leaves around its words, whatever the bar's own spacing is.
-const STEP_PADDING: f32 = 10.;
+const STEP_PADDING: f32 = 8.;
 
 /// What the bar says and offers for the shown workflow.
 struct Standing {
@@ -40,9 +44,10 @@ struct Step {
     primary: bool,
 }
 
-/// How much of the bar's left part fits. The state of the capture and of Stop goes first.
+/// How much of the bar's left part fits. What it does is the first to go.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fit {
+    All,
     Words,
     /// Save is an icon, and the step after it keeps its words.
     SaveIcon,
@@ -137,76 +142,81 @@ impl NodeGraphViewState {
         Standing { words: words.to_string(), warning, dirty, steps }
     }
 
-    /// Draws the shown workflow in the bottom bar, `room` wide at most. `start` is how far the open
-    /// sidebar reaches: the name takes that room, so that the steps start where the graph does.
+    /// Draws the shown workflow in the bottom bar, `room` wide at most, and answers how wide it is.
     pub(super) fn workflow_bar(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
         room: f32,
-        start: Option<f32>,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
-    ) {
+    ) -> f32 {
         let t = cx.theme;
         let bar = ui.theme();
-        let gap = t.spacing.small.min(8.);
+        let gap = 6.;
         let standing = self.standing(cx, ui);
         let project = self.current_project(cx.projects);
         let name = if project.name.trim().is_empty() { ng::sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
         let default = self.current_plan_id == 0;
+        let run = self.run_state(cx, self.current_plan_id, &project, !self.has_base(cx.projects));
+        let words = [Some(standing.words.clone()), run.short].into_iter().flatten().collect::<Vec<_>>().join(" · ");
 
-        let (name_size, words_size) = (t.typography.body.min(18.), t.typography.description.clamp(11., 16.));
-        // The state stands under the name while both lines fit the height of the bar.
-        let two_lines = (name_size + words_size) * 1.35 <= BAR_HEIGHT - 6.;
+        let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
+        let (name_size, words_size) = (t.typography.body.min(16.), t.typography.description.clamp(11., 15.));
         let fonts = ui.font_system().clone();
-        let measure = |size: f32, text: &str| fonts.measure(Font::ui(size), text);
-        let (name_w, words_w) = (measure(name_size, &name) * 1.06, measure(words_size, &standing.words));
-        let natural = if two_lines { name_w.max(words_w) } else { name_w + gap + words_w };
+        let measure = |font: Font, text: &str| fonts.measure(font, text).ceil() + 1.;
+        // A ring that turns is as large as one that stands.
+        let name_w = measure(Font::ui(name_size).weight(FontWeight::SEMIBOLD), &name).min(NAME_WIDTH * scale.min(1.4));
+        let words_w = measure(Font::ui(words_size), &words);
         let menu = if default { 0. } else { bar.control_height_sm + gap };
-        let block = start.map(|start| start - gap).unwrap_or_else(|| (natural + menu + 4.).min(NAME_WIDTH * (t.ui_scaling_percent as f32 / 100.).max(1.)));
+        let heading = MARK + 8. + name_w + gap;
         let side = bar.control_height_sm;
-        let words_of = |step: &Step| measure(bar.font_size_sm, &step.label) + bar.font_size_sm * 1.5 + 4. * STEP_PADDING;
+        let words_of = |step: &Step| measure(Font::ui(bar.font_size_sm), &step.label) + bar.font_size_sm * 1.5 + 4. * STEP_PADDING;
         let width = |fit: Fit| {
             let steps: f32 = standing.steps.iter().map(|step| match fit {
                 Fit::SaveIcon if step.does == Do::Save => side,
                 Fit::Icons | Fit::StepsOnly => side,
                 _ => words_of(step),
             } + gap).sum();
-            steps + if fit == Fit::StepsOnly { menu } else { block + gap }
+            // What comes in for a moment has its least room beside the words, so that these stay.
+            let words = if fit == Fit::All { 6. + words_w + gap + LEAST_ROOM * scale.min(1.4) } else { 0. };
+            steps + menu + words + if fit == Fit::StepsOnly { MARK + 8. } else { heading }
         };
-        let fit = [Fit::Words, Fit::SaveIcon, Fit::Icons].into_iter().find(|fit| width(*fit) <= room).unwrap_or(Fit::StepsOnly);
+        let fit = [Fit::All, Fit::Words, Fit::SaveIcon, Fit::Icons].into_iter().find(|fit| width(*fit) <= room).unwrap_or(Fit::StepsOnly);
+        let turn = segal_cpui::mark_turn(ui, t, run.mark);
+        let (colors, mark) = (*t, run.mark);
 
         let mut pressed = None;
+        let mut used = width(fit);
+        if fit == Fit::All {
+            used -= LEAST_ROOM * scale.min(1.4);
+        }
         ui.row().items_center().gap(gap).children(|ui| {
-            if fit != Fit::StepsOnly {
-                let mut heading = |ui: &mut Ui<'_>| {
-                    let (_, said) = {
-                        let lines = |ui: &mut Ui<'_>| {
-                            ui.text(&name).text_size(name_size).font_weight(FontWeight::SEMIBOLD).truncate();
-                            let color = if standing.warning { t.palette.state_warning } else { t.palette.secondary_text };
-                            ui.text(&standing.words).text_size(words_size).text_color(color).truncate();
-                        };
-                        if two_lines {
-                            ui.column().w_fill().gap(1.).children_with_response(lines)
-                        } else {
-                            ui.row().w_fill().gap(gap).items_center().children_with_response(lines)
-                        }
-                    };
-                    ui.tooltip_with(&said, format!("{name}\n{}", standing.words)).side(Side::Top);
-                    if !default {
-                        self.workflow_menu(ui, cx, standing.dirty, blocked, actions);
-                    }
+            let (_, said) = ui.row().gap(8.).items_center().children_with_response(|ui| {
+                let drawn = ui.canvas(MARK, MARK);
+                // What the bar has no room to say stays with the mark.
+                let drawn = match fit {
+                    Fit::All => drawn,
+                    Fit::StepsOnly => drawn.aria_role(Role::Image).aria_label(format!("{name} · {words}")),
+                    _ => drawn.aria_role(Role::Image).aria_label(&words),
                 };
-                ui.row().w(block).items_center().gap(gap).children(&mut heading);
+                drawn.paint(move |p| segal_cpui::paint_item_mark(p, &colors, mark, (0., 0.), MARK, turn));
+                if fit != Fit::StepsOnly {
+                    ui.text(&name).w(name_w).text_size(name_size).font_weight(FontWeight::SEMIBOLD).truncate();
+                }
+            });
+            ui.tooltip_with(&said, format!("{name}\n{words}")).side(Side::Top);
+            if !default {
+                self.workflow_menu(ui, cx, standing.dirty, blocked, actions);
             }
             for step in &standing.steps {
                 // Without room for the name, a step that waits gives way to the one that does not.
                 if fit == Fit::StepsOnly && !step.ready && standing.steps.iter().any(|step| step.ready) {
+                    used -= side + gap;
                     continue;
                 }
                 let labelled = match fit {
-                    Fit::Words => true,
+                    Fit::All | Fit::Words => true,
                     Fit::SaveIcon => step.does != Do::Save,
                     Fit::Icons | Fit::StepsOnly => false,
                 };
@@ -214,8 +224,9 @@ impl NodeGraphViewState {
                     pressed = Some(step.does);
                 }
             }
-            if fit == Fit::StepsOnly && !default {
-                self.workflow_menu(ui, cx, standing.dirty, blocked, actions);
+            if fit == Fit::All {
+                let color = if standing.warning { t.palette.state_warning } else { t.palette.secondary_text };
+                ui.text(&words).ml(6.).text_size(words_size).text_color(color).truncate();
             }
         });
         match pressed {
@@ -231,6 +242,7 @@ impl NodeGraphViewState {
             Some(Do::Start) => actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop")),
             None => {}
         }
+        used
     }
 
     /// What the row of the workflow offers with a right click, and the way back to what is saved.
@@ -295,7 +307,6 @@ fn step_button(ui: &mut Ui<'_>, step: &Step, labelled: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpui::accesskit::Role;
     use cpui::{App, Context, Offscreen};
     use segal_cpui::{FontConfig, FontStrategy};
 
@@ -363,11 +374,11 @@ mod tests {
     }
 
     /// The buttons of the bar from the left, and whether it says these words.
-    fn bar(ctx: &Context, height: f32, words: &str) -> (Vec<cpui::accesskit::Node>, bool) {
+    fn bar(ctx: &Context, top: f32, words: &str) -> (Vec<cpui::accesskit::Node>, bool) {
         let tree = ctx.accessibility();
         let inside = tree.nodes.iter().map(|(_, n)| n)
-            .filter(|n| n.bounds().is_some_and(|b| b.y0 >= f64::from(height - BAR_HEIGHT)));
-        let said = inside.clone().any(|n| [n.label(), n.value()].contains(&Some(words)));
+            .filter(|n| n.bounds().is_some_and(|b| b.y0 >= f64::from(top)));
+        let said = inside.clone().any(|n| [n.label(), n.value()].into_iter().flatten().any(|said| said.contains(words)));
         let mut buttons: Vec<_> = inside.filter(|n| n.role() == Role::Button).cloned().collect();
         buttons.sort_by(|a, b| a.bounds().unwrap().x0.total_cmp(&b.bounds().unwrap().x0));
         (buttons, said)
@@ -390,7 +401,13 @@ mod tests {
                 let (mut ctx, mut target) = host.window();
                 for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
                 let case = format!("{width} {scale} {state}");
-                let (buttons, named) = bar(&ctx, 720., &words.to_string());
+                let top = 720. - super::super::sidebar::bar_height(&host.theme);
+                let (buttons, told) = bar(&ctx, top, &words.to_string());
+                assert!(told, "{case}: a reader is told what became of the changes in every window");
+                let name = if state == "default" { ng::sidebar::DEFAULT_NAME.to_string() } else { host.projects.saved[0].name.clone() };
+                let named = ctx.accessibility().nodes.iter().any(|(_, n)| {
+                    n.role() != Role::Image && n.bounds().is_some_and(|b| b.y0 >= f64::from(top)) && [n.label(), n.value()].contains(&Some(name.as_str()))
+                });
                 let offered: Vec<_> = buttons.iter().filter_map(|n| {
                     [copy, save, apply, start].into_iter().find(|key| n.label() == Some(&key.to_string())).map(|key| (key.to_string(), !n.is_disabled()))
                 }).collect();

@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod inspector;
 pub mod node_models;
 pub mod node_settings;
+mod bar_notices;
 mod plugin;
 mod rail;
 mod resources;
@@ -104,6 +105,10 @@ pub struct LiveAudienceSummary {
     pub mic_level: Option<f32>,
     pub speaker_level: Option<f32>,
     pub budget_holds: Vec<crate::feature_switches::Feature>,
+    /// The features on their way to run.
+    pub starting: Vec<crate::feature_switches::Feature>,
+    /// The features that were started and do not run, with why.
+    pub failed: Vec<(crate::feature_switches::Feature, String)>,
     /// Whether speaker listening (`core.running_features()[2]`) is actively feeding captions.
     pub listening_live: bool,
     /// Whether OCR chat reading (`core.running_features()[3]`) is actively feeding captions.
@@ -378,6 +383,8 @@ pub struct NodeGraphViewState {
     /// Sequence of the last successful stop shown in the UI. Never gates a start.
     confirmed_stop: Option<u64>,
     pub(crate) recovery: RecoveryDisplay,
+    /// Where the words of a stop stand over the graph.
+    stopped_rect: Option<Rect>,
     pub metrics: GraphLayoutMetrics,
     /// Add Node / Link Release modal dialog.
     pub add_dialog: AddNodeDialog,
@@ -423,6 +430,7 @@ impl Default for NodeGraphViewState {
             stop_pending_after: 0,
             confirmed_stop: None,
             recovery: RecoveryDisplay::default(),
+            stopped_rect: None,
             metrics: GraphLayoutMetrics::default(),
             add_dialog: AddNodeDialog::default(),
             template_dialog: TemplateDialog::default(),
@@ -629,11 +637,13 @@ impl NodeGraphViewState {
         self.stop_pending_after = projects.last_stop.map_or(0, |(seq, _)| seq);
         self.stop_pending = true;
         self.confirmed_stop = None;
+        self.say_stopped(false);
     }
 
     pub(crate) fn retire_stop_result(&mut self) {
         self.sidebar.unconfirmed = false;
         self.confirmed_stop = None;
+        self.say_stopped(false);
     }
 
     pub(crate) fn observe_stop(&mut self, stopping: bool, result: Option<(u64, bool)>, audience: &LiveAudienceSummary) {
@@ -647,6 +657,7 @@ impl NodeGraphViewState {
                 self.sidebar.unconfirmed = !ok || any_live;
                 if ok {
                     self.confirmed_stop = (!any_live).then_some(seq);
+                    self.say_stopped(!any_live);
                     if let Some(snapshot) = self.pending_stop_snapshot.take() {
                         self.pre_stop_snapshot = Some(snapshot);
                     }
@@ -657,6 +668,7 @@ impl NodeGraphViewState {
             }
         } else if self.has_stop_receipt() && any_live && !self.recovery.pending {
             self.confirmed_stop = None;
+            self.say_stopped(false);
         }
     }
 
@@ -780,12 +792,7 @@ impl NodeGraphViewState {
             .drafts
             .get(&self.current_plan_id)
             .map(|d| (self.current_plan_id, d.edit_seq));
-        self.toast = Some(GraphToast {
-            tone,
-            message,
-            can_undo: target.is_some(),
-            undo_target: target,
-        });
+        self.tell(GraphToast { tone, message, can_undo: target.is_some(), undo_target: target });
     }
 
     fn switch_plan(&mut self, plan_id: u64, projects: &Projects) {
@@ -1038,6 +1045,8 @@ impl NodeGraphViewState {
                     "core.speaker" => cx.audience.speaker_level,
                     _ => None,
                 };
+            } else if displayed_is_active {
+                card.show_start(cx.audience);
             }
         }
         let unlocked = !cx.projects.busy;
@@ -1066,7 +1075,7 @@ impl NodeGraphViewState {
         let mut consent_action = None;
 
         let full = cx;
-        let workspace = NodeGraphContext { height: (cx.height - sidebar::BAR_HEIGHT).max(1.), ..*cx };
+        let workspace = NodeGraphContext { height: (cx.height - sidebar::bar_height(theme)).max(1.), ..*cx };
         let cx = &workspace;
         ui.column().fill().bg(theme.palette.rail).children(|ui| {
         ui.stack().fill().max_h(cx.height).children(|ui| {
@@ -1086,34 +1095,23 @@ impl NodeGraphViewState {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and draft.
                     let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
-                    let shallow = cx.height < 270. * scale;
+                    let shallow = cx.height < 282. * scale;
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
-                        && (shallow || (!right_drawer && cx.height < 420. * scale));
+                        && (shallow || (!right_drawer && cx.height < 432. * scale));
                     let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
                     let mut preset_field = None;
-                    ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| if focus_drawer {
-                        if let Some((tone, message)) = self.project_notice(cx) {
-                            let color = if matches!(tone, ReadoutTone::Failed) {
-                                theme.palette.state_failed
-                            } else {
-                                theme.palette.text
-                            };
-                            // Long notices must not push the query out of the window.
-                            ui.scroll().w_fill().max_h(cx.height * 0.25).children(|ui| {
-                                ui.text(&message).w_fill().text_size(theme.typography.description)
-                                    .text_color(color).aria_role(cpui::accesskit::Role::Status).aria_label(&message);
-                            });
-                        }
-                    } else {
+                    // With the graph in rows, or in a shallow window, the words of a stop stand in a row too.
+                    let stopped_floats = !vertical_mode && !shallow;
+                    if !focus_drawer {
+                        ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
                         let mut controls = |ui: &mut Ui<'_>| {
                             let bar = if shallow { ui.flow() } else { ui.flow().w_fill() };
                             bar.items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked);
                                 preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing, shallow));
                             });
-                            self.render_recovery(ui, cx, &mut actions);
-                            if shallow {
-                                self.render_notices(ui, cx);
+                            if !stopped_floats && self.shows_stopped(cx) {
+                                self.stopped_band(ui, cx, cx.width, &mut actions);
                             }
                         };
                         if shallow {
@@ -1123,7 +1121,8 @@ impl NodeGraphViewState {
                             controls(ui);
                         }
                         self.render_active_banners(ui, theme, &project_snapshot, &catalog, cx.projects);
-                    });
+                        });
+                    }
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
                     let mut canvas_events = Vec::new();
@@ -1138,7 +1137,7 @@ impl NodeGraphViewState {
                         None
                     };
                     self.canvas.overlay_rect = panel_rect;
-                    self.canvas.notice_rect = self.sidebar.notice_rect;
+                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.said.rect, self.stopped_rect.take()];
                     let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
                     self.canvas.tools_rect = show_tools
                         .then(|| self.view_tools(theme, right_drawer, panel_rect))
@@ -1219,6 +1218,16 @@ impl NodeGraphViewState {
                                 self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
                         {
                             canvas_events.push(command);
+                        }
+
+                        if stopped_floats && !focus_drawer && self.shows_stopped(cx) {
+                            let free = self.canvas.viewport;
+                            let right = active_overlay.filter(|_| right_drawer).map_or(free.x + free.w, |panel| panel.x);
+                            let room = right - free.x - 2. * inset;
+                            let ((), band) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
+                                .max_w(room)
+                                .children_with_response(|ui| self.stopped_band(ui, cx, room, &mut actions));
+                            self.stopped_rect = Some(band.rect());
                         }
 
                         if let Some(rect) = active_overlay {
@@ -1347,10 +1356,6 @@ impl NodeGraphViewState {
                     }
                     self.apply_node_edits(cx.projects);
 
-                    // 5. What became of the last command. The bottom bar has the workflow itself.
-                    if !focus_drawer && !shallow && self.has_notices(cx) {
-                        ui.column().w_fill().p(inset).gap(theme.spacing.xsmall).children(|ui| self.render_notices(ui, cx));
-                    }
                 });
             });
 
@@ -1436,27 +1441,46 @@ impl NodeGraphViewState {
         self.commit_candidate_edit(candidate, projects);
     }
 
-    fn render_recovery(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
-        let theme = cx.theme;
-        if !self.stop_pending && !cx.projects.stopping {
-            if self.recovery.pending {
-                status_readout(ui, theme, ReadoutTone::Info, &ng::RESTORE_PENDING.to_string());
-                if !cx.audience.any_live() { return; }
-            }
-            if self.recovery.available || !self.recovery.message.is_empty() {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    if self.recovery.available && ui.button(tr!(ng::RESTORE_PREVIOUS)).small()
-                        .outline().disabled(cx.projects.busy).response().clicked() {
-                        actions.push(NodeGraphAction::RestorePrevious);
+    /// Whether the graph says that everything is stopped, with the way back.
+    fn shows_stopped(&self, cx: &NodeGraphContext<'_>) -> bool {
+        !self.stopping(cx) && (self.recovery.available || (self.recovery.pending && !cx.audience.any_live()))
+    }
+
+    /// Says that a stop holds and what it left as it was, and leads back to what ran before it.
+    fn stopped_band(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, room: f32, actions: &mut Vec<NodeGraphAction>) {
+        let t = cx.theme;
+        let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
+        let live = cx.audience.any_live();
+        let title = if self.recovery.pending { ng::RESTORE_PENDING } else if live { ng::RESTORE_OFFER } else { ng::ALL_STOPPED }.to_string();
+        // Why the way back failed comes before what the stop did.
+        let failed = !self.recovery.message.is_empty();
+        let detail = if failed { self.recovery.message.clone() } else if live || self.recovery.pending { String::new() } else { ng::ALL_STOPPED_DETAIL.to_string() };
+        let one_line = room >= 620. * scale && !failed;
+        let size = t.typography.description.max(12.5);
+        ui.row().max_w(room.max(120.)).min_h(38. * scale).pl(12.).pr(if self.recovery.available { 4. } else { 14. }).py(3.).gap(10.).items_center()
+            .bg(t.palette.surface_elevated).border(1., t.palette.border).rounded(t.radii.control)
+            .children(|ui| {
+                ui.icon(IconName::Stop).size(16).text_color(t.palette.state_failed);
+                let words = |ui: &mut Ui<'_>| {
+                    ui.text(&title).font_weight(FontWeight::SEMIBOLD).aria_role(cpui::accesskit::Role::Status)
+                        .aria_label(&title).aria_description(&detail).truncate().layout_priority(2.0);
+                    if !detail.is_empty() && (one_line || failed) {
+                        let text = ui.text(&detail).text_size(size).text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
+                        let text = if failed { text.aria_role(cpui::accesskit::Role::Status).aria_label(&detail) } else { text };
+                        if one_line { text.truncate(); }
                     }
-                    if !self.recovery.message.is_empty() {
-                        ui.column().w_fill().children(|ui| {
-                            status_readout(ui, theme, ReadoutTone::Info, &self.recovery.message);
-                        });
-                    }
-                });
-            }
-        }
+                };
+                if one_line {
+                    ui.row().gap(10.).items_center().children(words);
+                } else {
+                    ui.column().gap(2.).children(words);
+                }
+                if self.recovery.available
+                    && ui.button(tr!(ng::RESTORE_PREVIOUS)).small().outline().disabled(cx.projects.busy).clicked()
+                {
+                    actions.push(NodeGraphAction::RestorePrevious);
+                }
+            });
     }
 
     /// The tools at the upper left of the graph: adding a node stands alone, and what goes with
@@ -1500,7 +1524,7 @@ impl NodeGraphViewState {
     /// Starts to connect a node with the keyboard or with presses alone, instead of a drag.
     fn start_wire(&mut self, node: &str, project: &Project) {
         if !self.canvas.start_keyboard_wire(node, project) {
-            self.toast = Some(GraphToast {
+            self.tell(GraphToast {
                 tone: ReadoutTone::Info,
                 message: ng::stage2::KEYBOARD_WIRE_NO_TARGETS.to_string(),
                 can_undo: false,
@@ -1517,13 +1541,6 @@ impl NodeGraphViewState {
         catalog: &[NodeMeta],
         projects: &Projects,
     ) {
-        if let Some(reason) = self.preview_refusal {
-            status_readout(ui, theme, ReadoutTone::Warning, &sidebar::preview_notice(reason));
-        }
-        if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full) {
-            let message = tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string();
-            status_readout(ui, theme, ReadoutTone::Warning, &message);
-        }
         // 1. Placement Mode top banner.
         if let Some(kind) = self.canvas.placing_kind.clone() {
             let kind_name = display_kind_name(&kind);
@@ -1643,77 +1660,6 @@ impl NodeGraphViewState {
             } else if del_multi {
                 self.delete_multi_selected(projects);
             }
-        }
-
-        // 4. Dismissible toast with optional Undo button (scoped to the exact plan + edit).
-        if let Some(toast) = self.toast.clone() {
-            let undo_matches = toast.can_undo
-                && toast.undo_target.is_some_and(|(pid, seq)| {
-                    pid == self.current_plan_id
-                        && self.drafts.get(&pid).is_some_and(|d| d.edit_seq == seq && !d.undo.is_empty())
-                });
-            let mut clicked_undo = false;
-            let mut clicked_close = false;
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    status_readout(ui, theme, toast.tone, &toast.message);
-                });
-                if undo_matches {
-                    let undo_btn = ui
-                        .button(tr!(ng::stage2::TOAST_UNDO_ACTION))
-                        .small()
-                        .primary()
-                        .response();
-                    if undo_btn.clicked() {
-                        clicked_undo = true;
-                    }
-                }
-                let close = ui.button(tr!(ng::INSPECTOR_CLOSE)).small().outline().response();
-                if close.clicked() {
-                    clicked_close = true;
-                }
-            });
-            if clicked_undo && undo_matches {
-                self.undo_current();
-                self.toast = None;
-            } else if clicked_close {
-                self.toast = None;
-            }
-            let _ = project;
-        }
-    }
-
-    fn project_notice(&self, cx: &NodeGraphContext<'_>) -> Option<(ReadoutTone, String)> {
-        // The status bar owns stop progress and receipts, even with a drawer open.
-        if let Some(notice) = cx.projects.notice
-            && !matches!(notice, flow_text::STOPPED | flow_text::STOPPING | flow_text::STOP_FAILED)
-        {
-            let tone = match notice {
-                flow_text::SAVE_FAILED
-                | flow_text::INVALID_PROJECT
-                | flow_text::FILE_ERROR
-                | flow_text::SHARE_FAILED
-                | flow_text::IMPORT_FAILED
-                | flow_text::RECOVERY_FAILED => ReadoutTone::Failed,
-                _ => ReadoutTone::Info,
-            };
-            let message = if notice == flow_text::SAVE_FAILED { ng::sidebar::SAVE_FAILED } else { notice };
-            return Some((tone, message.to_string()));
-        }
-        None
-    }
-
-    fn has_notices(&self, cx: &NodeGraphContext<'_>) -> bool {
-        self.project_notice(cx).is_some() || !self.current_project(cx.projects).provider_matches(&cx.projects.default)
-    }
-
-    /// What became of the last command, and why this workflow does not translate.
-    fn render_notices(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
-        if let Some((tone, message)) = self.project_notice(cx) {
-            status_readout(ui, cx.theme, tone, &message);
-        }
-        if !self.current_project(cx.projects).provider_matches(&cx.projects.default) {
-            status_readout(ui, cx.theme, ReadoutTone::Warning, &flow_text::PROVIDER_CHANGED.to_string());
         }
     }
 
@@ -2457,7 +2403,7 @@ impl NodeGraphViewState {
                 (ReadoutTone::Warning, ng::stage2::TOAST_GUARD_BYPASS.to_string())
             }
         };
-        self.toast = Some(GraphToast { tone, message, can_undo: false, undo_target: None });
+        self.tell(GraphToast { tone, message, can_undo: false, undo_target: None });
     }
 
     /// Renames the currently open editable plan draft while recording undo history, advancing
@@ -2845,6 +2791,8 @@ pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
 
 /// The room the host leaves around the sidebar and what stands beside it.
 pub(crate) const EDGE: f32 = 12.;
+/// The room under the bottom bar, which has its own around its buttons.
+pub(crate) const FOOT: f32 = 4.;
 
 /// The width of the sidebar in a window `width` wide, while it is not folded.
 fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {

@@ -26,6 +26,7 @@ pub mod setting_surface;
 pub mod fonts;
 // From kein5/segal#238, e77ed3a.
 pub mod compact_controls;
+pub mod state_mark;
 pub mod step_meter;
 pub use step_meter::step_meter;
 pub use compact_controls::{IconTools,notification_button,percent_slider};
@@ -73,6 +74,7 @@ pub use widgets::{
     sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
 pub use item_list::{
-    ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow, StatusCard, StatusLine,
-    item_sidebar_width, paint_item_mark,
+    ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemRow, StatusCard, StatusLine,
+    item_sidebar_width,
 };
+pub use state_mark::{ItemMark, mark_turn, paint_item_mark, paint_mark_in};

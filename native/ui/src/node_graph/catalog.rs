@@ -10,10 +10,10 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
-    CardIconGlyph, CardStatusTone, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
+    CardIconGlyph, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
     fit_text_width,
 };
 use super::search::normalize_search;
@@ -22,6 +22,10 @@ use super::search::normalize_search;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeCardState {
     Running,
+    /// On its way to run.
+    Starting,
+    /// It was started and does not run. The reason is the node's `attention`.
+    Failed,
     StoppedBySafeMode,
     ConsentRequired,
     InputDisconnected,
@@ -31,22 +35,14 @@ pub enum NodeCardState {
 }
 
 impl NodeCardState {
-    pub fn tone(self) -> CardStatusTone {
+    pub fn mark(self) -> ItemMark {
         match self {
-            Self::Running => CardStatusTone::Active,
-            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
-            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
+            Self::Running => ItemMark::Running,
+            Self::Starting => ItemMark::Starting,
+            Self::Failed => ItemMark::Failed,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => ItemMark::Attention,
+            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => ItemMark::Off,
         }
-    }
-
-    pub fn is_dimmed(self) -> bool {
-        matches!(
-            self,
-            Self::StoppedBySafeMode
-                | Self::StoppedByWorkflow
-                | Self::EmergencyStopped
-                | Self::SelfOff
-        )
     }
 }
 
@@ -443,6 +439,8 @@ pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::Starting => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_STARTING),
+        NodeCardState::Failed => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_FAILED),
         NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)

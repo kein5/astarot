@@ -51,7 +51,7 @@ use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
 use crate::io_flow::{IoFlow, ProjectAction, Projects};
-use crate::node_graph::{EDGE, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
+use crate::node_graph::{EDGE, FOOT, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -82,7 +82,7 @@ use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
 use crate::setup_progress::{SetupMonitor, SetupProgress, SetupStepId, StepStatus};
-use crate::voice_controls::{POLL_EVERY, STOPPED_FOR, StopPhase, VoiceControls, VoiceState};
+use crate::voice_controls::{POLL_EVERY, StopPhase, VoiceControls, VoiceRefusal, VoiceState};
 
 pub use labels::{
     compute_device_options, font_summary, format_save_failure_message, format_scaling_label, format_unreadable_backup_message,
@@ -390,8 +390,10 @@ pub struct SettingsApp {
     applied_theme: Value,
     /// The saved UI language last applied: another one saved switches the screen at once.
     applied_language: String,
-    /// The last stop announced from the settings top bar (`VoiceState::stops`).
+    /// The last stop of the speech told in the bottom bar (`VoiceState::stops`).
     stop_announced: Option<u64>,
+    /// The refusal of a press of the voice's controls told there.
+    voice_refusal_told: Option<VoiceRefusal>,
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
@@ -443,6 +445,8 @@ pub fn control_panel_window() -> Window {
 
 /// How long a notice stays that does not stay until it is closed, as in the shipping app.
 const NOTICE_STAYS: Duration = Duration::from_secs(5);
+/// The key of the notice of what became of the way back from a stop.
+const RECOVERY_NOTICE: &str = "graph_recovery";
 /// How long after its last frame the control panel still counts as showing its notices.
 const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
@@ -723,6 +727,7 @@ impl SettingsApp {
             applied_theme,
             applied_language,
             stop_announced: None,
+            voice_refusal_told: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             graph_workspace: false,
@@ -1437,7 +1442,10 @@ impl App for SettingsApp {
             ui.request_repaint_after(self.switches.next_poll(Instant::now()).max(Duration::from_millis(16)));
         }
         if self.node_graph.stop_pending || self.node_graph.recovery.message.is_empty() {
-            ui.close_toast("graph_recovery");
+            ui.close_toast(RECOVERY_NOTICE);
+        }
+        if self.node_graph.stop_pending || self.node_graph.recovery.pending {
+            self.node_graph.unsay(RECOVERY_NOTICE);
         }
         if was_pending && !self.node_graph.recovery.pending {
             ui.request_repaint();
@@ -1704,6 +1712,7 @@ impl App for SettingsApp {
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
         self.node_graph.sidebar_online(graph_online);
+        self.tell_voice(&voice_state);
         let workspace_cx = NodeGraphContext {
             theme: &theme,
             projects: &projects,
@@ -1711,7 +1720,7 @@ impl App for SettingsApp {
             voice_ready,
             audience: &graph_audience,
             width: win_w,
-            height: (win_h - 2.0 * EDGE).max(1.0),
+            height: (win_h - EDGE - FOOT).max(1.0),
         };
         let settings_width = self.node_graph.width_beside_sidebar(&theme, win_w, workspace_cx.height);
         let frame_cx = FrameContext {
@@ -1726,7 +1735,6 @@ impl App for SettingsApp {
 
         let wide_mute = settings_width > 860.0 * scale_factor;
         let current_page = frame.page();
-        let mut stop_announced = self.stop_announced;
 
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
@@ -1735,12 +1743,12 @@ impl App for SettingsApp {
             render_settings_lead(ui, &theme, &page_heading, current_page, waits_for_restart);
         };
         let mut notices = |ui: &mut Ui<'_>| {
-            render_settings_notices(ui, &theme, current_page, waits_for_restart, &voice_state, &mut stop_announced);
+            render_settings_notices(ui, &theme, current_page, waits_for_restart);
         };
         let mut content = |ui: &mut Ui<'_>| {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
         // and the keyboard's from one to the next.
-        ui.column().fill().p(EDGE).gap(6.0).bg(backdrop).children(|ui| {
+        ui.column().fill().px(EDGE).pt(EDGE).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
         self.talk_frame(ui, false);
         if graph_workspace {
             self.read_node_models(ui, &projects);
@@ -1939,7 +1947,6 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
-        self.stop_announced = stop_announced;
         if open_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
@@ -1984,6 +1991,7 @@ impl App for SettingsApp {
                         self.node_graph.on_saved_project(draft_id, saved.clone());
                         self.panel.saved_project(saved);
                     }
+                    self.node_graph.await_answer();
                     ui.request_repaint();
                 }
                 NodeGraphAction::ApplyProject(project) => {
@@ -2261,7 +2269,7 @@ impl App for SettingsApp {
         if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         } else {
-            self.show_notices(ui, false);
+            self.tell_notices(ui);
         }
         if let Some(link) = self.core_link.clone() {
             self.show_startup_failure(ui, &theme, &link);
@@ -2651,22 +2659,60 @@ impl SettingsApp {
         }
     }
 
-    /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
+    /// Tells the notices that wait in the bottom bar of the main window.
+    fn tell_notices(&mut self, ui: &mut Ui<'_>) {
+        for notice in self.notices.take() {
+            ui.request_repaint();
+            if let Some(replaced) = &notice.replaces {
+                self.node_graph.unsay(replaced);
+            }
+            // A success puts away the failure it ends, and is not told by itself unless it answers
+            // the user. The graph has why the way back from a stop failed beside its button.
+            let recovery = notice.key == RECOVERY_NOTICE;
+            let told = if recovery { !(self.graph_workspace && self.node_graph.recovery.available) } else { notice.tone != NoticeTone::Success };
+            if told {
+                self.node_graph.say(notice);
+            }
+        }
+    }
+
+    /// Tells in the bottom bar what became of the last press of the voice's controls, also of one
+    /// from a hotkey or the tray.
+    fn tell_voice(&mut self, voice: &VoiceState) {
+        if voice.stop_phase() == StopPhase::Stopped && self.stop_announced != Some(voice.stops()) {
+            self.stop_announced = Some(voice.stops());
+            self.node_graph.say(Notice {
+                tone: NoticeTone::Info, text: tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE).to_string(), key: "voice_stopped".into(),
+                sticky: false, replaces: None,
+            });
+        }
+        if self.voice_refusal_told.as_ref() != voice.refusal() {
+            self.voice_refusal_told = voice.refusal().cloned();
+            match voice.refusal() {
+                Some(refusal) => {
+                    let notice = Notice { tone: NoticeTone::Failed, text: refusal.words(), key: "voice_refusal".into(), sticky: true, replaces: None };
+                    self.node_graph.notify(notice.clone());
+                    self.node_graph.say(notice);
+                }
+                None => self.node_graph.unsay("voice_refusal"),
+            }
+        }
+    }
+
+    /// Shows the notices that wait, in the window of the control panel. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
-    fn show_notices(&mut self, ui: &mut Ui<'_>, show_success: bool) {
+    fn show_notices(&mut self, ui: &mut Ui<'_>) {
         for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
             if let Some(replaced) = replaces {
                 ui.close_toast(replaced);
             }
-            // A recovery still dismisses the failure in settings. Only the panel
-            // shows a separate success toast.
             ui.request_repaint();
             let tone = match tone {
+                NoticeTone::Info => ToastTone::Info,
                 NoticeTone::Warning => ToastTone::Warning,
                 NoticeTone::Failed => ToastTone::Failed,
-                NoticeTone::Success if show_success => ToastTone::Success,
-                NoticeTone::Success => continue,
+                NoticeTone::Success => ToastTone::Success,
             };
             let shown = toast(ui, tone, text).key(key);
             if sticky {
@@ -2829,7 +2875,7 @@ impl SettingsApp {
         );
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
-        self.show_notices(ui, true);
+        self.show_notices(ui);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
@@ -2992,9 +3038,17 @@ impl SettingsApp {
         let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
         for view in self.switches.views(&inputs, Instant::now()) {
             if view.feature == Feature::MicInput { summary.mic_level = view.level; }
+            if view.starting { summary.starting.push(view.feature); }
             if view.block.is_some_and(|block| block.budget.is_some()) {
                 summary.budget_holds.push(view.feature);
             }
+        }
+        // The refusal of a press comes first: it is the newest.
+        summary.failed.extend(self.switches.refusal().map(|refusal| (refusal.feature, refusal.words())));
+        summary.failed.extend(snap.tts_start_error.map(|why| (Feature::Tts, why.to_string())));
+        if snap.phase == crate::RealtimePhase::Error {
+            let why = snap.last_error.clone().unwrap_or_else(|| astarot_i18n::keys::realtime::SWITCH_FAILED.to_string());
+            summary.failed.push((Feature::MicInput, why));
         }
         summary.speaker_level = self.switches.speaker_meter();
         summary
@@ -4394,15 +4448,13 @@ fn render_settings_lead(
     });
 }
 
-/// What holds for the page as a whole, under its name: how a key is saved, a change that waits
-/// for a restart, and what became of a stop.
+/// What holds for the page as a whole, under its name: how a key is saved, and a change that waits
+/// for a restart.
 fn render_settings_notices(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     current_page: PageId,
     waits_for_restart: bool,
-    voice: &VoiceState,
-    stop_announced: &mut Option<u64>,
 ) {
     // Keep the credential exception visible even when a restart is pending.
     let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
@@ -4420,16 +4472,6 @@ fn render_settings_notices(
             .text_size(theme.typography.description)
             .text_color(color)
             .aria_label(&notice);
-    }
-
-    if voice.stop_phase() == StopPhase::Stopped && *stop_announced != Some(voice.stops()) {
-        *stop_announced = Some(voice.stops());
-        toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE))
-            .key(("settings-voice-stop", voice.stops()))
-            .duration(STOPPED_FOR);
-    }
-    if let Some(refusal) = voice.refusal() {
-        status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
     }
 }
 
@@ -4616,7 +4658,7 @@ mod tests {
         });
         for ms in (7650..=8200).step_by(50) { draw(&mut ctx, &mut app, ms); }
         assert!(visible(&ctx, "Temporary warning"));
-        for ms in (8250..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        for ms in (8250..=17000).step_by(50) { draw(&mut ctx, &mut app, ms); }
         assert!(!visible(&ctx, "Temporary warning"));
     }
 

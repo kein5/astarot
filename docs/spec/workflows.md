@@ -31,7 +31,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
-| Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the app when it matters, the icons of [what is live](#what-is-live), the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
+| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", the next step ("Apply this route", or "Speech recognition → Start" once it is applied), and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
@@ -53,11 +53,20 @@ The bottom bar shows a small icon for each input and output that is live now, wi
 - A voice that runs with no confirmed output has the mark for attention on the icon of the virtual microphone, and the words that others may hear it.
 - In a narrow bar, the icons that do not fit are counted as "+2".
 
+### Notices and warnings
+
+Notices and warnings appear in the bottom bar, one at a time on one line (decided on 2026-12-23). What the core reports, the result of saving or applying, and what became of an edit, with a way to undo it, all go there. The control panel is a window of its own and shows the notices itself while it is open.
+
+- **Order.** A state that is not known, a stop in progress and a stop that could not be confirmed come first and stay as long as they hold. A new notice comes next, the newest first. What only is so comes last: a phrase being recorded, a confirmed stop, no caption preview for lack of memory, or a microphone that waits.
+- **How long.** A notice goes after 9 seconds, or when it is closed. A failure that lasts stays until it is closed or put right.
+- **Room.** A long notice is cut and has all its words in its tooltip. With too little room for it, or beside a state that comes first, it stands right over the bar with all its words. While the list of the bell is open, only the list stands there, and a state stays in the bar, cut to fit.
+- **The bell.** It opens the notices so far, the newest first, each with its kind, its words and how long ago it was. The result of the last stop is at the top. They can be searched and cleared. The list holds 32 and is not kept after the app closes. A dot on the bell means that the core reported something the user has not opened yet.
+
 ## The list of workflows
 
 The default workflow is always first. The saved workflows follow in the order the user gave them, then the drafts that have no saved file.
 
-- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The mark tells apart off, on with nothing running, running, needing attention and unknown. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
+- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A draft that was never saved cannot be deleted from the list.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
@@ -199,7 +208,18 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## What the graph shows while it runs
 
-- A node that runs is marked, and the microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
+- The rows of the list, the cards, the details of a node and the bottom bar use the same marks (decided on 2026-12-23). The shape tells the state, and the color repeats it:
+
+  | Mark | State |
+  |---|---|
+  | A pale ring | Off, or stopped with nothing to put right |
+  | An orange ring | A workflow that is on and has nothing running |
+  | A turning arc | On its way to run |
+  | A green ring with a dot | Running |
+  | An orange ring with "!" | Held back for a reason that can be put right |
+  | A red ring with "×" | Could not start, or its state is not known |
+
+- The microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
 - Recording that this workflow did not start is shown as "Recording outside this node".
 - A feature that safe mode holds back says so on its node.
 - An output node that runs says on its card who gets it: the VRChat chatbox, the voice in VRChat, your captions, your speakers or a file. No panel or bar sums the destinations up (decided on 2026-12-23).
@@ -215,7 +235,7 @@ It stops the routes, the recordings to files, the translation, the downloads of 
 
 The result has one line for each of the five parts: routes, downloads, speech servers, translation and connections (`StopReport`). Each is stopped, still running or unconfirmed. ASTAROT reports the stop as done only when all five are stopped (CT-26 in [Contracts](contracts.md)).
 
-After a confirmed stop, "Restore before stop" turns the features that were on back on:
+After a confirmed stop, the upper left of the graph says that everything is stopped and that the nodes are still on or off as they were (decided on 2026-12-23). "Restore before stop" stands beside it and turns the features that were on back on:
 
 - It does nothing if the routes or the settings have changed since.
 - Talk AI stays off, and so does every feature whose output reaches a node that needs consent. The microphone stays off when it sends to the chatbox.
@@ -283,7 +303,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
-| ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、知らせることがあるときのアプリの状態、[いま生きている入出力](#いま生きている入出力)のアイコン、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
+| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
@@ -305,11 +325,20 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - 声が動いているのに出力を確認できないときは、仮想マイクのアイコンに注意の印を付け、相手に聞こえているかもしれないことを言葉で示す。
 - 狭いバーに入りきらないアイコンは、「+2」のように数で示す。
 
+### 通知と警告
+
+通知と警告は、ボトムバーに1行で1つずつ出す（2026-12-23の決定）。中核からの知らせ、保存や適用の結果、編集の結果と「元に戻す」は、どれもここに出る。操作パネルは別のウィンドウなので、開いている間は通知を自分で出す。
+
+- **順番。** 状態不明、停止の途中、停止の未確認を最初に出し、続く間は消さない。次が新しい通知で、新しいものから出す。最後が、続いている状態である。定型文の録音中、停止済み、メモリ不足で字幕のプレビューを出せないこと、マイクの待機がこれにあたる。
+- **時間。** 通知は9秒たつか、閉じると消える。続く失敗は、閉じるか直るまで残す。
+- **幅。** 長い通知は途中で切り、ツールチップに全文を出す。幅が足りないときと、先に出す状態があるときは、バーのすぐ上に全文を出す。ベルの一覧を開いている間、バーの上に出すのは一覧だけで、状態はバーの中に収まるように切って出す。
+- **ベル。** これまでの通知を新しい順に出す。それぞれに種類、本文、何分前かを付ける。直前の停止の結果は先頭に置く。検索と消去ができる。残すのは32件までで、アプリを終えると消える。中核からの知らせをまだ開いていない間は、ベルに点を付ける。
+
 ## ワークフローの一覧
 
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べ、最後に保存先のファイルがない下書きを並べる。
 
-- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。印は、オフ、オンだが何も動いていない、動作中、確認が要る、状態不明を区別する。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
+- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していない下書きは一覧から削除できない。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
@@ -451,7 +480,18 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## 動作中の表示
 
-- 動いているノードに印を付ける。マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
+- 一覧の行、カード、ノードの詳細、ボトムバーは、同じ印を使う（2026-12-23の決定）。形で状態を表し、色を重ねる。
+
+  | 印 | 状態 |
+  |---|---|
+  | 薄い輪 | オフ。または、直すところがなく止まっている |
+  | 橙の輪 | オンだが何も動いていないワークフロー |
+  | 回る弧 | 開始の準備中 |
+  | 緑の輪と点 | 動作中 |
+  | 橙の輪と「!」 | 直せる理由で止まっている |
+  | 赤い輪と「×」 | 開始できなかった。または、状態が分からない |
+
+- マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
 - このワークフローが始めたのではない収音は「ノード外で収音中」と表示する。
 - 安全モードが止めている機能は、そのノードに表示する。
 - 動いている出力のノードは、誰に届くかをカードに出す（VRChatのチャットボックス、VRChatの声、自分の字幕、自分のスピーカー、ファイル）。行き先をまとめるパネルや帯は置かない（2026-12-23の決定）。
@@ -467,7 +507,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 結果は、経路、ダウンロード、音声サーバー、翻訳、外部への接続の5つに分けて出す（`StopReport`）。それぞれ、停止済み、動作中、未確認のどれかである。5つとも停止済みになったときだけ、停止が終わったと知らせる（[契約](contracts.md)のCT-26）。
 
-停止を確認したあとの「止める前に戻す」は、使っていた機能をオンに戻す。
+停止を確認したあとは、グラフの左上に、すべて停止中であることと、ノードのオンとオフは変わっていないことを出す（2026-12-23の決定）。その横の「止める前に戻す」は、使っていた機能をオンに戻す。
 
 - そのあと経路か設定が変わっていれば、何もしない。
 - おしゃべりAIと、同意が要るノードへ出力が流れる機能はオフのままにする。チャットボックスへ送るマイクもオフのままになる。

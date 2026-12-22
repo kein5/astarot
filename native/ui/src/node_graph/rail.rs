@@ -104,13 +104,13 @@ pub(super) struct Shown {
 
 /// Paints `mark` over the lower right corner of the button, on a round patch of the sidebar's own
 /// ground, so that its color is the same whatever lies under it.
-pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark) {
+pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark, turn: f32) {
     let (w, h) = painter.size();
     let s = (w / 36.).max(1.);
     let (patch, size) = (7. * s, 10. * s);
     let (x, y) = (w - patch, h - patch);
     painter.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, theme.palette.rail);
-    paint_item_mark(painter, theme, mark, (x - size / 2., y - size / 2.), size);
+    paint_item_mark(painter, theme, mark, (x - size / 2., y - size / 2.), size, turn);
 }
 
 /// Paints how far the setup is: a disc in as many parts as it has steps, or a check when all are
@@ -257,7 +257,7 @@ mod tests {
             (ItemMark::Stopped, Some("  0/")),
             (ItemMark::Running, Some("収音中  ")),
             (ItemMark::Attention, Some("別の版が動作中")),
-            (ItemMark::Unknown, Some("状態不明")),
+            (ItemMark::Failed, Some("状態不明")),
         ] {
             let mut shown = Shown::new((1000., 600.), 100);
             let plan = shown.0.projects.saved[0].clone();
@@ -274,7 +274,8 @@ mod tests {
                     older.graph.nodes.pop();
                     shown.0.view.sidebar.running = Some(older);
                 }
-                ItemMark::Unknown => shown.0.projects.last_stop = Some((1, false)),
+                ItemMark::Failed => shown.0.projects.last_stop = Some((1, false)),
+                ItemMark::Starting => unreachable!("the graph's own tests have it"),
             }
             shown.frames(2);
             // The graph on the screen is another one: the hint names only the one that is on.
@@ -296,9 +297,10 @@ mod tests {
             let (at, color) = match mark {
                 ItemMark::Off => ((x + 4., y), segal_cpui::tint_over(p.secondary_text.alpha(INACTIVE_OPACITY), ground)),
                 ItemMark::Stopped => ((x + 4., y), p.state_warning),
+                ItemMark::Starting => ((x + 4., y), p.state_active),
                 ItemMark::Running => ((x + 4., y), STATUS_ACTIVE_GREEN),
-                ItemMark::Attention => ((x, y - 3.), p.state_warning),
-                ItemMark::Unknown => ((x, y - 3.), p.state_failed),
+                ItemMark::Attention => ((x, y - 2.), p.state_warning),
+                ItemMark::Failed => ((x, y), p.state_failed),
             };
             let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 40.);
             assert!(near(shown.pixel(at.0, at.1), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(at.0, at.1));
@@ -315,7 +317,11 @@ mod tests {
                 .expect("its row");
             assert!(label.contains(state.unwrap_or("オフ")), "{mark:?}: {label}");
             let (cx, cy) = (WIDTH / 2., (row.y0 + row.y1) as f32 / 2.);
-            let (dx, dy) = if matches!(mark, ItemMark::Attention | ItemMark::Unknown) { (0., -3.) } else { (4., 0.) };
+            let (dx, dy) = match mark {
+                ItemMark::Attention => (0., -2.),
+                ItemMark::Running | ItemMark::Failed => (0., 0.),
+                _ => (6.5, 0.),
+            };
             assert!(near(shown.pixel(cx + dx, cy + dy), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(cx + dx, cy + dy));
             for y in (row.y0 as u32 + 1..row.y1 as u32).filter(|&y| (y as f32 + 0.5 - cy).abs() > 10.) {
                 for x in row.x0 as u32 + 1..row.x1 as u32 {
@@ -521,7 +527,7 @@ mod tests {
             shown.0.view.sidebar.collapsed = collapsed;
             shown.frames(2);
             // The bottom bar says that files are being saved, so only what is over it is compared.
-            let foot = f64::from(size.1 - super::super::sidebar::BAR_HEIGHT);
+            let foot = f64::from(size.1 - super::super::sidebar::bar_height(&shown.0.theme));
             let buttons = |shown: &Shown| -> Vec<_> {
                 shown.1.accessibility().nodes.iter().filter(|(_, n)| n.role() == Role::Button)
                     .filter_map(|(_, n)| n.bounds()).filter(|b| b.y1 <= foot).map(|b| (b.x0, b.y0, b.x1, b.y1)).collect()

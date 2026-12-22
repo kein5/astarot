@@ -85,7 +85,7 @@ impl Lights {
         // The line stands after the last input while an output follows it.
         let split = (!self.inputs.is_empty() && self.inputs.len() < drawn).then_some(self.inputs.len());
         let width = slots as f32 * cell + if split.is_some() { DIVIDER } else { 0. };
-        let (height, icon) = (36., sidebar::icon_side(theme));
+        let (height, icon) = (ui.theme().control_height, sidebar::icon_side(theme));
         let lines = self.words();
         let colors = *theme;
         let response = ui.canvas(width, height)
@@ -104,7 +104,7 @@ impl Lights {
                     let (patch, size) = (icon * 0.3, icon * 0.4);
                     let (x, y) = (center.0 + icon * 0.46, center.1 + icon * 0.42);
                     p.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, colors.palette.rail);
-                    segal_cpui::paint_item_mark(p, &colors, light.mark, (x - size / 2., y - size / 2.), size);
+                    segal_cpui::paint_item_mark(p, &colors, light.mark, (x - size / 2., y - size / 2.), size, 0.);
                 }
                 if drawn < all.len() {
                     let (font, more) = (Font::ui(icon * 0.65), format!("+{}", all.len() - drawn));

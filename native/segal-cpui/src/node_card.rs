@@ -17,6 +17,7 @@
 //!   three tiers and the bar keep their places.
 
 use crate::SegalTheme;
+use crate::state_mark::{ItemMark, paint_mark_in};
 use cpui::accesskit::Role;
 use cpui::{Color, Corners, Font, FontWeight, Key, LineCap, LineJoin, Path, Rect, Response, Sizing, StrokeStyle, Ui};
 
@@ -30,6 +31,13 @@ pub const CARD_WIDGET_WIDTH: f32 = CARD_WIDTH + PORT_OVERHANG * 2.0;
 
 /// Tier 1 header height.
 pub const CARD_HEADER_HEIGHT: f32 = 54.0;
+/// The middle of Tier 2, where the mark of the state and its words stand.
+pub const STATUS_CENTER_Y: f32 = 67.5;
+/// The middle of the mark, and its size.
+const STATUS_MARK_X: f32 = 19.5;
+const STATUS_MARK_SIZE: f32 = 13.0;
+/// Where the words of the state start.
+pub const STATUS_TEXT_X: f32 = 34.0;
 /// Y start of the 1 px divider above Tier 3 ports.
 pub const CARD_PORTS_DIVIDER_Y: f32 = 82.0;
 /// Y start of Tier 3 port rows.
@@ -96,14 +104,6 @@ pub enum PortVisualState {
     KeyboardTarget,
 }
 
-/// Semantic status tone for Tier 2's status symbol and text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardStatusTone {
-    Active,
-    Warning,
-    Inactive,
-}
-
 /// Presentation descriptor for a single port row item.
 #[derive(Clone, Debug)]
 pub struct CardPortSpec<'a> {
@@ -130,7 +130,9 @@ pub struct CardFrameSpec<'a> {
     pub hovered: bool,
     pub focused: bool,
     pub show_detail: bool,
-    pub status_tone: CardStatusTone,
+    pub mark: ItemMark,
+    /// How far the arc of [`ItemMark::Starting`] has turned ([`crate::mark_turn`]).
+    pub turn: f32,
     /// Empty for a quiet state. The caller keeps the full status in its accessible name and tooltip.
     pub status_text: &'a str,
     /// Real live audio level `0.0..=1.0`, if available; `None` hides the 5-bar meter.
@@ -420,41 +422,25 @@ pub fn paint_card_frame(
     // The switch describes the saved setting even when the workflow is stopped.
     paint_card_toggle(p, ox + toggle_x, theme, spec.toggle_on, spec.show_detail, feedback.toggle);
 
-    // Tier 2: 7 px status dot + 11.5 px status 1-line (+ optional 5-bar level meter).
-    let dot_color = match spec.status_tone {
-        CardStatusTone::Active => STATUS_ACTIVE_GREEN,
-        CardStatusTone::Warning => palette.state_warning,
-        CardStatusTone::Inactive => palette.secondary_text.alpha(content_alpha),
-    };
-    let dot_cx = ox + 15.5;
-    let dot_cy = 67.5;
-    // A 7 px ring collapses to three pixels at Fit. Use more of the same 24 px tier.
-    let r = if spec.show_detail { 3.5 } else { 6. };
-    // Shape distinguishes running, idle and warning even without hue.
-    match spec.status_tone {
-        CardStatusTone::Active => p.rect(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), dot_color),
-        CardStatusTone::Inactive => {
-            p.rounded(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), r, dot_color);
-            p.rounded(Rect::new(dot_cx - r * 0.55, dot_cy - r * 0.55, r * 1.1, r * 1.1), r * 0.55, fill);
-        }
-        CardStatusTone::Warning => {
-            p.rect(Rect::new(dot_cx - 1.5, dot_cy - 5., 3., 6.), dot_color);
-            p.rect(Rect::new(dot_cx - 1.5, dot_cy + 2., 3., 3.), dot_color);
-        }
-    }
+    // Tier 2: the mark of the state and its words on one line (+ optional 5-bar level meter).
+    let mark_color = spec.mark.color(theme);
+    // A graph drawn small takes more of the same 24 px tier for the mark.
+    let size = if spec.show_detail { STATUS_MARK_SIZE } else { STATUS_MARK_SIZE + 5. };
+    let mark_at = (ox + STATUS_MARK_X - size / 2., STATUS_CENTER_Y - size / 2.);
+    paint_mark_in(p, spec.mark, mark_color, mark_at, size, spec.turn);
 
     if spec.show_detail {
         let meter_reserve = if spec.level_meter.is_some() { 34.0 } else { 0.0 };
         let status_font = Font::ui(theme.typography.description);
-        let status_max_w = (width - 26.0 - 12.0 - meter_reserve).max(40.0);
+        let status_max_w = (width - STATUS_TEXT_X - 12.0 - meter_reserve).max(40.0);
         let fitted_status = fit_text_width(p, status_font, spec.status_text, status_max_w);
-        let status_color = match spec.status_tone {
-            CardStatusTone::Warning => palette.state_warning,
-            CardStatusTone::Active => palette.secondary_text,
-            CardStatusTone::Inactive => palette.secondary_text.alpha(content_alpha),
+        let status_color = match spec.mark {
+            ItemMark::Attention | ItemMark::Failed => mark_color,
+            ItemMark::Off => palette.secondary_text.alpha(content_alpha),
+            ItemMark::Stopped | ItemMark::Starting | ItemMark::Running => palette.secondary_text,
         };
-        let status_y = (dot_cy - theme.typography.description * 0.55).max(CARD_HEADER_HEIGHT + 2.0);
-        p.text(status_font, (ox + 26.0, status_y), &fitted_status, status_color);
+        let status_y = (STATUS_CENTER_Y - theme.typography.description * 0.55).max(CARD_HEADER_HEIGHT + 2.0);
+        p.text(status_font, (ox + STATUS_TEXT_X, status_y), &fitted_status, status_color);
 
         if let Some(level) = spec.level_meter {
             paint_level_meter(

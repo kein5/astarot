@@ -1689,7 +1689,7 @@ fn the_status_bar_lights_what_is_live_and_keeps_its_controls_in_place() {
             let (mut said, mut edge) = (Vec::new(), 0.);
             for (_, node) in &tree.nodes {
                 let Some(rect) = node.bounds().filter(|rect| rect.y0 >= controls[2].y0) else { continue };
-                if node.role() == Role::Status {
+                if matches!(node.role(), Role::Status | Role::Alert) {
                     // One beside the other, and none under the bell.
                     assert!(rect.x0 >= edge && rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
                     edge = rect.x1;
@@ -1864,7 +1864,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             ctx.input.pointer = None;
             ctx.input.time = None;
         }
-        assert_eq!((b.width(), b.height()), (44., 44.));
+        let side = if scale > 100 { 38. } else { 32. };
+        assert_eq!((b.width(), b.height()), (side, side), "{shot}");
         assert!(b.x1 >= w as f64 - 1. && b.y1 >= h as f64 - 5., "{shot} {b:?}");
         for label in [flow_text::STOP_ALL, ng::SEARCH_LIST] {
             let bounds = tree
@@ -1905,13 +1906,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
-            assert_eq!(stop.height(), 44.);
+            assert_eq!(stop.height(), if scale == 200 { 38. } else { 32. });
             assert!(mute.x1 <= stop.x0);
             click_graph_control(&mut ctx, &mut target, &mut host, mute);
             assert_eq!(host.mute_requests, 1);
             assert_eq!(host.stops, 0);
             assert!(matches!(host.view.drawer, DetailDrawer::Search));
-            let mut warnings = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Status
+            let mut warnings = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Alert
                 && n.label() == Some(&ng::sidebar::UNCONFIRMED.to_string()));
             let warning = &warnings.next().expect("stop failure in the footer").1;
             assert!(warnings.next().is_none());
@@ -1948,7 +1949,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         // One above the other, with the list open as in the rail, and above the bottom bar.
         assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
         assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
-        assert!(settings.y1 <= f64::from(h) - 52., "{shot} {settings:?}");
+        assert!(settings.y1 <= f64::from(h) - 40., "{shot} {settings:?}");
         assert!(settings.width() >= 32. && settings.height() >= 32.);
         assert!(resources.width() >= 32. && resources.height() >= 32.);
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
@@ -2396,7 +2397,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
     click_access_node(&mut ctx, &mut target, &mut app, &ng::DUPLICATE_PLAN.to_string());
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
         && n.label() == Some(&flow_text::SAVE_PLAN.to_string())
-        && n.bounds().is_some_and(|r| r.width() >= 32. && r.height() >= 32. && r.x1 <= 640.)));
+        && n.bounds().is_some_and(|r| r.width() >= 28. && r.height() >= 28. && r.x1 <= 640.)));
     run.shutdown();
 }
 
@@ -3460,12 +3461,16 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
 /// What stands in the sidebar: the role, the name and the place of every part of it.
 fn sidebar_parts(ctx: &Context, right: f64) -> Vec<(Role, String, [i64; 4])> {
     let place = |r: cpui::accesskit::Rect| [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 10.).round() as i64);
-    ctx.accessibility()
-        .nodes
+    let tree = ctx.accessibility();
+    // The bottom bar starts under the rail.
+    let foot = tree.nodes.iter()
+        .find_map(|(_, n)| (n.label()? == flow_text::STOP_ALL.to_string()).then(|| n.bounds()).flatten())
+        .expect("Stop all").y0;
+    tree.nodes
         .iter()
         .filter_map(|(_, n)| {
             let (label, bounds) = (n.label()?, n.bounds()?);
-            (bounds.x1 <= right).then(|| (n.role(), label.to_owned(), place(bounds)))
+            (bounds.x1 <= right && bounds.y1 <= foot).then(|| (n.role(), label.to_owned(), place(bounds)))
         })
         .collect()
 }
@@ -4590,7 +4595,7 @@ fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 9), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();

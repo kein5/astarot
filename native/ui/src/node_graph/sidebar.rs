@@ -3,6 +3,7 @@ use super::*;
 use astarot_core::controller::messages::plan::workflow::{
     SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
+use crate::feature_switches::Feature;
 use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow};
 
 #[derive(Clone, Copy)]
@@ -38,15 +39,33 @@ struct RowState {
     unsaved: bool,
 }
 
+/// What a workflow does now, for its row and for the bottom bar.
+pub(super) struct RunState {
+    on: bool,
+    pub(super) mark: ItemMark,
+    /// The words of its row.
+    detail: String,
+    /// How much of it runs, or what keeps a part of it from running. None while it is off.
+    pub(super) short: Option<String>,
+}
+
 use super::rail::{self, Column, Shown, Words};
 use crate::drawn_button::drawn_button;
 use cpui::accesskit::Role;
 use ng::sidebar as words;
 
-pub(super) const BAR_HEIGHT: f32 = 52.;
+/// How much the bottom bar grows with the UI: a little, so that it stays a line under the screen.
+fn bar_growth(theme: &SegalTheme) -> f32 {
+    (theme.ui_scaling_percent as f32 / 100.).clamp(1., 1.2)
+}
+
+/// The height of the bottom bar.
+pub(super) fn bar_height(theme: &SegalTheme) -> f32 {
+    (40. * bar_growth(theme)).round()
+}
 
 /// What the shown workflow keeps of a narrow bar: two steps and its menu.
-const WORKFLOW_ROOM: f32 = 150.;
+const WORKFLOW_ROOM: f32 = 110.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -63,7 +82,7 @@ pub(super) struct Sidebar {
     page: Page,
     pub(super) open: Option<u64>,
     pub(super) unconfirmed: bool,
-    offline: bool,
+    pub(super) offline: bool,
     rows: Rows,
     pub(super) collapsed: bool,
     pub(super) running: Option<Project>,
@@ -75,14 +94,14 @@ pub(super) struct Sidebar {
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
-    setup: Option<crate::setup_progress::SetupProgress>,
-    report: Option<StopReport>,
-    notices: Vec<(std::time::Instant, crate::notices::Notice)>,
-    notice_query: String,
-    focus_filter: bool,
-    report_at: Option<std::time::Instant>,
-    fallback_at: Option<std::time::Instant>,
-    unread: bool,
+    pub(super) setup: Option<crate::setup_progress::SetupProgress>,
+    pub(super) report: Option<StopReport>,
+    pub(super) report_at: Option<Instant>,
+    pub(super) said: super::bar_notices::Said,
+    pub(super) notices: Vec<(Instant, crate::notices::Notice)>,
+    pub(super) notice_query: String,
+    pub(super) focus_filter: bool,
+    pub(super) unread: bool,
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
     stopped_on_press: bool,
@@ -192,7 +211,7 @@ impl NodeGraphViewState {
         self.ensure_draft(cx.projects);
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
         let compact = self.sidebar_folds(cx.width, cx.height);
-        let beside = NodeGraphContext { height: (cx.height - BAR_HEIGHT).max(1.), ..*cx };
+        let beside = NodeGraphContext { height: (cx.height - bar_height(cx.theme)).max(1.), ..*cx };
         self.render_sidebar(ui, &beside, compact, self.workflow_dialog_open(), actions);
     }
 
@@ -324,16 +343,6 @@ impl NodeGraphViewState {
             });
     }
 
-    pub(crate) fn notify(&mut self, notice: crate::notices::Notice) {
-        let now = std::time::Instant::now();
-        if notice.key == "/run/translation_compute_device_fallback" {
-            self.sidebar.fallback_at = Some(now);
-        }
-        self.sidebar.notices.insert(0, (now, notice));
-        self.sidebar.notices.truncate(32);
-        self.sidebar.unread = true;
-    }
-
     fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let voice = cx.voice;
         let muted = voice.muted();
@@ -381,171 +390,46 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let t = cx.theme;
-        let pending = self.stop_pending || cx.projects.stopping;
-        let failed = self.sidebar.unconfirmed
-            || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
-            || self.sidebar.report.is_some_and(|report| !report.complete());
-        let report = self.sidebar.report.filter(|_| !pending);
+        let pending = self.stopping(cx);
         let mut bar = ui.theme();
-        bar.control_height = 44.;
-        bar.control_height_sm = 40.;
-        bar.font_size_sm = t.typography.description.max(13.);
-        // Leave room for the bell, output mute and Stop.
+        let growth = bar_growth(t);
+        bar.control_height = (32. * growth).round();
+        bar.control_height_sm = (28. * growth).round();
+        bar.font_size_sm = t.typography.description.clamp(13., 16.);
         let narrow = cx.width < 500.;
-        if narrow {
-            bar.font_size_sm = 14.;
-        } else if cx.width < 800. {
-            bar.font_size_sm = bar.font_size_sm.min(16.);
-        }
-        // Keep the fixed-height stop row within the window even at double scale.
-        let tight_gap = t.spacing.xsmall.min(if narrow { 2. } else { 4. });
-        let gap = t.spacing.small.min(8.);
-        bar.spacing = tight_gap;
+        let gap = if narrow { 2. } else { 6. };
+        bar.spacing = 4.;
         let icons = icon_buttons(bar, icon_side(t));
-        // The words start under the icons of the sidebar.
-        let left = Column::new(t, 0.).center() - icon_side(t) / 2.;
+        // The mark of the workflow stands under the icons of the sidebar.
+        let left = Column::new(t, 0.).center() - super::workflow_bar::MARK / 2.;
         // Save would look like the settings' own on their page, which keeps every change by itself.
         let workflow = graph && matches!(self.sidebar.page, Page::Graph | Page::List);
-        let edge = if narrow { tight_gap } else { gap };
-        ui.with_theme(bar, |ui| {
+        let height = bar_height(t);
+        let mut over = None;
+        let (_, row) = ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
-                .h(BAR_HEIGHT)
+                .h(height)
                 .pl(left)
-                .gap(edge)
+                .gap(gap)
                 .items_center()
                 .bg(t.palette.rail)
-                .children(|ui| {
-                    let warning = failed || self.sidebar.offline;
-                    let status = if self.sidebar.offline {
-                        Some((words::UNKNOWN_SHORT, words::UNKNOWN))
-                    } else if pending {
-                        let short = if cx.width < 800. { astarot_i18n::keys::voice_ui::TOPBAR_STOPPING } else { flow_text::STOPPING };
-                        Some((short, flow_text::STOPPING))
-                    } else if failed {
-                        Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
-                    } else if cx.audience.recording_phrase {
-                        // No card stands for this recording.
-                        Some((flow_text::RECORDING_NOW, flow_text::RECORDING_NOW))
-                    } else if self.has_stop_receipt() {
-                        Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
-                    } else if let Some(left) = self.sidebar.fallback_at
-                        .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
-                        ui.request_repaint_after(left);
-                        Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
-                    } else if !cx.audience.mic_live && self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
-                        Some((ng::MIC_IDLE, ng::MIC_IDLE))
-                    } else {
-                        None
-                    };
+                .children_with_response(|ui| {
                     // The bell, the mute and Stop keep their places, whatever is said beside them.
-                    let said = status.map_or(0., |(short, _)| {
-                        ui.font_system().measure(cpui::Font::ui(bar.font_size_sm), &short.to_string()) + edge
-                    });
-                    let room = cx.width - 2. * super::EDGE - left - 3. * (44. + edge) - said - edge;
+                    let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap);
+                    let room = cx.width - 2. * super::EDGE - left - buttons;
+                    let kept = self.state_room(ui, cx, workflow);
                     // Nothing is known of a core that does not answer.
                     let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx.audience) };
-                    let lit = lights.width(t).min(room - if workflow { WORKFLOW_ROOM } else { 0. }).max(0.);
-                    if workflow {
-                        let room = room - lit - edge;
-                        // Over an open sidebar the steps start under the tools of the graph.
-                        let start = (!self.sidebar.compact)
-                            .then(|| super::sidebar_width(t, cx.width) + t.spacing.small + pane_inset(t) - left);
-                        self.workflow_bar(ui, cx, room, start, blocked, actions);
-                    }
-                    ui.row().w_fill().justify_end().items_center().overflow_hidden().children(|ui| {
-                        let Some((short, full)) = status else { return };
-                        ui.text(short.to_string())
-                            .truncate()
-                            .aria_role(Role::Status)
-                            .aria_label(full.to_string())
-                            .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
-                            .text_size(bar.font_size_sm)
-                            .text_color(if warning {
-                                t.palette.state_warning
-                            } else {
-                                t.palette.text
-                            });
+                    let least = if workflow { WORKFLOW_ROOM * growth } else { 0. };
+                    let lit = lights.width(t).min(room - kept - least).max(0.);
+                    let room = room - lit - gap;
+                    let used = if workflow { self.workflow_bar(ui, cx, room - kept, blocked, actions) + gap } else { 0. };
+                    ui.row().w_fill().justify_end().items_center().children(|ui| {
+                        over = self.show_said(ui, cx, workflow, room - used);
                     });
                     lights.show(ui, t, lit);
-                    self.sidebar.notice_rect = None;
-                    let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
-                    let bell = ui.with_theme(icons, |ui| {
-                        segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open)
-                    });
-                    if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
-                    if bell.clicked() && !blocked { self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
-                    if self.sidebar.notifications_open && !blocked {
-                        self.sidebar.unread = false;
-                        let r = bell.rect();
-                        let w = (cx.width - 32.).clamp(180., 460.);
-                        let empty = report.is_none() && !failed && self.sidebar.notices.is_empty();
-                        let desired = if empty { 168. * (t.ui_scaling_percent as f32 / 100.).max(1.) } else { 388. };
-                        let h = (r.y - 16.).clamp(72., desired);
-                        let rect = cpui::Rect::new((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.), w, h);
-                        self.sidebar.notice_rect = Some(rect);
-                        ui.overlay(cpui::Place::At(rect.x, rect.y))
-                            .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(segal_cpui::on_raised(t, |ui| {
-                            ui.column().fill().p(pane_inset(t)).gap(gap).children(|ui| {
-                                let query = self.sidebar.notice_query.trim().to_lowercase();
-                                let matches = |text: &str| text.to_lowercase().contains(&query);
-                                let show_report = (report.is_some() || (failed && !pending))
-                                    && matches(&report_text(report));
-                                let count = self.sidebar.notices.iter().filter(|(_, n)| matches(&n.text)).count()
-                                    + usize::from(show_report);
-                                let close = segal_cpui::compact_controls::list_header(ui, t, &ng::NOTIFICATIONS.to_string(),
-                                    &tr!(ng::LIST_COUNT, count = count).to_string(), &ng::CLOSE_NOTIFICATIONS.to_string());
-                                let hint = ng::FILTER_NOTICES.to_string();
-                                let field = segal_cpui::compact_controls::list_input(ui, &mut self.sidebar.notice_query, &hint, &hint);
-                                if bell.clicked() {
-                                    // Focus after the unread bell changes its accessible name.
-                                    self.sidebar.focus_filter = true;
-                                    ui.request_repaint();
-                                } else if std::mem::take(&mut self.sidebar.focus_filter) {
-                                    ui.focus(&field);
-                                }
-                                if field.changed() { ui.request_repaint(); }
-                                if close.clicked() || (ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
-                                    self.sidebar.notifications_open = false;
-                                    self.sidebar.focus_bell = true;
-                                }
-                                ui.request_repaint_after(std::time::Duration::from_secs(60));
-                                ui.scroll().fill().children(|ui| {
-                                    ui.column().w_fill().gap(gap).children(|ui| {
-                                        if count == 0 {
-                                            let reason = if query.is_empty() { ng::NO_NOTIFICATIONS } else { ng::NO_NOTICE_MATCH };
-                                            ui.text(reason.to_string());
-                                        }
-                                        if show_report {
-                                            if let Some(at) = self.sidebar.report_at { timestamp(ui, t, at); }
-                                            ui.text(tr!(words::REPORT)).aria_description(report_caption(report).1);
-                                            if let Some(result) = report {
-                                                for (key,state) in report_items(result) {
-                                                    let color = if state == StopState::Stopped { t.palette.text } else { t.palette.state_warning };
-                                                    ui.text(format!("{}　{}",key,state_label(state))).w_fill().text_color(color);
-                                                }
-                                            } else {
-                                                ui.text(tr!(flow_text::STOP_FAILED)).w_fill().text_color(t.palette.state_warning);
-                                            }
-                                        }
-                                        for (at, notice) in &self.sidebar.notices {
-                                            if !matches(&notice.text) { continue; }
-                                            timestamp(ui, t, *at);
-                                            let color = match notice.tone {
-                                                crate::notices::NoticeTone::Failed => t.palette.state_failed,
-                                                crate::notices::NoticeTone::Warning => t.palette.state_warning,
-                                                _ => t.palette.text,
-                                            };
-                                            ui.text(&notice.text).text_color(color).w_fill();
-                                        }
-                                        if query.is_empty() && !self.sidebar.notices.is_empty() && ui.button(tr!(ng::CLEAR_NOTIFICATIONS)).ghost().clicked() {
-                                            self.sidebar.notices.clear();
-                                        }
-                                    });
-                                });
-                            });
-                        }));
-                    }
+                    self.bell(ui, cx, icons, blocked);
                     if graph {
                         Self::output_mute(ui, cx, blocked, actions);
                     }
@@ -558,7 +442,6 @@ impl NodeGraphViewState {
                             .ghost()
                             .icon(IconName::Stop)
                             .icon_only()
-                            .w(44.)
                             .aria_label(tr!(flow_text::STOP_ALL))
                             .aria_description(&scope)
                             .tooltip(&tip)
@@ -573,8 +456,11 @@ impl NodeGraphViewState {
                     if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
                         actions.push(NodeGraphAction::StopAll);
                     }
-                });
+                })
         });
+        if let Some(line) = over {
+            self.show_over(ui, cx, &line, row.rect());
+        }
     }
 
     /// The resources and the settings, one above the other in the column of the fold button: folding
@@ -663,6 +549,66 @@ impl NodeGraphViewState {
         }
     }
 
+    /// What the workflow `id` does, as `item` has it with the changes made to it. `missing` is
+    /// whether its file cannot be read.
+    pub(super) fn run_state(&self, cx: &NodeGraphContext<'_>, id: u64, item: &Project, missing: bool) -> RunState {
+        let projects = cx.projects;
+        let active = projects.active.as_ref().unwrap_or(&projects.default);
+        let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
+        // A runtime snapshot takes precedence over the applied workflow fallback.
+        let current = self.sidebar.running.as_ref()
+            .or_else(|| cx.audience.any_live().then_some(active))
+            .filter(|current| current.id == id);
+        let on = !self.sidebar.offline && current.is_some();
+        let unsure = self.sidebar.offline
+            || (applied && !on && (self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok)));
+        let problem = if missing {
+            Some((words::MISSING_SOURCE, ItemMark::Attention))
+        } else if on && current.is_some_and(|current| current != item) {
+            Some((words::DIFFERENT, ItemMark::Attention))
+        } else if !item.unresolved.is_empty() {
+            Some((ng::STATE_READ_ONLY, ItemMark::Attention))
+        } else {
+            unsure.then_some((words::UNKNOWN_SHORT, ItemMark::Failed))
+        };
+        let has = |feature: Feature| item.graph.nodes.iter().any(|node| super::feature_kinds(feature).contains(&node.kind.as_str()));
+        // Just after a stop the reasons of the last start are over.
+        let told = applied && !self.sidebar.offline && !self.has_stop_receipt();
+        let trouble = if on && told && cx.audience.failed.iter().any(|(feature, _)| has(*feature)) {
+            Some((words::FAILED, ItemMark::Failed))
+        } else if told && cx.audience.starting.iter().any(|feature| has(*feature)) {
+            Some((words::STARTING, ItemMark::Starting))
+        } else if on && cx.audience.budget_holds.iter().any(|feature| has(*feature)) {
+            Some((words::HELD, ItemMark::Attention))
+        } else {
+            None
+        };
+        let count = active.graph.nodes.len();
+        let live = if on { compute_live_node_ids(active, cx.audience).len() } else { 0 };
+        let mark = match problem.or(trouble) {
+            Some((_, mark)) => mark,
+            None if !on => ItemMark::Off,
+            None if live == 0 => ItemMark::Stopped,
+            None => ItemMark::Running,
+        };
+        let short = trouble.map(|(words, _)| words.to_string())
+            .or_else(|| (on && live > 0).then(|| tr!(ng::bar::LIVE, live = live, count = count).to_string()));
+        let detail = match problem {
+            Some((words, _)) => words.to_string(),
+            None => {
+                let runs = if !on {
+                    tr!(words::OFF, count = item.graph.nodes.len()).to_string()
+                } else if applied && super::has_mic_recognition(active) {
+                    capture_detail(active, cx.audience, live)
+                } else {
+                    tr!(words::LIVE, live = live, count = count).to_string()
+                };
+                trouble.map_or(runs.clone(), |(words, _)| format!("{words} · {runs}"))
+            }
+        };
+        RunState { on, mark, detail, short }
+    }
+
     /// The workflows: a row for each, or in the `rail` the one icon they share.
     fn workflow_list(
         &mut self,
@@ -674,8 +620,6 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let projects = cx.projects;
-        let active = projects.active.as_ref().unwrap_or(&projects.default);
-        let live = compute_live_node_ids(active, cx.audience);
         let mut rows = vec![(0, &projects.default)];
         rows.extend(projects.saved.iter().map(|p| (p.id, p)));
         let missing = self.missing_draft_ids(projects);
@@ -695,52 +639,15 @@ impl NodeGraphViewState {
                 } else {
                     item.name.clone()
                 };
-                let applied = id == projects.active.as_ref().map_or(0, |p| p.id);
-                // A runtime snapshot takes precedence over the applied workflow fallback.
-                let current = self.sidebar.running.as_ref()
-                    .or_else(|| cx.audience.any_live().then_some(active))
-                    .filter(|current| current.id == id);
-                let running = !self.sidebar.offline && current.is_some();
-                let differs = running && current.is_some_and(|current| current != item);
-                let count = item.graph.nodes.len();
-                let problem = if missing.binary_search(&id).is_ok() {
-                    Some((words::MISSING_SOURCE, ItemMark::Attention))
-                } else if differs {
-                    Some((words::DIFFERENT, ItemMark::Attention))
-                } else if !item.unresolved.is_empty() {
-                    Some((ng::STATE_READ_ONLY, ItemMark::Attention))
-                } else if self.sidebar.offline
-                    || (applied
-                        && !running
-                        && (self.sidebar.unconfirmed
-                            || projects.last_stop.is_some_and(|(_, ok)| !ok)))
-                {
-                    Some((words::UNKNOWN_SHORT, ItemMark::Unknown))
-                } else {
-                    None
-                };
-                let mark = match problem {
-                    Some((_, mark)) => mark,
-                    None if !running => ItemMark::Off,
-                    None if live.is_empty() => ItemMark::Stopped,
-                    None => ItemMark::Running,
-                };
-                let mut detail = problem.map(|(words, _)| words.to_string()).unwrap_or_else(|| if running {
-                    if applied && super::has_mic_recognition(active) {
-                        capture_detail(active, cx.audience, live.len())
-                    } else {
-                        tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string()
-                    }
-                } else {
-                    tr!(words::OFF, count = count).to_string()
-                });
+                let run = self.run_state(cx, id, item, missing.binary_search(&id).is_ok());
+                let mut detail = run.detail;
                 // The row shows a dot for it.
                 if let Some(draft) = draft {
                     let source = draft.recovered_from.as_ref()
                         .map(|(_, source)| format!("{}  ", tr!(flow_text::RECOVERED_DRAFT, source = source)));
                     detail = format!("{} · {}{detail}", ng::STATE_DRAFT, source.unwrap_or_default());
                 }
-                RowState { name, detail, on: running, mark, unsaved: draft.is_some() }
+                RowState { name, detail, on: run.on, mark: run.mark, unsaved: draft.is_some() }
             })
             .collect();
         if let Some(column) = rail {
@@ -749,7 +656,7 @@ impl NodeGraphViewState {
             } else if self.sidebar.offline || self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok) {
                 let applied = projects.active.as_ref().map_or(0, |p| p.id);
                 let name = rows.iter().position(|&(id, _)| id == applied).map_or("", |at| data[at].name.as_str());
-                Shown { mark: ItemMark::Unknown, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
+                Shown { mark: ItemMark::Failed, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
             } else {
                 Shown { mark: ItemMark::Off, hint: String::new() }
             };
@@ -868,9 +775,10 @@ impl NodeGraphViewState {
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let side = icon_side(theme);
+        let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
         let open = column.button(ui, theme, say, current, true, |p, ink| {
             p.icon(IconName::List, rail::icon_box(p, side), ink);
-            rail::paint_mark(p, theme, shown.mark);
+            rail::paint_mark(p, theme, shown.mark, turn);
         });
         // While the list is open, it stands on a page of its own and keeps its own focus.
         let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id)) };
@@ -1428,19 +1336,7 @@ impl NodeGraphViewState {
     }
 }
 
-/// Keep the first unresolved target visible even on the compact rail.
-/// The description and the result page retain every affected target.
-fn timestamp(ui: &mut Ui<'_>, theme: &SegalTheme, at: std::time::Instant) {
-    let minutes = at.elapsed().as_secs() / 60;
-    let age = match minutes {
-        0 => ng::NOTICE_NOW.to_string(),
-        1..60 => tr!(ng::NOTICE_MINUTES, count = minutes).to_string(),
-        _ => tr!(ng::NOTICE_HOURS, count = minutes / 60).to_string(),
-    };
-    ui.text(age).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
-}
-
-fn report_text(report: Option<StopReport>) -> String {
+pub(super) fn report_text(report: Option<StopReport>) -> String {
     let mut text = words::REPORT.to_string();
     if let Some(result) = report {
         for (key, state) in report_items(result) {
@@ -1453,27 +1349,7 @@ fn report_text(report: Option<StopReport>) -> String {
     text
 }
 
-fn report_caption(report: Option<StopReport>) -> (String, String) {
-    let targets: Vec<_> = report
-        .into_iter()
-        .flat_map(report_items)
-        .filter(|(_, state)| *state != StopState::Stopped)
-        .map(|(key, _)| key.to_string())
-        .collect();
-    let label = words::REPORT.to_string();
-    let Some(first) = targets.first() else {
-        return (label.clone(), label);
-    };
-    let full = targets.join(&flow_text::LIST_SEPARATOR.to_string());
-    let summary = if targets.len() > 1 {
-        format!("{label}  {first} +{}", targets.len() - 1)
-    } else {
-        format!("{label}  {first}")
-    };
-    (summary, full)
-}
-
-fn report_items(report: StopReport) -> [(astarot_i18n::Key, StopState); 5] {
+pub(super) fn report_items(report: StopReport) -> [(astarot_i18n::Key, StopState); 5] {
     [
         (words::ROUTES, report.routes),
         (words::DOWNLOADS, report.downloads),
@@ -1483,7 +1359,7 @@ fn report_items(report: StopReport) -> [(astarot_i18n::Key, StopState); 5] {
     ]
 }
 
-fn state_label(state: StopState) -> astarot_i18n::Key {
+pub(super) fn state_label(state: StopState) -> astarot_i18n::Key {
     match state {
         StopState::Stopped => words::STOPPED,
         StopState::StillRunning => words::ACTIVE_RETRY,
@@ -1492,29 +1368,6 @@ fn state_label(state: StopState) -> astarot_i18n::Key {
 }
 
 impl NodeGraphViewState {
-    pub(crate) fn guidance(
-        &mut self,
-        setup: Option<crate::setup_progress::SetupProgress>,
-        report: Option<StopReport>,
-    ) {
-        self.sidebar.setup = setup;
-        if self.sidebar.report != report {
-            if let (Some(previous), Some(at)) = (self.sidebar.report, self.sidebar.report_at) {
-                use crate::notices::{Notice, NoticeTone};
-                let archived = Notice {
-                    tone: if previous.complete() { NoticeTone::Success } else { NoticeTone::Warning },
-                    text: report_text(Some(previous)), key: String::new(), sticky: false, replaces: None,
-                };
-                let index = self.sidebar.notices.partition_point(|(time, _)| *time > at);
-                self.sidebar.notices.insert(index, (at, archived));
-                self.sidebar.notices.truncate(32);
-            }
-            self.sidebar.report_at = report.map(|_| std::time::Instant::now());
-            self.sidebar.unread |= report.is_some();
-        }
-        self.sidebar.report = report;
-    }
-
     pub(crate) fn setup_card_result(&mut self, ok: bool) {
         if !ok {
             self.sidebar.message = Some(words::SAVE_FAILED);
@@ -1651,8 +1504,7 @@ mod stop_results {
             connections: Unconfirmed,
         };
         assert!(!report.complete());
-        let (summary, description) = report_caption(Some(report));
-        assert!(summary.contains(&words::DOWNLOADS.to_string()) && summary.ends_with("+2"));
+        let description = super::super::bar_notices::waiting_targets(Some(report));
         for key in [words::DOWNLOADS, words::SERVERS, words::CONNECTIONS] {
             assert!(description.contains(&key.to_string()));
         }
@@ -1778,7 +1630,7 @@ mod stop_results {
                 }),
             );
             let mut ctx = Context::new(host.theme.to_cpui_theme());
-            let height = if width == 400. { 200. } else { BAR_HEIGHT };
+            let height = if width == 400. { 200. } else { bar_height(&host.theme) };
             let mut target = Offscreen::with_fonts(width, height, 1., &fonts).unwrap();
             ctx.set_window_focused(true);
             for _ in 0..3 {
@@ -1795,7 +1647,7 @@ mod stop_results {
             assert!(result.bounds().unwrap().x1 <= find(flow_text::STOP_ALL).1.bounds().unwrap().x0);
             let stop = find(flow_text::STOP_ALL).1.bounds().unwrap();
             assert_eq!(stop.x1, if width == 400. { 388. } else { width as f64 });
-            assert_eq!((stop.width(), stop.height()), (44., 44.));
+            assert_eq!((stop.width(), stop.height()), (38., 38.));
             assert!(find(words::UNCONFIRMED).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
             if width == 400. {
                 let mute = find(voice_ui::MUTE_ROW).1.bounds().unwrap();

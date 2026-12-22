@@ -283,6 +283,8 @@ impl Band {
         };
         match meta.card_state {
             NodeCardState::Running => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.as_ref().unwrap_or(&meta.summary).clone()),
+            NodeCardState::Starting => plain(ItemMark::Starting, stage2::STATUS_PREFIX_STARTING, words::STARTING_TAKES_TIME.to_string()),
+            NodeCardState::Failed => plain(ItemMark::Failed, stage2::STATUS_PREFIX_FAILED, meta.attention.clone().unwrap_or_else(|| meta.summary.clone())),
             NodeCardState::StoppedByWorkflow => stopped(stage2::STATUS_PREFIX_STOPPED, words::APPLY_TO_RUN),
             NodeCardState::SelfOff => stopped(stage2::STATUS_PREFIX_OFF, words::TURN_ON_TO_RUN),
             NodeCardState::EmergencyStopped => plain(ItemMark::Off, stage2::STATUS_PREFIX_STOPPED, ng::EMERGENCY_STOPPED_INSPECTOR.to_string()),
@@ -298,18 +300,22 @@ impl Band {
     /// Draws the summary. Answers whether the resources page was asked for.
     fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>) -> bool {
         let p = theme.palette;
-        let warns = self.mark == ItemMark::Attention;
-        let (ground, edge) = if warns { (segal_cpui::tint_over(p.warning_tint, p.surface), p.state_warning) } else { (p.surface, p.border) };
+        let warns = matches!(self.mark, ItemMark::Attention | ItemMark::Failed);
+        let (ground, edge) = match self.mark {
+            ItemMark::Attention => (segal_cpui::tint_over(p.warning_tint, p.surface), p.state_warning),
+            ItemMark::Failed => (segal_cpui::tint_over(p.state_failed.alpha(0.12), p.surface), p.state_failed),
+            _ => (p.surface, p.border),
+        };
+        let turn = segal_cpui::mark_turn(ui, theme, self.mark);
         let mut open = false;
         ui.row().w_fill().px(theme.spacing.medium).py(theme.spacing.small).gap(theme.spacing.small).items_start()
             .bg(ground).border(1.0, edge).rounded(theme.radii.control)
             .children(|ui| {
-                // The bar and the dot of a warning keep their shape at the size of the cards.
-                let size = (theme.typography.body * if warns { 0.64 } else { 0.8 }).round();
+                let size = theme.typography.body.round();
                 let mark = self.mark;
-                ui.canvas((theme.typography.body * 0.8).round(), theme.typography.body * 1.4).paint(move |painter| {
+                ui.canvas(size, theme.typography.body * 1.4).paint(move |painter| {
                     let (w, h) = painter.size();
-                    segal_cpui::paint_item_mark(painter, theme, mark, (((w - size) / 2.).round(), ((h - size) / 2.).round()), size);
+                    segal_cpui::paint_item_mark(painter, theme, mark, (((w - size) / 2.).round(), ((h - size) / 2.).round()), size, turn);
                 });
                 ui.column().w_fill().gap(2.0).children(|ui| {
                     let spoken = [Some(self.title.as_str()), Some(self.detail.as_str()), self.hint.as_deref(), usage]
@@ -323,7 +329,7 @@ impl Band {
                     });
                     if !self.detail.is_empty() {
                         ui.text(&self.detail).w_fill().text_size(theme.typography.description)
-                            .text_color(if warns { p.state_warning } else { p.secondary_text });
+                            .text_color(if warns { self.mark.color(theme) } else { p.secondary_text });
                     }
                     if let Some(usage) = usage {
                         ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
@@ -391,7 +397,7 @@ pub(super) fn show_inspector(
     };
     let band = Band::of(meta, emergency_stopped);
     // What a node lacks comes before what it would use.
-    let usage = if band.mark == ItemMark::Attention && !band.resources { None } else {
+    let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && !band.resources { None } else {
         models.usage(meta, &settings.state.values.voice, meta.card_state == NodeCardState::Running)
     };
     // A short panel scrolls everything under its heading.

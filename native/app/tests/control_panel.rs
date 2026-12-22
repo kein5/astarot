@@ -927,7 +927,7 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
 }
 
 #[test]
-fn settings_window_places_toasts_beside_the_sidebar() {
+fn the_bottom_bar_says_what_the_core_refuses_and_the_bell_keeps_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
@@ -946,30 +946,48 @@ fn settings_window_places_toasts_beside_the_sidebar() {
     for _ in 0..4 {
         frame(&mut ctx, &mut target, &mut app);
     }
-    // Trigger a core notice that SettingsApp renders as a toast.
+    // Without a route to watch, the bar itself says that the state is not known: what is new
+    // stands right over it.
+    let unknown = astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string();
+    // The core refuses it with a warning.
     run.link.send("/run/not_an_endpoint_of_the_core", None);
-    let mut toast_bounds = None;
     let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
+    let mut told = None;
+    while told.is_none() && Instant::now() < deadline {
         frame(&mut ctx, &mut target, &mut app);
-        if let Some((_, node)) = ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == cpui::accesskit::Role::Status && n.live().is_some()) {
-            toast_bounds = node.bounds();
-            break;
-        }
+        told = ctx.accessibility().nodes.iter()
+            .find(|(_, n)| n.role() == cpui::accesskit::Role::Alert && n.label() != Some(&unknown))
+            .and_then(|(_, n)| Some((n.label()?.to_owned(), n.bounds()?)));
         std::thread::sleep(Duration::from_millis(10));
     }
-    let toast = toast_bounds.expect("toast appeared in settings window");
-    let settings = astarot_i18n::keys::node_graph::COMMON_SETTINGS.to_string();
-    let sidebar = ctx
-        .accessibility()
-        .nodes
-        .iter()
-        .find(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.label() == Some(settings.as_str()))
-        .and_then(|(_, n)| n.bounds())
-        .expect("the sidebar is beside the settings");
-    assert!(toast.x0 > sidebar.x1, "toast {toast:?} overlaps the sidebar's buttons {sidebar:?}");
-    let page = app.settings_frame().layout().page;
-    assert!(toast.x0 >= f64::from(page.x), "toast {toast:?} starts left of the page {page:?}");
+    let (words, line) = told.expect("the bar says what the core refused");
+    let button = |label: String| {
+        ctx.accessibility().nodes.iter()
+            .find(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.label() == Some(label.as_str()))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    let bell = button(astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS.to_string());
+    let settings = button(astarot_i18n::keys::node_graph::COMMON_SETTINGS.to_string());
+    assert!(line.y1 <= bell.y0 && line.y0 >= bell.y0 - 60., "{line:?} is not over the bar with {bell:?}");
+    assert!(line.x0 >= settings.x1, "{line:?} covers the sidebar's buttons {settings:?}");
+    // It goes by itself, and the bell keeps it.
+    for _ in 0..700 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    let shows = |ctx: &cpui::Context| ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(words.as_str())));
+    assert!(!shows(&ctx));
+    ctx.input.pointer = Some((((bell.x0 + bell.x1) * 0.5) as f32, ((bell.y0 + bell.y1) * 0.5) as f32));
+    frame(&mut ctx, &mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    frame(&mut ctx, &mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    frame(&mut ctx, &mut target, &mut app);
+    ctx.input.released = false;
+    for _ in 0..4 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    assert!(shows(&ctx), "the bell lists it");
     assert!(run.link.shutdown(TIMEOUT));
 }
 
