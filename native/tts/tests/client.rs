@@ -1,5 +1,6 @@
-//! speech.cpp requests over real local HTTP (tests/voice/test_tts.py,
-//! test_tts_model_options.py and the health checks of test_tts_toggle.py).
+//! speech.cpp requests over real local HTTP. Ported from the Python backend's
+//! tests/voice/test_tts.py, test_tts_model_options.py and the health checks of
+//! test_tts_toggle.py (v0.5.2).
 
 mod common;
 

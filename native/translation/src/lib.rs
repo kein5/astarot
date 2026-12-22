@@ -8,7 +8,7 @@
 //!   module each: checking a key or a server, listing models, translating.
 //! - [`prompt`]: the system prompt and conversation history of the chat providers.
 //! - [`transliteration`]: kana and Hepburn readings over a morphological analyzer given from
-//!   outside (the dictionary is not chosen yet).
+//!   outside. The core gives it Sudachi with SudachiDict (`docs/internals/core-integration.md`).
 //! - [`http`]: the small HTTP/1.1 client the providers use.
 //! - [`proxy`]: the proxy speech recognition's requests go through (not translation's).
 //! - [`translategemma`]: TranslateGemma's prompt and one request to the llama.cpp server the

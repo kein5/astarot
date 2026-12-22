@@ -1,6 +1,6 @@
 # astarot-speech-server
 
-同梱の speech.cpp サーバ（TTS用2つ、ASR用1つ、聞き取り専用モデルがあればASR用にもう1つ）のプロセスを所有する Rust クレートです。起動、停止、再起動、死活監視を受け持ちます。Issue #276 の範囲で、`src-python/models/speech_server/` の置き換え先です。
+同梱の speech.cpp サーバ（TTS用2つ、ASR用1つ、聞き取り専用モデルがあればASR用にもう1つ）のプロセスを所有する Rust クレートです。起動、停止、再起動、死活監視を受け持ちます。由来は Python のバックエンドの `src-python/models/speech_server/` で、Issue #276 で移しました。
 
 speech.cpp の実行ファイルは従来どおり別プロセスです。このクレートが持つのは管理層だけで、推論はしません。
 

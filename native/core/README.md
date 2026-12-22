@@ -1,6 +1,6 @@
 # astarot-core
 
-Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py)、[`controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)、[`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py)）を置き換える Rust クレートです。Issue #285 の範囲です。UI の要求を受けて答え、設定を読み書きし、起動と終了を受け持ちます。各機能の処理は `native/` のほかのクレートが担い、このクレートがそれらをエンドポイントにつなぎます。
+Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py)、[`controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)、[`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py)）から Issue #285 で移した Rust クレートです。UI の要求を受けて答え、設定を読み書きし、起動と終了を受け持ちます。各機能の処理は `native/` のほかのクレートが担い、このクレートがそれらをエンドポイントにつなぎます。
 
 ## 現在の状態
 
@@ -93,6 +93,6 @@ cargo nextest run --locked --manifest-path native/core/Cargo.toml
 - `tests/vr_overlay.rs`: VR のオーバーレイ。代わりの SteamVR で、字幕と VR パネルのオンとオフ、設定、失敗の通知、送ったメッセージが大きいログに描かれること。
 - `tests/updates.rs`: 更新のエンドポイント。偽の更新の仕組みで、リリースの一覧、起動時の確認（`CHECK_SOFTWARE_UPDATES` がオフなら尋ねずに「更新なし」）、更新の成功と失敗（ダウンロード、署名の検証）、版の指定。ホストが仕組みを渡さないときの、Python と同じく止めてある答え。
 - `tests/voice.rs`: TTS のスイッチと内蔵サーバ、音声の設定、チャットとマイクの確定文の読み上げ（偽の認識サーバからリアルタイムの確定文を流し、訳を読み上げるまで）、声を流しているケーブルを認識に使わせないこと、停止とミュート、直接の音声と声質変換、実行環境の準備、フローパネル、終了。出力とマイクは `tests/common/fake_voice.rs`、speech.cpp とエンジンは `tests/common/fake_tts.rs` と `fake-speech-core`、RVC の worker は小さな実行ファイル（`native/test-fakes/tests/fixture/fake_rvc_worker.rs`）です。出力とマイクの一部、ダウンロード、アーカイブ、RVC と VOICEVOX の worker の代わりは、`native/voice-conversion` の試験と共有する `native/test-fakes` にあります。どれもアプリのビルドには含まれません。
-- `tests/spoken_route_live.rs`: Linux の管理された経路の読み上げを、私用の PipeWire の上で端から端まで確かめます。本物の音声の土台（`NativeVoice`）と `astarot-voice-gate` を使い、管理された経路のマイク（`astarot.managed.source`）を録ります。確かめることは、チャットが 1 回だけ聞こえること、停止、ミュート、スイッチの off、サーバーの失敗で 500 ms 以内に無音になること、作り直したサーバーが古い音を流さないこと、中核の終了でマイクがミュートに戻ることです。0.6.0 までは `tests/platform/test_native_voice.py` がアプリの窓から確かめていました。`pipewire` の機能と `--ignored` で動き、Linux の CI の `headless` のジョブで流します（`voice_managed_live.rs` も同じ）。
+- `tests/spoken_route_live.rs`: Linux の管理された経路の読み上げを、私用の PipeWire の上で端から端まで確かめます。本物の音声の土台（`NativeVoice`）と `astarot-voice-gate` を使い、管理された経路のマイク（`astarot.managed.source`）を録ります。確かめることは、チャットが 1 回だけ聞こえること、停止、ミュート、スイッチの off、サーバーの失敗で 500 ms 以内に無音になること、作り直したサーバーが古い音を流さないこと、中核の終了でマイクがミュートに戻ることです。0.6.0 までは、[v0.5.2 のタグ](https://github.com/kein5/astarot/blob/v0.5.2/tests/platform/test_native_voice.py)にある `test_native_voice.py` がアプリの窓から確かめていました。`pipewire` の機能と `--ignored` で動き、Linux の CI の `headless` のジョブで流します（`voice_managed_live.rs` も同じ）。
 
 利用者の文章、音声、API キーは、ログにも試験の出力にも入れません。

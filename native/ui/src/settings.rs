@@ -120,7 +120,7 @@ struct TitleBarHost {
 
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
-/// How far one step of the UI size slider goes, in percent (`step: 10` in `src-ui/logics/ui_configs.ts`).
+/// How far one step of the UI size slider goes, in percent.
 const UI_SCALING_STEP: u32 = 10;
 /// The UI size the app starts with, and the one "back to 100%" gives.
 const UI_SCALING_DEFAULT: u32 = 100;

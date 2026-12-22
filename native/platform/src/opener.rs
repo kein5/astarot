@@ -1,10 +1,10 @@
 //! Opens links in the user's browser, and only the links the app is meant to show.
 //!
 //! The app never hands the system a URL it has not checked: every link goes through
-//! [`UrlScope`], the same allow and deny lists as the Tauri shell's
-//! `src-tauri/capabilities/vrct_capability.json` (second security audit SEC-02), matched the same
-//! way (`glob::Pattern::matches`, denials first). Only `https` links pass; nothing here starts a
-//! program, opens a file or follows another scheme.
+//! [`UrlScope`], the allow and deny lists of `data/url_scope.json` (second security audit SEC-02).
+//! They come from the Tauri shell of 0.8.x (`src-tauri/capabilities/vrct_capability.json` in
+//! v0.8.0) and are matched the same way (`glob::Pattern::matches`, denials first). Only `https`
+//! links pass; nothing here starts a program, opens a file or follows another scheme.
 
 use std::sync::Mutex;
 

@@ -1,6 +1,6 @@
-//! The speech worker's queueing, interruption and expiry
-//! (tests/voice/test_scheduler.py, test_spoken_scheduler.py, test_tts_toggle.py,
-//! test_tts_model_options.py and test_speech_through_conversion.py).
+//! The speech worker's queueing, interruption and expiry. Ported from the Python backend's
+//! tests/voice/test_scheduler.py, test_spoken_scheduler.py, test_tts_toggle.py,
+//! test_tts_model_options.py and test_speech_through_conversion.py (v0.5.2).
 
 mod common;
 

@@ -1,8 +1,11 @@
-//! The backend's watchdog ([`src-python/models/watchdog/watchdog.py`]).
+//! The backend's watchdog, ported from the Python backend's
+//! [`src-python/models/watchdog/watchdog.py`].
 //!
-//! The UI feeds it every 20 seconds (`/run/feed_watchdog`). When no feed has come for longer
-//! than the timeout (60 seconds), the callback runs, and again at every check until fed: the
-//! backend stops itself when its UI is gone.
+//! The app does not use it: its screens run in the core's own process, so `native/app` starts the
+//! core with no watchdog (`Options::watchdog`). The UI of 0.8.x fed it with `/run/feed_watchdog`.
+//!
+//! When no feed has come for longer than the timeout ([`TIMEOUT`]), the callback runs, and again
+//! at every check ([`INTERVAL`]) until fed, so that a backend stops itself when its UI is gone.
 //!
 //! Time is measured on the monotonic clock, so a change of the wall clock neither fires it nor
 //! holds it back. A wait between two checks that took far longer than the interval means the

@@ -1,7 +1,7 @@
 //! What the command line asks the executable to do.
 //!
-//! The app takes one argument of its own, and only as the first one, as the Tauri shell does
-//! (`src-tauri/src/lib.rs`): the Windows uninstaller's `--steamvr-unregister`
+//! The app takes one argument of its own, and only as the first one, as the Tauri shell of 0.8.x
+//! did (`src-tauri/src/lib.rs` in v0.8.0): the Windows uninstaller's `--steamvr-unregister`
 //! (`distribution/nsis/template.nsi`, #1384). Everything else starts the app as usual: a second
 //! launch's arguments are never read.
 
@@ -65,7 +65,7 @@ mod tests {
     fn the_argument_is_the_one_the_installer_passes() {
         // distribution/nsis/template.nsi runs `"<binary>" --steamvr-unregister`.
         // Read when the test runs, not built into it: the crate itself needs no file of the
-        // Tauri shell.
+        // installer.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../distribution/nsis/template.nsi");
         let template = std::fs::read_to_string(path).expect("the installer's template");
         assert!(template.contains(&format!(".exe\" {STEAMVR_UNREGISTER}'")));

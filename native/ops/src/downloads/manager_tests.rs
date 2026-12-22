@@ -1,5 +1,5 @@
-//! The Python suites `tests/voice/test_model_downloads.py` and `test_model_download_http.py`,
-//! case for case: no network, no model, the real file transaction.
+//! Ported case for case from the Python backend's `tests/voice/test_model_downloads.py` and
+//! `test_model_download_http.py` (v0.5.2): no network, no model, the real file transaction.
 
 use super::*;
 use crate::downloads::catalog::{Artifact, Remote};

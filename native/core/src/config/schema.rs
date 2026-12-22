@@ -1066,11 +1066,11 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
-        // screen edge that brings the main switches out. The tray icon and the control panel are
-        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
-        // the app reads it from config.json at launch before the core answers. It was the
-        // experimental feature `tray_companion`; a saved one is carried over
+        // The tray companion's hexagram of 0.8.x (#355; src-tauri/src/companion.rs in v0.8.0): a
+        // handle hidden at a screen edge that brought the main switches out. The tray icon and the
+        // control panel are there in every run; only the hexagram has a switch. Off by default.
+        // Saved at once, since 0.8.x read it from config.json at launch before the core answered.
+        // It was the experimental feature `tray_companion`; a saved one is carried over
         // (`Config::migrate_tray_companion`).
         immediate("TRAY_COMPANION_HEXAGRAM", b()),
         // The screen edge the tray companion's hexagram hides at.

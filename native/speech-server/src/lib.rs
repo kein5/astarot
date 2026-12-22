@@ -8,9 +8,9 @@
 //!
 //! Codename: Sargatanas (#689; the table is in `docs/internals/project-rename.md`).
 //!
-//! The behaviour follows `src-python/models/speech_server/`, which this crate is to
-//! replace (issue #276): the same settings file, the same states and the same fixed
-//! error codes. The speech.cpp executable stays a separate process; only the layer
+//! The behaviour was ported from the Python backend's `src-python/models/speech_server/`
+//! (issue #276) with the same settings file, the same states and the same fixed
+//! error codes. The speech.cpp executable is a separate process; only the layer
 //! that owns it lives here.
 //!
 //! Nothing in this crate logs or returns what the server prints, a model path, text

@@ -322,7 +322,7 @@ class NativeWebDriver:
         """Quit the way the tray menu's Quit does, and verify exit before driver cleanup.
 
         The window's close button only puts the app away in the tray; it keeps
-        running (src-tauri/src/companion.rs). The tray menu's Quit sends
+        running (src-tauri/src/companion.rs in v0.8.0). The tray menu's Quit sends
         companion-quit to the main window, which saves the settings and ends the
         app (CompanionController). A native tray menu cannot be pressed through
         WebDriver, so this sends that same event from the main window's page: the

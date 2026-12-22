@@ -1,5 +1,5 @@
-//! Speech owns monitors through their drain, and stop silences them
-//! (tests/voice/test_tts_playback_ownership.py).
+//! Speech owns monitors through their drain, and stop silences them. Ported from the Python
+//! backend's tests/voice/test_tts_playback_ownership.py (v0.5.2).
 //!
 //! `Tee` stands in for the audio routing's `MonitorTee`: it queues offered
 //! blocks, opens its device on its own thread and writes them there.

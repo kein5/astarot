@@ -1,6 +1,6 @@
 # astarot-translation
 
-オンラインの翻訳プロバイダと、かな・ローマ字の読みを扱う Rust クレートです。Issue #277 の範囲で、Python の `src-python/models/translation/` と `src-python/models/transliteration/` を置き換えます。中核（`native/core`）がこのクレートをエンドポイントにつなぎます。
+オンラインの翻訳プロバイダと、かな・ローマ字の読みを扱う Rust クレートです。由来は Python のバックエンドの `src-python/models/translation/` と `src-python/models/transliteration/` で、Issue #277 で移しました。中核（`native/core`）がこのクレートをエンドポイントにつなぎます。
 
 ## 内容
 

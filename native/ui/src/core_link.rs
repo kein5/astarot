@@ -21,8 +21,7 @@
 //!
 //! # Nothing goes back
 //!
-//! - A change older than the one kept is not taken, so the slices only move forward
-//!   (as `src-tauri/src/ui_state.rs` takes them).
+//! - A change older than the one kept is not taken, so the slices only move forward.
 //! - A [`RequestSlot`] belongs to one control. Sending from it again gives up the request before,
 //!   so the answer to an earlier choice never arrives after the answer to a later one. This is the
 //!   matching of request ids `RealtimeController` does for its stop and its caption switch, for

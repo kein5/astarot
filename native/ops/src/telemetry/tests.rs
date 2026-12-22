@@ -1,5 +1,6 @@
-//! Usage events as the receiver takes them, against a stand-in that keeps the receiver's rules
-//! (`tests/voice/test_telemetry_client.py` and [`src-python/test/test_telemetry.py`]).
+//! Usage events as the receiver takes them, against a stand-in that keeps the receiver's rules.
+//! Ported from the Python backend's `tests/voice/test_telemetry_client.py` (v0.5.2) and
+//! [`src-python/test/test_telemetry.py`].
 //!
 //! The receiver's contract: POST /v1/events with X-Ingest-Key; only "app_started" and "error"
 //! are taken, and "error" needs error_code matching [A-Za-z0-9_.-]{1,64}. It answers 200
