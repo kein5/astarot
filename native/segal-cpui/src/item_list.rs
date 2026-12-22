@@ -108,6 +108,8 @@ pub struct ItemList<Id> {
     compact: bool,
     moving: Option<(Id, usize)>,
     locked: bool,
+    /// How many rows the last frame had. Rows slide only while the count stays the same.
+    count: usize,
 }
 
 impl<Id> Default for ItemList<Id> {
@@ -125,6 +127,7 @@ impl<Id> Default for ItemList<Id> {
             compact: false,
             moving: None,
             locked: false,
+            count: 0,
         }
     }
 }
@@ -323,6 +326,10 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         }
         let mut reveal = (self.selected != selected || changed).then_some(selected).flatten().and_then(index);
         self.selected = selected;
+        // The row the keyboard or a drop is placing: the one with the focus, or about to get it.
+        let placed = self.request.or(self.focus).map(|(id, _)| id);
+        // A row added or removed moves the others without a change of order: those do not slide.
+        let reordered = std::mem::replace(&mut self.count, rows.len()) == rows.len();
         self.focus = None;
         let mut event = None;
         let scale = scale(theme);
@@ -359,8 +366,24 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 let disabled = busy || row.toggle_disabled_reason.is_some() || self.locked;
                 let explain = show_detail(source_index) || row.toggle_disabled_reason.is_some();
                 let visible = if explain { Some(row.detail) } else { busy.then_some(labels.pending) };
-                let view =
-                    RowView { context: self.context, row, active, picked: picked || dragging, disabled, visible, busy };
+                // A row that changed places slides there from the old one, one row in the theme's
+                // motion, fading in. The placed row does not: it and its focus ring are where it
+                // was put at once, and the rows it passed show the move.
+                let slide = if picked || dragging || placed == Some(id) || !reordered {
+                    0.
+                } else {
+                    (ui.animate("row-slot", i as f32) - i as f32) * height
+                };
+                let view = RowView {
+                    context: self.context,
+                    row,
+                    active,
+                    picked: picked || dragging,
+                    disabled,
+                    visible,
+                    busy,
+                    slide,
+                };
                 let (name, switch, menu) = view.controls(ui, theme, labels, i, rows.len());
                 if switch.changed() && !disabled {
                     self.pending.push(id);
@@ -510,6 +533,8 @@ struct RowView<'a, Id, Action> {
     visible: Option<&'a str>,
     busy: bool,
     disabled: bool,
+    /// How far below its place the row is drawn while it slides there.
+    slide: f32,
 }
 
 impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
@@ -521,7 +546,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         i: usize,
         count: usize,
     ) -> (cpui::Response, cpui::Response, Option<cpui::Response>) {
-        let Self { row, active, picked, disabled, context, visible, busy } = self;
+        let Self { row, active, picked, disabled, context, visible, busy, slide } = self;
         let detail = row.detail;
         let reason = row.toggle_disabled_reason.filter(|&text| text != detail);
         let mut full = format!("{} / {}  {}  {}", i + 1, count, row.name, detail);
@@ -548,6 +573,9 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .gap(4. * scale)
             .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
             .rounded(theme.radii.control)
+            // On its way the row crosses the one that was placed, so it starts unseen and
+            // shows as it comes clear of that row.
+            .when(slide != 0., |r| r.offset(0., slide).opacity(1. - (slide.abs() / height).min(1.)))
             .when(selection > 0., |r| r.bg(theme.palette.selected.alpha(0.55 * selection)))
             .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
             .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface }))
@@ -891,5 +919,195 @@ mod tests {
         assert_eq!(disabled(&mut app), [true, false]);
         (app.busy, app.reason) = (false, Some("モデルがありません"));
         assert_eq!(disabled(&mut app), [false, true]);
+    }
+
+    /// A caller that takes every move at once, as the workflow list does.
+    struct Movable {
+        theme: SegalTheme,
+        list: ItemList<usize>,
+        order: Vec<usize>,
+    }
+
+    const MOVABLE: [&str; 4] = ["一番目", "二番目", "三番目", "四番目"];
+
+    impl App for Movable {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let rows: Vec<_> = (self.order.iter())
+                .map(|&id| ItemRow::<usize, ()> {
+                    id,
+                    name: MOVABLE[id],
+                    detail: "2 ノード",
+                    on: false,
+                    busy: false,
+                    toggle_disabled_reason: None,
+                    commands: &[],
+                })
+                .collect();
+            let labels =
+                ItemLabels { open: "一覧", selected: "表示中", pending: "処理中", menu: "操作", reorder: "並べ替え", moving: "移動中" };
+            ui.column().fill().children(|ui| {
+                if let Some(ItemEvent::Move { id, to }) = self.list.show(ui, &theme, &rows, None, false, labels) {
+                    self.order.retain(|&other| other != id);
+                    self.order.insert(to, id);
+                }
+            });
+        }
+    }
+
+    /// Where each row's name is drawn, in rows from the top of the list, by the row's own number.
+    /// A row the list does not have is left out.
+    fn slots(ctx: &Context) -> Vec<f64> {
+        let tree = ctx.accessibility();
+        let row = |name: &str| {
+            let found = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.contains(name)));
+            Some(found?.1.bounds().unwrap().y0 / f64::from(row_height(1.)))
+        };
+        MOVABLE.iter().filter_map(|name| row(name)).collect()
+    }
+
+    #[test]
+    fn rows_a_move_passes_slide_one_row_and_the_moved_row_is_placed_at_once() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        for reduced in [false, true] {
+            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let mut app = Movable { theme, list: ItemList::default(), order: vec![0, 1, 2, 3] };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
+            let mut ms = 0;
+            // One frame at each of `times` after the key; the rows' places and whether more frames follow.
+            let mut frames = |app: &mut Movable, key: Option<Key>, times: &[u64]| {
+                let from = ms;
+                (times.iter())
+                    .map(|&after| {
+                        ms = from + after;
+                        ctx.input.time = Some(start + Duration::from_millis(ms));
+                        if after == times[0] && let Some(key) = key {
+                            ctx.input.push_key(key);
+                        }
+                        let output = ctx.frame(&mut target, app);
+                        (slots(&ctx), output.repaint)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            app.list.focus_row(0);
+            let rest = frames(&mut app, None, &[0, 10, 20, 200, 400]);
+            assert_eq!(rest[4], (vec![0., 1., 2., 3.], false), "reduced {reduced}");
+            frames(&mut app, Some(Key::Space), &[10, 20, 30, 200]);
+
+            // One row down. The picked row is in its new place on the first frame, focus ring and all.
+            let down = frames(&mut app, Some(Key::Down), &[10, 40, 80, 120, 240]);
+            for (seen, _) in &down {
+                assert_eq!((seen[0], seen[2], seen[3]), (1., 2., 3.), "reduced {reduced}: {down:?}");
+            }
+            let passed: Vec<_> = down.iter().map(|(seen, _)| seen[1]).collect();
+            if reduced {
+                assert_eq!(passed, [0.; 5]);
+                assert!(down.iter().all(|(_, more)| !more), "{down:?}");
+            } else {
+                // The passed row starts from its old place and is home when the motion ends.
+                assert!(passed[0] > 0.5 && passed[0] < 1., "{passed:?}");
+                assert!(passed.windows(2).all(|pair| pair[1] <= pair[0]), "{passed:?}");
+                assert!(passed[2] > 0., "still moving at 80 ms: {passed:?}");
+                assert_eq!(passed[3..], [0., 0.], "home at 120 ms: {passed:?}");
+                assert!(!down[4].1, "no frame is asked for at rest");
+            }
+
+            // To the end. However far the picked row goes, each row it passes moves one row.
+            let end = frames(&mut app, Some(Key::End), &[10, 80, 130, 250]);
+            for (seen, _) in &end {
+                assert_eq!((seen[0], seen[1]), (3., 0.), "reduced {reduced}: {end:?}");
+            }
+            assert_eq!(end[2].0, [3., 0., 1., 2.], "reduced {reduced}: every row is home after the motion");
+            assert_eq!(end[0].0 == end[2].0, reduced, "{end:?}");
+            assert!(!end[3].1);
+
+            // Taking the move changes the caller's order to the one already shown: nothing moves.
+            let taken = frames(&mut app, Some(Key::Enter), &[10, 20, 60]);
+            assert_eq!(app.order, [1, 2, 3, 0]);
+            assert!(taken.iter().all(|(seen, _)| *seen == [3., 0., 1., 2.]), "reduced {reduced}: {taken:?}");
+
+            // A row taken away or put back changes places without a change of order: no row slides.
+            app.order.retain(|&id| id != 1);
+            let gone = frames(&mut app, None, &[10, 40]);
+            assert_eq!(gone[0], (vec![2., 0., 1.], false), "reduced {reduced}");
+            app.order.insert(0, 1);
+            let back = frames(&mut app, None, &[10, 40]);
+            assert_eq!(back[0], (vec![3., 0., 1., 2.], false), "reduced {reduced}");
+            // A press on another key while rows are on their way turns them around from where they are.
+            if !reduced {
+                frames(&mut app, Some(Key::Space), &[10, 200]);
+                let up = frames(&mut app, Some(Key::Up), &[10, 40]);
+                let back = frames(&mut app, Some(Key::Down), &[10, 40, 130, 250]);
+                assert!(up[1].0[3] > 2. && up[1].0[3] < 3., "{up:?}");
+                assert!(back[0].0[3] > 2. && back[0].0[3] < up[1].0[3], "{up:?} {back:?}");
+                assert_eq!(back[2], (vec![3., 0., 1., 2.], false), "{back:?}");
+                assert!(!back[3].1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_dropped_row_is_placed_at_once_and_the_rows_between_slide_one_row() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        for reduced in [false, true] {
+            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let mut app = Movable { theme, list: ItemList::default(), order: vec![0, 1, 2, 3] };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
+            let mut ms = 0;
+            let mut frame = |app: &mut Movable, ctx: &mut Context, after: u64| {
+                ms += after;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let output = ctx.frame(&mut target, app);
+                (slots(ctx), output.repaint)
+            };
+            let height = row_height(1.);
+            for after in [0, 10, 200, 400] {
+                frame(&mut app, &mut ctx, after);
+            }
+            // Press the first row's name, carry it over the last row and let go there.
+            ctx.input.pointer = Some((60., height * 0.5));
+            frame(&mut app, &mut ctx, 10);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            frame(&mut app, &mut ctx, 10);
+            ctx.input.pressed = false;
+            for step in 1..=5 {
+                ctx.input.pointer = Some((60., height * (0.5 + 0.6 * step as f32)));
+                frame(&mut app, &mut ctx, 10);
+            }
+            assert_eq!(app.order, [0, 1, 2, 3], "nothing moves before the drop");
+            (ctx.input.down, ctx.input.released) = (false, true);
+            frame(&mut app, &mut ctx, 10);
+            ctx.input.released = false;
+            assert_eq!(app.order, [1, 2, 3, 0], "reduced {reduced}");
+
+            let first = frame(&mut app, &mut ctx, 10);
+            let later = frame(&mut app, &mut ctx, 30);
+            // CPUI counts at most a fifteenth of a second for one frame.
+            frame(&mut app, &mut ctx, 50);
+            let home = frame(&mut app, &mut ctx, 50);
+            // The dropped row is under the pointer, where it was let go, on the first frame.
+            for (seen, _) in [&first, &later, &home] {
+                assert_eq!(seen[0], 3., "reduced {reduced}: {first:?} {later:?} {home:?}");
+            }
+            assert_eq!(home.0, [3., 0., 1., 2.], "reduced {reduced}");
+            if reduced {
+                assert_eq!(first.0, home.0);
+            } else {
+                // Each row between the two places has one row to go, and is on its way together.
+                for row in 1..=3 {
+                    let to = home.0[row];
+                    assert!(first.0[row] > later.0[row] && later.0[row] > to && first.0[row] < to + 1., "{first:?} {later:?}");
+                }
+            }
+            ctx.input.pointer = None;
+            frame(&mut app, &mut ctx, 200);
+            assert!(!frame(&mut app, &mut ctx, 200).1, "reduced {reduced}: at rest");
+        }
     }
 }

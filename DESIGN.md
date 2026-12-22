@@ -219,7 +219,7 @@ Keep GPU measurements and limits on Resources. When the live caption preview can
 
 Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left. The collapsed rail keeps every control in one column under the toggle, one above the other. When the sidebar is open, the workflow heading leads with the list icon in that column, and the setup card and the page buttons start there.
 
-Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. A row that a move passes slides one row to its new place in the fast motion (120 ms) and fades in. The moved row is in its new place at once, with its focus ring. With reduced motion no row slides. Keep node counts in the tooltip and accessible name.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
 
@@ -499,7 +499,7 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。畳んだレールでは、すべての操作部品を開閉ボタンの下の1列に縦に並べます。開いたときは、ワークフローの見出しの先頭に同じ列で一覧のアイコンを置き、準備カードとページ切り替えもその列から始めます。
 
-100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。並び替えで通り過ぎた行は、速い動き（120 ms）で1行ぶん滑りながら現れて、新しい位置に収まります。動かした行は、フォーカスの枠ごとすぐに新しい位置に出します。動きを減らす設定では行を滑らせません。ノード数はツールチップと読み上げ名に残します。
 
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 
