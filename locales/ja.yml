@@ -1743,8 +1743,8 @@ realtime:
   # #1300: Mic input's microphone has taken 3 s to open, as when Windows asks on the desktop.
   # #1314 (M-4): only Windows asks there. On Linux the device, or another app holding it, keeps it closed.
   mic_wait:
-    windows: "マイクがまだ開いていません。ASTAROTにマイクを使わせるかを、Windowsがデスクトップで確認しているかもしれません。そこで許可すると、字幕が始まります。"
-    linux: "マイクがまだ開いていません。マイクがつながっているか、ほかのアプリが使っていないかを確かめてください。開くと字幕が始まります。"
+    windows: "マイクがまだ開いていません。ASTAROTにマイクを使わせるかを、Windowsがデスクトップで確認しているかもしれません。そこで許可すると、音声認識が始まります。"
+    linux: "マイクがまだ開いていません。マイクがつながっているか、ほかのアプリが使っていないかを確かめてください。開くと音声認識が始まります。"
   save_help: "入力の設定を変えるとその字幕を停止し、サーバーやモデルを変えると両方の字幕を停止します。"
   auto_language: "自動判定（auto）"
   auto_help: "自動判定にはQwen3-ASRのように言語を判定できるモデルが必要です。日本語以外を話すプレイヤーがいるなら、聞き取りにそのようなモデルを使ってください。同梱ASRサーバーでは、「お使いのPCで動かす（speech.cpp）」の「聞き取りのモデル」で選べます。マイク入力のモデルは変わりません。"
@@ -2199,7 +2199,16 @@ voice_ui:
     discard_leave: "破棄して移動"
     input_conflict: "別の直接音声エンジンが動作中です。切り替える前にその設定ページで停止してください。"
     check_settings: "「{{page}}」の設定を確認してください。"
-    speech_expired: "読み上げの順番を5秒以上待ったメッセージは、読み上げずに飛ばしました。"
+    speech_expired: "5秒以内に読み上げを始められなかったメッセージを、読み上げずに飛ばしました。"
+    # Why a message was not read aloud (#2607), for failures that errors below has no words for.
+    # Some come after part of it was heard, so 最後まで.
+    unread:
+        connection: "読み上げサーバーとの通信に失敗したため、メッセージを最後まで読み上げられませんでした。設定の「テキスト読み上げ（TTS）」でサーバーを確認してください。"
+        too_slow: "読み上げに時間がかかりすぎたため、メッセージを最後まで読み上げられませんでした。GPUを使うほかのアプリを閉じるか、文を短くして送ってください。"
+        no_text: "読み上げられる文か、その言語のサーバーがないため、メッセージを読み上げられませんでした。設定の「テキスト読み上げ（TTS）」で、読み上げる内容と言語ごとのサーバーを確認してください。"
+        output: "音声の出力に問題が起きたため、メッセージを最後まで読み上げられませんでした。出力デバイスと、設定の「テキスト読み上げ（TTS）」を確認してください。"
+        other: "メッセージを最後まで読み上げられませんでした（{{code}}）。設定の「テキスト読み上げ（TTS）」を確認してください。"
+        unknown: "メッセージを最後まで読み上げられませんでした。必要なら、もう一度送ってください。"
     errors:
         backend_unavailable: "ASTAROTの処理部分に接続できません。"
         voice_request_unconfirmed: "要求への応答を確認できませんでした。しばらく待ってから状態を確かめてください。"

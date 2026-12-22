@@ -677,6 +677,25 @@ impl FeatureSwitches {
             .map(|v| (v / LEVEL_MAX).clamp(0.0, 1.0) as f32)
     }
 
+    /// Keeps the captions' state read while Mic input is on or on its way, on a page that shows no
+    /// switches too. Returns whether it is.
+    pub(crate) fn follow_mic(&mut self, link: &CoreLink, now: Instant, inputs: &SwitchInputs<'_>) -> bool {
+        let on = link.is_ready() && inputs.realtime.is_some_and(mic_on_or_pending);
+        if on {
+            self.poll(link, now, inputs);
+        }
+        on
+    }
+
+    /// The connection whose microphone takes longer to open than one usually does
+    /// (`capture_waiting`, #1300), by its namespace: each open is made for a new one. An unmute
+    /// opens the microphone again while the captions stay ready.
+    pub(crate) fn mic_open_wait(&self) -> Option<&str> {
+        let mic = self.captions.get("mic")?;
+        let opens = matches!(mic["state"].as_str(), Some("starting" | "ready"));
+        mic["namespace"].as_str().filter(|_| opens && mic["capture_waiting"] == true)
+    }
+
     /// Mic input's words under its name and its level: from the captions while they run, and
     /// otherwise from the recorder while it recognizes the microphone.
     fn mic_status(&self, on: bool, inputs: &SwitchInputs<'_>) -> (Option<Key>, Option<f32>) {
@@ -1175,6 +1194,21 @@ mod tests {
         let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
         known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "pending": true }));
         assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput]);
+    }
+
+    #[test]
+    fn an_open_of_the_microphone_waits_until_it_ends_or_mic_input_stops() {
+        let wait = |state: &str, waiting: bool| {
+            let mut switches = FeatureSwitches::default();
+            let mic = json!({ "state": state, "namespace": "n1", "capture_waiting": waiting });
+            switches.set_for_test(&json!({}), &json!({}), &json!({ "mic": mic }));
+            switches.mic_open_wait().map(str::to_owned)
+        };
+        assert_eq!(wait("starting", true).as_deref(), Some("n1"));
+        assert_eq!(wait("ready", true).as_deref(), Some("n1"), "opened again after an unmute");
+        for (state, waiting) in [("starting", false), ("ready", false), ("stopping", true), ("failed", true)] {
+            assert_eq!(wait(state, waiting), None, "{state}, {waiting}");
+        }
     }
 
     #[test]
