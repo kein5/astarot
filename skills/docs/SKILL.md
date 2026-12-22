@@ -28,6 +28,7 @@ Decide from what you changed. One change often reaches several documents.
 - Keep one document to one feature. Do not write the same thing in two places; connect them with links (the spec's "Update rules").
 - When a document and the implementation disagree, do not decide mechanically that one of them is right. Find out whether the description is only out of date or the implementation breaks a policy. If you cannot decide, write it in `docs/spec/open-issues.md` or in an issue.
 - Point to a file or a function by the file name and its name, not by line number.
+- A new document for developers goes in `docs/internals/`, a dated record in `docs/records/` and a design or a proposal in `docs/design/`. Add it to the index, [`docs/README.md`](../../docs/README.md), in the same pull request.
 
 ## 2. Do not edit generated documents by hand
 
@@ -57,7 +58,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
-- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
+- `docs/records/` holds the dated verification records. `docs/design/` holds designs and proposals, most of them records too. The index [`docs/README.md`](../../docs/README.md) says which documents there are current. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
 - Do not rewrite what the body of an old ADR decides or why. Show what changed in the front matter, in a note or in a later ADR. A mechanical fix to a path or a term goes into the body without a note (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.

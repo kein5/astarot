@@ -18,7 +18,7 @@ For skills installed separately, the links below identify reference versions. Co
 - Get [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for UI work. Check the [14-day waiting period](development.md) before installing or upgrading the tool, including when fetching it directly from GitHub.
 - What it does: audits and critiques the UI. It finds problems in the look, the operation and the accessibility.
 - When to use it: when you build, fix or finish screens (`native/ui/`) or the user-facing site. Audit the current state before a change, and critique the result after it.
-- Source: [DESIGN.md](../DESIGN.md) and `.impeccable/design.json`.
+- Source: [DESIGN.md](../DESIGN.md).
 
 ### unslop for removing an AI-made look
 
