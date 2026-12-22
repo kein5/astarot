@@ -112,7 +112,11 @@ def launched(appimage, env, log_path):
                     pass
             process.wait(timeout=3)
             _, alive = psutil.wait_procs(alive, timeout=3)
-            assert all(p.status() == psutil.STATUS_ZOMBIE for p in alive), 'owned app survived cleanup'
+            for child in alive:
+                try:
+                    assert child.status() == psutil.STATUS_ZOMBIE, 'owned app survived cleanup'
+                except psutil.NoSuchProcess:
+                    pass  # Its new parent reaped it after the wait.
 
 
 def pointer_location():

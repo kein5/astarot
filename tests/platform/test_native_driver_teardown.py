@@ -14,6 +14,38 @@ from native_webdriver import NativeWebDriver
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Unix native-driver process ownership")
 
 
+def has_ended(process):
+    """Whether a process is gone, or is a zombie that its parent has yet to reap."""
+    try:
+        return not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        # The new parent of an orphan reaps it at any moment, also between the two calls (#1073).
+        return True
+
+
+class ReapedWhenAsked(psutil.Process):
+    """A process its parent reaps right after is_running() has answered."""
+
+    def is_running(self):
+        running = super().is_running()
+        os.waitpid(self.pid, 0)
+        return running
+
+
+def test_a_process_reaped_while_it_is_asked_about_has_ended():
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as process:
+        child = psutil.Process(process.pid)
+        assert not has_ended(child)
+        process.stdin.close()
+        # Waits for its end without reaping it, so it stays a zombie.
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        assert child.status() == psutil.STATUS_ZOMBIE
+        assert has_ended(child)
+        assert has_ended(ReapedWhenAsked(process.pid))
+        assert not child.is_running()
+        assert has_ended(child)
+
+
 @pytest.mark.parametrize("resistant,detached", [(False, False), (True, False), (True, True)])
 def test_teardown_stops_owned_child_even_when_driver_exits_first(tmp_path, resistant, detached):
     ready = tmp_path / "child.pid"
@@ -46,7 +78,7 @@ def test_teardown_stops_owned_child_even_when_driver_exits_first(tmp_path, resis
         child = psutil.Process(int(ready.read_text()))
         driver.__exit__(None, None, None)
         assert driver.process.poll() is not None
-        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE, "owned child survived teardown"
+        assert has_ended(child), "owned child survived teardown"
     finally:
         # Also clean the intentional RED run; never leave a 60-second orphan.
         if child is not None:
