@@ -3102,7 +3102,9 @@ fn the_avatar_hears_speech_while_it_is_heard() {
     // #382: while text to speech is heard, the avatar's `speaking` is on; it goes back once the
     // speech ends.
     let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
-    vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    // Not a receive timeout: on Windows, a packet that arrives as a receive times out is lost, and
+    // each value is sent only once (#1073).
+    vrchat.set_nonblocking(true).unwrap();
     let port = vrchat.local_addr().unwrap().port();
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "", "proxy": "" } } });
     let run = start(saved, Platform::Windows);
@@ -3115,7 +3117,11 @@ fn the_avatar_hears_speech_while_it_is_heard() {
         std::thread::spawn(move || {
             let mut buffer = [0u8; 2048];
             while listening.load(Ordering::SeqCst) {
-                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else { continue };
+                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else {
+                    // Nothing yet. What comes meanwhile waits in the socket.
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
                 for message in astarot_adapters::osc::decode_packet(&buffer[..size]).unwrap() {
                     if let Some(name) = message.address.strip_prefix("/avatar/parameters/") {
                         heard.lock().unwrap().push((name.to_string(), message.args[0].clone()));
