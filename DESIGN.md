@@ -327,8 +327,6 @@ During a session a band above the page says in words what is sent and where the 
 
 The VR log keeps the active workflow and Stop all above the scrolling captions. Buttons in the VR UI carry their words.
 
-The VR crate also has a route window (`VrRoutesPanel` in `native/ui-vr/src/routes.rs`), which the app does not open. In it, Stop all is the first and widest action and is never locked, and text to speech and the voice changer have their own switches and volumes.
-
 ### Names of features
 
 A feature is named by what it does, with its short technical name in brackets: Text to speech (TTS), Voice changer (RVC), Speech recognition (ASR), Chat reading (OCR). The control panel's switch, the settings page, the hotkey and the user guide use the same name.
@@ -803,8 +801,6 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 ### VR UI
 
 VRログは適用中のワークフローと「すべて停止」を、スクロールする字幕の上に置きます。VR UIのボタンには言葉を書きます。
-
-VRのクレートには経路のウィンドウもありますが（`native/ui-vr/src/routes.rs`の`VrRoutesPanel`）、アプリはこれを開きません。その中では「すべて停止」が最初に来るいちばん幅の広い操作で、ロックしません。読み上げとボイスチェンジャーのスイッチと音量は別々です。
 
 ### 機能の名前
 
