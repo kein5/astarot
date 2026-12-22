@@ -1384,6 +1384,10 @@ fn talk_ai_panel_keeps_sending_status_until_the_core_confirms_the_end() {
 }
 
 fn plan_stage(width: f32, height: f32) -> Stage {
+    plan_stage_at(width, height, 100)
+}
+
+fn plan_stage_at(width: f32, height: f32, scaling: i64) -> Stage {
     use astarot_core::config::{Config, Environment, Platform, secrets::MemoryStore};
     use astarot_core::controller::messages::plan::Project;
     use astarot_ui::io_flow::Projects;
@@ -1393,7 +1397,7 @@ fn plan_stage(width: f32, height: f32) -> Stage {
         data_dir: dir.path().into(), platform: Platform::current(), compute_devices: vec![Environment::cpu_device()],
         devices: None, websocket_token: None,
     }, MemoryStore::new());
-    let mut stage = Stage::sized(VoiceState::default(), width, height, 100);
+    let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
     stage.app.switches = six();
     let mut flow = IoFlow::new().view();
     flow.projects = Some(Projects { default: Project::from_config(&config), active: None, saved: vec![],
@@ -1401,6 +1405,29 @@ fn plan_stage(width: f32, height: f32) -> Stage {
     stage.app.flow = Some(flow);
     stage.frames(3);
     stage
+}
+
+#[test]
+fn the_words_that_open_a_plan_in_the_graph_fit_their_button_at_every_scale() {
+    use astarot_i18n::keys::io_flow as words;
+    for language in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for scaling in [100, 150, 200] {
+            let mut stage = plan_stage_at(340., 2400., scaling);
+            stage.click(Role::Button, &words::OPEN.to_string());
+            stage.frames(3);
+            let label = format!("{} · {}", words::OPEN_IN_GRAPH, words::PROJECT_DEFAULT);
+            let rect = stage.rect(Role::Button, &label);
+            let shot = stage.target.snapshot();
+            // Inside the border at both ends, nothing but the button's own fill.
+            for x in [rect.x + 6., rect.x + rect.w - 6.] {
+                let column: Vec<u32> = (rect.y as usize + 8..(rect.y + rect.h) as usize - 8)
+                    .map(|y| shot.pixels[y * shot.width as usize + x as usize])
+                    .collect();
+                assert!(column.len() > 8 && column.iter().all(|p| *p == column[0]), "{language} {scaling}% at {x}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -1423,7 +1450,8 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
     assert!(shown(&stage, &words::PROJECT_DEFAULT.to_string()));
     assert!(stage.says(&words::SHARE_FILES_NONE.to_string()) && !stage.says(&recorded));
     assert!(stage.node(Role::Button, &words::APPLY_PLAN.to_string()).is_disabled(), "the default runs already");
-    stage.tab_to(Role::Button, &words::OPEN_IN_GRAPH.to_string());
+    let in_graph = |name: &str| format!("{} · {name}", words::OPEN_IN_GRAPH);
+    stage.tab_to(Role::Button, &in_graph(&words::PROJECT_DEFAULT.to_string()));
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::OpenInGraph(0)]);
     stage.tab_to(Role::Button, &plan.name);
@@ -1446,7 +1474,7 @@ fn plans_are_chosen_and_applied_by_keyboard_in_a_narrow_panel_but_changed_in_the
     stage.tab_to(Role::Button, &graph::OPEN_ROUTE_GRAPH.to_string());
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::OpenRouteGraph]);
-    let in_graph = words::OPEN_IN_GRAPH.to_string();
+    let in_graph = in_graph(&plan.name);
     stage.tab_to(Role::Button, &in_graph);
     let rect = stage.rect(Role::Button, &in_graph);
     assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");

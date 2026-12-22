@@ -3561,7 +3561,7 @@ io_flow:
     file_error: "保存を開始できません。フォルダーと適用中のワークフローを確認してください。"
     file_gap_and_location: "デスクトップで保存の警告と保存先を確認してください。"
     edit_in_graph: "ワークフローの作成と編集は経路グラフで行います。"
-    open_in_graph: "このワークフローをグラフで開く"
+    open_in_graph: "グラフで開く"
     pick_folder: "保存先フォルダーを選ぶ…"
     pick_import: "JSONファイルを選ぶ…"
     pick_export: "新しいJSONファイルの保存先を選ぶ…"

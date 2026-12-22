@@ -10,7 +10,7 @@ You make, change and save workflows in the graph only. If you open another workf
 
 ## Apply a workflow in the control panel
 
-Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open this workflow in the graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
+Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open in graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
 
 You can also press **Stop all** above the log in VR.
 

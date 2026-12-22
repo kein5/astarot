@@ -544,8 +544,12 @@ impl ControlPanel {
         for kind in &item.unresolved { ui.text(tr!(words::UNRESOLVED, name = kind)).w_fill(); }
         let editable = item.unresolved.is_empty();
         if editable { ui.text(words::EDIT_IN_GRAPH).w_fill(); }
-        // It only shows the workflow, so it waits for nothing.
-        if button(ui, &mut self.stops, words::OPEN_IN_GRAPH.to_string(), true) {
+        // It only shows the workflow, so it waits for nothing. The words are short enough for a
+        // panel at 200%, and the name tells it from the button that opens the graph as it is.
+        let said = format!("{} · {}", words::OPEN_IN_GRAPH, name(item));
+        let open = ui.button(words::OPEN_IN_GRAPH).small().outline().self_stretch().aria_label(&said).response();
+        self.stops.add(&open);
+        if open.clicked() {
             actions.push(PanelAction::OpenInGraph(item.id));
         }
         if !editable { return; }

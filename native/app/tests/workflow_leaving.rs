@@ -369,7 +369,7 @@ fn the_panel_opens_the_workflow_it_shows_once_the_edits_are_saved_or_discarded()
             press(stage, &flow_text::OPEN.to_string());
         }
         press(stage, name);
-        press(stage, &flow_text::OPEN_IN_GRAPH.to_string());
+        press(stage, &format!("{} · {name}", flow_text::OPEN_IN_GRAPH));
     });
     desk.press("Talk");
     desk.edit();
