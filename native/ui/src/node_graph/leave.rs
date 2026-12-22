@@ -53,9 +53,9 @@ enum Stage {
     /// Not looked at yet: with nothing unsaved the step is taken without a question.
     Asked,
     Open,
-    /// The host was asked to save. It does so in the same frame or not at all.
+    /// The host was asked to save. It does so in the same frame or not at all, and nothing is
+    /// unsaved once it has.
     Saving,
-    Saved,
 }
 
 #[derive(Debug, Clone)]
@@ -63,14 +63,6 @@ pub(super) struct Question {
     leaving: Leaving,
     stage: Stage,
     save_failed: bool,
-}
-
-impl Question {
-    pub(super) fn saved(&mut self) {
-        if self.stage == Stage::Saving {
-            self.stage = Stage::Saved;
-        }
-    }
 }
 
 enum Answer {
@@ -173,10 +165,7 @@ impl NodeGraphViewState {
                 question.stage = Stage::Open;
                 question.save_failed = true;
             }
-            if question.stage == Stage::Saved
-                || !self.leaving_loses_edits()
-                || self.copy_keeps_everything(&question.leaving)
-            {
+            if !self.leaving_loses_edits() || self.copy_keeps_everything(&question.leaving) {
                 ui.close_dialog(LEAVE_DIALOG);
                 self.leave(question.leaving, cx.projects, actions);
                 ui.request_repaint();
@@ -399,6 +388,10 @@ mod tests {
 
         fn press(&mut self, label: astarot_i18n::Key) {
             let (x, y, _) = self.button(label).unwrap_or_else(|| panic!("no button {label}"));
+            self.press_at(x, y);
+        }
+
+        fn press_at(&mut self, x: f32, y: f32) {
             self.ctx.input.pointer = Some((x, y));
             for (pressed, down, released) in [(false, false, false), (true, true, false), (false, false, true), (false, false, false)] {
                 (self.ctx.input.pressed, self.ctx.input.down, self.ctx.input.released) = (pressed, down, released);
@@ -512,6 +505,41 @@ mod tests {
                 desk.press(label);
                 arrived(&desk, &leaving, saved);
             }
+        }
+    }
+
+    #[test]
+    fn the_buttons_name_the_step_they_lead_to() {
+        use ng::leave::{discard, save};
+        let labels: Vec<_> = steps().iter().map(Leaving::labels).collect();
+        assert_eq!(labels, [
+            (save::SWITCH, discard::SWITCH), // another workflow
+            (save::SWITCH, discard::SWITCH), // the default
+            (save::CREATE, discard::CREATE),
+            (save::DUPLICATE, discard::DUPLICATE),
+            (save::DUPLICATE, discard::DUPLICATE),
+            (save::SWITCH, discard::SWITCH), // a new name for another workflow
+            (save::PAGE, discard::PAGE),
+            (save::PAGE, discard::PAGE),
+            (save::QUIT, discard::QUIT),
+            (save::RESTART, discard::RESTART),
+        ]);
+    }
+
+    #[test]
+    fn a_second_press_in_the_same_place_saves_once_and_edits_nothing() {
+        for save in [true, false] {
+            let mut desk = Desk::new();
+            let revision = desk.saved(1).unwrap().revision;
+            desk.ask(Leaving::Open(2));
+            let label = if save { ng::leave::save::SWITCH } else { ng::leave::discard::SWITCH };
+            let (x, y, _) = desk.button(label).unwrap();
+            desk.press_at(x, y);
+            desk.press_at(x, y);
+            assert!(!desk.asks());
+            assert_eq!(desk.saved(1).unwrap().revision, revision + u64::from(save));
+            assert_eq!(desk.open().0, 2);
+            assert!(!desk.host.view.has_unsaved_changes());
         }
     }
 
@@ -636,7 +664,12 @@ mod tests {
         for unchanged in ["Microphone", "  "] {
             desk.host.view.canvas.inline_rename = typed(unchanged);
             assert!(!desk.host.view.has_unsaved_changes(), "{unchanged:?}");
+            let before = desk.open();
+            desk.ask(Leaving::Host(Box::new(NodeGraphAction::OpenCommonSettings(None))));
+            assert!(!desk.asks(), "{unchanged:?}");
+            assert_eq!(desk.open(), before, "{unchanged:?}");
         }
+        desk.host.asked.clear();
         desk.host.view.canvas.inline_rename = typed(" Desk mic ");
         assert!(!desk.host.view.may_leave(NodeGraphAction::Quit));
         desk.frames();
@@ -656,6 +689,21 @@ mod tests {
         assert_eq!(desk.host.asked, [NodeGraphAction::RestartPutOff]);
         desk.press(ng::leave::discard::QUIT);
         assert_eq!(desk.host.asked[1..], [NodeGraphAction::Quit]);
+    }
+
+    #[test]
+    fn a_restart_is_put_off_only_when_another_step_replaces_it() {
+        let host = |step| Leaving::Host(Box::new(step));
+        for (first, second) in [
+            (NodeGraphAction::Restart, NodeGraphAction::Restart),
+            (NodeGraphAction::Quit, NodeGraphAction::Quit),
+            (NodeGraphAction::Quit, NodeGraphAction::Restart),
+        ] {
+            let mut desk = Desk::new();
+            desk.ask(host(first));
+            desk.ask(host(second.clone()));
+            assert!(desk.asks() && desk.host.asked.is_empty(), "{second:?}");
+        }
     }
 
     #[test]

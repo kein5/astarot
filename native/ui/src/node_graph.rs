@@ -376,9 +376,6 @@ impl NodeGraphViewState {
             self.view_state.set_viewport(saved_id, vp);
         }
         self.view_state_dirty = true;
-        if let Some(question) = &mut self.leaving {
-            question.saved();
-        }
     }
 
     /// Called by the host when a preset import adds to the plan library. An import always makes
@@ -3800,7 +3797,6 @@ pub(crate) mod tests {
 
         let mut view = NodeGraphView::new();
         view.duplicate_open(&projects);
-        let draft_id = view.current_plan_id();
         assert!(!view.edits().project.routes.get("mic_chatbox").on);
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
         assert!(view.pending_consent.is_some());
@@ -3859,7 +3855,6 @@ pub(crate) mod tests {
         // 3. Thread 8a regression (UI path):
         //    Streaming template starts all OFF (`files == [0; 4]`); enabling tpl.mic..tpl.srt sets files[0] |= SRT.
         view.create_workflow_from_template("Streaming".into(), WorkflowTemplate::Streaming, &projects);
-        let tpl_id = view.current_plan_id();
         assert_eq!(view.edits().project.files, [0; 4]);
         for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
             view.toggle_node_with_consent(id, Some(true), &projects);
