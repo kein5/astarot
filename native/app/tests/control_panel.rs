@@ -605,6 +605,7 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
 /// Quick Chat sends as the control panel's box does, and keeps the text until the core has taken
 /// the message: the answer says whether it did, in the one poll it comes in.
+// CT-24 (docs/spec/contracts.md): one send reaches the core once, and an unsent text is kept.
 #[test]
 fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
     let run = Run::start();

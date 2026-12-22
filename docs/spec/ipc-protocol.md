@@ -178,7 +178,7 @@ When the Linux release build is tested with isolated `XDG_*`, also set `ASTAROT_
 The Linux release build decides the storage location before this check ([Moving the Linux storage location](data-and-persistence.md#moving-the-storage-folders-on-linux)). When it moves the 0.5.x folder, it first checks the single-instance names of other ASTAROT and VRCT-VOX instances, and does not move the folder if one is in use.
 On Linux the check depends on the D-Bus session bus, and where the bus cannot be reached, a second launch cannot be prevented.
 The single-instance name is made from the app ID. From 0.7.0 the app ID is `io.github.kein5.astarot`, so this check does not stop a launch even while a version up to 0.6.x (`io.github.kein5.vrct-vox`) is running.
-The settings location and the behavior of `config.json.lock` do not change. The check and the environment variables for test launches are verified by `tests/devtools/test_single_instance.py`.
+The settings location and the behavior of `config.json.lock` do not change. The unit tests of `native/app/src/single_instance.rs` verify the check.
 
 ```mermaid
 sequenceDiagram
@@ -531,7 +531,7 @@ Linuxの配布版を隔離した`XDG_*`で試す場合は、`ASTAROT_CONFIG_DIR`
 Linuxの配布版は、この判定の前に保存先を決める（[Linuxの保存先の移動](data-and-persistence.md#linuxの保存先の移動)）。0.5.xのフォルダーを移すときは、ほかのASTAROTとVRCT-VOXの単一起動の名前を先に確かめ、使われていれば移さない。
 Linuxの判定はD-Busのセッションバスに依存し、バスに接続できない環境では二重起動を防げない。
 単一起動の名前はアプリIDから作る。0.7.0からアプリIDが`io.github.kein5.astarot`なので、0.6.xまでの版（`io.github.kein5.vrct-vox`）が動いていても、この判定では止まらない。
-設定の保存先と`config.json.lock`の動作は変えない。判定と試験起動時の環境変数は`tests/devtools/test_single_instance.py`で検証する。
+設定の保存先と`config.json.lock`の動作は変えない。判定は`native/app/src/single_instance.rs`の単体の試験で検証する。
 
 ```mermaid
 sequenceDiagram

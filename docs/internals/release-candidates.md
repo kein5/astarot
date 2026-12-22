@@ -214,7 +214,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## Check on a Linux desktop before publishing
 
-The candidate build checks automatically that the AppImage starts and draws its window, and up to 0.8.x that the Tauri app's settings screen can be used. Tests that use VRChat need VRChat and the OCR models, so CI does not run them. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
+The candidate build checks automatically that the AppImage starts and draws its window. No test in this repository connects the app to VRChat. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
 
 ```bash
 # Download the draft's AppImage and check its SHA-256
@@ -225,7 +225,7 @@ cd <repository>
 
 ```
 
-From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs CPUI tests on Xvfb by default. Only `--legacy-tauri` uses the old WebDriver groups. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
+From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs its tests on Xvfb. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -233,21 +233,14 @@ ASTAROT_TEST_APPIMAGE=<absolute path of the AppImage> ASTAROT_TEST_APPIMAGE_FUSE
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-The text and the table below describe `tools/native_acceptance.py` with the Tauri app up to 0.8.x.
-
-`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. The tests open the real app on screen. Give the location of `tauri-driver` 2.1.0 with `--driver` or `ASTAROT_TEST_DRIVER`.
+`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. A group that skips a test fails. Both groups need `xvfb-run`, xauth, xdotool and ImageMagick; the [E2E skill](../../skills/e2e/SKILL.md) has the setup and the commands.
 
 | Group | What it checks | What it needs |
 |---|---|---|
-| `appimage` | Starting through FUSE and by extraction, drawing, shutdown, using the settings screen | AppImage |
-| `ui` | The main screen and the settings screen (display scale 100% and 150%). Unmuting the managed route turns the screen to "Voice enabled (confirmed)", and after a restart the route is muted again (#838) | `xwininfo` (for the test of the desktop subtitle window; the `xorg-xwininfo` package on CachyOS and Arch Linux, `x11-utils` on Ubuntu and Debian), the gate helper built with `python tools/build_voice_gate.py` (for the managed route test) |
-| `vrchat` | A sentence typed in the app appears in a real VRChat chatbox bubble and can be read back with chat reading | `--vrchat`, the OCR models |
-| `vrchat-voice` | One typed sentence appears in a real VRChat bubble and is heard exactly once through the managed virtual microphone. Mute stops only the voice, and after the app exits the microphone is silent (#746) | `--vrchat`, the OCR models, a prepared managed route, `pw-record` |
-| `quick_chat` | The Quick Chat hotkey brings up the input window above a fullscreen window and gives it focus without bringing back the main window. The text being written is kept and goes once each to translation, OSC and text to speech. Actions from other windows are refused. On Wayland, it shows that the shortcut is registered through the desktop portal, and the button opens the window | KDE (X11 or XWayland), `xdotool` and `xprop`, `python3` with GTK. The one Wayland case runs only with a development build on a Wayland desktop |
+| `appimage` | Starting through FUSE and by extraction, and drawing the main window | AppImage |
+| `ui` | Changing the theme in a 640 × 480 settings window and finding the choice after a restart | Tesseract with English data, `python-xlib` |
 
-`--vrchat` starts two VRChat clients in the chatbox lab, in a private instance that exists only on the PC running the tests, runs the round-trip tests and then exits. The VRChat account is the one already signed in on that PC.
-
-Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
+Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). The groups of the Tauri app (`vrchat`, `vrchat-voice`, `quick_chat` and the WebDriver tests in `appimage` and `ui`) were removed when 0.8.x stopped being maintained (2026-12-22). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
 
 The following baseline from #516 applies alongside the [checks for changed areas](#decide-whether-to-publish).
 
@@ -257,7 +250,7 @@ The following baseline from #516 applies alongside the [checks for changed areas
 
 Write which tests you ran and which you did not under `## 🐞 Known issues` in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
 
-If a control could not be operated, look at `blocked-<action>.json` in the test output folder. It records what was covering the control and which dialogs were open.
+If the `ui` group fails, look at the last screenshot of each step in `ui/tmp/` in the output folder.
 
 ## Check the beta period's telemetry before publishing
 
@@ -678,7 +671,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## 公開前にLinuxのデスクトップで確かめる
 
-候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。0.8.xまでは、Tauriのアプリの設定画面の操作も確かめていました。VRChatを使う試験はVRChatとOCRのモデルが要るので、CIでは実行しません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
+候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。アプリをVRChatにつなぐ試験は、このリポジトリにありません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
 
 ```bash
 # 下書きのAppImageを取得し、SHA-256を確かめる
@@ -689,7 +682,7 @@ cd <リポジトリ>
 
 ```
 
-0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は既定でCPUIの試験をXvfb上で実行します。旧版のWebDriverを使う試験は`--legacy-tauri`を指定したときだけ実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
+0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は試験をXvfb上で実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -697,21 +690,14 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-下の説明と表は、0.8.xまでのTauriのアプリでの`tools/native_acceptance.py`のことです。
-
-`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験は実際のアプリを画面に開きます。`tauri-driver` 2.1.0の場所は`--driver`か`ASTAROT_TEST_DRIVER`で指定します。
+`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験をスキップしたグループは失敗になります。どちらのグループにも`xvfb-run`、xauth、xdotool、ImageMagickが要ります。準備とコマンドは[e2eスキル](../../skills/e2e/SKILL.md)にあります。
 
 | グループ | 確かめること | 要るもの |
 |---|---|---|
-| `appimage` | FUSEと展開の両方式での起動、描画、終了、設定画面の操作 | AppImage |
-| `ui` | 基本画面と設定画面（表示倍率100%と150%）。管理対象の経路のミュートを解除すると画面が「Voice enabled (confirmed)」になり、再起動のあとはミュートに戻ること（#838） | `xwininfo`（デスクトップの字幕の窓の試験。CachyOSとArch Linuxでは `xorg-xwininfo`、UbuntuとDebianでは `x11-utils` のパッケージ）、`python tools/build_voice_gate.py`で組んだゲートの補助（管理対象の経路の試験） |
-| `vrchat` | アプリで入力した文が実際のVRChatの吹き出しに出て、チャット読み取りで読み戻せること | `--vrchat`、OCRのモデル |
-| `vrchat-voice` | 入力した1つの文が、実際のVRChatの吹き出しに出て、管理対象の仮想マイクで1回だけ聞こえること。ミュートで声だけが止まり、アプリを終了したあとはマイクが無音になること（#746） | `--vrchat`、OCRのモデル、準備済みの管理対象の経路、`pw-record` |
-| `quick_chat` | Quick Chatのショートカットで、入力の窓が全画面の窓の上に出てフォーカスを取り、メインの窓を戻さないこと。下書きを保ち、翻訳、OSC、読み上げへ1回ずつ流れること。ほかの窓からの操作を断ること。Waylandではショートカットをデスクトップのポータルで登録すると示し、ボタンで開けること | KDE（X11かXWayland）、`xdotool`と`xprop`、GTKの入った`python3`。Waylandの1件は、Waylandのデスクトップで開発用のビルドを使うときだけ流れる |
+| `appimage` | FUSEと展開の両方式での起動と、メインウィンドウの描画 | AppImage |
+| `ui` | 640×480の設定ウィンドウでテーマを変え、起動し直したあとも選択が残ること | 英語のデータを入れたTesseract、`python-xlib` |
 
-`--vrchat`は、チャットボックスのラボのVRChatを2つ、このPCの中だけの非公開のインスタンスで起動し、往復の試験を流してから終了します。VRChatのアカウントは、このPCでサインイン済みのものです。
-
-0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
+0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。Tauriのアプリのグループ（`vrchat`、`vrchat-voice`、`quick_chat`と、`appimage`と`ui`のWebDriverの試験）は、0.8.xの保守を終えたときに消しました（2026-12-22）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
 
 [#516で決めた範囲](https://github.com/kein5/astarot/issues/516)に加えて、[変更した領域](#公開の条件)を確かめます。
 
@@ -721,7 +707,7 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
 
 実行した試験と実行しなかった試験を、リリースノートの`## 🐞 Known issues`に書いてください。結果は、版、ディストリビューション、デスクトップ環境、配布形式と一緒に控えます。公開したあと、[対応環境の表と検証の記録](#公開したあとに対応環境の表を更新する)に足します。
 
-操作できなかった部品があるときは、試験の出力先の`blocked-<操作>.json`を見てください。何が覆っていたかと、開いていたダイアログを記録してあります。
+`ui`のグループが失敗したときは、出力先の`ui/tmp/`にある各段階の最後の画面を見てください。
 
 ## 公開前にベータ期間のテレメトリを確かめる
 
