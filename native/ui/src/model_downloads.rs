@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
 
+use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
 use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
@@ -629,6 +630,13 @@ pub struct ModelDownloads {
     translation_device: Value,
     /// The uses that take a model of one's own, from the catalog's kinds.
     uses: Vec<crate::user_models::Use>,
+    /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
+    bundled_proposal: BundledAsrProposal,
+    /// The model card most recently reviewed, downloaded or applied, preferred as a scroll anchor
+    /// while it stays visible in the viewport.
+    anchor_model: Option<String>,
+    /// Card container responses recorded during the current pass's `show_rows` calls.
+    scroll_anchors: Vec<(cpui::Response, bool)>,
 }
 
 impl ModelDownloads {
@@ -732,11 +740,36 @@ impl ModelDownloads {
     pub fn has_workflow(&self) -> bool {
         self.is_busy() || !self.paused.is_empty() || self.queued_followup() || !self.applying.is_empty()
             || !self.late_starts.is_empty() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
+            || self.bundled_proposal.is_switching()
+    }
+
+    /// Assigns a distinct dialog key for this owner's bundled-server proposal dialog.
+    pub fn with_proposal_key(mut self, key: &'static str) -> Self {
+        self.bundled_proposal = BundledAsrProposal::with_key(key);
+        self
+    }
+
+    /// Proposal to switch to the bundled ASR server after applying an ASR model while external.
+    pub fn bundled_proposal(&self) -> &BundledAsrProposal {
+        &self.bundled_proposal
+    }
+
+    /// Mutable access to the bundled ASR server proposal state.
+    pub fn bundled_proposal_mut(&mut self) -> &mut BundledAsrProposal {
+        &mut self.bundled_proposal
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
     pub fn is_applying(&self, id: &str) -> bool {
         self.applying.iter().any(|apply| apply.id == id)
+    }
+
+    /// Checking a local selection and applying it are asynchronous. Until the
+    /// reply arrives the server would still read the previous model's path.
+    pub(crate) fn mic_model_changing(&self) -> bool {
+        let affects_mic = |target: &str| matches!(target, "asr" | "vad");
+        self.pending_apply.as_ref().is_some_and(|p| affects_mic(p.destination()))
+            || self.applying.iter().any(|a| !a.expired && affects_mic(&a.destination))
     }
 
     /// The model whose review is open.
@@ -833,7 +866,13 @@ impl ModelDownloads {
 
     pub(crate) fn reset_for_link(&mut self) {
         let interrupted = self.interrupted || self.has_workflow() || self.review.is_some();
-        *self = Self { interrupted, catalog_visible: self.catalog_visible, ..Self::default() };
+        let proposal_key = self.bundled_proposal.dialog_key();
+        *self = Self {
+            interrupted,
+            catalog_visible: self.catalog_visible,
+            bundled_proposal: BundledAsrProposal::with_key(proposal_key),
+            ..Self::default()
+        };
     }
 
     /// Once a frame while the list is shown: reads what is due and takes the answers
@@ -1147,7 +1186,9 @@ impl ModelDownloads {
 
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
     fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
-        self.poll_applies(link, now);
+        let effective_config = config.or_else(|| Some(link.backend().core().config()));
+        let switching = self.bundled_proposal.poll(link, effective_config);
+        self.poll_applies(link, effective_config, now);
         self.poll_late_start(link);
 
         // Track an in-flight companion VAD start/check request.
@@ -1248,14 +1289,14 @@ impl ModelDownloads {
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
         let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
         let resume = self.resumable_selection().is_some();
-        (queued || resume || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
+        (queued || resume || self.is_busy() || tracking || switching).then_some(deadline.min(POLL_EVERY))
     }
 
-    fn poll_applies(&mut self, link: &CoreLink, now: Instant) {
+    fn poll_applies(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) {
         for mut apply in std::mem::take(&mut self.applying) {
             if let Some(reply) = apply.slot.poll(link) {
                 match reply.outcome {
-                    Ok(state) => self.finish_apply(apply, &state),
+                    Ok(state) => self.finish_apply_with_config(apply, &state, config),
                     Err(error) => self.reject_apply(apply, error.error_code().unwrap_or("download_apply_failed")),
                 }
             } else if apply.slot.is_pending() {
@@ -1338,7 +1379,12 @@ impl ModelDownloads {
         }
     }
 
+    #[cfg(test)]
     fn finish_apply(&mut self, apply: ApplyRequest, state: &Value) {
+        self.finish_apply_with_config(apply, state, None);
+    }
+
+    fn finish_apply_with_config(&mut self, apply: ApplyRequest, state: &Value, config: Option<&Config>) {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
@@ -1347,6 +1393,9 @@ impl ModelDownloads {
             self.superseded_starts.remove(&apply.id);
             if state["engine_selection_failed"] == true {
                 self.engine_selection_failed = true;
+            }
+            if matches!(apply.destination.as_str(), "asr" | "asr_listening") && is_external_asr_server(config) {
+                self.bundled_proposal.propose();
             }
             self.resume_companion(apply.companion);
             if matches!(self.refusal, Some(Refusal::Unconfirmed(id)) if id == apply.request_id) {
@@ -1396,6 +1445,7 @@ impl ModelDownloads {
         }
         let Some(model) = self.models.iter().find(|model| model.id == id).cloned() else { return false };
         let Some(expected) = expected_of(config, &model.target, speaker) else { return false };
+        self.anchor_model = Some(id.to_owned());
         let pa = PendingApply { explicit: true, id: id.to_owned(), target: model.target, speaker, retry_if_busy: false, job_id: None, expected };
         if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
             self.refusal = None;
@@ -1572,6 +1622,9 @@ impl ModelDownloads {
                 self.companion_error = None;
             }
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
+            if let Some((active_id, _)) = self.jobs.iter().find(|(_, job)| job.is_active()) {
+                self.anchor_model = Some(active_id.clone());
+            }
         }
         for (id, job) in &self.jobs {
             if job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded")) {
@@ -1650,6 +1703,7 @@ impl ModelDownloads {
             companion_vad,
             link_error: None,
         });
+        self.anchor_model = Some(id.to_owned());
         self.breakdown_open = false;
         self.refusal = None;
         true
@@ -1667,6 +1721,7 @@ impl ModelDownloads {
         let auto_apply = review.auto_apply.clone();
         let companion_vad = review.companion_vad.clone();
         self.refusal = None;
+        self.anchor_model = Some(model.id.clone());
         self.superseded_starts.remove(&model.id);
         let request_id = self.fetch.send(link, "start_model_download", &request, now);
         if auto_apply.is_some() {
@@ -1757,13 +1812,15 @@ impl ModelDownloads {
         let saved = config.read(keys::CATALOG_LAYOUT);
         let mut selected = Some(saved.as_str());
         let label = layout::LABEL.to_string();
-        ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-            ui.text(&label).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            ui.toggle_group(&mut selected).small().outline().aria_label(&label).children(|group| {
-                let grid = group.item("grid", layout::GRID.to_string()).response();
-                let list = group.item("list", layout::LIST.to_string()).response();
-                // Arrow keys move inside the group. Tab enters once, on the current choice.
-                stops(if list.focused() || (!grid.focused() && saved == "list") { &list } else { &grid });
+        ui.key("catalog-layout-switch", |ui| {
+            ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                ui.text(&label).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                ui.toggle_group(&mut selected).small().outline().aria_label(&label).children(|group| {
+                    let grid = group.item("grid", layout::GRID.to_string()).response();
+                    let list = group.item("list", layout::LIST.to_string()).response();
+                    // Arrow keys move inside the group. Tab enters once, on the current choice.
+                    stops(if list.focused() || (!grid.focused() && saved == "list") { &list } else { &grid });
+                });
             });
         });
         // Pressing the selected toggle must not leave the catalog with no layout.
@@ -1772,6 +1829,23 @@ impl ModelDownloads {
         {
             ui.request_repaint();
         }
+    }
+
+    pub(crate) fn reveal_catalog(&self, ui: &mut Ui<'_>, page: &mut crate::settings_frame::PageUi<'_>) {
+        page.reveal_item(ui, "models.catalog", self.scroll_anchors.first().map(|(card, _)| card), !self.fetch.catalog_answered());
+    }
+
+    /// Hands the card containers drawn in this pass to a settings page's scroll anchor so banners
+    /// or notices changing height above the catalog do not shift the viewed card.
+    pub fn register_scroll_anchors(&mut self, page: &mut crate::settings_frame::PageUi<'_>) {
+        for (card, active) in self.scroll_anchors.drain(..) {
+            page.scroll_anchor(&card, active);
+        }
+    }
+
+    /// Drains the card containers drawn in this pass for a standalone scroll area's [`ScrollAnchor`](crate::scroll_anchor::ScrollAnchor).
+    pub fn take_scroll_anchors(&mut self) -> Vec<(cpui::Response, bool)> {
+        std::mem::take(&mut self.scroll_anchors)
     }
 
     /// Draws the list of models: each with its license and size, what its download is doing,
@@ -1801,6 +1875,23 @@ impl ModelDownloads {
         now: Instant,
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
+        self.show_with_config_and_navigation(ui, theme, config, link, urls, now, stops, None);
+    }
+
+    /// Same as [`Self::show_with_config`], with an optional callback to open the Speech
+    /// recognition (ASR) Settings page when switching to the bundled server fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_config_and_navigation(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
         if self.models.is_empty() {
             self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
@@ -1809,12 +1900,13 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
+        self.bundled_proposal.show_outcome(ui, theme);
         if let Some(config) = config {
             Self::layout_switch(ui, theme, config, stops);
         }
         self.show_hardware_refresh(ui, theme, link, stops);
         let pressed = self.show_rows(ui, theme, config, link, stops, None);
-        self.after_rows(ui, theme, config, link, urls, now, pressed);
+        self.after_rows_with_navigation(ui, theme, config, link, urls, now, pressed, on_open_transcription);
     }
 
     /// The button that has the probe the warnings read measure the PC again, on the user's press,
@@ -1928,16 +2020,18 @@ impl ModelDownloads {
         let min_width = 300.0 * theme.ui_scaling_percent as f32 / 100.0;
         let mut focused = None;
         let mut cancel = None;
+        let mut card_anchors: Vec<(cpui::Response, bool)> = Vec::new();
         // The More button moves or disappears. Continue at the first enabled new action.
         let mut first_new = None;
         let focus_from = only.is_none().then(|| ui.local_mut("catalog-more", || None::<usize>, Option::take)).flatten();
+        let anchor_model = self.anchor_model.as_deref();
         let mut card = |ui: &mut Ui<'_>, model: &CatalogModel, index: usize| {
             let mut stops = |button: &cpui::Response| {
                 if button.focused() {
-                    focused = Some(button.clone());
+                    focused = Some(*button);
                 }
                 if first_new.is_none() && focus_from.is_some_and(|start| index >= start) {
-                    first_new = Some(button.clone());
+                    first_new = Some(*button);
                 }
                 stops(button);
             };
@@ -1954,7 +2048,7 @@ impl ModelDownloads {
             } else {
                 style.p(theme.spacing.medium).border(1.0, theme.palette.border).rounded(theme.radii.group).bg(theme.palette.surface)
             };
-            ui.container(style).children(|ui| {
+            let (_, card_resp) = ui.container(style).children_with_response(|ui| {
                 if let Some(pick) = picks.for_model(model) {
                     ui.text(pick.label()).w_fill().font_weight(FontWeight::SEMIBOLD);
                     ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
@@ -1974,6 +2068,25 @@ impl ModelDownloads {
                 ui.text(facts).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 if model.id == "irodori-v5-pdd2-q8" {
                     ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
+                }
+                if !model.voices.is_empty() {
+                    let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
+                    let names: Vec<&str> = model.voices.iter().map(|voice| voice.name.as_str()).collect();
+                    ui.text(tr!(model_catalog::VOICEVOX_CHARACTERS, names = names.join(&sep)).to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description);
+                    let limited: Vec<&str> = model
+                        .voices
+                        .iter()
+                        .filter(|voice| voice.restrictions.iter().any(|kind| matches!(kind.as_str(), "personal_non_commercial" | "company_use_needs_permission" | "commercial_use_needs_permission" | "no_audio_works")))
+                        .map(|voice| voice.name.as_str())
+                        .collect();
+                    if !limited.is_empty() {
+                        ui.text(tr!(model_catalog::VOICEVOX_LIMITED, names = limited.join(&sep)).to_string())
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                    }
                 }
                 if let Some(warning) = &warning {
                     show_warning(ui, theme, warning);
@@ -2022,8 +2135,10 @@ impl ModelDownloads {
                     let label = tr!(text::CANCEL_NAMED, name = &model.name).to_string();
                     // Disabled buttons have no reveal target in CPUI. Keep an anchor even
                     // while cancellation is pending or the core is disconnected.
-                    let (stop, anchor) = ui.row().children_with_response(|ui| {
-                        ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response()
+                    let (stop, anchor) = ui.key("card-cancel", |ui| {
+                        ui.row().children_with_response(|ui| {
+                            ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response()
+                        })
                     });
                     cancel = Some(anchor);
                     if !off {
@@ -2035,7 +2150,9 @@ impl ModelDownloads {
                 } else if matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed {
                     // Opens the review only: nothing is downloaded before its Start.
                     let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
-                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).aria_label(&label).response();
+                    let open = ui.key("card-review", |ui| {
+                        ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).aria_label(&label).response()
+                    });
                     if !busy {
                         stops(&open);
                     }
@@ -2052,27 +2169,29 @@ impl ModelDownloads {
                             if target_busy {
                                 status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
                             }
-                            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                                if need_mic {
-                                    let label = tr!(model_catalog::use_for::MIC_NAMED, name = &model.name).to_string();
-                                    let button = ui.button(tr!(model_catalog::use_for::MIC)).small().primary().disabled(!can_apply).aria_label(&label).response();
-                                    if can_apply {
-                                        stops(&button);
+                            ui.key("card-use-asr", |ui| {
+                                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                                    if need_mic {
+                                        let label = tr!(model_catalog::use_for::MIC_NAMED, name = &model.name).to_string();
+                                        let button = ui.button(tr!(model_catalog::use_for::MIC)).small().primary().disabled(!can_apply).aria_label(&label).response();
+                                        if can_apply {
+                                            stops(&button);
+                                        }
+                                        if button.clicked() && can_apply {
+                                            action.apply = Some((model.id.clone(), false));
+                                        }
                                     }
-                                    if button.clicked() && can_apply {
-                                        action.apply = Some((model.id.clone(), false));
+                                    if need_speaker {
+                                        let label = tr!(model_catalog::use_for::SPEAKER_NAMED, name = &model.name).to_string();
+                                        let button = ui.button(tr!(model_catalog::use_for::SPEAKER)).small().outline().disabled(!can_apply).aria_label(&label).response();
+                                        if can_apply {
+                                            stops(&button);
+                                        }
+                                        if button.clicked() && can_apply {
+                                            action.apply = Some((model.id.clone(), true));
+                                        }
                                     }
-                                }
-                                if need_speaker {
-                                    let label = tr!(model_catalog::use_for::SPEAKER_NAMED, name = &model.name).to_string();
-                                    let button = ui.button(tr!(model_catalog::use_for::SPEAKER)).small().outline().disabled(!can_apply).aria_label(&label).response();
-                                    if can_apply {
-                                        stops(&button);
-                                    }
-                                    if button.clicked() && can_apply {
-                                        action.apply = Some((model.id.clone(), true));
-                                    }
-                                }
+                                });
                             });
                         }
                     } else if !status.is_in_use()
@@ -2082,7 +2201,9 @@ impl ModelDownloads {
                             status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
                         }
                         let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
-                        let button = ui.button(tr!(model_catalog::USE)).small().primary().disabled(!can_apply).aria_label(&label).response();
+                        let button = ui.key("card-use", |ui| {
+                            ui.button(tr!(model_catalog::USE)).small().primary().disabled(!can_apply).aria_label(&label).response()
+                        });
                         if can_apply {
                             stops(&button);
                         }
@@ -2092,25 +2213,37 @@ impl ModelDownloads {
                     }
                 }
             });
+            card_anchors.push((card_resp, status == ModelStatus::Working || anchor_model == Some(model.id.as_str())));
         };
-        let catalog = if list {
-            ui.column().w_fill()
-        } else {
-            ui.grid(min_width).items_stretch().gap(theme.spacing.small)
-        };
-        let (_, area) = catalog.children_with_response(|ui| {
-            for (index, model) in visible.chain(active).enumerate() {
-                ui.key(("model-card", &model.id), |ui| {
-                    card(ui, model, index);
-                    if list {
-                        separator(ui, theme);
-                    }
-                });
-            }
+        let (_, area) = ui.key("catalog-cards", |ui| {
+            let catalog = if list {
+                ui.column().w_fill()
+            } else {
+                ui.grid(min_width).items_stretch().gap(theme.spacing.small)
+            };
+            catalog.children_with_response(|ui| {
+                for (index, model) in visible.chain(active).enumerate() {
+                    ui.key(("model-card", &model.id), |ui| {
+                        card(ui, model, index);
+                        if list {
+                            separator(ui, theme);
+                        }
+                    });
+                }
+            })
         });
-        // Restore the reading position after reflow, without pulling the user back on every
-        // progress update. The response width is from the last completed layout.
-        let layout = (area.rect().w, list, min_width, limit, cancel.as_ref().map(cpui::Response::id));
+        let fresh_pass = only.is_none()
+            || card_anchors
+                .first()
+                .is_some_and(|(first, _)| self.scroll_anchors.iter().any(|(existing, _)| existing.id() == first.id()));
+        if fresh_pass {
+            self.scroll_anchors = card_anchors;
+        } else {
+            self.scroll_anchors.extend(card_anchors);
+        }
+        // Restore the reading position after reflow (resize, grid/list switch or Show more),
+        // without pulling the user on download start, progress or completion.
+        let layout = (area.rect().w, list, min_width, limit);
         let changed = ui.local_mut(("catalog-layout", area.id()), || layout, |last| std::mem::replace(last, layout) != layout);
         if let Some(button) = first_new {
             ui.focus(&button);
@@ -2137,7 +2270,7 @@ impl ModelDownloads {
     }
 
     /// What follows the rows of a frame: opens the review, sends a cancel or apply a row asked
-    /// for, and draws the review while one is open. Once a frame, after every row.
+    /// for, and draws the review and any bundled-server proposal while open. Once a frame, after every row.
     #[allow(clippy::too_many_arguments)]
     pub fn after_rows(
         &mut self,
@@ -2148,6 +2281,23 @@ impl ModelDownloads {
         urls: &dyn UrlOpener,
         now: Instant,
         pressed: RowAction,
+    ) {
+        self.after_rows_with_navigation(ui, theme, config, link, urls, now, pressed, None);
+    }
+
+    /// Same as [`Self::after_rows`], with an optional callback to open the Speech recognition
+    /// (ASR) Settings page when switching to the bundled server fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn after_rows_with_navigation(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        pressed: RowAction,
+        on_open_transcription: Option<&mut dyn FnMut()>,
     ) {
         if let Some(id) = pressed.review {
             self.open_review_for(ui, &id, config);
@@ -2189,6 +2339,19 @@ impl ModelDownloads {
             self.use_model(link, &id, speaker, config, now);
         }
         self.show_review(ui, theme, link, urls, now);
+        self.show_bundled_proposal(ui, theme, link, config, on_open_transcription);
+    }
+
+    /// Draws the post-ASR-apply bundled-server proposal dialog when active.
+    pub fn show_bundled_proposal(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        config: Option<&Config>,
+        on_open_transcription: Option<&mut dyn FnMut()>,
+    ) {
+        self.bundled_proposal.show(ui, theme, link, config, on_open_transcription);
     }
 
     /// The review of the model being reviewed, while its dialog is open.
@@ -2271,13 +2434,13 @@ impl ModelDownloads {
                     ui.text(url).mono().text_size(theme.typography.description).selectable();
                 }
 
-                ui.checkbox(&mut review.consent, tr!(text::CONSENT));
+                crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
                 // One more box per restriction, each ticked on its own. A kind without words
                 // has no box, so it can never be acknowledged.
                 for kind in model.restrictions.iter().filter(|kind| RESTRICTIONS.contains(&kind.as_str())) {
                     let Some(words) = model.restriction_words(kind, "acknowledge") else { continue };
                     let mut ticked = review.acknowledged.contains(kind);
-                    if ui.checkbox(&mut ticked, words).changed() {
+                    if crate::first_run::wrapped_checkbox(ui, theme, &mut ticked, &words, false).changed() {
                         if ticked {
                             review.acknowledged.insert(kind.clone());
                         } else {
@@ -2383,6 +2546,29 @@ mod tests {
             &json!({"downloaded":{"asr":{"model":"/models/asr.gguf"}}}));
         assert_eq!(downloads.find_by_path("asr", "/models/asr.gguf").unwrap().id, "asr");
         assert!(downloads.find_by_path("asr", "/models/asr.gguf ").is_none());
+    }
+
+    #[test]
+    fn mic_start_waits_for_the_selected_recognizer_before_language_validation() {
+        let mut list = ModelDownloads::default();
+        let selection = PendingApply {
+            explicit: true, id: "new".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
+            job_id: Some("check".into()), expected: json!({"model":"previous"}),
+        };
+        list.pending_apply = Some(selection.clone());
+        assert!(list.mic_model_changing());
+        list.pending_apply = None;
+        let apply = ApplyRequest {
+            destination: selection.destination().into(), request_id: RequestId::for_test(1),
+            id: selection.id, job_id: "check".into(), slot: RequestSlot::default(),
+            sent: Instant::now(), expired: false, retry_if_busy: false, companion: None,
+            expected: selection.expected,
+        };
+        list.track_apply(true, apply);
+        assert!(list.mic_model_changing());
+        let applied = list.applying.pop().unwrap();
+        list.finish_apply(applied, &json!({"jobs":{"new":{"job_id":"check","phase":"applied"}}}));
+        assert!(!list.mic_model_changing());
     }
 
     #[test]

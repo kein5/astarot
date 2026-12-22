@@ -9,11 +9,12 @@
 // Exits 1 and names what is missing.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
+
+import { languageScript, MANUAL_REDIRECTS } from "../site/theme/lib/manualRedirects.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
-const { MANUAL_REDIRECTS } = await import(pathToFileURL(join(root, "site/theme/lib/manualRedirects.mjs")));
 const SITE = "https://kein5.github.io/astarot/";
 const BASE = "/astarot/";
 
@@ -54,9 +55,39 @@ for (const [path, to] of destinations) {
     // In the head, before anything is drawn: the script that picks the language, the canonical
     // address and, without scripts, the Japanese page.
     const head = html.slice(0, html.indexOf("</head>"));
-    const target = JSON.stringify(to);
-    if (!head.includes("location.replace(") || !head.includes(target))
-        failures.push(`${path}: no script in the head sends readers to ${to}`);
+    const embedded = [...head.matchAll(/<script(?=[\s/>])[^>]*>(.*?)<\/script(?=[\s/>])[^>]*>/gis)].find(([, code]) =>
+        code.includes("location.replace"),
+    )?.[1];
+    // Run only the generator from this checkout. The supplied HTML is data, even for a custom dist.
+    const script = languageScript(BASE, "vrct-vox-docs-locale", to);
+    if (embedded !== script) failures.push(`${path}: missing or changed redirect script in the head`);
+    else {
+        for (const [saved, browser, expected] of [
+            ["en", "ja-JP", "en"],
+            ["ja", "en-US", "ja"],
+            [null, "ja-JP", "ja"],
+            [null, "en-US", "en"],
+        ]) {
+            let destination;
+            runInNewContext(
+                script,
+                {
+                    localStorage: { getItem: (key) => (key === "vrct-vox-docs-locale" ? saved : null) },
+                    navigator: { languages: [browser], language: browser },
+                    document: { documentElement: { style: {} } },
+                    location: {
+                        replace: (url) => {
+                            destination = url;
+                        },
+                    },
+                },
+                { filename: file, timeout: 1000 },
+            );
+            const target = `${BASE}${expected}${to}`;
+            if (destination !== target)
+                failures.push(`${path}: saved ${saved}, browser ${browser}: expected ${target}, got ${destination}`);
+        }
+    }
     const canonical = head.match(/<link\b[^>]*\srel=["']canonical["'][^>]*>/gi) ?? [];
     if (canonical.length !== 1) failures.push(`${path}: expected one canonical link, found ${canonical.length}`);
     else if (canonical[0].match(/\shref=["']([^"']*)["']/i)?.[1] !== `${SITE}ja${to}`)

@@ -322,7 +322,7 @@ impl Default for TranscriptionPage {
             writes: Writes::default(),
             texts: Texts::default(),
             sliders: Sliders::default(),
-            downloads: ModelDownloads::default(),
+            downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TRANSCRIPTION_DIALOG_KEY),
             // Silero VAD and ASR models are open by default so both are immediately reachable;
             // speaker diarization is optional and starts folded.
             vad_open: true,
@@ -471,6 +471,7 @@ impl TranscriptionPage {
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
+                self.downloads.bundled_proposal().show_outcome(ui, theme);
                 self.downloads.use_devices(config);
                 let mut action = RowAction::default();
                 if self.downloads.models().is_empty() {
@@ -483,6 +484,7 @@ impl TranscriptionPage {
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
                     action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
                 }
+                self.downloads.register_scroll_anchors(page);
                 self.pressed = action;
             });
         });

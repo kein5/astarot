@@ -53,6 +53,7 @@ pub mod updates;
 pub mod voice;
 
 pub use adapters::Osc;
+pub use astarot_speech_server::server::PreviewMemoryRefusal;
 pub use realtime_asr::{CaptionPermission, RealtimeLimits};
 pub use routes::routes;
 pub use services::{
@@ -193,6 +194,7 @@ pub fn run_endpoint(name: &str) -> &'static str {
 
 /// What the endpoints share.
 pub struct Core {
+    pub(crate) plugins: crate::plugin::Host,
     delivery: messages::plan::Delivery,
     config: Arc<Config>,
     log: Arc<Log>,
@@ -261,6 +263,8 @@ pub struct Core {
     capacity: Arc<resource_budget::Capacity>,
     /// The starts of the main switches under way, which safe mode counts as on ([`resource_budget`]).
     budget_starts: resource_budget::Starts,
+    /// Recent safe-mode holds observed during this session, for the resources page.
+    safe_mode_holds: resource_budget::SafeModeHoldLog,
     /// The term dictionaries, kept until the vocabulary changes ([`terms`], #2049).
     terms: terms::TermCache,
 }
@@ -277,6 +281,7 @@ impl Core {
         astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
         Arc::new(Self {
+            plugins: Default::default(),
             delivery: Default::default(),
             config,
             log,
@@ -315,6 +320,7 @@ impl Core {
             readiness: readiness::Watch::new(),
             capacity: Arc::default(),
             budget_starts: resource_budget::Starts::default(),
+            safe_mode_holds: resource_budget::SafeModeHoldLog::default(),
             terms: terms::TermCache::default(),
         })
     }
@@ -398,6 +404,8 @@ impl Core {
         let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.shutdown_requested.store(true, Ordering::SeqCst);
         self.stop_files();
+        // Close Chatbox now. Only previously queued recordings can still run.
+        self.plugins.begin_shutdown();
     }
 
     /// Runs `open`, which opens the endpoints at the end of start-up, unless the run is stopping.
@@ -435,6 +443,7 @@ impl Core {
             }
         }
         self.finish_files();
+        self.stop_plugins();
     }
 
     /// The end of the run: the watchdog and the settings saver stop.

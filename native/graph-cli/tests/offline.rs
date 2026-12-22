@@ -48,7 +48,9 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     let p = run(d, &["plan", "save", "default", "--name", "会話"], 0);
     assert_eq!(p["tab"], "3");
     assert!(!p.to_string().contains("never-copy"));
-    assert_eq!(p["schema"], 1);
+    assert_eq!(p["schema"], 3);
+    assert!(p["nodes"].as_array().is_some_and(|n| !n.is_empty()));
+    assert!(p["edges"].as_array().is_some_and(|e| !e.is_empty()));
     run(
         d,
         &[
@@ -79,7 +81,7 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     let raw = run(d, &["graph", "connect", "1", "mic:text", "file.txt:text"], 0);
     assert_eq!(raw["files"], json!([1, 4, 0, 0]));
     assert_eq!(raw["engines"]["2"], "DeepL_API");
-    assert_eq!(raw["schema"], 2);
+    assert_eq!(raw["schema"], 3);
     assert_eq!(raw, run(d, &["graph", "json", "1", "--raw"], 0));
     let graph = command(d).args(["graph", "json", "1"]).output().unwrap().stdout;
     validate(d, &graph, 0);
@@ -99,7 +101,7 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     assert_eq!(copy["files"], raw["files"]);
     run(d, &["graph", "rm", "2", "out.file.chat.wav"], 0);
     let plain = run(d, &["graph", "disconnect", "2", "in.mic:text", "out.file.mic.txt:text"], 0);
-    assert_eq!(plain["schema"], 1);
+    assert_eq!(plain["schema"], 3);
     assert_eq!(fs::read(d.join("config.json")).unwrap(), config);
     assert!(!d.join("secrets.json").exists());
 }

@@ -780,8 +780,8 @@ impl Voice {
     }
 
     /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role.
-    fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
+    /// selected tab that the modes read, each as its server's role, before checking playback output.
+    pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
@@ -813,6 +813,13 @@ impl Voice {
                 roles.push(role);
             }
         }
+        Ok(roles)
+    }
+
+    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
+    /// selected tab that the modes read, each as its server's role.
+    pub(crate) fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
+        let roles = Self::speech_roles(core, settings, translating)?;
         // Checked before any server starts, so this never costs a model load.
         if settings.playback_device().chars().all(char::is_whitespace) {
             return Err(UiErrorCode::TtsOutputMissing.as_str());
@@ -1366,6 +1373,29 @@ impl Voice {
         }
     }
 
+    pub(crate) fn workflow_voice_idle(&self) -> bool {
+        !self.speech_active() && self.direct_idle() && self.audition.status()["state"] == "idle"
+            && !self.recorder.busy() && self.voicevox.placement().is_none() && self.voicevox.left_running().is_empty()
+    }
+
+    pub(crate) fn runtime_generation(&self) -> u64 {
+        self.runtimes.generation()
+    }
+
+    pub(crate) fn runtime_idle(&self) -> Option<bool> {
+        self.runtimes.idle()
+    }
+
+    pub(crate) fn stop_workflow_voice(&self, core: &Core, generation: u64, current: impl Fn() -> bool) -> bool {
+        if !current() { return false; }
+        self.stop_voice(core);
+        if !current() { return false; }
+        self.recorder.stop();
+        if !current() { return false; }
+        self.voicevox.stop();
+        self.runtimes.cancel_active(generation, current)
+    }
+
     fn stop_voice(&self, core: &Core) -> Reply {
         self.bus.cancel();
         self.audition.stop();
@@ -1779,6 +1809,9 @@ impl Voice {
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
         let config = core.config();
         if !config.read(keys::AUTO_MIC_SELECT) {
+            if !self.windows {
+                core.audio_devices().refresh();
+            }
             let mic = core.audio_devices().selected(super::audio_devices::Source::Mic)?;
             if self.windows {
                 let identity = astarot_audio_routing::naming::microphone_identity(mic.endpoint_id.as_ref()?, &mic.name);
@@ -1786,7 +1819,17 @@ impl Voice {
             }
             let endpoint = astarot_audio_routing::graph::node_endpoint(&mic)?;
             let id = SourceId::from(&endpoint);
-            return sources.iter().any(|s| s.id == id).then_some(id);
+            if sources.iter().any(|s| s.id == id) {
+                return Some(id);
+            }
+            // If the PipeWire node's serial changed since the last device snapshot, bind to
+            // the live non-virtual candidate only when the saved node.name matches uniquely.
+            let node = mic.node_name.as_deref()?;
+            let mut matches = sources.iter().filter(|s| s.id.name == node);
+            return match (matches.next(), matches.next()) {
+                (Some(source), None) => Some(source.id.clone()),
+                _ => None,
+            };
         }
         let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
@@ -2169,6 +2212,40 @@ impl Core {
         }
     }
 
+    /// Whether voice output currently routes into the virtual microphone (Windows virtual cable
+    /// or Linux managed PipeWire route).
+    pub fn speaks_into_virtual_mic(&self) -> bool {
+        self.voice().is_some_and(|voice| voice.speaks_into_virtual_mic())
+    }
+
+    /// Only the switches that are on, without reservations for model preparation.
+    pub(super) fn running_voice_switches(&self) -> (bool, bool) {
+        self.voice().map_or((false, false), |voice| {
+            (voice.bus.tts_enabled(), voice.direct.converting_options().is_some())
+        })
+    }
+
+    /// Voice destinations shown in the workflow editor (virtual microphone, local speakers).
+    pub fn voice_output_routes(&self) -> (bool, bool) {
+        let Some(voice) = self.voice() else { return (false, false) };
+        let virtual_mic = voice.speaks_into_virtual_mic();
+        // The virtual route stays connected while muted, but neither local path is audible.
+        if voice.muted() {
+            return (virtual_mic, false);
+        }
+        if !virtual_mic {
+            return (false, true);
+        }
+        if !voice.bus.settings().monitor_choice().is_some_and(|(_, volume)| volume > 0) {
+            return (virtual_mic, false);
+        }
+        let speech = voice.bus.status();
+        let direct = voice.direct.health();
+        let monitored = (speech.tts_enabled && !speech.closed && speech.mode != "off" && speech.monitor_error.is_none())
+            || (converts(&direct) && direct.monitor_error.is_none());
+        (virtual_mic, monitored)
+    }
+
     /// Translation being turned off only revokes microphone speech of translations.
     pub(crate) fn cancel_translated_mic_voice(&self) {
         if let Some(voice) = self.voice() {
@@ -2196,6 +2273,8 @@ impl Core {
     /// (#556): the speech of `mic` (the microphone's translated voice) or of a typed or
     /// recognised message, in the language of the speech's target slot among `destinations`.
     pub(crate) fn warm_speech(&self, mic: bool, destinations: &TabSlots) {
+        #[cfg(test)]
+        self.received_by("warm");
         let Some(voice) = self.voice() else { return };
         let settings = voice.bus.settings();
         let Some(target) = destinations.get(&settings.target_slot) else { return };
@@ -2218,6 +2297,8 @@ impl Core {
         provenance: &[&str],
         current: &dyn Fn() -> bool,
     ) -> bool {
+        #[cfg(test)]
+        self.received_by(if snapshot.speaks_original() { "mic_original" } else { "mic_translated" });
         let Some(voice) = self.voice() else { return false };
         let _settings = voice.settings_lock.lock().unwrap();
         let config = self.config();
@@ -2318,6 +2399,8 @@ impl Core {
         received_ns: Option<i64>,
     ) -> Option<Arc<IoTrace>> {
         let voice = self.voice()?;
+        #[cfg(test)]
+        self.received_by("trace");
         let trace_id = id.map(str::to_owned).unwrap_or_else(uuid_text);
         match kind {
             "chat" => Some(voice.traces.begin(&trace_id, "chat", message, "send", started_ns)),
@@ -2694,11 +2777,14 @@ mod tests {
 
         let attempt = Arc::new(AtomicBool::new(false));
         voice.owner.lock().unwrap().attempts.push(Arc::clone(&attempt));
+        assert!(core.running_features()[4], "an already enabled bus remains on");
         let starting = core.voice_budget();
         assert_eq!((starting.tts_on, starting.tts_roles), (true, roles.clone()), "a start under way reads its roles in");
 
         assert!(voice.bus.set_enabled(false, None));
         assert_eq!(core.voice_budget().tts_on, true, "off with a start under way: it counts until the start ends");
+        assert!(core.active_features()[4]);
+        assert!(!core.running_features()[4], "preparing speech alone must not request a restart");
         voice.owner.lock().unwrap().attempts.clear();
         assert_eq!(core.voice_budget().tts_on, false);
     }

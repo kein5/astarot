@@ -19,6 +19,7 @@ pub struct FakeOsc {
     enabled: AtomicBool,
     shut: AtomicBool,
     pub stopped: AtomicBool,
+    pub fail_stop: AtomicBool,
     /// What VRChat answers: its presence and `MuteSelf`.
     pub presence: Mutex<Option<bool>>,
     /// How many times VRChat's presence was asked for.
@@ -43,6 +44,7 @@ impl FakeOsc {
             enabled: AtomicBool::new(false),
             shut: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            fail_stop: AtomicBool::new(false),
             presence: Mutex::new(Some(true)),
             presence_queries: AtomicUsize::new(0),
             mute: Mutex::new(Some(false)),
@@ -195,6 +197,7 @@ impl Osc for FakeOsc {
     fn stop(&self) -> Result<(), OscError> {
         self.shut.store(true, Ordering::SeqCst);
         self.enabled.store(false, Ordering::SeqCst);
+        if self.fail_stop.load(Ordering::SeqCst) { return Err(OscError::CleanupIncomplete); }
         self.stopped.store(true, Ordering::SeqCst);
         Ok(())
     }

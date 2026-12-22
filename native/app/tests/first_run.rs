@@ -497,7 +497,11 @@ mod walkthrough {
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());
         assert!(stage.find(Role::Button, &text::TITLE.to_string()).is_some());
 
-        // Simulate applying SpeechCpp with local model + VAD paths (no large model download).
+        // Simulate applying SpeechCpp with local model + VAD GGUF files (no large model download).
+        let mock_asr = dir.path().join("mock-asr.gguf");
+        let mock_vad = dir.path().join("mock-vad.gguf");
+        std::fs::write(&mock_asr, b"GGUFtest").expect("write mock asr gguf");
+        std::fs::write(&mock_vad, b"GGUFtest").expect("write mock vad gguf");
         config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_string())).unwrap();
         config.update("REALTIME_ASR_SETTINGS", |saved| {
             let mut next = saved.clone();
@@ -506,8 +510,8 @@ mod walkthrough {
         });
         config.update("SPEECH_SERVER_SETTINGS", |saved| {
             let mut next = saved.clone();
-            next["profiles"]["asr"]["model"] = json!("mock-asr.gguf");
-            next["profiles"]["asr"]["vad_model"] = json!("mock-vad.gguf");
+            next["profiles"]["asr"]["model"] = json!(mock_asr.to_string_lossy());
+            next["profiles"]["asr"]["vad_model"] = json!(mock_vad.to_string_lossy());
             next
         });
         // Trigger core readiness push and wait until core reports transcription_send ready.

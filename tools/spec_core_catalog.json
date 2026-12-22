@@ -4690,6 +4690,7 @@
       "key": "HOTKEYS",
       "kind": "immediate",
       "default": {
+        "stop_all": null,
         "open_quick_chat": null,
         "toggle_vrct_visibility": null,
         "toggle_translation": null,
@@ -4990,7 +4991,7 @@
     },
     {
       "key": "AUTH_KEYS",
-      "kind": "saved",
+      "kind": "credential",
       "default": {
         "DeepL_API": null,
         "Plamo_API": null,
@@ -5015,7 +5016,7 @@
     },
     {
       "key": "PAPAGO_CLIENT_ID",
-      "kind": "saved",
+      "kind": "credential",
       "default": ""
     },
     {
@@ -5025,7 +5026,7 @@
     },
     {
       "key": "TRANSCRIPTION_AUTH_KEYS",
-      "kind": "saved",
+      "kind": "credential",
       "default": {
         "Groq_Whisper": null,
         "OpenAI_Whisper": null,
@@ -5427,7 +5428,7 @@
     {
       "key": "SEND_MESSAGE_TO_VRC",
       "kind": "saved",
-      "default": true
+      "default": false
     },
     {
       "key": "ROUTE_SWITCHES",
@@ -5613,7 +5614,7 @@
     },
     {
       "key": "MANAGED_ROUTE_RENAME_NOTICE_PENDING",
-      "kind": "saved",
+      "kind": "immediate",
       "default": false
     },
     {
@@ -5625,6 +5626,16 @@
       "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "WORKFLOW_CARD_DISMISSED",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "WORKFLOW_SIDEBAR_COLLAPSED",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SELECTED_PLAMO_MODEL",

@@ -124,6 +124,9 @@ pub struct Found {
 /// What the host is to do after a frame of the setup.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
+    /// Show the dismissed workflow card only on explicit request.
+    pub restore_setup_card: bool,
+    pub create_workflow: bool,
     /// Open this page: the setup was closed for it.
     pub open_page: Option<PageId>,
     /// Open the virtual microphone's guide: the setup was closed for it.
@@ -310,7 +313,7 @@ impl FirstRun {
                 Step::Prepare => self.show_prepare(ui, theme, link, progress, &mut outcome, &mut close),
             });
         });
-        if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
+        if close || outcome.restore_setup_card || outcome.open_page.is_some() || outcome.open_virtual_mic_guide || outcome.open_control_panel {
             self.returning = outcome.open_page.is_some() || outcome.open_virtual_mic_guide;
             self.close();
             ui.close_dialog(SETUP_DIALOG);
@@ -325,9 +328,17 @@ impl FirstRun {
         ui.text(tr!(text::uses::HEADING)).text_size(theme.typography.subheading);
         ui.text(tr!(text::uses::LEAD)).text_size(small);
 
+        // The host saves card visibility locally, even without a core link.
+        if config.read(keys::WORKFLOW_CARD_DISMISSED) {
+            outcome.restore_setup_card = ui
+                .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
+                .outline()
+                .clicked();
+        }
+
+        let ready = link.is_some_and(CoreLink::is_ready);
         // The language of the screen, in each language's own name: the label is in both on
         // purpose, so that it is found whichever language the screen is in.
-        let ready = link.is_some_and(CoreLink::is_ready);
         let saved: String = config.read(keys::UI_LANGUAGE);
         let mut language = saved.clone();
         // i18n-exempt: the label stands in both languages, as in the shipping app
@@ -458,6 +469,16 @@ impl FirstRun {
         let small = theme.typography.description;
         let mut first_focus: Option<cpui::Response> = None;
 
+        if !progress.original_captions {
+            let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).primary().response();
+            first_focus = Some(create);
+            if create.clicked() {
+                outcome.create_workflow = true;
+                *close = true;
+            }
+            ui.text(tr!(astarot_i18n::keys::node_graph::TEMPLATE_HINT)).w_fill().text_size(small);
+        }
+
         // Overall progress summary.
         let progress_tone = if progress.readiness_status == StepStatus::Failed {
             ReadoutTone::Failed
@@ -532,14 +553,16 @@ impl FirstRun {
         }
 
         // Step 3: VRChat integration (existing 5 s Presence check, never mixed into feature_readiness).
-        let vrchat = progress.step(SetupStepId::Vrchat);
-        step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
-        if let StepDetail::Vrchat { presence } = vrchat.detail {
-            status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
-            let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
-            first_focus.get_or_insert(open_vrchat);
-            if open_vrchat.clicked() {
-                outcome.open_page = Some(PageId::Vrchat);
+        if !progress.original_captions {
+            let vrchat = progress.step(SetupStepId::Vrchat);
+            step_heading(ui, theme, &tr!(own_text::STEP_VRCHAT).to_string(), vrchat.status);
+            if let StepDetail::Vrchat { presence } = vrchat.detail {
+                status_readout(ui, theme, presence.tone(), &format!("{}: {}", tr!(text::found::VRCHAT), presence.words()));
+                let open_vrchat = open_page_button(ui, PageId::Vrchat, None);
+                first_focus.get_or_insert(open_vrchat);
+                if open_vrchat.clicked() {
+                    outcome.open_page = Some(PageId::Vrchat);
+                }
             }
         }
 
@@ -593,7 +616,7 @@ impl FirstRun {
     }
 }
 
-fn step_status_label(status: StepStatus) -> String {
+pub(crate) fn step_status_label(status: StepStatus) -> String {
     match status {
         StepStatus::Ready => tr!(own_text::STATE_READY).to_string(),
         StepStatus::NeedsSetup => tr!(own_text::STATE_NEEDS_SETUP).to_string(),
@@ -638,7 +661,7 @@ fn feature_action_label(feature: Feature) -> Option<String> {
     }
 }
 
-fn feature_status_words(item: &FeatureProgress) -> Option<String> {
+pub(crate) fn feature_status_words(item: &FeatureProgress) -> Option<String> {
     match item.status {
         StepStatus::Ready => Some(safeguard::NO_BLOCK.to_string()),
         StepStatus::Waiting => item.block.as_ref().map(short_block_reason),
@@ -729,6 +752,27 @@ pub(crate) fn wrapped_checkbox(ui: &mut Ui<'_>, theme: &SegalTheme, checked: &mu
 mod tests {
     use super::*;
     use crate::setup_progress::{ReadinessSource, SetupInputs, evaluate};
+
+    #[test]
+    fn a_long_consent_reserves_multiple_lines_without_ticking_the_box() {
+        struct Review(SegalTheme, bool, f32);
+        impl cpui::App for Review {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let (_, row) = ui.column().w(300.).children_with_response(|ui| {
+                    wrapped_checkbox(ui, &self.0, &mut self.1, "I have checked the download size and accept the license terms for this model.", false);
+                });
+                self.2 = row.rect().h;
+            }
+        }
+        let mut app = Review(SegalTheme::dark_studio().with_ui_scaling(200), false, 0.);
+        let mut ctx = cpui::Context::new(app.0.to_cpui_theme());
+        let mut target = cpui::Offscreen::new(320., 500., 1.).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.2 > 2. * app.0.typography.body, "consent height={}", app.2);
+        assert!(!app.1);
+    }
 
     #[test]
     fn feature_status_words_reflect_core_readiness_states() {

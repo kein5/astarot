@@ -426,13 +426,8 @@ impl Telemetry {
         pressed
     }
 
-    /// Draws the setting's row content: the switch, the note while the notice is unanswered,
-    /// and what gets sent. `placed` is told of the switch right after it is declared, while
-    /// it can be pressed: its host makes it a stop of Tab and what a search result leads to.
-    /// The switch carries `description` for assistive technology: what its row says of it, the
-    /// sentence of what is sent, then the details ([`segal_cpui::lead_description`]).
-    /// Returns whether the switch has the keyboard.
-    pub fn show_setting(
+    /// Draws the switch of the usage-data setting row. Returns whether the switch has focus.
+    pub fn show_setting_switch(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
@@ -442,24 +437,49 @@ impl Telemetry {
     ) -> bool {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
         let state = self.state.unwrap_or_default();
+        let mut shown = state.shown();
+        let disabled = self.state.is_none() || self.is_answering() || link.is_none();
+        let switch = scaled_switch(
+            ui,
+            theme,
+            &mut shown,
+            "",
+            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true },
+        );
+        if !disabled {
+            placed(ui, &switch);
+        }
+        if switch.changed()
+            && let Some(link) = link
+        {
+            self.toggle_setting(link);
+        }
+        switch.focused()
+    }
+
+    /// Draws the full-width note and payload fold underneath the usage-data switch row.
+    pub fn show_setting_details(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) {
+        let state = self.state.unwrap_or_default();
+        if state.pending {
+            status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
+        }
+        self.show_contents(ui, theme, link, true);
+    }
+
+    /// Draws the setting's row content: the switch, the note while the notice is unanswered,
+    /// and what gets sent.
+    pub fn show_setting(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        description: &str,
+        placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
+    ) -> bool {
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let mut shown = state.shown();
-            let disabled = self.state.is_none() || self.is_answering() || link.is_none();
-            let switch = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(description), ..SwitchOptions::default() });
-            if !disabled {
-                placed(ui, &switch);
-            }
-            focused = switch.focused();
-            if switch.changed()
-                && let Some(link) = link
-            {
-                self.toggle_setting(link);
-            }
-            if state.pending {
-                status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
-            }
-            self.show_contents(ui, theme, link, true);
+            focused = self.show_setting_switch(ui, theme, link, description, placed);
+            self.show_setting_details(ui, theme, link);
         });
         focused
     }

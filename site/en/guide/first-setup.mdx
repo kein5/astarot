@@ -2,6 +2,8 @@
 
 In 0.10.0, select “Back to setup” after visiting a feature page to check what still needs attention. “End setup guide” closes the guide. It does not turn on any features.
 
+In 0.10.0, a new install starts with "Send message to VRChat" off. Turn it on under Settings → "VRChat" before you send your first message to the chatbox. If you used an earlier version, the setting stays as you had it.
+
 This page sets up translating text and sending it to the VRChat chatbox. Set up speech or captions afterwards, following the page for each feature.
 
 ## Set up 0.9.0
@@ -89,7 +91,7 @@ Do this before you use a voice feature (captions, text to speech, the voice chan
 
 "Auto select" follows the default microphone. On Windows, automatic speaker selection can also follow the output that is playing sound.
 
-If a microphone you chose disconnects, ASTAROT keeps your choice and stops using that input. In Settings → Device, select the microphone again or turn on Auto select. On Linux, you may need to select it again after PipeWire restarts.
+If a microphone you chose disconnects or cannot be uniquely identified, ASTAROT keeps your choice and stops using that input. Reconnect the microphone, choose another one in Settings → Device, or turn on Auto select. Reconnecting does not resume capture on its own, so turn the feature you were using back on after you reconnect. On Linux, ASTAROT keeps your choice by its PipeWire device name across restarts and locks onto the active endpoint while recording without switching to another input.
 
 ## 6. Show the features you use
 

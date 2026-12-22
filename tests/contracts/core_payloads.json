@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-12-18.1",
+      "catalog_version": "2026-12-20.1",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -290,7 +290,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-0.6b",
@@ -476,7 +476,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-0.6b",
@@ -630,7 +630,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-0.6b",
@@ -784,7 +784,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-0.6b",
@@ -908,7 +908,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-1.7b",
@@ -1032,7 +1032,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-1.7b",
@@ -1156,7 +1156,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-1.7b",
@@ -1280,7 +1280,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "qwen3-asr-1.7b",
@@ -1377,7 +1377,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "reazonspeech-v2",
@@ -1450,7 +1450,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "reazonspeech-v2",
@@ -1518,7 +1518,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "reazonspeech-v2",
@@ -1586,7 +1586,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "reazonspeech-v2",
@@ -1654,7 +1654,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "reazonspeech-v2",
@@ -1722,7 +1722,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "kanaria-v1.0",
@@ -1790,7 +1790,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "kanaria-v1.0",
@@ -1858,7 +1858,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "kanaria-v1.0",
@@ -1926,7 +1926,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "kanaria-v1.0",
@@ -1994,7 +1994,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "kanaria-v1.0",
@@ -2060,7 +2060,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja",
@@ -2126,7 +2126,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja",
@@ -2192,7 +2192,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja",
@@ -2258,7 +2258,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja",
@@ -2324,7 +2324,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja",
@@ -2390,7 +2390,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
@@ -2458,7 +2458,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
@@ -2524,7 +2524,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
@@ -2590,7 +2590,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
@@ -2656,7 +2656,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
@@ -2756,7 +2756,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt-0.6b-v3",
@@ -2890,7 +2890,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt-0.6b-v3",
@@ -3014,7 +3014,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt-0.6b-v3",
@@ -3138,7 +3138,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt-0.6b-v3",
@@ -3262,7 +3262,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "parakeet-tdt-0.6b-v3",
@@ -3352,7 +3352,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "haas-ja-v1.0",
@@ -3418,7 +3418,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "haas-ja-v1.0",
@@ -3484,7 +3484,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "haas-ja-v1.0",
@@ -3550,7 +3550,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "haas-ja-v1.0",
@@ -3616,7 +3616,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "haas-ja-v1.0",
@@ -3635,6 +3635,336 @@
           },
           "sources": [
             "https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF/tree/6b965d5007ba780585de51549d57a8c1c0d67c7e"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "haas-ja-v15-q8",
+          "target": "asr",
+          "name": "Haas-ja v1.5 · Q8_0",
+          "provider": "Third Intelligence (third-intelligence/Haas-ja-v1.5) / sakasegawa",
+          "repo": "sakasegawa/Haas-ja-v1.5-GGUF",
+          "revision": "ddee7137f2df76c246607664c136d2a29aba30a2",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/README.md",
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/LICENSE"
+          ],
+          "notice": "haas_15",
+          "artifacts": [
+            {
+              "filename": "Haas-629M-ja-v1.5-Q8_0.gguf",
+              "size": 683840800,
+              "sha256": "33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 683840800,
+          "destination": "<state>/downloaded_models/haas-ja-v15-q8/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "haas-ja-v1.5",
+            "label": "Haas-ja v1.5",
+            "type": "q8_0",
+            "default": true,
+            "languages": [
+              "ja"
+            ],
+            "detects": false,
+            "start": [],
+            "version": "0.20.0"
+          },
+          "profile": {
+            "name": "haas-ja-v1.5",
+            "summary": "haas_15",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 848256041,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "practical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "haas-ja-v15-f16",
+          "target": "asr",
+          "name": "Haas-ja v1.5 · F16",
+          "provider": "Third Intelligence (third-intelligence/Haas-ja-v1.5) / sakasegawa",
+          "repo": "sakasegawa/Haas-ja-v1.5-GGUF",
+          "revision": "ddee7137f2df76c246607664c136d2a29aba30a2",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/README.md",
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/LICENSE"
+          ],
+          "notice": "haas_15",
+          "artifacts": [
+            {
+              "filename": "Haas-629M-ja-v1.5-F16.gguf",
+              "size": 1260588160,
+              "sha256": "e3adf01d1a4619926c7c6c05f0dcee2d8eed9019a18b732becb9033784c33661",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1260588160,
+          "destination": "<state>/downloaded_models/haas-ja-v15-f16/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "haas-ja-v1.5",
+            "label": "Haas-ja v1.5",
+            "type": "f16",
+            "default": false,
+            "languages": [
+              "ja"
+            ],
+            "detects": false,
+            "start": [],
+            "version": "0.20.0"
+          },
+          "profile": {
+            "name": "haas-ja-v1.5",
+            "summary": "haas_15",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1417339208,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "practical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "haas-ja-v15-q6",
+          "target": "asr",
+          "name": "Haas-ja v1.5 · Q6_K",
+          "provider": "Third Intelligence (third-intelligence/Haas-ja-v1.5) / sakasegawa",
+          "repo": "sakasegawa/Haas-ja-v1.5-GGUF",
+          "revision": "ddee7137f2df76c246607664c136d2a29aba30a2",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/README.md",
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/LICENSE"
+          ],
+          "notice": "haas_15",
+          "artifacts": [
+            {
+              "filename": "Haas-629M-ja-v1.5-Q6_K.gguf",
+              "size": 536358176,
+              "sha256": "46d3563d5903d2fde20454fd3d61c630a9a45c5e682636fd55738da96c2dfca2",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 536358176,
+          "destination": "<state>/downloaded_models/haas-ja-v15-q6/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "haas-ja-v1.5",
+            "label": "Haas-ja v1.5",
+            "type": "q6_k",
+            "default": false,
+            "languages": [
+              "ja"
+            ],
+            "detects": false,
+            "start": [],
+            "version": "0.20.0"
+          },
+          "profile": {
+            "name": "haas-ja-v1.5",
+            "summary": "haas_15",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 687194767,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "practical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "haas-ja-v15-q5",
+          "target": "asr",
+          "name": "Haas-ja v1.5 · Q5_K",
+          "provider": "Third Intelligence (third-intelligence/Haas-ja-v1.5) / sakasegawa",
+          "repo": "sakasegawa/Haas-ja-v1.5-GGUF",
+          "revision": "ddee7137f2df76c246607664c136d2a29aba30a2",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/README.md",
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/LICENSE"
+          ],
+          "notice": "haas_15",
+          "artifacts": [
+            {
+              "filename": "Haas-629M-ja-v1.5-Q5_K.gguf",
+              "size": 455480608,
+              "sha256": "dcf8e22a351ea156bb48109c22c36e8f1b8c35c5669c5a3841679286b47e457d",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 455480608,
+          "destination": "<state>/downloaded_models/haas-ja-v15-q5/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "haas-ja-v1.5",
+            "label": "Haas-ja v1.5",
+            "type": "q5_k",
+            "default": false,
+            "languages": [
+              "ja"
+            ],
+            "detects": false,
+            "start": [],
+            "version": "0.20.0"
+          },
+          "profile": {
+            "name": "haas-ja-v1.5",
+            "summary": "haas_15",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 612032840,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "practical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "haas-ja-v15-q4",
+          "target": "asr",
+          "name": "Haas-ja v1.5 · Q4_K",
+          "provider": "Third Intelligence (third-intelligence/Haas-ja-v1.5) / sakasegawa",
+          "repo": "sakasegawa/Haas-ja-v1.5-GGUF",
+          "revision": "ddee7137f2df76c246607664c136d2a29aba30a2",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/README.md",
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/blob/ddee7137f2df76c246607664c136d2a29aba30a2/LICENSE"
+          ],
+          "notice": "haas_15",
+          "artifacts": [
+            {
+              "filename": "Haas-629M-ja-v1.5-Q4_K.gguf",
+              "size": 379360544,
+              "sha256": "7b3070e07c37450d1d66a9bf90d7edb7d753e653aa2f40038f57bb9fed594daf",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 379360544,
+          "destination": "<state>/downloaded_models/haas-ja-v15-q4/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "haas-ja-v1.5",
+            "label": "Haas-ja v1.5",
+            "type": "q4_k",
+            "default": false,
+            "languages": [
+              "ja"
+            ],
+            "detects": false,
+            "start": [],
+            "version": "0.20.0"
+          },
+          "profile": {
+            "name": "haas-ja-v1.5",
+            "summary": "haas_15",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 536870912,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "practical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/ddee7137f2df76c246607664c136d2a29aba30a2"
           ],
           "restrictions": []
         },
@@ -3721,7 +4051,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "nemotron-3.5-transcribe",
@@ -3865,7 +4195,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "nemotron-3.5-transcribe",
@@ -4009,7 +4339,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "nemotron-3.5-transcribe",
@@ -4127,7 +4457,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0",
@@ -4219,7 +4549,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0",
@@ -4311,7 +4641,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0",
@@ -4403,7 +4733,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0",
@@ -4495,7 +4825,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0",
@@ -4587,7 +4917,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0-nano",
@@ -4679,7 +5009,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0-nano",
@@ -4771,7 +5101,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0-nano",
@@ -4863,7 +5193,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0-nano",
@@ -4955,7 +5285,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.19.0"
+            "version": "0.20.0"
           },
           "profile": {
             "name": "cohere-transcribe-2.0-nano",
@@ -9064,9 +9394,8 @@
         "outputs": [
           {
             "id": "chatbox",
-            "on": true,
-            "reason": null,
-            "content": "original"
+            "on": false,
+            "reason": "vrchat_off"
           },
           {
             "id": "speech",
@@ -9115,9 +9444,8 @@
         "outputs": [
           {
             "id": "chatbox",
-            "on": true,
-            "reason": null,
-            "content": "original"
+            "on": false,
+            "reason": "vrchat_off"
           },
           {
             "id": "speech",
@@ -9811,6 +10139,7 @@
       "tooltip_epoch": 0
     },
     "/get/data/hotkeys": {
+      "stop_all": null,
       "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,
@@ -9834,6 +10163,7 @@
       "saved_phrase_8": null
     },
     "/set/data/hotkeys": {
+      "stop_all": null,
       "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,

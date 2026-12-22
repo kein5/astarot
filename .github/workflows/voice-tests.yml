@@ -44,7 +44,7 @@ jobs:
       # Cocogitto too: the tooling scope runs tools/changelog.py against real commits. Biome: the
       # ui scope lints and checks the format of JavaScript tools. Rust runs both text gates and,
       # on Linux, the voice gate helper's test on a private PipeWire graph (below).
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
           install_args: python uv cocogitto biome rust
@@ -120,7 +120,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
           install_args: rust python cargo-nextest
@@ -211,7 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
           install_args: rust
@@ -250,7 +250,12 @@ jobs:
   # of #871), in this job's summary. It is reported, never held to a threshold: the job never
   # fails the workflow, also when a crate cannot be measured. audio-routing builds against
   # libpipewire, so the same PipeWire as headless's is prepared first.
+  # Measure only on pushes to main to free up runners for tests. If coverage drops
+  # become a problem, bring this job back to pull requests with a threshold.
   rust-coverage:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
@@ -258,7 +263,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
           install_args: python rust cargo:cargo-llvm-cov

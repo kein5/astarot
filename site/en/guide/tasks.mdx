@@ -6,6 +6,12 @@ Each section names what you need and the main steps. The full steps are on the l
 
 <PageToc />
 
+## Adjust the graph
+
+Right-click a workflow or focus its name and press Shift+F10 to open its actions. Use the bottom slider to zoom. The reset button returns to 100%. Open the bell to search recent notifications and stop results. The app keeps up to 32 history entries in memory until you quit. Press Esc to return to the bell.
+
+Drag the right edge of a node to change its width. Press Esc to cancel. With the node focused, press Shift+Left or Shift+Right to resize it or Shift+Down to reset its width. Hover over an abbreviated name or focus it to read the full name.
+
 ## Send translated text to the VRChat chatbox
 
 <Needs>You need: VRChat's OSC, and a translation model or API</Needs>
@@ -101,9 +107,13 @@ See [Inputs and outputs](../features/io-flow).
 
 ## Stop speech or voice at once
 
+In the workflow editor, "Stop all" also cancels downloads and disconnects services. External servers keep running. You can assign a hotkey to "Stop all". It has no shortcut by default.
+
+When you open an older workflow, check Chatbox and Talk AI. If a node has no current consent record, it opens turned off. Review what it shares before turning it on again.
+
 - "Stop speech" stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
 - Select "Mute ASTAROT's audio output". On Windows this stops speech, the changed voice and Talk AI answers on every output. Even the default speakers require confirmation each time. Screen sharing is unavailable in that conversation. On Linux this stops speech and answers on outputs that require sharing consent. It also stops the changed voice on the managed virtual microphone.
 
-Both are always at the top of the main screen. "Stop speech" looks unavailable while there is nothing to stop. Both can have hotkeys.
+When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. You can assign a hotkey to each action.
 
 See [Text to speech (TTS)](../features/tts) and [Quick Chat and hotkeys](../features/quick-chat).

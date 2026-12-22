@@ -98,9 +98,9 @@ fn refused(ui: &Ui, endpoint: &str, data: Value) -> (String, Value) {
 #[test]
 fn typing_reaches_vrchat_and_turning_sending_off_ends_it() {
     let (socket, port) = vrchat();
-    // The real link of the adapters crate.
+    // The real link of the adapters crate. The user has turned sending to VRChat on.
     let ui = Ui::with(Setup {
-        saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port })),
+        saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port, "SEND_MESSAGE_TO_VRC": true })),
         services: Setup::default().services.with(|s| s.adapters.osc = Services::default().adapters.osc),
         ..Setup::default()
     });
@@ -154,7 +154,7 @@ fn oscquery_turned_off_starts_nothing_and_messages_still_go_out() {
     // #559: the user turned OSCQuery off. VRChat is on this PC, but nothing receives, advertises
     // or browses; mute sync cannot run and VRChat's presence is unknown.
     let (socket, port) = local_vrchat();
-    let run = start(json!({ "OSC_PORT": port, "OSC_QUERY": false }), false);
+    let run = start(json!({ "OSC_PORT": port, "OSC_QUERY": false, "SEND_MESSAGE_TO_VRC": true }), false);
     let ui = &run.ui;
     assert_eq!(ui.ready()["/get/data/osc_query"], false);
     // A choice made in the settings: no warning at start-up with nothing stopped.
@@ -470,4 +470,54 @@ fn shutdown_stops_osc_and_a_late_receive_start_changes_nothing() {
     assert_eq!(run.mic.held.lock().unwrap().len(), heard);
     assert_eq!(ui.saved()["VRC_MIC_MUTE_SYNC"], true);
     run.ui.stop();
+}
+
+#[test]
+fn workflow_reopen_never_reuses_a_stopped_sender_or_publishes_a_rejected_activation() {
+    use astarot_core::controller::{Core, messages::plan::workflow::StopState};
+    let (open, opened) = factory(false);
+    let invalidate = Arc::new(Mutex::new(None::<std::sync::Weak<Core>>));
+    let during_open = invalidate.clone();
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = Arc::new(move |ip, port| {
+            let osc = open(ip, port)?;
+            if let Some(core) = during_open.lock().unwrap().take().and_then(|weak| weak.upgrade()) {
+                core.revoke_delivery();
+            }
+            Ok(osc)
+        });
+    });
+    let ui = Ui::with(Setup { saved: Some(json!({"SEND_MESSAGE_TO_VRC":true,"OSC_QUERY":false})), services, ..Setup::default() });
+    ui.ready();
+    let core = ui.backend.core();
+    let mut plan = core.default_project();
+    plan.name = "Approved".into();
+    plan.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
+    let saved = core.save_project(plan).unwrap();
+    let first = opened.last();
+    first.fail_stop.store(true, Ordering::SeqCst);
+    let mut report = core.stop_workflow_resources();
+    assert_eq!(report.connections, StopState::Unconfirmed);
+    assert!(!core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    assert!(Arc::ptr_eq(&first, &opened.last()));
+    first.fail_stop.store(false, Ordering::SeqCst);
+    assert!(!core.activate_workflow(saved.clone(), core.delivery_epoch().wrapping_sub(1)));
+    assert!(Arc::ptr_eq(&first, &opened.last()));
+    *invalidate.lock().unwrap() = Some(Arc::downgrade(core));
+    assert!(!core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    assert!(first.stopped.load(Ordering::SeqCst));
+    let rejected = opened.last();
+    assert!(!Arc::ptr_eq(&first, &rejected));
+    assert!(core.active_project().is_none());
+    assert!(core.activate_workflow(saved, core.revoke_delivery()));
+    assert!(!Arc::ptr_eq(&rejected, &opened.last()));
+    report.connections = StopState::Stopped;
+    core.recheck_workflow_stop(core.workflow_stop_targets(None), &mut report);
+    assert_ne!(report.connections, StopState::Stopped);
+    let live = opened.last();
+    assert!(!live.stopped.load(Ordering::SeqCst));
+    core.revoke_delivery();
+    assert_eq!(core.stop_workflow_resources().connections, StopState::Stopped);
+    assert!(live.stopped.load(Ordering::SeqCst));
+    ui.stop();
 }

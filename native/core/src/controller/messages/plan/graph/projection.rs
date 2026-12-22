@@ -168,9 +168,24 @@ impl Project {
     }
 
     pub(super) fn edit(&mut self, op: Edit) -> Result<()> {
-        match op {
-            Edit::Set { key, value } => self.parameter(&key, &value),
-            Edit::Connect { from, to, on } => self.connection(&from, &to, on),
+        let mut candidate = self.clone();
+        let requested_routes = match &op {
+            Edit::Set { key, value } if key.starts_with("route.") && key.ends_with(".on") => {
+                let parts: Vec<_> = key.split('.').collect();
+                (parts.len() == 3)
+                    .then(|| value.parse::<bool>().ok().map(|v| (parts[1].to_owned(), v)))
+                    .flatten()
+            }
+            Edit::Connect { from, to, on } if !to.contains("file.") => {
+                let src = from.strip_prefix("in.").unwrap_or(from).split_once(':').map(|(s, _)| s);
+                let dst = to.strip_prefix("out.").unwrap_or(to).split_once(':').map(|(s, _)| s);
+                src.zip(dst).map(|(s, d)| (format!("{s}_{d}"), *on))
+            }
+            _ => None,
+        };
+        let result = match op {
+            Edit::Set { key, value } => candidate.parameter(&key, &value),
+            Edit::Connect { from, to, on } => candidate.connection(&from, &to, on),
             Edit::Add { kind, id, source } => {
                 let fmt = kind.strip_prefix("file.").ok_or(UnsupportedInSchema)?;
                 let inferred = id
@@ -182,16 +197,37 @@ impl Project {
                 if id.as_ref().is_some_and(|id| *id != format!("out.file.{source}.{fmt}")) {
                     return Err(UnsupportedInSchema);
                 }
-                self.file_edge(source, fmt, true)
+                candidate.file_edge(source, fmt, true)
             }
             Edit::Remove { id } => {
                 let (source, fmt) = id
                     .strip_prefix("out.file.")
                     .and_then(|s| s.split_once('.'))
                     .ok_or(UnsupportedInSchema)?;
-                self.file_edge(source, fmt, false)
+                candidate.file_edge(source, fmt, false)
             }
+        };
+        result?;
+        if let Some((ref rid, true)) = requested_routes
+            && self.needs_chatbox_consent(rid)
+        {
+            return Err(invalid("Confirm Chatbox in the workflow editor before enabling this route."));
         }
+        let requested_files = candidate.files;
+        candidate.sync_graph();
+        if candidate.files != requested_files {
+            return Err(UnsupportedInSchema);
+        }
+        if let Some((ref rid, want_on)) = requested_routes
+            && candidate.routes.get(rid).on != want_on
+        {
+            return Err(UnsupportedInSchema);
+        }
+        if candidate.graph.validate().is_err() || !candidate.is_runtime_in_sync_with_graph() {
+            return Err(UnsupportedInSchema);
+        }
+        *self = candidate;
+        Ok(())
     }
 }
 
@@ -208,7 +244,9 @@ impl Graph {
             engines: TabEngines::from_stored(&tx["engines"]),
             routes: RouteSwitches::default(),
             files: [0; 4],
+            graph: super::super::free_graph::FreeGraph::default(),
             unresolved: vec![],
+            config_summary: Box::default(),
         };
         for (i, id) in ROUTE_IDS.iter().enumerate() {
             let route = project.routes.get_mut(id).unwrap();
@@ -233,6 +271,12 @@ impl Graph {
         if project.graph() != self {
             return Err(invalid("expected canonical nodes and directed edges"));
         }
+        project.graph = super::super::free_graph::FreeGraph::canonical(
+            &project.routes,
+            &project.tab,
+            project.files,
+            &std::collections::HashMap::new(),
+        );
         project.checked()
     }
 }

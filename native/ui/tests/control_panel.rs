@@ -34,6 +34,7 @@ struct Host {
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
     switch_refusal: Option<String>,
+    switch_refusal_page: Option<PageId>,
     message: Option<MessageView<'static>>,
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
@@ -59,6 +60,7 @@ impl App for Host {
                 switches: &self.switches,
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
+                switch_refusal_page: self.switch_refusal_page,
                 message: self.message,
                 languages: self.languages.as_ref(),
                 language_refusal: None,
@@ -99,6 +101,7 @@ impl Stage {
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
+            switch_refusal_page: None,
             message: None,
             quick: None,
             languages: None,
@@ -291,11 +294,17 @@ fn stop_asks_for_nothing_while_there_is_nothing_to_stop_and_says_when_it_can_be_
     assert_eq!(stage.take_asked(), [], "a press with nothing to stop asks for nothing");
 }
 
-/// How far the words of a button lean to red at their reddest: the failed color's red over its
-/// blue, nothing in white.
-fn reddest(stage: &Stage, button: Rect) -> i32 {
+/// CPUI blends glyphs in linear light. Measure the red over blue relative to the
+/// surface in that space, since half opacity does not halve the encoded sRGB bytes.
+fn reddest(stage: &Stage, button: Rect) -> f32 {
     let words = Rect::new(button.x + 4.0, button.y + 4.0, button.w - 8.0, button.h - 8.0);
-    stage.pixels_in(words).iter().map(|[red, _, blue]| i32::from(*red) - i32::from(*blue)).max().expect("the words")
+    let linear = |byte: u8| {
+        let v = f32::from(byte) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let red_over_blue = |[r, _, b]: [u8; 3]| linear(r) - linear(b);
+    let surface = red_over_blue(channels(stage.app.theme.palette.surface));
+    stage.pixels_in(words).into_iter().map(red_over_blue).reduce(f32::max).expect("the words") - surface
 }
 
 #[test]
@@ -309,7 +318,7 @@ fn stop_is_red_words_on_no_fill_while_there_is_something_to_stop() {
     let body = Rect::new(stop.x + 3.0, stop.y + stop.h / 2.0 - 1.0, 2.0, 2.0);
     assert!(stage.pixels_in(body).iter().all(|&px| px == channels(p.surface)), "{:?}", stage.pixels_in(body));
     let lean = reddest(&stage, stop);
-    assert!(lean > 30, "the words are in the failed color ({lean})");
+    assert!(lean > 0.1, "the words are in the failed color ({lean})");
 }
 
 #[test]
@@ -326,7 +335,7 @@ fn stop_is_red_words_at_half_strength_while_a_press_would_do_nothing() {
     for (what, voice) in [("nothing to stop", VoiceState::default()), ("stopping", stopping)] {
         let stage = Stage::new(voice);
         let lean = reddest(&stage, stage.rect(Role::Button, &stop_name()));
-        assert!(lean > 10 && lean * 3 < full * 2, "{what}: the words lean to red at half strength ({lean}, {full} at full)");
+        assert!((0.4..=0.6).contains(&(lean / full)), "{what}: the words lean to red at half strength ({lean}, {full} at full)");
     }
 }
 
@@ -1192,6 +1201,7 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
             switches: six(),
             explained: None,
             switch_refusal: None,
+            switch_refusal_page: None,
             message: Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None }),
             quick: None,
             languages: None,
@@ -1387,7 +1397,7 @@ fn plan_stage(width: f32, height: f32) -> Stage {
     stage.app.switches = six();
     let mut flow = IoFlow::new().view();
     flow.projects = Some(Projects { default: Project::from_config(&config), active: None, saved: vec![],
-        forecast: vec![], saving: None, file_updates: vec![], warning_ids: vec![], incomplete: false, epoch: 0, setup: vec![], problems: vec![], preview: None, prepared: None, recording: false, busy: false, notice: None });
+        forecast: vec![], saving: None, file_updates: vec![], warning_ids: vec![], incomplete: false, epoch: 0, setup: vec![], problems: vec![], preview: None, prepared: None, recording: false, busy: false, stopping: false, last_stop: None, notice: None });
     stage.app.flow = Some(flow);
     stage.frames(3);
     stage
@@ -1411,8 +1421,15 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.ctx.input.preedit.clear();
     stage.ctx.input.text.push_str("日本語の長い会話用の計画");
     stage.frames(3);
+    use astarot_i18n::keys::node_graph::stage2 as consent;
     stage.tab_to(Role::Switch, &words::MIC_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::MIC_EDGE.to_string()).toggled(), Some(Toggled::False));
     stage.key(Key::Space);
+    assert!(stage.node(Role::Button, &consent::CONSENT_CONFIRM.to_string()).is_disabled());
+    stage.key(Key::Escape);
+    assert!(stage.take_asked().is_empty());
+    stage.tab_to(Role::Switch, &words::MIC_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::MIC_EDGE.to_string()).toggled(), Some(Toggled::False));
     let label = astarot_i18n::tr!(words::FILE_LABEL, source = words::FILE_MIC.to_string(), format = words::FILE_TXT.to_string())
         .to_string();
     stage.tab_to(Role::Switch, &label);
@@ -1457,6 +1474,66 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.tab_to(Role::Button, &words::FILE_ACK.to_string());
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Acknowledge(vec![1, 3]))]);
+}
+
+#[test]
+fn copied_plan_enables_only_the_requested_chatbox_route_after_keyboard_consent() {
+    use astarot_i18n::keys::{io_flow as words, node_graph::stage2 as consent};
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = plan_stage(300., 560.);
+    stage.tab_to(Role::Button, &words::OPEN.to_string());
+    stage.key(Key::Space);
+    stage.tab_to(Role::Button, &words::DUPLICATE.to_string());
+    stage.key(Key::Space);
+    stage.tab_to(Role::TextInput, &words::PLAN_NAME.to_string());
+    stage.tab_to(Role::Switch, &words::CHAT_EDGE.to_string());
+    stage.key(Key::Space);
+    for label in [consent::CONSENT_CHATBOX_C1, consent::CONSENT_CHATBOX_C2, consent::CONSENT_CHATBOX_C3] {
+        let rect = stage.rect(Role::CheckBox, &label.to_string());
+        assert!(rect.x >= 0. && rect.x + rect.w <= 300., "{rect:?}");
+        stage.tab_to(Role::CheckBox, &label.to_string());
+        stage.key(Key::Space);
+    }
+    assert!(stage.find(Role::Button, &words::STOP_ALL.to_string()).is_some());
+    stage.tab_to(Role::Button, &consent::CONSENT_CONFIRM.to_string());
+    let rect = stage.rect(Role::Button, &consent::CONSENT_CONFIRM.to_string());
+    assert!(rect.x >= 0. && rect.x + rect.w <= 300. && rect.y >= 0. && rect.y + rect.h <= 560., "{rect:?}");
+    stage.key(Key::Space);
+    stage.tab_to(Role::Switch, &words::CHAT_EDGE.to_string());
+    assert_eq!(stage.node(Role::Switch, &words::CHAT_EDGE.to_string()).toggled(), Some(Toggled::True));
+    stage.tab_to(Role::Switch, &words::OCR_EDGE.to_string());
+    stage.tab_to(Role::Button, &words::SAVE_PLAN.to_string());
+    stage.key(Key::Space);
+    let asked = stage.take_asked();
+    let [PanelAction::SaveProject(copy)] = asked.as_slice() else { panic!("{asked:?}") };
+    assert!(copy.routes.get("chat_chatbox").on);
+    assert!(!copy.routes.get("mic_chatbox").on);
+    assert!(copy.graph.nodes.iter().find(|n| n.id == "out.chatbox").unwrap().consent_confirmed());
+    assert!(copy.is_runtime_in_sync_with_graph());
+}
+
+#[test]
+fn switch_refusal_with_page_shows_localized_reason_and_settings_button_in_narrow_panel() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::sized(VoiceState::default(), 300.0, 560.0, 100);
+        stage.app.switches = six();
+        let reason = astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE.to_string();
+        stage.app.switch_refusal = Some(reason.clone());
+        stage.app.switch_refusal_page = Some(PageId::Transcription);
+        stage.frames(3);
+        assert!(stage.says(&reason), "{language}: expected localized refusal");
+        let open_label = astarot_i18n::tr!(
+            main_page_text::feature_settings::OPEN_PAGE,
+            page = PageId::Transcription.label().to_string()
+        )
+        .to_string();
+        stage.tab_to(Role::Button, &open_label);
+        let rect = stage.rect(Role::Button, &open_label);
+        assert!(rect.x >= 0.0 && rect.x + rect.w <= 300.0, "{language}: button clipped horizontally: {rect:?}");
+        stage.key(Key::Space);
+        assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Transcription)]);
+    }
 }
 
 #[test]
@@ -1551,4 +1628,38 @@ fn stop_all_is_idle_only_until_work_starts() {
     stage.app.switches[0].pending = true;
     stage.frames(3);
     assert!(!stage.node(Role::Button, &label).is_disabled());
+}
+
+#[test]
+fn tab_reaches_a_clipped_active_project_in_the_closed_panel_order() {
+    use astarot_i18n::keys::io_flow as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340., 520.);
+    let projects = stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap();
+    let name = "Recording ".repeat(10);
+    projects.active = Some(projects.default.duplicate(name.clone()));
+    stage.frames(4);
+    let full = astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string();
+    stage.tab_to(Role::Label, &full);
+    assert_eq!(stage.tooltip(), Some(full));
+}
+
+#[test]
+fn tab_reaches_the_full_gpu_name_when_the_panel_clips_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let name = format!("{} 42", "Graphics adapter ".repeat(5));
+    let mut flow = IoFlow::new();
+    flow.set_for_test(None, Some(json!({
+        "state": "ready", "age_ms": 100, "gpus": [{
+            "name": name, "total": 8_u64 << 30, "used": 3_u64 << 30,
+            "app": { "speech": 0, "conversion": 0, "other": 0 }
+        }]
+    })), &[]);
+    let mut stage = with_switches(six());
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    stage.tab_to(Role::Button, "Inputs and outputs");
+    stage.key(Key::Space);
+    stage.tab_to(Role::Label, &name);
+    assert_eq!(stage.tooltip(), Some(name));
 }

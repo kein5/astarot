@@ -55,6 +55,8 @@ No check reads most of what a hand-written document or a code comment states, so
 - Do not write in a code comment how far the project's work has got ("not yet", "still", "for now", "まだ"). Such a comment goes out of date when the work moves on. Say what the code does now, and name the issue that tracks the rest. This is about the work, not about the program: "a child process not yet reaped" describes a state of the running code and stays.
 - When a document or a comment names the removed Python backend, write that sentence as where something came from, in the past tense ("ported from the Python backend's `X`"; "由来" in Japanese). Keep it apart from the sentence that says what the code does now, so that a reader does not take a Python name or behavior for one that still exists. A comparison with how a Python library behaves, such as `json.dumps`, describes a format and is not covered.
 
+If a pull request changes `docs/spec/reference/config-keys.md`, explain the intended settings changes in the description. Review the generated diff for unintended changes to keys and defaults before merging.
+
 The rules for the specification in `docs/spec/` are in "Update rules" in `docs/spec/README.md`.
 
 ## Entry points for development and verification

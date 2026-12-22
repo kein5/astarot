@@ -261,6 +261,7 @@ impl Core {
         let Core {
             // A selection and a revocation counter, with no workers of their own.
             delivery: _,
+            plugins: _,
             config,
             // Each line is written as it comes.
             log: _,
@@ -313,6 +314,8 @@ impl Core {
             capacity: _,
             // Counters of the starts under way, each brought back by the start's own guard.
             budget_starts: _,
+            // In-memory history of safe-mode holds observed in this session.
+            safe_mode_holds: _,
             // Dictionaries in memory, made from the settings; nothing runs.
             terms: _,
         } = self;

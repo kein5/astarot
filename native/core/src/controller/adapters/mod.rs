@@ -189,6 +189,7 @@ pub(crate) struct Adapters {
     pub(crate) osc_revision: std::sync::atomic::AtomicU64,
     pub(crate) osc_control: Mutex<()>,
     osc_shutdown: AtomicBool,
+    osc_retiring: AtomicBool,
     /// `_typing_lock` with `_typing_active`.
     typing: Mutex<bool>,
     /// The mic lock of mute sync, with VRChat's mute as last known.
@@ -240,6 +241,7 @@ impl Adapters {
             osc_revision: Default::default(),
             osc_control: Mutex::new(()),
             osc_shutdown: AtomicBool::new(false),
+            osc_retiring: AtomicBool::new(false),
             typing: Mutex::new(false),
             mute: Mutex::new(MuteState::default()),
             websocket: Mutex::new(None),
@@ -317,6 +319,8 @@ impl Core {
 
     /// The message pipeline's outputs: the chatbox, the WebSocket clients, mic mute sync.
     pub(crate) fn chatbox_send(&self, message: &dyn Fn() -> Option<String>) -> io::Result<bool> {
+        #[cfg(test)]
+        self.received_by("osc");
         match self.adapters() {
             Some(adapters) => adapters.send_chatbox(None, message),
             None => Ok(false),
@@ -324,6 +328,8 @@ impl Core {
     }
 
     pub(crate) fn websocket_send(&self, message: &str) -> Option<Result<(), astarot_adapters::websocket::SendError>> {
+        #[cfg(test)]
+        self.received_by("websocket");
         self.adapters()?.websocket_send(message)
     }
 
@@ -356,6 +362,22 @@ impl Core {
             adapters.notify_osc_startup();
             adapters.notify_startup();
         }
+    }
+
+    pub(crate) fn workflow_clients_idle(&self) -> bool {
+        self.adapters().is_none_or(|a| a.osc.try_lock().is_ok_and(|v| v.is_none())
+            && a.websocket.try_lock().is_ok_and(|v| v.is_none())
+            && a.obs.try_lock().is_ok_and(|v| v.is_none()))
+    }
+
+    pub(crate) fn disconnect_workflow_clients(&self, current: &impl Fn() -> bool) -> bool {
+        let Some(adapters) = self.adapters() else { return true };
+        let osc = adapters.stop_workflow_osc(current);
+        if !current() { return false; }
+        adapters.stop_websocket_if(current);
+        if !current() { return false; }
+        adapters.stop_obs_if(current);
+        osc && adapters.websocket.lock().unwrap().is_none() && adapters.obs.lock().unwrap().is_none()
     }
 
     /// Stops OSC, then the OBS page, then the WebSocket server (`Controller.shutdown`). Each stop

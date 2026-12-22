@@ -144,6 +144,11 @@ pub trait LocalTranslation: Send + Sync {
     fn refresh(&self) {}
     /// Drops the loaded model: another kind of model is about to load (ADR-015).
     fn unload(&self) {}
+    /// A subprocess owner may still be waiting for exit after dropping its model.
+    fn unload_confirmed(&self) -> bool {
+        self.unload();
+        self.loaded().is_none()
+    }
 }
 
 /// No local translation in this build: nothing loads.
@@ -490,6 +495,9 @@ struct Live {
 
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
+    // A removed session is not proof that an HTTP request has returned.
+    requests: std::sync::RwLock<()>,
+    stop_generation: std::sync::atomic::AtomicU64,
     transport: Transport,
     endpoints: Endpoints,
     clients: Mutex<HashMap<Provider, Live>>,
@@ -507,12 +515,31 @@ pub(crate) struct Translators {
     /// What the resource budget last saw loaded, and where it runs (#1971): kept for the times
     /// a translation holds the model, which the budget does not wait for.
     budget_seen: Mutex<Option<(LocalSetup, Option<Placement>)>>,
+    /// True while a local translation model load/reload is in flight (#2118).
+    local_reloading: AtomicBool,
+}
+
+struct ReloadGuard<'a>(&'a AtomicBool);
+
+impl<'a> ReloadGuard<'a> {
+    fn enter(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for ReloadGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Translators {
     /// The translators of a run, from the translation's own port.
     pub(crate) fn new(ports: &super::TranslationPorts, env: &crate::config::Environment) -> Translators {
         Translators {
+            requests: std::sync::RwLock::new(()),
+            stop_generation: Default::default(),
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
@@ -524,6 +551,7 @@ impl Translators {
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
             budget_seen: Mutex::new(None),
+            local_reloading: AtomicBool::new(false),
         }
     }
 
@@ -536,16 +564,19 @@ impl Translators {
     /// Checks the key (or that the server answers) and lists the models: `setAuthKey` and the
     /// first `getModelList` of each Python client. The machine translation APIs list nothing.
     fn check(&self, provider: Provider, access: &Access<'_>) -> Result<Vec<String>, providers::Error> {
+        let _request = self.requests.read().unwrap();
         provider.check(&self.transport, access)
     }
 
     /// Whether LM Studio or Ollama answers at an address.
     fn server_answers(&self, provider: Provider, base: &str) -> bool {
+        let _request = self.requests.read().unwrap();
         provider.local() && provider.reach(&self.transport, &Access::at(base)).is_ok()
     }
 
     /// The models of a live session, asked again (`getModelList`); none when they cannot be read.
     fn models(&self, provider: Provider, session: &Session) -> Vec<String> {
+        let _request = self.requests.read().unwrap();
         provider.models(&self.transport, &session.access())
     }
 
@@ -608,17 +639,26 @@ impl Translators {
         self.clients.lock().unwrap().get(&provider).map(|live| live.session.clone())
     }
 
+    /// Hold admission from before the clone until the provider returns.
+    fn request_destination(&self, provider: Provider, generation: u64) -> Option<(Live, std::sync::RwLockReadGuard<'_, ()>)> {
+        let request = self.requests.read().unwrap();
+        let live = self.destination(provider)?;
+        (self.stop_generation.load(Ordering::Acquire) == generation).then_some((live, request))
+    }
+
     /// The session and its mark ([`Live::since`]), read together.
     fn destination(&self, provider: Provider) -> Option<Live> {
         self.clients.lock().unwrap().get(&provider).cloned()
     }
 
-    /// Puts in a session, marked `since` ([`Live::since`]).
+    /// Puts in a session, marked `since` ([`Live::since`]), after its models. A read of the model
+    /// list needs the session and keeps the list it reads, so a read through this session keeps
+    /// its newer list after this one (AR-05 in `docs/spec/atomicity.md`, #2095).
     fn commit(&self, provider: Provider, connected: &Connected, since: u64) {
-        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
+        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         self.changed(provider);
     }
 
@@ -1208,8 +1248,53 @@ impl Core {
         }
     }
 
+    fn disconnect_translation_clients(&self, current: &impl Fn() -> bool) -> bool {
+        // Invalidate even a probe still in flight. Keep saved destinations for
+        // ensure_translator on a later explicit start.
+        let _guard = self.credential_lock.lock().unwrap();
+        if !current() { return false; }
+        self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
+        for provider in Provider::ALL {
+            self.translation.forget(provider);
+        }
+        self.translation.lmstudio_connected.store(false, Ordering::SeqCst);
+        self.translation.ollama_connected.store(false, Ordering::SeqCst);
+        true
+    }
+
+    pub(crate) fn unload_workflow_translation(&self, current: &impl Fn() -> bool) -> super::messages::plan::workflow::StopState {
+        use super::messages::plan::workflow::StopState::*;
+        if !self.disconnect_translation_clients(current) { return Unconfirmed; }
+        let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !current() { return Unconfirmed; }
+        let ended = self.translation.local.unload_confirmed();
+        self.record_local_for_budget();
+        if !ended { return Unconfirmed; }
+        match self.translation_clients_idle() {
+            Some(true) => Stopped,
+            Some(false) => StillRunning,
+            None => Unconfirmed,
+        }
+    }
+
+    fn translation_clients_idle(&self) -> Option<bool> {
+        let clients = self.translation.clients.try_lock().ok()?;
+        if !clients.is_empty() { return Some(false); }
+        match self.translation.requests.try_write() {
+            Ok(_) => Some(true),
+            Err(std::sync::TryLockError::WouldBlock) => Some(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
+    pub(crate) fn workflow_translation_idle(&self) -> Option<bool> {
+        let _guard = self.translation.local_lock.try_lock().ok()?;
+        Some(self.translation_clients_idle()? && self.translation.local.loaded().is_none())
+    }
+
     fn load_local(&self) -> Result<(), LocalError> {
         let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
         let loaded = self.translation.local.load(&self.local_setup());
         self.record_local_for_budget();
         loaded
@@ -1403,6 +1488,9 @@ impl Core {
         generation: u64,
         speakers: &[String],
     ) -> Attempt {
+        #[cfg(test)]
+        self.received_by(if engine == LOCAL_ENGINE { "local" } else { "external" });
+        let stop_generation = self.translation.stop_generation.load(Ordering::Acquire);
         if source == Some(target) {
             return Attempt::Text(text.to_string());
         }
@@ -1417,6 +1505,7 @@ impl Core {
             if setup.weight != weight {
                 // The message's weight, even if a newer one is selected already.
                 setup.weight = weight.to_string();
+                let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
                 let loaded = self.translation.local.load(&setup);
                 self.record_local_for_budget();
                 if loaded.is_err() {
@@ -1435,7 +1524,9 @@ impl Core {
         if self.translation.session(provider).is_none() && !self.ensure_translator(engine) {
             return Attempt::Failed;
         }
-        let Some(Live { session, since }) = self.translation.destination(provider) else { return Attempt::Failed };
+        let Some((Live { session, since }, _request)) = self.translation.request_destination(provider, stop_generation) else {
+            return Attempt::Failed;
+        };
         // The history was read before the session, outside the credential lock that a save
         // changing where the messages go holds, so such a save may have put this session in
         // meanwhile. The history then went to the destination before, and it is not sent here
@@ -1459,6 +1550,9 @@ impl Core {
             instructions: &instructions,
             speakers,
         };
+        if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
+            return Attempt::Failed;
+        }
         match self.translation.translate(provider, &session, &request) {
             Ok(text) => Attempt::Text(text),
             // Papago translates only some pairs of its languages directly.
@@ -1499,6 +1593,8 @@ impl Core {
         voices: Option<&super::messages::Voices>,
         snapshot: &super::messages::Snapshot,
     ) {
+        #[cfg(test)]
+        self.received_by("history");
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -1518,6 +1614,8 @@ impl Core {
         }
         let time = crate::local_time::message_time(&crate::local_time::now());
         let voices = voices.filter(|v| !v.speakers.is_empty()).cloned();
+        #[cfg(test)]
+        self.received_by("history_write");
         history.items.push(Said { source: source.to_string(), text: text.to_string(), time, voices });
         let excess = history.items.len().saturating_sub(HISTORY_ITEMS);
         history.items.drain(..excess);
@@ -1537,6 +1635,7 @@ impl Core {
             let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.translation.local.loaded().is_none() {
                 let setup = self.local_setup();
+                let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
                 let _ = self.translation.local.load(&setup);
                 self.record_local_for_budget();
             }
@@ -2402,6 +2501,35 @@ mod tests {
         assert_eq!(core.config().read_json(keys::SELECTED_GROQ_MODEL), json!("newer"));
     }
 
+    // #2095, AR-05 in `docs/spec/atomicity.md`: start-up put in a local server's session before
+    // it kept the server's model list. The model list's read needs only the session and keeps its
+    // own list outside `credential_lock`, so it could run between the two. Start-up's list, a few
+    // milliseconds older, then replaced the read's, and the model choice checked against it for
+    // up to 30 s (`RECENT`). The session is held back here until the list is kept.
+    #[test]
+    fn a_local_server_s_models_are_kept_before_its_session_comes_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let provider = Provider::LmStudio;
+        let listed = vec!["listed".to_string()];
+        let kept = || core.translation.recent.lock().unwrap().get(&provider).map(|(_, models)| models.clone());
+        let kept_without_session = std::thread::scope(|scope| {
+            let sessions = core.translation.clients.lock().unwrap();
+            let start_up = scope.spawn(|| core.keep_local_server(provider, "http://127.0.0.1:9", Some(&listed)));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while kept().is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let kept = kept();
+            assert!(!sessions.contains_key(&provider));
+            drop(sessions);
+            start_up.join().unwrap();
+            kept
+        });
+        assert_eq!(kept_without_session.as_ref(), Some(&listed), "the session came in before its models were kept");
+        assert!(core.translation.session(provider).is_some());
+    }
+
     /// A message of the conversation history, as it went to the server before.
     const EARLIER: &str = "said before the destination changed";
 
@@ -2429,6 +2557,32 @@ mod tests {
     /// Whether a request under `prefix` carried the history.
     fn carried(fake: &astarot_translation::fake::FakeProviders, prefix: &str) -> bool {
         fake.seen_under(prefix).iter().any(|seen| seen.body.to_string().contains(EARLIER))
+    }
+
+    #[test]
+    fn stop_all_drops_the_translation_session_and_leaves_the_external_server_running() {
+        let fake = astarot_translation::fake::FakeProviders::start();
+        fake.models("/lmstudio/v1", &["m"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let provider = Provider::LmStudio;
+        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        assert!(core.translation.session(provider).is_some());
+        let generation = core.translation.stop_generation.load(Ordering::Acquire);
+        let (_cloned_session, inflight) = core.translation.request_destination(provider, generation).unwrap();
+        assert_eq!(core.stop_workflow_resources().translation, super::super::messages::plan::workflow::StopState::StillRunning);
+        drop(inflight);
+        assert!(core.translation.request_destination(provider, generation).is_none());
+        let report = core.stop_workflow_resources();
+        assert_eq!(report.translation, super::super::messages::plan::workflow::StopState::Stopped);
+        assert!(core.translation.session(provider).is_none());
+        assert!(!core.translation.connected(provider).load(Ordering::SeqCst));
+        assert_eq!(core.check_local_server(provider).status, 200);
+        assert!(core.translation.session(provider).is_some());
+        assert!(core.translation.request_destination(provider, generation).is_none());
+        assert_eq!(core.workflow_translation_idle(), Some(false));
+        let _busy = core.translation.local_lock.lock().unwrap();
+        assert_eq!(core.workflow_translation_idle(), None);
     }
 
     // #2131, AR-01 in `docs/spec/atomicity.md`: a translation reads the conversation history, then
@@ -2822,6 +2976,12 @@ impl Core {
     /// measured (#1925).
     pub(crate) fn local_translation_off_cpu(&self) -> bool {
         self.local_loaded_now().is_some_and(|(loaded, placement)| placement.map_or(loaded.device.device != "cpu", |placement| placement.device != "cpu"))
+    }
+
+    /// True while the local translation model is loading or switching weights (#2118): the
+    /// resource budget briefly keeps the previous model's estimate until loading finishes.
+    pub fn local_translation_reloading(&self) -> bool {
+        self.translation.local_reloading.load(Ordering::SeqCst)
     }
 
     /// What is loaded now and where it runs, without waiting for a translation in progress

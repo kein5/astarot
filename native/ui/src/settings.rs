@@ -5,6 +5,7 @@
 //! settings prototype while keeping every control backed by real persisted settings.
 
 mod avatar;
+mod recovery;
 pub(crate) mod talk_ai;
 
 use std::path::{Path, PathBuf};
@@ -31,8 +32,8 @@ use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
-    packaged_font, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
+    TitleBarState, TrailingControl, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group,
+    packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, lead_description,
     ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -42,7 +43,8 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
-use crate::io_flow::{IoFlow, ProjectAction};
+use crate::io_flow::{FileAction, IoFlow, ProjectAction, Projects};
+use crate::node_graph::{LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -63,6 +65,7 @@ use crate::transcription_page::TranscriptionPage;
 use crate::tts_page::TtsPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
+use crate::resources_page::{ResourcesAction, ResourcesPage};
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
@@ -223,6 +226,9 @@ pub struct SettingsApp {
     /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
     /// are not seen meanwhile.
     main_minimized: bool,
+    /// Whether the main window had keyboard focus on its last frame. On Wayland `is_window_minimized`
+    /// is always false, so focus loss also resumes paused hotkeys once any pending save completes.
+    main_focused: bool,
     talk_indicator: talk_ai::Indicator,
     avatar: avatar::Avatar,
     /// The main window, drawn with the keyboard while still read as minimized, has woken the
@@ -337,12 +343,14 @@ pub struct SettingsApp {
     captions: CaptionsPage,
     /// The Updater page of the settings, and what the check at start found.
     updater: UpdaterPage,
+    /// The Resources page: live memory usage, safe-mode budget lines, and holds.
+    resources: ResourcesPage,
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
     advanced: AdvancedPage,
     /// The Device page: the microphone, the speaker, their sensitivity and the voice's route.
     device: DevicePage,
-    /// The Hotkeys page: it pauses the hotkeys while it is shown.
+    /// The Hotkeys page: it pauses the hotkeys while the window holds focus on it.
     hotkeys_page: HotkeysPage,
     /// The Chat reading (OCR) page: its status, its models and where it reads.
     talk_ai: crate::talk_ai_page::TalkAiPage,
@@ -378,6 +386,11 @@ pub struct SettingsApp {
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
+    /// Whether the main window currently shows the C-plan node graph canvas instead of Common settings.
+    graph_workspace: bool,
+    /// The C-plan node graph canvas workspace.
+    node_graph: NodeGraphView,
+    recovery: Option<Box<recovery::Recovery>>,
     project_epoch: u64,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
@@ -407,6 +420,9 @@ pub struct SettingsApp {
     /// The start of Mic input that waits in the switches' queue was asked for from the tray:
     /// once the core's answers are in, a blocked one opens the control panel with why.
     tray_mic_asked: bool,
+    /// A Mic input start asked for from the tray is currently in flight: if the core refuses it
+    /// at runtime (e.g. an unreachable external ASR server), open the control panel with why.
+    tray_mic_starting: bool,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -511,12 +527,14 @@ enum FieldRequest {
 #[derive(Default)]
 struct RealtimeActions {
     start_mic: bool,
+    open_mic_model: bool,
     stop_mic: bool,
     refresh_mics: bool,
     translation_toggled: bool,
     chatbox_toggled: bool,
     tts_toggled: bool,
     caption_overlay_toggled: bool,
+    open_page: Option<PageId>,
 }
 
 impl SettingsApp {
@@ -580,6 +598,7 @@ impl SettingsApp {
             closed_to_tray: false,
             hidden_in_tray: false,
             main_minimized: false,
+            main_focused: false,
             talk_indicator: Default::default(),
             avatar: Default::default(),
             restore_woken: false,
@@ -652,7 +671,7 @@ impl SettingsApp {
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
             ask_quit: false,
-            downloads: ModelDownloads::new(),
+            downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
@@ -672,6 +691,7 @@ impl SettingsApp {
             },
             captions: CaptionsPage::new(),
             updater: UpdaterPage::new(),
+            resources: ResourcesPage::new(),
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
@@ -695,6 +715,9 @@ impl SettingsApp {
             stop_announced: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
+            graph_workspace: false,
+            node_graph: NodeGraphView::new(),
+            recovery: None,
             project_epoch: 0,
             startup_failure_shown: false,
             startup_failure_closed: false,
@@ -710,6 +733,7 @@ impl SettingsApp {
             quick_chat_theme: None,
             quick_sent_at: None,
             tray_mic_asked: false,
+            tray_mic_starting: false,
             ended: false,
         };
         if crate::advanced_page::take_folder_interruption(&app.config.path()) {
@@ -731,6 +755,38 @@ impl SettingsApp {
         };
         app.poll_persistence_status();
         app
+    }
+
+    /// Controls whether the main window opens on the C-plan node graph canvas workspace.
+    #[must_use]
+    pub fn with_graph_workspace(mut self, enabled: bool) -> Self {
+        self.graph_workspace = enabled;
+        self
+    }
+
+    /// Switches the main window to the C-plan node graph canvas workspace.
+    pub fn open_graph_workspace(&mut self) {
+        self.graph_workspace = true;
+    }
+
+    /// Switches the main window to Common settings (`SettingsFrame`).
+    pub fn open_common_settings(&mut self) {
+        self.graph_workspace = false;
+    }
+
+    /// Whether the main window is currently displaying the node graph canvas workspace.
+    pub fn is_graph_workspace(&self) -> bool {
+        self.graph_workspace
+    }
+
+    /// Read-only access to the node graph workspace (used by tests and layout checks).
+    pub fn node_graph(&self) -> &NodeGraphView {
+        &self.node_graph
+    }
+
+    /// Mutable access to the node graph workspace (used by tests).
+    pub fn node_graph_mut(&mut self) -> &mut NodeGraphView {
+        &mut self.node_graph
     }
 
     /// Controls whether `Config::close` is invoked on window close (disable in tests that keep
@@ -916,6 +972,12 @@ impl SettingsApp {
         &mut self.vrchat
     }
 
+    /// The Saved phrases page, for tests that exercise core-refused writes against send gating.
+    #[doc(hidden)]
+    pub fn saved_phrases_page_mut(&mut self) -> &mut SavedPhrasesPage {
+        &mut self.saved_phrases
+    }
+
     /// Returns the attached [`CoreLink`], if any.
     pub fn core_link(&self) -> Option<&Arc<CoreLink>> {
         self.core_link.as_ref()
@@ -924,6 +986,12 @@ impl SettingsApp {
     /// The frame of the settings: the page open now, the search and the folds.
     pub fn settings_frame(&self) -> &SettingsFrame {
         &self.frame
+    }
+
+    /// The Resources page, for tests injecting deterministic memory snapshots.
+    #[doc(hidden)]
+    pub fn resources_page_mut(&mut self) -> &mut ResourcesPage {
+        &mut self.resources
     }
 
     /// The frame of the settings, for opening a page or a setting from outside the screen.
@@ -944,6 +1012,10 @@ impl SettingsApp {
         let active = if snap.selected_mic_id.is_empty() { snap.selected_mic_name.clone() } else { snap.selected_mic_id.clone() };
         // The core's word for "no microphone" is no microphone to offer or to show.
         let active = if active == NO_MIC_DEVICE { String::new() } else { active };
+        let active = options
+            .iter()
+            .find(|(key, _)| astarot_core::controller::audio_devices::same_device_id(astarot_core::controller::audio_devices::Source::Mic, key, &active))
+            .map_or(active, |(key, _)| key.clone());
         if !active.is_empty() && !options.iter().any(|(key, _)| key == &active) {
             let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
             options.push((active.clone(), label));
@@ -1586,7 +1658,13 @@ impl SettingsApp {
     /// Evaluates current onboarding progress from the core's `feature_readiness` and existing state sources.
     pub fn setup_progress(&self) -> SetupProgress {
         let found = self.first_run_found();
-        self.setup_monitor.evaluate(&self.config, found.mic, found.virtual_mic, found.desktop_captions)
+        self.progress_for(&found)
+    }
+
+    fn progress_for(&self, found: &first_run::Found) -> SetupProgress {
+        let inputs = self.setup_monitor.inputs(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let active = self.realtime.as_ref().and_then(|rt| rt.backend().core().active_project());
+        crate::setup_progress::for_workflow(inputs, active.as_ref())
     }
 
     #[doc(hidden)]
@@ -1605,9 +1683,18 @@ impl SettingsApp {
     /// size).
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let found = self.first_run_found();
-        let progress = self.setup_monitor.evaluate(&self.config, found.mic.clone(), found.virtual_mic, found.desktop_captions);
+        let progress = self.progress_for(&found);
         let link = self.core_link.clone();
         let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found, &progress);
+        if outcome.create_workflow {
+            self.open_graph_workspace();
+            self.node_graph.open_templates();
+            ui.request_repaint();
+        }
+        if outcome.restore_setup_card {
+            self.set_setup_card_dismissed(ui, false);
+            self.open_graph_workspace();
+        }
         if outcome.retry_readiness
             && let Some(link) = link.as_deref()
         {
@@ -1615,6 +1702,7 @@ impl SettingsApp {
             ui.request_repaint();
         }
         if let Some(page) = outcome.open_page {
+            self.graph_workspace = false;
             self.frame.open_page(page);
         }
         if outcome.open_virtual_mic_guide {
@@ -1633,6 +1721,12 @@ impl SettingsApp {
             self.ui_scaling = first_run::LARGER_TEXT_UI_SCALING as u32;
             self.commit_ui_scaling(ui);
         }
+    }
+
+    fn set_setup_card_dismissed(&mut self, ui: &mut Ui<'_>, dismissed: bool) {
+        let result = self.config.write(keys::WORKFLOW_CARD_DISMISSED, dismissed);
+        self.node_graph.setup_card_result(result.is_ok());
+        ui.request_repaint();
     }
 
     /// Renders minimal contextual bridges from unconfigured pages to Device, VRChat, Captions,
@@ -1660,7 +1754,7 @@ impl SettingsApp {
                     status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                 }
                 let device_missing = progress.step(SetupStepId::Device).status == StepStatus::NeedsSetup;
-                let vrchat_missing = suggested && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let vrchat_missing = suggested && !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = suggested && progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if device_missing || vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -1682,7 +1776,7 @@ impl SettingsApp {
                 }
             }
             PageId::Device if suggested => {
-                let vrchat_missing = progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
+                let vrchat_missing = !progress.original_captions && progress.step(SetupStepId::Vrchat).status == StepStatus::NeedsSetup;
                 let captions_missing = progress.step(SetupStepId::Captions).status == StepStatus::NeedsSetup;
                 if vrchat_missing || captions_missing {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
@@ -1757,12 +1851,24 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.check_project_stop();
         if let Some(imported) = self.io_flow.poll_files() {
+            self.node_graph.on_external_project_saved(imported.clone());
             self.panel.saved_project(imported);
         }
-        if let Some(controller) = &self.realtime {
-            if self.io_flow.finish_switch(controller) || self.io_flow.files_pending() {
-                ui.request_repaint_after(Duration::from_millis(30));
-            }
+        let was_pending = self.node_graph.recovery.pending;
+        if let Some(wait) = self.poll_project_switch() {
+            ui.request_repaint_after(wait);
+        }
+        if self.io_flow.files_pending() {
+            ui.request_repaint_after(Duration::from_millis(30));
+        }
+        if self.realtime.is_some() && (self.graph_workspace || self.node_graph.recovery.pending) {
+            ui.request_repaint_after(self.switches.next_poll(Instant::now()).max(Duration::from_millis(16)));
+        }
+        if self.node_graph.stop_pending || self.node_graph.recovery.message.is_empty() {
+            ui.close_toast("graph_recovery");
+        }
+        if was_pending && !self.node_graph.recovery.pending {
+            ui.request_repaint();
         }
         if ui.window() == talk_ai::window() {
             self.talk_frame(ui, true);
@@ -1777,6 +1883,7 @@ impl App for SettingsApp {
             return;
         }
         // A replacement screen may return without drawing a band.
+        self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
@@ -1867,6 +1974,55 @@ impl App for SettingsApp {
         let mut clicked_reload = false;
         let mut stop_speech_clicked = false;
         let mut toggle_mute_clicked = false;
+        let mut open_graph_clicked = false;
+        let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        let graph_workspace = self.graph_workspace;
+        let graph_projects: Option<Projects> = if graph_workspace {
+            let now = Instant::now();
+            let refresh = self.io_flow.library_refresh_due(now);
+            ui.request_repaint_after(crate::io_flow::FLOW_EVERY);
+            if let Some(controller) = &self.realtime {
+                let p = self.io_flow.projects(controller, true, refresh);
+                let state = controller.backend().core().graph_view_state();
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            } else {
+                let default = astarot_core::controller::messages::plan::Project::from_config(&self.config);
+                let p = Projects {
+                    default,
+                    active: None,
+                    saved: Vec::new(),
+                    forecast: Vec::new(),
+                    recording: false,
+                    saving: None,
+                    file_updates: Vec::new(),
+                    warning_ids: Vec::new(),
+                    incomplete: false,
+                    epoch: 0,
+                    problems: Vec::new(),
+                    setup: Vec::new(),
+                    preview: None,
+                    prepared: None,
+                    busy: false,
+                    stopping: false,
+                    last_stop: None,
+                    notice: None,
+                };
+                let state = astarot_core::controller::messages::plan::view_state::GraphViewState::load(
+                    &self.config.environment().state_dir,
+                );
+                self.node_graph.restore_view_state(state, &p);
+                Some(p)
+            }
+        } else {
+            self.realtime.as_ref().map(|controller| self.io_flow.projects(controller, false, false))
+        };
+        let graph_online = realtime_snap.as_ref().is_some_and(|snap| snap.backend_exit_code.is_none());
+        let graph_audience = if graph_online {
+            self.build_live_audience(graph_projects.as_ref())
+        } else {
+            LiveAudienceSummary::default()
+        };
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
@@ -1892,6 +2048,9 @@ impl App for SettingsApp {
         let (win_w, win_h) = ui.window_size();
         // The title bar and the window's border are not room for the settings.
         let mut title_bar = self.title_bar.take();
+        // Carry the title bar through the header and the search rail in both scroll layouts.
+        let backdrop = if title_bar.is_some() { theme.palette.rail } else { theme.palette.canvas };
+        let title_icon = title_bar.as_ref().and_then(|_| self.main_window_options.as_ref()?.icon.clone());
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
         if let Some(rect) = chrome_input.as_ref().and_then(|input| input.moved_to) {
             self.save_window_place(rect);
@@ -1986,17 +2145,56 @@ impl App for SettingsApp {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
         let mut content = |ui: &mut Ui<'_>| {
+        if graph_workspace
+            && let Some(projects) = graph_projects.as_ref()
+        {
+            self.downloads.set_catalog_visible(false);
+            self.device.left(&self.config, self.core_link.as_deref());
+            self.experimental.left(&self.config, self.core_link.as_deref());
+            self.resources.left();
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+            ui.column()
+                .fill()
+                .p(12.0)
+                .gap(6.0)
+                .bg(theme.palette.rail)
+                .children(|ui| {
+                    self.talk_frame(ui, false);
+                    let ng_cx = NodeGraphContext {
+                        theme: &theme,
+                        projects,
+                        voice: &voice_state,
+                        voice_ready,
+                        audience: &graph_audience,
+                        width: win_w,
+                        height: (win_h - 24.0).max(1.0),
+                    };
+                    if let Some(controller) = &self.realtime { self.node_graph.sync_workflows(controller); }
+                    let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
+                    let setup = (!dismissed).then(|| self.setup_progress());
+                    self.node_graph.guidance(setup, self.io_flow.stop_report);
+                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+                    self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
+                        .and_then(|controller| controller.backend().core().mic_preview_refusal());
+                    if let Some(controller) = &self.realtime {
+                        self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
+                    }
+                    graph_actions = self.node_graph.show(ui, &ng_cx);
+                });
+        } else {
+        ui.column().fill().children(|ui| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
                 self.first_run.return_button(ui);
                 // Keep both voice actions visible while the rest of the page scrolls.
-                ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
+                ui.row().w_fill().px(12.0).py(6.0).bg(backdrop).children(&mut actions);
                 let (_, area) = ui.scroll()
                     .fill()
                     .p(12.0)
                     .gap(6.0)
-                    .bg(theme.palette.canvas)
+                    .bg(backdrop)
                     .children_with_response(|ui| {
                         render_settings_top_bar(
                             ui,
@@ -2006,15 +2204,12 @@ impl App for SettingsApp {
                             waits_for_restart,
                             &voice_state,
                             &mut stop_announced,
+                            &mut open_graph_clicked,
                             &mut open_first_run_clicked,
                             |_| {},
                         );
                         if developer_tools {
-                            ui.text(&settings_file)
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
                         frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2064,7 +2259,7 @@ impl App for SettingsApp {
                 .fill()
                 .p(12.0)
                 .gap(6.0)
-                .bg(theme.palette.canvas)
+                .bg(backdrop)
                 .children(|ui| {
                     self.talk_frame(ui, false);
                     self.first_run.return_button(ui);
@@ -2076,6 +2271,7 @@ impl App for SettingsApp {
                         waits_for_restart,
                         &voice_state,
                         &mut stop_announced,
+                        &mut open_graph_clicked,
                         &mut open_first_run_clicked,
                         &mut actions,
                     );
@@ -2084,11 +2280,7 @@ impl App for SettingsApp {
                         // The menu and the page scroll on their own inside the frame.
                         ui.column().fill().gap(6.0).children(|ui| {
                             if developer_tools {
-                                ui.text(&settings_file)
-                                    .mono()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text)
-                                    .truncate();
+                                segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
                             frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -2133,6 +2325,22 @@ impl App for SettingsApp {
                     }
                 });
         }
+        if let Some(projects) = graph_projects.as_ref() {
+            self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+            self.node_graph.guidance(None, self.io_flow.stop_report);
+            self.node_graph.observe_stop(projects.stopping, projects.last_stop, &graph_audience);
+            let cx = NodeGraphContext {
+                theme: &theme, projects, voice: &voice_state, voice_ready,
+                audience: &graph_audience, width: win_w, height: win_h,
+            };
+            ui.row().w_fill().px(12.).children(|ui| {
+                if self.node_graph.status_bar(ui, &cx, false, false, &mut graph_actions) {
+                    open_graph_clicked = true;
+                }
+            });
+        }
+        });
+        }
         };
         let window_actions = match title_bar.as_mut() {
             Some(host) => {
@@ -2147,6 +2355,7 @@ impl App for SettingsApp {
                 let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
+                    icon: title_icon.as_ref(),
                     labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
                         hovered: input.hovered.map(button),
@@ -2177,6 +2386,86 @@ impl App for SettingsApp {
         self.title_bar = title_bar;
         self.frame = frame;
         self.stop_announced = stop_announced;
+        if open_graph_clicked {
+            self.graph_workspace = true;
+            ui.request_repaint();
+        }
+        let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
+        for action in graph_actions {
+            match action {
+                NodeGraphAction::OpenSetting(id) => {
+                    self.graph_workspace = false;
+                    if !self.frame.open_setting(id) {
+                        self.frame.open_page(PageId::AdvancedSettings);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::Checklist => {
+                    self.first_run.open_checklist();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::SetupCard(dismissed) => {
+                    self.set_setup_card_dismissed(ui, dismissed);
+                }
+                NodeGraphAction::AutoWidth | NodeGraphAction::StartWorkflow(..) | NodeGraphAction::Reorder(_) | NodeGraphAction::DeleteWorkflow(_) | NodeGraphAction::UndoDelete | NodeGraphAction::Collapse(_) => {
+                    if let Some(controller) = &self.realtime {
+                        self.node_graph.run_workflow_action(ui, action, controller, &mut self.io_flow);
+                    }
+                }
+                NodeGraphAction::ReloadWorkflows => {
+                    self.io_flow.refresh_library();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenCommonSettings(page) => {
+                    self.graph_workspace = false;
+                    if let Some(p) = page {
+                        self.frame.open_page(p);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::SaveProject { draft_id, project } => {
+                    if let Some(controller) = &self.realtime
+                        && let Some(saved) = self.io_flow.save(controller, *project)
+                    {
+                        self.node_graph.on_saved_project(draft_id, saved.clone());
+                        self.panel.saved_project(saved);
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ApplyProject(project) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.switch(controller, ProjectAction::Apply(project));
+                        ui.waker().wake();
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::RestorePrevious => {
+                    self.restore_previous();
+                    ui.waker().wake();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::StopAll => {
+                    self.stop_from_desktop();
+                    ui.waker().wake();
+                    ui.request_repaint();
+                }
+                NodeGraphAction::ToggleMute => {
+                    toggle_mute_clicked = true;
+                }
+                NodeGraphAction::StopFiles(run_id) => {
+                    if let Some(controller) = &self.realtime {
+                        self.io_flow.files(controller, FileAction::Stop(run_id));
+                    }
+                    ui.request_repaint();
+                }
+                NodeGraphAction::PersistViewState(state) => {
+                    let _ = state.save(&self.config.environment().state_dir);
+                }
+            }
+        }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
+        }
         if stop_speech_clicked {
             if let Some(link) = self.core_link.clone() {
                 self.voice.press_stop(&link, Instant::now());
@@ -2189,14 +2478,16 @@ impl App for SettingsApp {
             ui.request_repaint();
         }
         let frame_layout = self.frame.layout();
-        let rail_width = if frame_layout.menu.w > 0.0 {
+        let rail_width = if self.graph_workspace {
+            0.0
+        } else if frame_layout.menu.w > 0.0 {
             frame_layout.menu.x + frame_layout.menu.w
         } else if frame_layout.compact {
             sidebar_compact_width(&theme)
         } else {
             sidebar_width(&theme)
         };
-        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, frame_layout.page.y.max(0.0));
+        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, if self.graph_workspace { 0.0 } else { frame_layout.page.y.max(0.0) });
         // A row of the page led to another page: it is shown from the next frame, whichever of
         // the two layouts drew the page.
         if let Some(page) = self.page_to_open.take() {
@@ -2327,11 +2618,18 @@ impl App for SettingsApp {
             self.record_write_ok(tr!(text::developer::RELOADED).to_string());
         }
 
-        // Started or stopped here, Mic input takes no start that waited for the core's first
-        // answers: it would undo what was asked last.
+        if let Some(target) = realtime_actions.open_page {
+            self.frame.open_page(target);
+        }
+        if realtime_actions.open_mic_model {
+            self.frame.open_setting("transcription.mic_model");
+            ui.request_repaint();
+        }
+        // An explicit press supersedes a queued start.
         if realtime_actions.start_mic || realtime_actions.stop_mic {
             self.switches.forget_queued(Feature::MicInput);
             self.tray_mic_asked = false;
+            self.tray_mic_starting = false;
         }
         if let Some(ref realtime) = self.realtime {
             if realtime_actions.start_mic {
@@ -2392,6 +2690,7 @@ impl App for SettingsApp {
             }
             let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
             if action == Some(GuideAction::OpenTtsSettings) {
+                self.graph_workspace = false;
                 self.frame.open_page(PageId::Tts);
             }
         }
@@ -2403,7 +2702,8 @@ impl App for SettingsApp {
             self.telemetry.show_notice(ui, &theme, Some(&link));
             // The first-run setup opens by itself once, after the notice is settled.
             self.first_run.poll(&link, self.telemetry.is_settled());
-            let poll_vrchat = self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare;
+            let poll_vrchat = (self.first_run.is_open() && self.first_run.step() == first_run::Step::Prepare)
+                || (self.graph_workspace && !self.config.read(keys::WORKFLOW_CARD_DISMISSED));
             if let Some(wait) = self.setup_monitor.poll(&link, &self.config, Instant::now(), poll_vrchat) {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
@@ -2416,14 +2716,15 @@ impl App for SettingsApp {
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
-            // A panel that is minimized draws nothing and takes no notice: they show here then.
-            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
-            match panel_wait {
-                // Left to the panel for now. Looked at again when its time is up: a panel that
-                // was minimized meanwhile has taken nothing, and the notices then show here.
-                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
-                None => self.show_notices(ui),
-            }
+        }
+        // Leave notices to a recently drawn panel. If it was minimized, settings takes
+        // over. Local notices (including an unsuccessful update) need no core link.
+        if let Some(wait) = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed())) {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        } else {
+            self.show_notices(ui, false);
+        }
+        if let Some(link) = self.core_link.clone() {
             self.show_startup_failure(ui, &theme, &link);
         }
 
@@ -2476,6 +2777,7 @@ impl App for SettingsApp {
         // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
         self.downloads.set_catalog_visible(false);
+        self.resources.left();
         self.advanced.left(&self.config, self.core_link.as_deref());
         self.talk_ai.left(self.core_link.as_deref());
         self.ocr.left(&self.config, self.core_link.as_deref());
@@ -2535,13 +2837,14 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
-            self.downloads.set_catalog_visible(false);
-            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
-            self.device.left(&self.config, self.core_link.as_deref());
-            // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
-            // page notices that it went.
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused || self.graph_workspace {
+            self.resources.left();
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+        }
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || self.graph_workspace {
+            self.downloads.set_catalog_visible(false);
+            self.device.left(&self.config, self.core_link.as_deref());
             // A name typed on the Experimental features page is saved as on leaving it: no frame
             // of the page notices that it went.
             self.experimental.left(&self.config, self.core_link.as_deref());
@@ -2562,17 +2865,17 @@ impl App for SettingsApp {
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
             let now = Instant::now();
+            let _ = self.saved_phrases.waits(&link);
             let _ = self.advanced.poll_away(&link, now);
             let recognition = self.transcription_page.poll_background(&link, &self.config, now);
             let speech = self.tts_page.poll_background(&link, &self.config, now);
             let catalog = if self.downloads.has_workflow() {
                 self.downloads.poll_with(&link, Some(&self.config), now)
             } else { None };
+            let user_models = self.poll_background_user_models(&link, now);
             let talk = self.update_talk(app);
-            let switching = self.realtime.as_ref()
-                .is_some_and(|controller| self.io_flow.finish_switch(controller))
-                .then_some(Duration::from_millis(30));
-            if let Some(wait) = [recognition, speech, catalog, talk, switching].into_iter().flatten().min() {
+            let switching = self.poll_project_switch();
+            if let Some(wait) = [recognition, speech, catalog, user_models, talk, switching].into_iter().flatten().min() {
                 if self.model_wake.is_none() {
                     self.model_wake = model_timer(app.waker());
                 }
@@ -2666,7 +2969,7 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 13] = crate::hotkeys_page::SERVED;
+    pub const SERVED_HOTKEYS: [&'static str; 14] = crate::hotkeys_page::SERVED;
 
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
@@ -2706,6 +3009,10 @@ impl SettingsApp {
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
+            "stop_all" => {
+                self.stop_from_desktop();
+                CommandEffect::None
+            }
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // The same presses as the control panel's switches, with their rules: a switch that
@@ -2727,7 +3034,7 @@ impl SettingsApp {
                         replaces: None,
                     });
                 } else if let Some(link) = self.core_link.clone() {
-                    self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
+                    self.send_saved_phrase(&link, phrase);
                 }
                 CommandEffect::None
             }
@@ -2735,6 +3042,21 @@ impl SettingsApp {
             // nothing.
             _ => CommandEffect::None,
         }
+    }
+
+    /// Sends saved phrase `slot` unless an edit to that slot is still saving, unsaved, or failed
+    /// to save, in which case a visible notice explains why the previous text was not sent.
+    fn send_saved_phrase(&mut self, link: &CoreLink, slot: &str) {
+        if !crate::saved_phrases_page::is_on(&self.config) || !link.is_ready() {
+            return;
+        }
+        if let Some(hold) = self.saved_phrases.send_hold(&self.config, link, slot) {
+            if let Some(notice) = SavedPhrasesPage::hold_notice(slot, &hold) {
+                self.notices.add(notice);
+            }
+            return;
+        }
+        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
     }
 
     /// A feature switch pressed by its hotkey: the same press as on the control panel, with the
@@ -2746,15 +3068,56 @@ impl SettingsApp {
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             // The answers that came since the panel last drew, so the press starts from them.
             self.switches.poll(&link, now, &inputs);
+            if !self.switches.is_queued(feature)
+                && self.switches.is_known()
+                && let Some(block) = self.switches.view(feature, &inputs, now).block
+            {
+                self.switches.explain(feature);
+                self.notices.add(Notice {
+                    tone: NoticeTone::Warning,
+                    text: block.words(),
+                    key: format!("switch_blocked:{}", feature.id()),
+                    sticky: false,
+                    replaces: None,
+                });
+                return CommandEffect::None;
+            }
             self.press_switch_with(feature, &link, &inputs, now);
         }
         CommandEffect::None
     }
 
+    /// Polls user-registered models in the background while an apply/register/remove request is
+    /// still waiting for its reply or the post-apply bundled-server proposal is switching, so
+    /// leaving Advanced settings mid-apply still surfaces the switch proposal once the reply lands.
+    fn poll_background_user_models(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        if self.user_models.is_busy() || self.user_models.bundled_proposal().is_switching() {
+            self.user_models.poll(link, self.platform.dialogs.as_ref(), now)
+        } else {
+            None
+        }
+    }
+
     /// Presses a switch, and tells the hotkeys of Translation and Text to speech what was asked:
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
-    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+    ///
+    /// Returns `true` only when a switch request was actually sent (false if blocked by the
+    /// log-folder guard or ignored by [`FeatureSwitches::press`]).
+    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
+        // The panel, tray and hotkey share this path. A stop must always get through.
+        if feature == Feature::MicInput && self.mic_model_changing()
+            && self.switches.view(feature, inputs, now).starts_capture()
+        {
+            self.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::settings::translation::APPLYING.to_string(),
+                key: "mic_model_changing".into(),
+                sticky: false,
+                replaces: None,
+            });
+            return false;
+        }
         if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
             && self.switches.view(feature, inputs, now).starts_capture()
         {
@@ -2765,7 +3128,7 @@ impl SettingsApp {
                 sticky: false,
                 replaces: None,
             });
-            return;
+            return false;
         }
         let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
         // Mic input's start that waited and was taken back, from wherever: the tray no longer
@@ -2773,26 +3136,58 @@ impl SettingsApp {
         if feature == Feature::MicInput && !self.switches.is_queued(Feature::MicInput) {
             self.tray_mic_asked = false;
         }
+        if feature == Feature::MicInput && (self.realtime.as_ref().is_some_and(|r| r.snapshot().mic_active) || !pressed) {
+            self.tray_mic_starting = false;
+        }
         if !pressed {
-            return;
+            return false;
         }
         match (feature, self.switches.asked_of(feature)) {
             (Feature::Translation, Some(target)) => self.translation_hotkey.ask(target, now),
             (Feature::Tts, Some(target)) => self.tts_hotkey.ask(target, now),
             _ => {}
         }
+        true
+    }
+
+    fn mic_model_changing(&mut self) -> bool {
+        self.transcription_page.downloads_mut().mic_model_changing()
+            || self.downloads.mic_model_changing()
+            || self.user_models.mic_model_changing()
     }
 
     /// Makes the press that waited for the core's first answers, once they are in.
-    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+    /// Returns `true` when a queued Mic input press actually sent a start request.
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) -> bool {
+        let mut mic_sent = false;
         for feature in self.switches.take_queued(inputs, now) {
-            self.press_switch_with(feature, link, inputs, now);
+            let sent = self.press_switch_with(feature, link, inputs, now);
+            if feature == Feature::MicInput && sent {
+                mic_sent = true;
+            }
         }
+        mic_sent
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
     pub fn voice(&self) -> &VoiceControls {
         &self.voice
+    }
+
+    /// Advance a project change without drawing a window. Returns the next timer delay.
+    pub fn poll_project_switch(&mut self) -> Option<Duration> {
+        let controller = self.realtime.as_ref()?;
+        let had_stop_result = self.io_flow.last_stop().is_some();
+        let switching = self.io_flow.finish_switch(controller);
+        if had_stop_result && self.io_flow.last_stop().is_none() {
+            self.node_graph.retire_stop_result();
+        }
+        self.poll_recovery();
+        if switching {
+            Some(Duration::from_millis(30))
+        } else {
+            self.node_graph.recovery.pending.then_some(Duration::from_millis(40))
+        }
     }
 
     fn check_project_stop(&mut self) {
@@ -2801,6 +3196,7 @@ impl SettingsApp {
             if self.project_epoch != epoch {
                 self.project_epoch = epoch;
                 self.tray_mic_asked = false;
+                self.tray_mic_starting = false;
                 self.translation_hotkey = Default::default();
                 self.tts_hotkey = Default::default();
                 self.switches.cancel_project_starts();
@@ -2835,6 +3231,16 @@ impl SettingsApp {
         // A start on its way counts as on: a press then takes it back, as the panel's switch does.
         tray_voice.mic_input = self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| {
             let snap = realtime.snapshot();
+            if self.tray_mic_starting {
+                if snap.mic_active {
+                    self.tray_mic_starting = false;
+                } else if !snap.mic_request_pending && snap.phase != RealtimePhase::Starting {
+                    self.tray_mic_starting = false;
+                    if snap.phase == RealtimePhase::Error && snap.last_error.is_some() {
+                        self.platform.commands.send(AppCommand::OpenControlPanel);
+                    }
+                }
+            }
             snap.mic_active || snap.mic_request_pending || snap.phase == RealtimePhase::Starting
         });
         if self.tray_voice != Some(tray_voice) {
@@ -2859,6 +3265,7 @@ impl SettingsApp {
             // anywhere takes it back. Once the answers are in, a blocked one is not pressed: the
             // control panel opens with why, as nothing else shows it for a press from the tray.
             let mut mic_blocked = false;
+            let mut tray_mic_starting = false;
             if self.tray_mic_asked && self.switches.is_known() {
                 self.tray_mic_asked = false;
                 // The press that waits makes the switch look on its way: the reason is read as
@@ -2866,9 +3273,14 @@ impl SettingsApp {
                 if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
                     self.switches.forget_queued(Feature::MicInput);
                     mic_blocked = true;
+                } else {
+                    tray_mic_starting = true;
                 }
             }
-            self.press_queued_switch(&link, &inputs, now);
+            let mic_sent = self.press_queued_switch(&link, &inputs, now);
+            if tray_mic_starting && mic_sent {
+                self.tray_mic_starting = true;
+            }
             // Said after the other presses that waited: each of them may show its own reason,
             // and the panel opened for the tray's press shows Mic input's.
             if mic_blocked {
@@ -2895,6 +3307,9 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
+        for notice in self.notices.take_history() {
+            self.node_graph.notify(notice);
+        }
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
@@ -2934,8 +3349,8 @@ impl SettingsApp {
         });
         for target in presses {
             match target {
-                Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
-                Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
+                Target::Translation => { let _ = self.press_switch_with(Feature::Translation, link, &inputs, now); }
+                Target::Tts => { let _ = self.press_switch_with(Feature::Tts, link, &inputs, now); }
                 Target::Captions => {
                     let change = crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on);
                     self.captions.writes_mut().send(link, crate::captions_page::SMALL_LOG_ROW, &change, None);
@@ -3011,15 +3426,19 @@ impl SettingsApp {
     /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
     /// earlier one about the same thing; one that tells of a failure that lasts stays until it
     /// is closed.
-    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+    fn show_notices(&mut self, ui: &mut Ui<'_>, show_success: bool) {
         for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
             if let Some(replaced) = replaces {
                 ui.close_toast(replaced);
             }
+            // A recovery still dismisses the failure in settings. Only the panel
+            // shows a separate success toast.
+            ui.request_repaint();
             let tone = match tone {
                 NoticeTone::Warning => ToastTone::Warning,
                 NoticeTone::Failed => ToastTone::Failed,
-                NoticeTone::Success => ToastTone::Success,
+                NoticeTone::Success if show_success => ToastTone::Success,
+                NoticeTone::Success => continue,
             };
             let shown = toast(ui, tone, text).key(key);
             if sticky {
@@ -3206,11 +3625,19 @@ impl SettingsApp {
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
         // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
         // text to speech that could not start). A start the user took back is no failure.
-        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words()).or_else(|| {
-            realtime_snap.as_ref().and_then(|snap| {
-                snap.tts_start_error.map(|key| key.to_string()).or_else(|| snap.last_error.clone())
-            })
-        });
+        let (switch_refusal, switch_refusal_page) = if let Some(refusal) = self.switches.refusal() {
+            (Some(refusal.words()), Some(refusal.page()))
+        } else if let Some(snap) = realtime_snap.as_ref() {
+            if let Some(key) = snap.tts_start_error {
+                (Some(key.to_string()), Some(PageId::Tts))
+            } else if snap.last_error_code.as_deref() != Some("tts_enable_cancelled") {
+                (snap.last_error.clone(), snap.last_error_page)
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
             self.message.poll(link);
@@ -3274,6 +3701,7 @@ impl SettingsApp {
                 switches: &views,
                 explained: self.switches.explained(),
                 switch_refusal: switch_refusal.as_deref(),
+                switch_refusal_page,
                 message,
                 languages: languages.as_ref(),
                 language_refusal: language_refusal.as_deref(),
@@ -3286,7 +3714,8 @@ impl SettingsApp {
         );
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
-        self.show_notices(ui);
+        self.show_notices(ui, true);
+        let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {
             match action {
                 PanelAction::Files(action) => {
@@ -3297,18 +3726,18 @@ impl SettingsApp {
                 }
                 PanelAction::SaveProject(project) => {
                     if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
+                        self.node_graph.on_external_project_saved(saved.clone());
                         self.panel.saved_project(saved);
                     }
                     ui.request_repaint();
                 }
                 PanelAction::ApplyProject(_) | PanelAction::StopAll => {
                     if let Some(controller) = &self.realtime {
-                        let candidate = if let PanelAction::ApplyProject(project) = action {
-                            ProjectAction::Apply(project)
+                        if let PanelAction::ApplyProject(project) = action {
+                            self.io_flow.switch(controller, ProjectAction::Apply(project));
                         } else {
-                            ProjectAction::StopAll
-                        };
-                        self.io_flow.switch(controller, candidate);
+                            self.stop_from_desktop();
+                        }
                         // Start background polling even if this was the panel's last frame.
                         ui.waker().wake();
                     }
@@ -3372,7 +3801,7 @@ impl SettingsApp {
                 }
                 PanelAction::SendPhrase(slot) => {
                     if let Some(link) = &link {
-                        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
+                        self.send_saved_phrase(link, slot);
                     }
                     ui.request_repaint();
                 }
@@ -3388,7 +3817,12 @@ impl SettingsApp {
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
+                    self.graph_workspace = false;
                     self.frame.open_page(page);
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
+                PanelAction::OpenRouteGraph => {
+                    self.graph_workspace = true;
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::Talk(control, generation) => {
@@ -3421,11 +3855,33 @@ impl SettingsApp {
                 }
             }
         }
+        if let Some(controller) = &self.realtime {
+            self.io_flow.confirm_switch(ui, &theme, controller, requested);
+        }
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.
     pub fn minimize_requested(&self) -> bool {
         self.visibility_hotkey.pending()
+    }
+
+    fn build_live_audience(&self, projects: Option<&Projects>) -> LiveAudienceSummary {
+        let (Some(controller), Some(p)) = (&self.realtime, projects) else {
+            return LiveAudienceSummary::default();
+        };
+        let mut summary = LiveAudienceSummary::read(
+            controller, p.active.as_ref().unwrap_or(&p.default), p.saving,
+        );
+        let snap = controller.snapshot();
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+        for view in self.switches.views(&inputs, Instant::now()) {
+            if view.feature == Feature::MicInput { summary.mic_level = view.level; }
+            if view.block.is_some_and(|block| block.budget.is_some()) {
+                summary.budget_holds.push(view.feature);
+            }
+        }
+        summary.speaker_level = self.switches.speaker_meter();
+        summary
     }
 
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
@@ -3517,9 +3973,16 @@ impl SettingsApp {
                     // The switch's own press: on, or on its way, it stops at once; off before the
                     // core's first answers, the start waits in the switch's queue, and a second
                     // press from the tray, the panel or a hotkey takes it back.
-                    self.press_switch_with(Feature::MicInput, &link, &inputs, now);
+                    let starting = !queued && self.switches.is_known() && {
+                        let view = self.switches.view(Feature::MicInput, &inputs, now);
+                        !view.on && !view.pending
+                    };
+                    let sent = self.press_switch_with(Feature::MicInput, &link, &inputs, now);
                     // A start the tray made wait opens the panel if it turns out blocked.
                     self.tray_mic_asked = !queued && self.switches.is_queued(Feature::MicInput);
+                    if starting && sent {
+                        self.tray_mic_starting = true;
+                    }
                     return CommandEffect::None;
                 }
                 CommandEffect::None
@@ -3611,13 +4074,29 @@ impl SettingsApp {
                     .to_string();
                     status_readout(ui, theme, phase_tone, &summary);
 
-                    if let Some(ref err) = snap.last_error {
+                    let changing = self.mic_model_changing();
+                    if changing {
+                        status_readout(ui, theme, ReadoutTone::Info, &text::translation::APPLYING.to_string());
+                    }
+                    if !changing && let Some(ref err) = snap.last_error {
                         status_readout(
                             ui,
                             theme,
                             ReadoutTone::Failed,
                             &tr!(text::voice_route::ERROR, error = err).to_string(),
                         );
+                        if matches!(snap.last_error_code.as_deref(), Some("realtime_language_unsupported" | "realtime_language_auto_unsupported")) {
+                            let model = ui.button(tr!(astarot_i18n::keys::source_models::MIC)).small().response();
+                            page.tab_stop(&model);
+                            realtime_actions.open_mic_model = model.clicked();
+                        } else if let Some(target) = snap.last_error_page.filter(|target| *target != page.id()) {
+                            let open = tr!(main_page::feature_settings::OPEN_PAGE, page = target.label().to_string()).to_string();
+                            let button = ui.button(open).small().ghost().response();
+                            page.tab_stop(&button);
+                            if button.clicked() {
+                                realtime_actions.open_page = Some(target);
+                            }
+                        }
                     }
                     if let Some(ref note) = snap.mute_sync_notice {
                         status_readout(
@@ -3650,16 +4129,18 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
-                    let inputs = SwitchInputs { realtime: Some(snap), muted: self.voice.state().muted() };
                     let now = Instant::now();
+                    let inputs = SwitchInputs { realtime: Some(snap), muted: self.voice.state().muted() };
                     if let Some(link) = &self.core_link {
                         self.switches.poll(link, now, &inputs);
                         ui.request_repaint_after(self.switches.next_poll(now));
                     }
                     let mic = self.switches.view(Feature::MicInput, &inputs, now);
                     let known = self.core_link.is_none() || self.switches.is_known();
-                    let desc: &str = &if !known {
+                    let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+                    let desc: &str = &if changing {
+                        text::translation::APPLYING.to_string()
+                    } else if !known {
                         text::translation::LOADING.to_string()
                     } else if let Some(block) = &mic.block {
                         block.words()
@@ -3676,7 +4157,7 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = snap.ready && known && mic.block.is_none() && !mic.pending
+                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
                                     && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
@@ -3684,7 +4165,7 @@ impl SettingsApp {
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
                                 let start = ui.button(tr!(text::voice_route::START));
-                                let start_resp = (if can_start { start.primary() } else { start.outline() })
+                                let start_resp = (if can_start { start.primary() } else { start.ghost() })
                                     .tooltip(desc)
                                     .disabled(!can_start)
                                     .aria_description(desc)
@@ -3698,7 +4179,7 @@ impl SettingsApp {
                                 let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
                                     .button(tr!(text::voice_route::STOP))
-                                    .outline()
+                                    .ghost()
                                     .disabled(!can_stop)
                                     .aria_description(desc)
                                     .response());
@@ -4029,7 +4510,7 @@ impl SettingsApp {
                     });
                     // The way back from a size too small or too large to work with.
                     let reset_resp = ui
-                        .button(tr!(text::display::SCALING_RESET))
+                        .button(tr!(text::display::SCALING_RESET)).ghost()
                         .small()
                         .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
                         .aria_description(desc)
@@ -4045,20 +4526,111 @@ impl SettingsApp {
                 focused
             });
 
+            // Live preview of the current UI font and UI size (updates immediately while dragging
+            // the scaling slider, before the whole window rescales on release).
+            {
+                let p = theme.palette;
+                let ratio = (self.ui_scaling as f32 / theme.ui_scaling_percent.max(40) as f32).clamp(0.4, 2.5);
+                let preview_heading_size = (theme.typography.subheading * ratio).clamp(9.0, 36.0);
+                let preview_body_size = (theme.typography.body * ratio).clamp(8.0, 32.0);
+                let font_label = self
+                    .font_options
+                    .iter()
+                    .find(|(id, _)| id == &self.font_family)
+                    .map(|(_, label)| label.as_str())
+                    .unwrap_or(self.font_family.as_str());
+                // i18n-exempt: font family name joined with live scaling percentage
+                let meta_text = format!("{font_label}  {}%", self.ui_scaling);
+
+                ui.column()
+                    .w_fill()
+                    .py(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .p(theme.spacing.medium)
+                            .gap(theme.spacing.small)
+                            .bg(p.rail)
+                            .rounded(theme.radii.control)
+                            .children(|ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .flex_wrap()
+                                    .gap(theme.spacing.small)
+                                    .items_center()
+                                    .justify_between()
+                                    .children(|ui| {
+                                        ui.text(tr!(text::display::PREVIEW_TITLE))
+                                            .text_size(theme.typography.description)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.secondary_text);
+                                        ui.row().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+                                            ui.text(&meta_text)
+                                                .text_size(theme.typography.description)
+                                                .text_color(p.description_text);
+                                            if waits {
+                                                ui.row()
+                                                    .px(theme.spacing.small)
+                                                    .py(1.0)
+                                                    .bg(segal_cpui::tint_over(p.warning_tint, p.surface))
+                                                    .rounded(theme.radii.control)
+                                                    .children(|ui| {
+                                                        ui.text(tr!(text::display::PREVIEW_PENDING_FONT))
+                                                            .text_size(theme.typography.description)
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(p.state_warning);
+                                                    });
+                                            }
+                                        });
+                                    });
+                                ui.column()
+                                    .w_fill()
+                                    .p(theme.spacing.small + 2.0)
+                                    .gap(theme.spacing.xsmall)
+                                    .rounded(theme.radii.control)
+                                    .children(|ui| {
+                                        ui.text(tr!(text::display::PREVIEW_HEADING))
+                                            .w_fill()
+                                            .text_size(preview_heading_size)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text);
+                                        ui.text(tr!(text::display::PREVIEW_SAMPLE))
+                                            .w_fill()
+                                            .text_size(preview_body_size)
+                                            .text_color(p.secondary_text);
+                                    });
+                            });
+                    });
+            }
+
             // One row each, the item's name on the left and its switch in the control's place,
             // in the order of the Tauri app's pages. The switch carries no text of its own, so
             // it is named for assistive technology by the row.
             let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
-                setting_row_with_focus(ui, theme, &row_label(id, &label), desc.as_deref(), |ui| {
-                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() });
-                    page.reveal_target(ui, id, &response);
-                    if response.changed() {
-                        *changed = true;
-                    }
-                    response.focused()
-                });
+                setting_row_trailing(
+                    ui,
+                    theme,
+                    &row_label(id, &label),
+                    desc.as_deref(),
+                    TrailingControl::Switch,
+                    |ui| {
+                        let response = scaled_switch(
+                            ui,
+                            theme,
+                            value,
+                            "",
+                            SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
+                        );
+                        page.reveal_target(ui, id, &response);
+                        if response.changed() {
+                            *changed = true;
+                        }
+                        response.focused()
+                    },
+                    |_| {},
+                );
             };
             switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
@@ -4108,8 +4680,8 @@ impl SettingsApp {
             self.device.left(&self.config, self.core_link.as_deref());
         }
 
-        // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
-        // when another page is shown.
+        // The Hotkeys page: the hotkeys are paused while the window holds focus on it, and bound
+        // again as saved when focus leaves, another page is shown or the window closes.
         if page.id() == PageId::Hotkeys && !self.hidden_in_tray && !self.window_minimized() {
             let link = self.core_link.clone();
             if let Some(link) = &link {
@@ -4122,8 +4694,14 @@ impl SettingsApp {
             }
         } else if page.id() == PageId::SavedPhrases && !self.hidden_in_tray && !self.window_minimized() {
             // The Saved phrases page: each phrase, its audio and its key. The hotkeys are paused
-            // while it is shown, as on the Hotkeys page.
+            // while the window holds focus on it, as on the Hotkeys page. Handle focus loss before
+            // `poll` so a recording queued behind a phrase save is cancelled instead of starting
+            // once the window is unfocused.
             let link = self.core_link.clone();
+            if !ui.window_focused() {
+                self.saved_phrases.left(&self.config, link.as_deref());
+                self.hotkeys_page.left(&self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+            }
             if let Some(link) = &link {
                 self.hotkeys_page.poll(link);
                 if let Some(wait) = self.saved_phrases.poll(link, self.platform.dialogs.as_ref(), Instant::now()) {
@@ -4186,6 +4764,24 @@ impl SettingsApp {
         if page.id() == PageId::Updater {
             let link = self.core_link.clone();
             self.updater.show(ui, theme, page, &self.config, link.as_deref(), &self.platform.updater, self.platform.urls.as_ref());
+        }
+
+        // Live memory usage, safe-mode budget lines, per-feature estimates, and holds.
+        let resources_visible =
+            page.id() == PageId::Resources && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
+        if resources_visible {
+            let link = self.core_link.clone();
+            if self.main_focused && !self.graph_workspace
+                && let Some(link) = &link
+                && let Some(wait) = self.resources.poll(link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            if let Some(ResourcesAction::OpenPage(target)) = self.resources.show(ui, theme, page, &self.config, link.as_deref()) {
+                self.page_to_open = Some(target);
+            }
+        } else {
+            self.resources.left();
         }
 
         // What the app is, where it comes from, and the notices it owes.
@@ -4311,11 +4907,23 @@ impl SettingsApp {
                     let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
                     let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
                     let described = lead_description(lead, details);
-                    setting_row_with_lead(ui, theme, label, lead, details, |ui| {
-                        // The switch is a stop of Tab also where it has scrolled out of view,
-                        // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), &described, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
-                    });
+                    setting_row_trailing_with_lead(
+                        ui,
+                        theme,
+                        label,
+                        lead,
+                        details,
+                        TrailingControl::Switch,
+                        |ui| {
+                            // The switch is a stop of Tab also where it has scrolled out of view,
+                            // and what a search result leads to.
+                            self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
+                                page.reveal_target(ui, "usage_data.send", switch);
+                            })
+                        },
+                        |_| {},
+                    );
+                    self.telemetry.show_setting_details(ui, theme, link.as_deref());
                 });
             });
         }
@@ -4332,6 +4940,7 @@ impl SettingsApp {
             page.id() == PageId::AdvancedSettings && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized(),
         );
         if page.id() == PageId::AdvancedSettings {
+            let mut open_transcription = false;
             page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
                 setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
                     let now = Instant::now();
@@ -4342,7 +4951,19 @@ impl SettingsApp {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
                     self.downloads.use_devices(&self.config);
-                    self.downloads.show_with_config(ui, theme, Some(&self.config), link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    let mut open_page = || { open_transcription = true; };
+                    self.downloads.show_with_config_and_navigation(
+                        ui,
+                        theme,
+                        Some(&self.config),
+                        link.as_deref(),
+                        self.platform.urls.as_ref(),
+                        now,
+                        &mut |control| page.tab_stop(control),
+                        Some(&mut open_page),
+                    );
+                    self.downloads.reveal_catalog(ui, page);
+                    self.downloads.register_scroll_anchors(page);
                 });
             });
             // The models of one's own: registered under a name, used next to the catalog's.
@@ -4355,13 +4976,28 @@ impl SettingsApp {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
             let uses = self.downloads.uses().to_vec();
-            self.user_models.show(ui, theme, page, &self.config, link.as_deref(), &uses, self.platform.dialogs.as_ref(), now);
+            let mut open_page = || { open_transcription = true; };
+            self.user_models.show_with_navigation(
+                ui,
+                theme,
+                page,
+                &self.config,
+                link.as_deref(),
+                &uses,
+                self.platform.dialogs.as_ref(),
+                now,
+                Some(&mut open_page),
+            );
+            if open_transcription {
+                self.page_to_open = Some(PageId::Transcription);
+            }
             // The runtimes the features run on, in a section of their own under the models, so
             // that the search leads to them and not to the top of the models. The same rule
             // holds: the list only reads, and a setup starts from its review alone.
             page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
                 setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
                     self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    self.runtimes.register_scroll_anchors(page);
                 });
             });
         }
@@ -4406,6 +5042,46 @@ impl SettingsApp {
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
             page.pending(ui);
+        }
+
+        // If an ASR model apply completed in the background while viewing another Settings page,
+        // still surface the bundled-server proposal dialog right away.
+        let mut open_transcription = false;
+        let link = self.core_link.clone();
+        if page.id() != PageId::Transcription
+            && self.transcription_page.downloads_mut().bundled_proposal().is_open_or_pending()
+        {
+            let mut open_page = || { open_transcription = true; };
+            self.transcription_page.downloads_mut().show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if page.id() != PageId::AdvancedSettings && self.downloads.bundled_proposal().is_open_or_pending() {
+            let mut open_page = || { open_transcription = true; };
+            self.downloads.show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if page.id() != PageId::AdvancedSettings && self.user_models.bundled_proposal().is_open_or_pending() {
+            let mut open_page = || { open_transcription = true; };
+            self.user_models.show_bundled_proposal(
+                ui,
+                theme,
+                link.as_deref(),
+                Some(&self.config),
+                Some(&mut open_page),
+            );
+        }
+        if open_transcription {
+            self.page_to_open = Some(PageId::Transcription);
         }
 
         if restart_clicked {
@@ -4454,10 +5130,7 @@ impl SettingsApp {
                         if ui.button(tr!(text::developer::SELECT)).small().aria_label(&name).clicked() {
                             *clicked_row = Some(i);
                         }
-                        ui.text(&self.config_rows[i].display)
-                            .mono()
-                            .text_size(theme.typography.readout)
-                            .truncate();
+                        segal_cpui::identifier_label(ui, ("config", i), &self.config_rows[i].display, cpui::Font::mono(theme.typography.readout), theme.palette.text);
                     });
             });
         *list_response = Some(resp);
@@ -4491,24 +5164,18 @@ fn render_voice_actions(
     let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
     group(ui, group_style, &group_name, |ui| {
         let can_stop = voice_ready && voice.can_stop();
-        let stop_scope = voice.stop_scope().to_string();
-        let idle = !voice.stop_offered();
-        let scoped = if can_stop {
-            danger_theme(&ui.theme(), theme)
+        let width = ui.theme().control_height_sm;
+        if can_stop {
+            let scope = voice.stop_scope().to_string();
+            let stop = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                ui.button("").icon(cpui::IconName::Stop).icon_only().small().outline()
+                    .aria_label(voice.stop_name()).aria_description(&scope).tooltip(&scope).response()
+            });
+            if stop.clicked() {
+                *stop_speech_clicked = true;
+            }
         } else {
-            idle_danger_theme(&ui.theme(), theme)
-        };
-        let stop = ui.with_theme(scoped, |ui| {
-            ui.button(voice.stop_words())
-                .small()
-                .outline()
-                .aria_label(voice.stop_name())
-                .when(idle, |button| button.aria_value(&stop_scope))
-                .tooltip(&stop_scope)
-                .response()
-        });
-        if stop.clicked() && can_stop {
-            *stop_speech_clicked = true;
+            ui.column().w(width).children(|_| {});
         }
 
         let mute_name = voice_ui::MUTE_ROW.to_string();
@@ -4523,7 +5190,6 @@ fn render_voice_actions(
         let mute = ui
             .toggle(&mut pressed, words)
             .small()
-            .outline()
             .disabled(!voice_ready || voice.resume_blocked())
             .aria_label(&mute_name)
             .tooltip(&mute_scope)
@@ -4540,7 +5206,6 @@ fn render_voice_actions(
 /// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
 /// restart-pending notice beside the page heading.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn render_settings_top_bar(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -4549,6 +5214,7 @@ fn render_settings_top_bar(
     waits_for_restart: bool,
     voice: &VoiceState,
     stop_announced: &mut Option<u64>,
+    open_graph_clicked: &mut bool,
     open_first_run_clicked: &mut bool,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
@@ -4559,17 +5225,31 @@ fn render_settings_top_bar(
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                ui.heading(page_heading)
-                    .text_size(theme.typography.heading)
+                let immediate = !waits_for_restart && !matches!(current_page,
+                    PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi);
+                let heading = ui.heading(page_heading);
+                let heading = if immediate {
+                    heading.tooltip(tr!(voice_ui::APPLIES_NOW)).aria_description(tr!(voice_ui::APPLIES_NOW))
+                } else { heading };
+                heading.text_size(theme.typography.heading)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.text);
 
                 actions(ui);
 
+                let graph_btn = ui
+                    .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
+                    .small()
+                    .ghost()
+                    .response();
+                if graph_btn.clicked() {
+                    *open_graph_clicked = true;
+                }
+
                 let setup_btn = ui
                     .button(tr!(studio::SETUP_FIRST_RUN_OPEN))
                     .small()
-                    .outline()
+                    .ghost()
                     .tooltip(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)
                     .response();
                 if setup_btn.clicked() {
@@ -4577,16 +5257,14 @@ fn render_settings_top_bar(
                 }
 
                 // Keep the credential exception visible even when a restart is pending.
-                if waits_for_restart || current_page != PageId::AboutVrct {
+                if waits_for_restart || (!immediate && current_page != PageId::AboutVrct) {
                     let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
                     let notice = if waits_for_restart && keys {
                         astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
                     } else if waits_for_restart {
                         tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
-                    } else if keys {
-                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     } else {
-                        tr!(voice_ui::APPLIES_NOW).to_string()
+                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
                     };
                     let color = if waits_for_restart {
                         theme.palette.state_warning
@@ -4963,6 +5641,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queued_speech_adds_a_keyboard_stop_without_moving_mute() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        struct Host(SegalTheme, VoiceState, bool, bool);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                render_voice_actions(ui, &self.0, true, &self.1, false, &mut self.2, &mut self.3);
+            }
+        }
+        let mut host = Host(SegalTheme::dark_studio().with_ui_scaling(200), VoiceState::default(), false, false);
+        let mut ctx = cpui::Context::new(host.0.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(400., 300., 1.).unwrap();
+        let mute = |ctx: &cpui::Context| ctx.accessibility().nodes.iter().find_map(|(_, n)|
+            (n.label()? == voice_ui::MUTE_ROW.to_string()).then(|| n.bounds()).flatten()).unwrap();
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        let before = mute(&ctx);
+        host.1.apply_status(&serde_json::json!({"queued": 1, "active": false}));
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+        assert_eq!(before, mute(&ctx));
+        for (back, label) in [(false, host.1.stop_name()), (false, voice_ui::MUTE_ROW.to_string()), (true, host.1.stop_name())] {
+            ctx.input.shift = back;
+            ctx.input.push_key(cpui::Key::Tab);
+            let _ = ctx.frame(&mut target, &mut host);
+            let tree = ctx.accessibility();
+            assert!(tree.nodes.iter().any(|(id,n)| *id == tree.focus && n.label() == Some(&label)));
+            if label == host.1.stop_name() {
+                let scope = host.1.stop_scope().to_string();
+                assert!(tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.description() == Some(&scope)));
+                assert!(tree.nodes.iter().any(|(_, n)| n.role() == cpui::accesskit::Role::Tooltip));
+                assert!(tree.nodes.iter().any(|(_, n)| n.value() == Some(&scope)));
+            }
+        }
+        ctx.input.shift = false;
+        host.1.apply_status(&serde_json::json!({"queued": 0, "active": true}));
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(!host.2 && !host.3);
+        ctx.input.push_key(cpui::Key::Enter);
+        let _ = ctx.frame(&mut target, &mut host);
+        assert!(host.2, "Enter must request a stop in the same frame");
+        assert!(!host.3, "stopping speech must not toggle mute");
+    }
+
+    #[test]
     fn a_model_deadline_wakes_the_app_without_a_window_frame() {
         let (send, receive) = mpsc::channel();
         let timer = model_timer(Waker::new(move || { let _ = send.send(()); })).unwrap();
@@ -5034,7 +5755,7 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 
-    fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
+    pub(super) fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),
@@ -5051,6 +5772,41 @@ mod tests {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         (dir, app)
+    }
+
+    #[test]
+    fn settings_keep_a_sticky_failure_until_recovery_replaces_it() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, app) = settings_for_test();
+        let mut app = app.with_update_not_installed();
+        let failure = tr!(text::updater::NOT_INSTALLED).to_string();
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = cpui::Offscreen::new(870., 654., 1.).unwrap();
+        let start = Instant::now();
+        let visible = |ctx: &cpui::Context, text: &str| ctx.accessibility().nodes.iter()
+            .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text));
+        let mut draw = |ctx: &mut cpui::Context, app: &mut SettingsApp, ms| {
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(&mut target, app);
+        };
+        for ms in (0..=7000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, &failure));
+        app.notices.add(Notice {
+            tone: NoticeTone::Success, key: "recovered".into(), text: "Recovered".into(),
+            sticky: false, replaces: Some("update_not_installed".into()),
+        });
+        for ms in (7050..=7600).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, &failure));
+        assert!(!visible(&ctx, "Recovered"), "settings closes the failure without a success toast");
+        app.notices.add(Notice {
+            tone: NoticeTone::Warning, key: "temporary".into(), text: "Temporary warning".into(),
+            sticky: false, replaces: None,
+        });
+        for ms in (7650..=8200).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(visible(&ctx, "Temporary warning"));
+        for ms in (8250..=15000).step_by(50) { draw(&mut ctx, &mut app, ms); }
+        assert!(!visible(&ctx, "Temporary warning"));
     }
 
     #[test]
@@ -5170,6 +5926,8 @@ mod tests {
             utterance_count: 0,
             mute_sync_notice: None,
             last_error: None,
+            last_error_code: None,
+            last_error_page: None,
             backend_exit_code: None,
         };
 
@@ -5240,6 +5998,23 @@ mod tests {
         other.sync_realtime_fields(&gone);
         assert!(other.realtime_mic_options.contains(&("mic:z".to_string(), "Mic Z".to_string())));
         assert_eq!(other.selected_mic, "mic:z");
+
+        // A legacy beta.1 PipeWire ID matches the stable option without duplicating it.
+        let legacy_pw = RealtimeSnapshot {
+            selected_mic_id: "mic:PipeWire:3648287801:70:alsa_input.usb".to_string(),
+            selected_mic_name: "HyperX SoloCast Analog Stereo".to_string(),
+            mic_options: vec![MicDeviceOption {
+                id: "pipewire:alsa_input.usb".to_string(),
+                label: "HyperX SoloCast Analog Stereo".to_string(),
+            }],
+            ..gone.clone()
+        };
+        let mut pw_app = SettingsApp::new(app.config.clone(), Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        pw_app.sync_realtime_fields(&legacy_pw);
+        assert_eq!(pw_app.realtime_mic_options.len(), 1);
+        assert_eq!(pw_app.selected_mic, "pipewire:alsa_input.usb");
         // With no microphone at all the select still has an entry to show.
         // As the core says it: one entry and a chosen name that both mean "no device".
         let none = RealtimeSnapshot {
@@ -5250,5 +6025,184 @@ mod tests {
         };
         other.sync_realtime_fields(&none);
         assert_eq!(other.realtime_mic_options, [(String::new(), "マイクが見つかりません".to_string())]);
+    }
+
+    #[test]
+    fn bundled_asr_proposal_owners_use_distinct_dialog_keys() {
+        let (_dir, mut app) = settings_for_test();
+
+        let keys = [
+            app.downloads.bundled_proposal().dialog_key(),
+            app.user_models.bundled_proposal().dialog_key(),
+            app.transcription_page.downloads_mut().bundled_proposal().dialog_key(),
+            app.tts_page.downloads_mut().bundled_proposal().dialog_key(),
+        ];
+        let unique: std::collections::HashSet<&str> = keys.into_iter().collect();
+        assert_eq!(unique.len(), keys.len(), "each proposal owner must have a unique dialog key: {keys:?}");
+
+        // Resetting ModelDownloads for a link reconnect preserves its owner-specific key.
+        let before = app.downloads.bundled_proposal().dialog_key();
+        app.downloads.reset_for_link();
+        assert_eq!(app.downloads.bundled_proposal().dialog_key(), before);
+    }
+
+    #[test]
+    fn tray_toggle_blocked_by_log_folder_guard_does_not_arm_tray_mic_starting() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let mut options = astarot_core::backend::Options::new(env);
+        options.watchdog = None;
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let config = Arc::clone(link.backend().core().config());
+        config.write(keys::LOGGER_FEATURE, true).unwrap();
+        let mut app = SettingsApp::new(config, Platform::noop("0.10.0-ui-test", false), FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // Simulate a pending log-folder change so `advanced.holds_messages(true)` is active.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.advanced.set_folder_check_for_test(rx);
+        assert!(app.advanced.holds_messages(true));
+
+        let now = Instant::now();
+        let snap = RealtimeSnapshot {
+            ready: true,
+            phase: RealtimePhase::Error,
+            mic_active: false,
+            translation_enabled: false,
+            send_to_chatbox: false,
+            tts_enabled: false,
+            tts_generation: 0,
+            tts_start_error: None,
+            tts_start_refusals: 0,
+            caption_overlay_enabled: false,
+            caption_overlay_open: false,
+            caption_overlay_available: false,
+            caption_glyph_rendering: false,
+            caption_overlay_note: None,
+            caption_updates: 0,
+            auto_mic_select: true,
+            mic_selection_pending: false,
+            mic_request_pending: false,
+            selected_mic_id: String::new(),
+            selected_mic_name: String::new(),
+            mic_options: Vec::new(),
+            latest_original: String::new(),
+            latest_translation: String::new(),
+            latest_caption: String::new(),
+            utterance_count: 0,
+            mute_sync_notice: None,
+            last_error: Some("stale error".into()),
+            last_error_code: Some("realtime_models_unavailable".into()),
+            last_error_page: Some(PageId::Transcription),
+            backend_exit_code: None,
+        };
+        let inputs = SwitchInputs { realtime: Some(&snap), muted: false };
+        // `press_switch_with` must refuse to send, emit the log-folder warning notice, and return false.
+        let sent = app.press_switch_with(Feature::MicInput, &link, &inputs, now);
+        assert!(!sent, "log-folder guard must return false so callers do not arm tray_mic_starting");
+        assert!(!app.tray_mic_starting);
+        let notices = app.notices.take();
+        assert!(
+            notices.iter().any(|n| n.key == "log_folder_capture_pending"),
+            "expected log_folder_capture_pending notice, got {notices:?}"
+        );
+        let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn user_models_apply_in_flight_is_polled_in_background_and_opens_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.10.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let asr_file = dir.path().join("custom-asr.gguf");
+        std::fs::write(&asr_file, b"GGUFtest").unwrap();
+
+        let mut options = astarot_core::backend::Options::new(env);
+        options.watchdog = None;
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !link.is_ready() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(link.is_ready(), "core link ready");
+
+        let config = Arc::clone(link.backend().core().config());
+        config.update("REALTIME_ASR_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["server"] = serde_json::json!("external");
+            next
+        });
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.10.0-ui-test", false), FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // Register a user ASR model via the core and load it into `app.user_models`.
+        let mut reg_slot = crate::core_link::RequestSlot::new();
+        reg_slot.send(
+            &link,
+            "/run/register_user_model",
+            Some(&serde_json::json!({
+                "target": "asr",
+                "name": "Bg ASR",
+                "paths": { "model": asr_file.to_string_lossy() }
+            })),
+        );
+        let reg_reply = loop {
+            if let Some(reply) = reg_slot.poll(&link) {
+                break reply;
+            }
+            assert!(Instant::now() < deadline, "register reply");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let asr_id = reg_reply.outcome.unwrap()["models"][0]["id"].as_str().unwrap().to_owned();
+        // Wait until `user_models` has loaded the registered row (as on Advanced settings before clicking Use).
+        while app.user_models.models().is_empty() && Instant::now() < deadline {
+            let _ = app.user_models.poll(&link, app.platform.dialogs.as_ref(), Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.user_models.models().is_empty(), "user models list loaded");
+        assert!(app.user_models.apply(&link, &asr_id, &serde_json::json!({ "model": "" }), Instant::now()));
+        assert!(app.user_models.is_busy());
+        assert!(app.mic_model_changing());
+        assert!(!app.user_models.bundled_proposal().is_switching());
+
+        // Navigate away from Advanced settings: only `poll_background_user_models` runs.
+        while Instant::now() < deadline {
+            let _ = app.poll_background_user_models(&link, Instant::now());
+            if !app.user_models.is_busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.user_models.is_busy(), "background poll must drain in-flight apply reply");
+        assert!(!app.mic_model_changing());
+        assert_eq!(
+            app.user_models.bundled_proposal().phase(),
+            Some(&crate::bundled_asr_proposal::Phase::Ask),
+            "background poll must surface the bundled-server proposal even after leaving Advanced settings"
+        );
+        let _ = link.shutdown(Duration::from_secs(5));
     }
 }

@@ -32,6 +32,8 @@ astarot-net-transport = { path = "../net-transport" }
 astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 
 [features]
+# Let core tests pause a concurrent stop without launching a child.
+test-worker-slot = []
 # Linux: list the PipeWire endpoints for realtime recognition and capture them, through
 # astarot-audio-routing. Without it nothing is listed and nothing opens.
 pipewire = ["astarot-audio-routing/pipewire"]

@@ -367,3 +367,186 @@ fn bluetooth_requires_a_connected_matching_parent_and_its_own_monitor() {
     }
     assert_eq!(speaker_devices(&data), (vec![], None));
 }
+
+#[test]
+fn select_source_and_microphone_devices_reject_virtual_and_ambiguous_nodes() {
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let base = || {
+        vec![
+            json!({"type": CORE, "info": {"cookie": 3648287801u64}}),
+            node(
+                96,
+                solocast,
+                "Audio/Source",
+                json!(70),
+                json!({
+                    "node.description": "HyperX SoloCast Analog Stereo",
+                    "device.api": "alsa",
+                    "device.id": 100,
+                    "factory.name": "api.alsa.pcm.source",
+                    "device.bus": "usb",
+                    "node.virtual": false,
+                }),
+            ),
+            json!({"id": 100, "type": DEVICE, "info": {"props": {
+                "media.class": "Audio/Device", "device.api": "alsa", "device.bus": "usb"
+            }}}),
+        ]
+    };
+
+    // Real physical microphone is accepted even when serial changes (70 -> 478).
+    let (rows, default) = microphone_devices(&base());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].node_name.as_deref(), Some(solocast));
+    assert_eq!(rows[0].endpoint_id.as_deref(), Some("3648287801:70:alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo"));
+    assert_eq!(default.as_ref().and_then(|d| d.node_name.as_deref()), Some(solocast));
+
+    // Virtual / loopback / null-sink / virtual-bus / app-owned microphones are refused.
+    for (key, value) in [
+        ("node.virtual", json!(true)),
+        ("node.loopback", json!(true)),
+        ("node.link-group", json!("loopback-6142-29")),
+        ("factory.name", json!("support.null-audio-sink")),
+        ("device.bus", json!("virtual")),
+        ("vrct.asr.capture", json!("v1")),
+    ] {
+        let mut data = base();
+        data[1]["info"]["props"][key] = value;
+        assert!(select_source(&data, solocast).is_err(), "{key}");
+        assert!(microphone_devices(&data).0.is_empty(), "{key}");
+    }
+
+    // Virtual parent Audio/Device also disqualifies the node.
+    for (key, value) in [("node.virtual", json!(true)), ("device.bus", json!("virtual"))] {
+        let mut data = base();
+        data[2]["info"]["props"][key] = value;
+        assert!(select_source(&data, solocast).is_err(), "parent {key}");
+        assert!(microphone_devices(&data).0.is_empty(), "parent {key}");
+    }
+
+    // Two nodes sharing the same node.name are ambiguous and neither is offered.
+    let mut duplicate = base();
+    let mut second = duplicate[1].clone();
+    second["id"] = json!(97);
+    second["info"]["props"]["object.serial"] = json!(478);
+    duplicate.push(second);
+    assert_eq!(select_source(&duplicate, solocast).unwrap_err(), Error::new(Code::SourceBridgeEndpointMissingOrAmbiguous));
+    assert!(microphone_devices(&duplicate).0.is_empty());
+
+    // BlueZ hardware identity spoofed with virtual/loopback props is refused too.
+    let bluez = "bluez_input.E4_DC_43_13_CA_B0.1";
+    for (key, value) in [("node.virtual", json!(true)), ("node.link-group", json!("loopback-2"))] {
+        let data = vec![
+            json!({"type": CORE, "info": {"cookie": 42}}),
+            node(101, bluez, "Audio/Source", json!(201), json!({ key: value })),
+        ];
+        assert_eq!(select_source(&data, bluez).unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource), "bluez {key}");
+    }
+}
+
+#[test]
+fn external_software_source_is_allowed_unless_fed_by_own_route() {
+    let base_software = || {
+        vec![
+            json!({"type": CORE, "info": {"cookie": 42}}),
+            node(
+                10,
+                MANAGED_SOURCE,
+                "Audio/Source",
+                json!(110),
+                json!({"astarot.managed.route": "v1", "node.virtual": true, "node.link-group": "loopback-managed"}),
+            ),
+            node(
+                11,
+                MIX_SINK,
+                "Audio/Sink",
+                json!(111),
+                json!({"astarot.managed.route": "v1", "node.virtual": true, "node.link-group": "loopback-managed"}),
+            ),
+            node(
+                20,
+                "external.mic.sink",
+                "Audio/Sink",
+                json!(120),
+                json!({"node.virtual": true, "node.link-group": "loopback-external"}),
+            ),
+            node(
+                21,
+                "external.mic.source",
+                "Audio/Source",
+                json!(121),
+                json!({"node.virtual": true, "node.passive": true, "node.link-group": "loopback-external"}),
+            ),
+        ]
+    };
+
+    // An independent PipeWire software/loopback microphone (e.g. filter-chain or private-graph
+    // test mic) is selectable, while the managed virtual microphone itself stays refused.
+    assert_eq!(select_source(&base_software(), "external.mic.source").unwrap().serial, 121);
+    assert_eq!(select_source(&base_software(), MANAGED_SOURCE).unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource));
+
+    // Forwarding external.mic.source INTO ASTAROT's bridge capture is forward flow, not feedback.
+    let mut forwarded = base_software();
+    forwarded.push(node(
+        30,
+        "astarot.source-bridge.tag.capture",
+        "Stream/Input/Audio",
+        json!(130),
+        json!({"astarot.source.bridge": "v1", "node.link-group": "loopback-bridge"}),
+    ));
+    forwarded.push(json!({"type": LINK, "info": {"output-node-id": 21, "input-node-id": 30, "state": "active"}}));
+    assert_eq!(select_source(&forwarded, "external.mic.source").unwrap().serial, 121);
+
+    // Direct feedback: ASTAROT's managed source linked into external.mic.sink taints external.mic.source.
+    let mut direct_feedback = base_software();
+    direct_feedback.push(json!({"type": LINK, "info": {"output-node-id": 10, "input-node-id": 20, "state": "active"}}));
+    assert_eq!(
+        select_source(&direct_feedback, "external.mic.source").unwrap_err(),
+        Error::new(Code::SourceBridgeFeedbackSource)
+    );
+    assert!(microphone_devices(&direct_feedback).0.is_empty());
+
+    // Multi-hop feedback through an intermediate loopback is also refused.
+    let mut two_hop = base_software();
+    two_hop.push(node(40, "mid.sink", "Audio/Sink", json!(140), json!({"node.virtual": true, "node.link-group": "loopback-mid"})));
+    two_hop.push(node(41, "mid.source", "Audio/Source", json!(141), json!({"node.virtual": true, "node.link-group": "loopback-mid"})));
+    two_hop.push(json!({"type": LINK, "info": {"output-node-id": 10, "input-node-id": 40, "state": "active"}}));
+    two_hop.push(json!({"type": LINK, "info": {"output-node-id": 41, "input-node-id": 20, "state": "active"}}));
+    assert_eq!(select_source(&two_hop, "external.mic.source").unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource));
+
+    // A node sharing the managed route's link-group is refused even without the route name or marker.
+    let mut shared_group = base_software();
+    shared_group[4]["info"]["props"]["node.link-group"] = json!("loopback-managed");
+    assert_eq!(select_source(&shared_group, "external.mic.source").unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource));
+
+    // Null-sink, node.loopback=true, device.bus=virtual, and malformed link-group stay refused on
+    // non-hardware names too.
+    for (key, value) in [
+        ("factory.name", json!("support.null-audio-sink")),
+        ("node.loopback", json!(true)),
+        ("device.bus", json!("virtual")),
+        ("node.link-group", json!(true)),
+        ("node.link-group", json!("")),
+    ] {
+        let mut bad = base_software();
+        bad[4]["info"]["props"][key] = value;
+        assert_eq!(select_source(&bad, "external.mic.source").unwrap_err(), Error::new(Code::SourceBridgeFeedbackSource), "{key}");
+    }
+}
+
+#[test]
+fn microphone_default_ignores_metadata_for_individual_nodes() {
+    let mut data = graph();
+    data.push(node(12, "usb.mic", "Audio/Source", json!(112), json!({})));
+    for key in ["default.audio.source", "default.configured.audio.source"] {
+        let input = with_default(
+            data.clone(),
+            json!([
+                {"subject": 0, "key": key, "value": {"name": "usb.mic"}},
+                {"subject": 10, "key": key, "value": {"name": "external.source"}}
+            ]),
+        );
+        let (_, default) = microphone_devices(&input);
+        assert_eq!(default.unwrap().node_name.as_deref(), Some("usb.mic"), "{key}");
+    }
+}

@@ -63,7 +63,11 @@ pub struct FakeVoice(Arc<Inner>);
 impl FakeVoice {
     pub fn new() -> Self {
         let fake = Self::default();
-        *fake.0.worker.lock().unwrap() = PathBuf::from(env!("CARGO_BIN_EXE_fake-rvc-worker"));
+        // Cargo only builds the stand-in binaries for integration tests.
+        // Core unit tests use the same in-memory devices without workers.
+        if let Some(worker) = option_env!("CARGO_BIN_EXE_fake-rvc-worker") {
+            *fake.0.worker.lock().unwrap() = PathBuf::from(worker);
+        }
         fake
     }
 
@@ -83,6 +87,10 @@ impl FakeVoice {
     /// Microphones as WASAPI lists them (`None`: the list cannot be read).
     pub fn set_sources(&self, names: Option<&[&str]>) {
         *self.0.sources.lock().unwrap() = names.map(|names| names.iter().map(|name| source(name)).collect());
+    }
+
+    pub fn set_pipewire_sources(&self, sources: Vec<Source>) {
+        *self.0.sources.lock().unwrap() = Some(sources);
     }
 
     pub fn set_default_mic(&self, name: Option<&str>) {
@@ -194,6 +202,8 @@ pub struct FakeGate {
     pub resuming: AtomicBool,
     /// The next preparation retires the units of the route's old names (ADR-014, 2.8).
     pub retires: AtomicBool,
+    /// Runs in that preparation once the old units have stopped, before it makes the new ones.
+    pub old_units_stopped: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl FakeGate {
@@ -209,8 +219,14 @@ impl FakeGate {
 }
 
 impl Gate for FakeGate {
-    fn retired_legacy(&self) -> bool {
-        self.retires.swap(false, Ordering::SeqCst)
+    fn prepare(&self, retired: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
+        if self.retires.swap(false, Ordering::SeqCst) {
+            retired();
+            if let Some(stopped) = self.old_units_stopped.lock().unwrap().as_ref() {
+                stopped();
+            }
+        }
+        Ok(())
     }
     fn inspect_pair(&self) -> Result<GatePair> {
         self.check()?;
@@ -342,7 +358,7 @@ impl VoicePlatform for FakeVoice {
         self.0.voicevox_launcher.lock().unwrap().clone().unwrap_or_else(|| Arc::new(OwnedLauncher))
     }
     fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
-        let built = PathBuf::from(env!("CARGO_BIN_EXE_fake-voicevox-worker"));
+        let built = PathBuf::from(option_env!("CARGO_BIN_EXE_fake-voicevox-worker")?);
         if !built.as_os_str().is_empty() {
             return Some(built);
         }

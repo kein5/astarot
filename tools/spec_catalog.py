@@ -21,6 +21,7 @@ tests that read the tables (native/core/tests/error_codes.rs and endpoint_covera
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import tomllib
 import re
@@ -65,14 +66,14 @@ def anchor(text: str) -> str:
     return re.sub(r"[^\w\- ]", "", text).lower().replace(" ", "-")
 
 
-def page(titles: dict[str, str], version) -> str:
+def page(titles: dict[str, str], version, note: str = NOTE) -> str:
     """The list in the common form: the English version with a link to the Japanese one under
     its title, the divider, then the Japanese version. `version(lang)` gives the blocks below the
     title; blocks are separated by a blank line."""
     japanese_title = titles["ja"] + JA_SUFFIX
     english = [f"# {titles['en']}", f"[日本語版](#{anchor(japanese_title)})", *version("en")]
     japanese = [f"# {japanese_title}", *version("ja")]
-    return "\n\n".join([NOTE, *english, DIVIDER, *japanese]) + "\n"
+    return "\n\n".join([note, *english, DIVIDER, *japanese]) + "\n"
 
 
 def core_catalog() -> dict:
@@ -420,6 +421,20 @@ def default_text(key: str, value: object) -> str:
     return code(json.dumps(value, ensure_ascii=False, separators=(", ", ": ")))
 
 
+def setting_fields() -> dict[str, tuple[str, str]]:
+    """Read the Rust type and the field's own doc comments from groups! in typed.rs."""
+    source = SCHEMA.with_name("typed.rs").read_text(encoding="utf-8")
+    groups = source.split("groups! {", 1)[1].split("\n}", 1)[0]
+    fields = {}
+    for match in re.finditer(
+        r"^((?:[ \t]*///[^\n]*\n)*)[ \t]*\w+:\s*([^=\n]+?)\s*=\s*([A-Z0-9_]+),", groups, re.MULTILINE
+    ):
+        comments, rust_type, key = match.groups()
+        description = " ".join(line.strip()[3:].strip() for line in comments.splitlines())
+        fields[key] = rust_type, description
+    return fields
+
+
 CONFIG_WORDS = {
     "en": {
         "title": "Settings key list",
@@ -434,7 +449,7 @@ CONFIG_WORDS = {
             "Type and validation: common forms (`int_in`, `one_of` and others) are put into words. Any other form "
             "shows the name of the function that validates the value, or \"custom validation\". The details are "
             "in `schema.rs`.",
-            "Default: the JSON that the core writes to `config.json`, as on Windows. Values that depend on the PC "
+            "Default: the value in memory on Windows. The file can omit fields that keep their defaults. Values that depend on the PC "
             "are shown as placeholders (`<app>` is the app's folder, `<data>` the folder for models and other "
             "data, `<state>` the folder for settings and logs, `<token>` a value made at the first start). The "
             "compute devices for translation are those of a PC with a CPU only.",
@@ -447,15 +462,19 @@ CONFIG_WORDS = {
             "versions is kept for the window, and the whole image fills in for a VR region that was never saved. "
             "See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions)."
         ),
+        "scope": "These keys belong to the app. Plans have their own files. Rust types and descriptions come from "
+                 "`groups!` in `typed.rs`. A blank description means the field has no doc comment.",
         "persisted": "Keys saved in config.json ({count})",
-        "persisted_columns": ("Key", "Type and validation", "Default", "Saving"),
+        "credentials": "Keys in the OS credential store ({count})",
+        "migration": "Old entries can remain in `config.json` until the store accepts them.",
+        "persisted_columns": ("Key", "Rust type", "Type and validation", "Default", "Saving", "Description"),
         "runtime": "Keys not saved ({count})",
         "runtime_text": (
             "State that exists only while the app runs, lists of choices and read-only values. The core makes them "
             "again at each start, from the default values and from what it detects."
         ),
-        "runtime_columns": ("Key", "Type and validation", "Default", "Handling"),
-        "save": {"saved": "batched after 2 seconds", "immediate": "immediately", "runtime": "not saved",
+        "runtime_columns": ("Key", "Rust type", "Type and validation", "Default", "Handling", "Description"),
+        "save": {"credential": "OS credential store", "saved": "batched after 2 seconds", "immediate": "immediately", "runtime": "not saved",
                  "readonly": "read-only"},
     },
     "ja": {
@@ -468,7 +487,7 @@ CONFIG_WORDS = {
         "items": [
             "型・検証: よく使う形（`int_in`、`one_of`など）は言葉にした。それ以外は、検証に使う関数の名前か"
             "「独自の検証」で、中身は`schema.rs`にある。",
-            "既定値: 中核が`config.json`に書くJSON。Windowsのもの。PCで決まるものは仮の値で示す"
+            "既定値: Windowsで中核がメモリーに持つ値。保存時に既定値のままのフィールドを省くことがある。PCで決まるものは仮の値で示す"
             "（`<app>`はアプリのフォルダー、`<data>`はモデルなどのデータのフォルダー、`<state>`は設定とログのフォルダー、"
             "`<token>`は最初の起動で作る値）。翻訳の計算機器はCPUだけの場合。",
             "スキーマに残る`TRAY_COMPANION_*`の8項目はCPUIでは読みません。`VERSION`は作業中のソースの版。ADR-020のD4に従いリリースブランチでだけ版を上げる。中核では既定のホットキーはない。CPUIでは初回に限り、小窓にキーがなくCtrl+Shift+Qが空いていれば"
@@ -479,12 +498,16 @@ CONFIG_WORDS = {
             "左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。"
             "[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。"
         ),
+        "scope": "各キーはアプリ共通。計画は別のファイルに保存する。Rustの型と英語の説明は`typed.rs`の`groups!`から取った。"
+                 "フィールドに説明がないときは空欄にした。",
         "persisted": "config.jsonに保存するキー（{count}件）",
-        "persisted_columns": ("キー", "型・検証", "既定値", "保存"),
+        "credentials": "OSの資格情報ストアに保存するキー（{count}件）",
+        "migration": "移行が済むまで、以前の値が`config.json`に残ることがある。",
+        "persisted_columns": ("キー", "Rustの型", "型・検証", "既定値", "保存", "説明（英語）"),
         "runtime": "保存しないキー（{count}件）",
         "runtime_text": "実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。",
-        "runtime_columns": ("キー", "型・検証", "既定値", "扱い"),
-        "save": {"saved": "2秒後にまとめて", "immediate": "即時", "runtime": "保存しない", "readonly": "読み取り専用"},
+        "runtime_columns": ("キー", "Rustの型", "型・検証", "既定値", "扱い", "説明（英語）"),
+        "save": {"credential": "OSの資格情報ストア", "saved": "2秒後にまとめて", "immediate": "即時", "runtime": "保存しない", "readonly": "読み取り専用"},
     },
 }
 
@@ -492,24 +515,33 @@ CONFIG_WORDS = {
 def render_config() -> str:
     checks = schema_checks()
     entries = core_catalog()["config"]
-    for entry in entries:
-        if entry["key"] not in checks:
-            raise ValueError(f"{entry['key']} is not in keys() of {SCHEMA.relative_to(ROOT)}")
+    fields = setting_fields()
+    keys = {entry["key"] for entry in entries}
+    for source, definitions in (("schema.rs", checks), ("typed.rs", fields)):
+        if keys != definitions.keys():
+            raise ValueError(f"Settings differ between {source} and the catalog: {sorted(keys ^ definitions.keys())}")
 
     def version(lang: str) -> list[str]:
         words = CONFIG_WORDS[lang]
-        persisted, runtime = [], []
+        persisted, credentials, runtime = [], [], []
+        groups = {"saved": persisted, "immediate": persisted, "credential": credentials,
+                  "runtime": runtime, "readonly": runtime}
         for entry in entries:
             key = entry["key"]
-            row = [code(key), cell(describe_check(checks[key], lang)), default_text(key, entry["default"]),
-                   words["save"][entry["kind"]]]
-            (persisted if entry["kind"] in ("saved", "immediate") else runtime).append(row)
-        return [words["intro"], bullets(words["items"]), words["regions"],
+            rust_type, description = fields[key]
+            groups[entry["kind"]].append([
+                code(key), code(rust_type), cell(describe_check(checks[key], lang)), default_text(key, entry["default"]),
+                words["save"][entry["kind"]], cell(description),
+            ])
+        return [words["intro"], words["scope"], bullets(words["items"]), words["regions"],
                 "## " + words["persisted"].format(count=len(persisted)), table(words["persisted_columns"], persisted),
+                "## " + words["credentials"].format(count=len(credentials)), words["migration"],
+                table(words["persisted_columns"], credentials),
                 "## " + words["runtime"].format(count=len(runtime)), words["runtime_text"],
                 table(words["runtime_columns"], runtime)]
 
-    return page({lang: CONFIG_WORDS[lang]["title"] for lang in LANGS}, version)
+    note = "<!-- Generated by tools/spec_catalog.py. Do not edit by hand. Run `mise run spec`. -->"
+    return page({lang: CONFIG_WORDS[lang]["title"] for lang in LANGS}, version, note)
 
 
 CATALOGS = {
@@ -540,6 +572,11 @@ def main() -> int:
             print(f"wrote {path.relative_to(ROOT) if ROOT in path.parents else path}")
         elif not path.exists() or path.read_text(encoding="utf-8") != text:
             stale.append(str(path.relative_to(ROOT)))
+            if name == "config-keys.md" and path.exists():
+                old = path.read_text(encoding="utf-8")
+                sys.stderr.writelines(difflib.unified_diff(
+                    old.splitlines(True), text.splitlines(True), fromfile=name, tofile="regenerated/" + name, n=0
+                ))
     if stale:
         print("Out of date (run `python tools/spec_catalog.py --write`): " + ", ".join(stale), file=sys.stderr)
         return 1

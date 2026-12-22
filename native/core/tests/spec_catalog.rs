@@ -19,7 +19,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use astarot_core::config::{Config, Environment, Platform, schema};
+use astarot_core::config::{Config, Environment, Platform, schema, secrets::SECRET_SETTINGS};
 use astarot_core::controller::{Core, RUN_MAPPING, Services};
 use astarot_core::dispatch::IMMEDIATE_ENDPOINTS;
 
@@ -85,6 +85,8 @@ fn config() -> Vec<Value> {
                 "readonly"
             } else if !key.serialize {
                 "runtime"
+            } else if SECRET_SETTINGS.contains(&key.name) {
+                "credential"
             } else if key.immediate {
                 "immediate"
             } else {
@@ -115,15 +117,29 @@ fn catalog() -> Value {
     })
 }
 
+fn print_changes(prefix: &str, source: &Value, other: &Value) {
+    let rows = other["config"].as_array();
+    for row in source["config"].as_array().into_iter().flatten() {
+        if !rows.is_some_and(|rows| rows.contains(row)) {
+            eprintln!("{prefix} {row}");
+        }
+    }
+}
+
 #[test]
 fn the_committed_catalog_is_the_core_s() {
-    let text = serde_json::to_string_pretty(&catalog()).unwrap() + "\n";
+    let current = catalog();
+    let text = serde_json::to_string_pretty(&current).unwrap() + "\n";
     let path = Path::new(FILE);
     if std::env::var_os("VRCT_SPEC_CATALOG_WRITE").is_some() {
         std::fs::write(path, &text).unwrap();
         return;
     }
     let committed = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+    if committed != text && let Ok(previous) = serde_json::from_str::<Value>(&committed) {
+        print_changes("-", &previous, &current);
+        print_changes("+", &current, &previous);
+    }
     assert!(
         committed == text,
         "tools/spec_core_catalog.json is not the core's; run `VRCT_SPEC_CATALOG_WRITE=1 cargo test --test spec_catalog` \

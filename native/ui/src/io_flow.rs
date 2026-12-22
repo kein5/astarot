@@ -437,6 +437,9 @@ pub struct Projects {
     pub preview: Option<(Project, String)>,
     pub prepared: Option<(FileAction, String, u64)>,
     pub busy: bool,
+    pub stopping: bool,
+    /// Latest StopAll confirmation `(seq, confirmed_stopped)`, independent of `file_notice`.
+    pub last_stop: Option<(u64, bool)>,
     pub notice: Option<astarot_i18n::Key>,
     pub setup: Vec<String>,
 }
@@ -455,6 +458,8 @@ pub enum FileAction {
     Recover(String),
 }
 
+use astarot_core::controller::messages::plan::workflow::{StartChoice, StartPrompt, StartResult, StopReport, StopState, StopTargets};
+
 pub enum ProjectAction {
     Apply(Box<Project>),
     StopAll,
@@ -464,16 +469,19 @@ struct Switching {
     _hold: astarot_core::controller::messages::plan::files::FileStartHold,
     action: ProjectAction,
     stop: ProjectStop,
+    targets: Option<StopTargets>,
+    resources: Option<std::sync::mpsc::Receiver<StopReport>>,
     deadline: Instant,
 }
 
+fn measured_total(usage: &Value, app: &Value) -> Option<u64> {
+    if usage["state"] != "ready" || usage["age_ms"].as_u64()? > STALE_MS { return None; }
+    PARTS.iter().try_fold(0u64, |total, key| total.checked_add(app[*key].as_u64()?))
+}
+
 fn measured(usage: &Value) -> String {
-    let total = |app: &Value| {
-        if usage["state"] != "ready" || usage["age_ms"].as_u64()? > STALE_MS { return None; }
-        PARTS.iter().try_fold(0u64, |total, key| total.checked_add(app[*key].as_u64()?))
-    };
-    tr!(text::MEASURED, ram = format_bytes(total(&usage["ram"]["app"])),
-        vram = format_bytes(total(&usage["vram"]["memory"]["app"]))).to_string()
+    tr!(text::MEASURED, ram = format_bytes(measured_total(usage, &usage["ram"]["app"])),
+        vram = format_bytes(measured_total(usage, &usage["vram"]["memory"]["app"]))).to_string()
 }
 
 fn forecast(outlook: Option<Outlook>) -> Vec<String> {
@@ -519,6 +527,7 @@ enum FileResult {
 #[derive(Default)]
 pub struct IoFlow {
     library: Option<Vec<Project>>,
+    library_read: Option<Instant>,
     preview: Option<(Project, String)>,
     problems: Vec<String>,
     setup: Vec<String>,
@@ -527,8 +536,13 @@ pub struct IoFlow {
     confirmation: u64,
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
     file_notice: Option<astarot_i18n::Key>,
+    stop_seq: u64,
+    last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
+    pub(crate) graph_memory: Option<(u64, Option<u64>)>,
     switching: Option<Switching>,
+    prompt: Option<Box<StartPrompt>>,
+    pub stop_report: Option<StopReport>,
     notice: Option<astarot_i18n::Key>,
     flow: Option<Value>,
     flow_read: RequestSlot,
@@ -678,7 +692,57 @@ impl IoFlow {
         result.ok()
     }
 
+    /// All start surfaces use the same confirmation and stop-before-commit sequence.
+    pub fn start_workflow(&mut self, controller: &RealtimeController, draft: Project,
+        answer: Option<(&StartPrompt, StartChoice)>) -> std::io::Result<StartResult> {
+        if self.switching.is_some() { return Err(std::io::ErrorKind::WouldBlock.into()); }
+        let result = controller.backend().core().start_workflow(draft, answer)?;
+        if let StartResult::Ready(candidate) = &result {
+            self.library = None;
+            self.begin_switch(controller, ProjectAction::Apply(candidate.clone()));
+        }
+        Ok(result)
+    }
+
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
+        if let ProjectAction::Apply(project) = action {
+            match self.start_workflow(controller, *project, None) {
+                Ok(StartResult::Confirm(prompt)) if !prompt.dirty => self.prompt = Some(prompt),
+                Ok(StartResult::Ready(_)) => (),
+                _ => {
+                    self.notice = Some(text::INVALID_PROJECT);
+                    self.library = None;
+                }
+            }
+        } else {
+            self.prompt = None;
+            if !self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll)) {
+                self.begin_switch(controller, action);
+            }
+        }
+    }
+
+    pub(crate) fn confirm_switch(&mut self, ui: &mut cpui::Ui<'_>, theme: &segal_cpui::SegalTheme,
+        controller: &RealtimeController, requested: bool) {
+        const KEY: &str = "workflow-switch";
+        if requested && self.prompt.is_some() { ui.open_dialog(KEY); }
+        if !ui.is_dialog_open(KEY) { return; }
+        let Some(prompt) = self.prompt.take() else { ui.close_dialog(KEY); return };
+        let name = |p: &Project| if p.id == 0 { text::PROJECT_DEFAULT.to_string() } else { p.name.clone() };
+        let Some(before) = &prompt.stopping else { ui.close_dialog(KEY); return };
+        let detail = tr!(text::SWITCH_WORKFLOW, before = name(before), after = name(&prompt.starting)).to_string();
+        if crate::confirm::ask(ui, theme, KEY, &text::APPLY_PLAN.to_string(), Some(&detail), &text::APPLY_PLAN.to_string()) {
+            if self.start_workflow(controller, prompt.starting.clone(), Some((&prompt, StartChoice::UseSaved))).is_err() {
+                self.notice = Some(text::INVALID_PROJECT);
+                self.library = None;
+            }
+            ui.waker().wake();
+        } else if ui.is_dialog_open(KEY) {
+            self.prompt = Some(prompt);
+        }
+    }
+
+    fn begin_switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
         self.file_notice = None;
         if let ProjectAction::Apply(project) = &action
             && !controller.backend().core().can_select_project(project)
@@ -689,8 +753,21 @@ impl IoFlow {
         }
         let hold = controller.backend().core().hold_file_starts();
         let stop = controller.stop_project();
+        let deadline = Instant::now() + ProjectStop::TIMEOUT;
+        let targets = matches!(action, ProjectAction::StopAll)
+            .then(|| controller.backend().core().workflow_stop_targets(Some(deadline)));
+        // Apply also stops routes, but never produces a five-target StopAll report.
+        self.stop_report = None;
+        let resources = targets.map(|targets| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let core = controller.backend().core().clone();
+            let _ = std::thread::Builder::new().name("workflow-stop".into()).spawn(move || {
+                let _ = tx.send(core.stop_workflow_targets(targets));
+            });
+            rx
+        });
         self.switching =
-            Some(Switching { _hold: hold, action, stop, deadline: Instant::now() + ProjectStop::TIMEOUT });
+            Some(Switching { _hold: hold, action, stop, targets, resources, deadline });
         self.notice = Some(text::STOPPING);
     }
 
@@ -699,18 +776,43 @@ impl IoFlow {
         self.notice.filter(|key| *key == text::STOPPING || *key == text::STOP_FAILED)
     }
 
+    pub(crate) fn last_stop(&self) -> Option<(u64, bool)> {
+        self.last_stop
+    }
+
     pub fn finish_switch(&mut self, controller: &RealtimeController) -> bool {
         let Some(mut change) = self.switching.take() else { return false };
         let core = controller.backend().core();
         use crate::core_link::talk_ai::Phase;
         let talk = controller.link().talk_ai();
+        if let Some(rx) = change.resources.as_ref() {
+            use std::sync::mpsc::TryRecvError;
+            self.stop_report = Some(match rx.try_recv() {
+                Ok(report) => report,
+                Err(TryRecvError::Empty) if Instant::now() < change.deadline => {
+                    self.switching = Some(change);
+                    return true;
+                }
+                Err(_) => StopReport::default(),
+            });
+            change.resources = None;
+        }
         let progress = change.stop.poll(controller.link(), change.deadline, &talk);
         self.notice = Some(match progress {
             StopProgress::Waiting => {
                 self.switching = Some(change);
                 return true;
             }
-            StopProgress::Failed => text::STOP_FAILED,
+            StopProgress::Failed => {
+                if matches!(change.action, ProjectAction::StopAll)
+                    && (core.active_features().contains(&true) || core.talk_ai_active() || core.saving_files() || core.recording_phrase())
+                {
+                    self.stop_report.get_or_insert_default().routes = StopState::StillRunning;
+                }
+                self.stop_seq = self.stop_seq.wrapping_add(1);
+                self.last_stop = Some((self.stop_seq, false));
+                text::STOP_FAILED
+            }
             StopProgress::Confirmed(_) if !controller.mic_stopped() => {
                 self.switching = Some(change);
                 return true;
@@ -718,11 +820,26 @@ impl IoFlow {
             StopProgress::Confirmed(epoch) => {
                 let stopped = matches!(talk.phase, Phase::Idle | Phase::Failed)
                     && !core.active_features().contains(&true) && !core.recording_phrase() && !core.talk_ai_active() && !core.saving_files();
-                if !stopped {
+                let complete = if let Some(targets) = change.targets {
+                    let report = self.stop_report.get_or_insert_default();
+                    report.routes = if !stopped { StopState::StillRunning }
+                        else if core.finish_workflow_stop(epoch) { StopState::Stopped }
+                        else { StopState::Unconfirmed };
+                    core.recheck_workflow_stop(targets, report);
+                    report.complete()
+                } else { stopped };
+                if !complete {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, false));
                     text::STOP_FAILED
                 } else if let ProjectAction::Apply(candidate) = change.action {
-                    if core.select_project(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
+                    // A confirmed switch supersedes the old warning. It must not
+                    // acknowledge a StopAll or authorize recovery.
+                    self.last_stop = None;
+                    if core.activate_workflow(*candidate, epoch) { text::APPLIED } else { text::INVALID_PROJECT }
                 } else {
+                    self.stop_seq = self.stop_seq.wrapping_add(1);
+                    self.last_stop = Some((self.stop_seq, true));
                     text::STOPPED
                 }
             }
@@ -734,7 +851,6 @@ impl IoFlow {
     pub fn projects(&mut self, controller: &RealtimeController, open: bool, refresh: bool) -> Projects {
         let core = controller.backend().core();
         if open && (refresh || self.library.is_none()) {
-            if self.library.is_none() { self.library = Some(core.saved_projects()); }
             use astarot_core::controller::audio_devices::Source;
             self.setup.clear();
             for (source, key) in [(Source::Mic, text::FILE_MISSING_MIC), (Source::Speaker, text::FILE_MISSING_SPEAKER)] {
@@ -743,11 +859,22 @@ impl IoFlow {
                 }
             }
             self.problems.clear();
-            for id in core.broken_plans() {
-                self.problems.push(tr!(text::BROKEN_PLAN, id = id).to_string());
+            use astarot_i18n::keys::node_graph::sidebar;
+            let (saved, broken, error) = core.workflow_library();
+            self.library = Some(saved);
+            self.library_read = Some(Instant::now());
+            if error.is_some() {
+                self.problems.push(sidebar::UNREADABLE.to_string());
             }
-            self.estimates = forecast(core.resource_outlook());
-            self.estimates.insert(0, measured(&core.resource_usage()));
+            for id in broken {
+                self.problems.push(tr!(sidebar::BROKEN, id = id).to_string());
+            }
+            let outlook = core.resource_outlook();
+            let usage = core.resource_usage();
+            self.graph_memory = measured_total(&usage, &usage["vram"]["memory"]["app"])
+                .map(|used| (used, outlook.as_ref().and_then(|o| o.vram_limit)));
+            self.estimates = forecast(outlook);
+            self.estimates.insert(0, measured(&usage));
         }
         let mut problems = self.problems.clone();
         problems.extend(self.recovery.iter().cloned());
@@ -789,9 +916,16 @@ impl IoFlow {
             forecast: self.estimates.clone(),
             recording: core.recording_phrase(),
             busy: status.stopping || self.switching.is_some() || self.files_pending(),
+            stopping: status.stopping || self.switching.is_some(),
+            last_stop: self.last_stop,
             notice: self.stop_notice().or(self.file_notice).or(self.notice),
             setup: self.setup.clone(),
         }
+    }
+
+    // The graph can be open without the control panel polling the route map.
+    pub(crate) fn library_refresh_due(&self, now: Instant) -> bool {
+        self.library.is_none() || self.library_read.is_none_or(|at| now.saturating_duration_since(at) >= FLOW_EVERY)
     }
 
     pub fn refresh_due(&self, now: Instant) -> bool {
@@ -844,10 +978,15 @@ impl IoFlow {
         Some(wait(self.flow_asked, FLOW_EVERY).min(wait(self.gpu_asked, GPU_EVERY)))
     }
 
+    pub(crate) fn refresh_library(&mut self) {
+        self.library = None;
+    }
+
     /// Drops what was read of the routes and the GPUs' memory and the reads on their way, as
     /// when the section closes: nothing read before is shown as new later. The times of the
     /// messages are kept. Called also when the whole panel closes.
     pub fn forget(&mut self) {
+        self.graph_memory = None;
         self.library = None;
         self.flow_read.cancel();
         self.gpu_read.cancel();
@@ -968,6 +1107,67 @@ mod tests {
         flow.poll_files();
         assert!(flow.file_notice == Some(text::RECOVERY_FAILED));
         assert!(flow.recovery[0].contains("astarot-old.txt.part"));
+    }
+
+    #[test]
+    fn expired_project_stop_reports_failure_and_releases_the_pending_switch() {
+        use astarot_core::config::{Environment, Platform, secrets::MemoryStore};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"OSC_QUERY":false,"CHECK_SOFTWARE_UPDATES":false,"SEND_MESSAGE_TO_VRC":false}"#,
+        )
+        .unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "test".into(),
+            state_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            platform: Platform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        options.watchdog = None;
+        options.services.secret_store = std::sync::Arc::new(|_| MemoryStore::new());
+        options.services.ops.telemetry_forced_off = std::sync::Arc::new(|| true);
+        options.services.vr.runtime = std::sync::Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+        options.services.vr.steamvr_install = None;
+        let controller = RealtimeController::start(
+            options,
+            Err(astarot_overlay::OverlayError::Unsupported("headless test")),
+        );
+        assert!(controller.wait_ready(ProjectStop::TIMEOUT));
+        let mut flow = IoFlow::new();
+        flow.switch(&controller, ProjectAction::StopAll);
+        assert!(flow.stop_notice() == Some(text::STOPPING));
+        flow.switching.as_mut().unwrap().deadline = Instant::now();
+        assert!(!flow.finish_switch(&controller));
+        assert!(flow.stop_notice() == Some(text::STOP_FAILED));
+        assert_eq!(flow.last_stop, Some((1, false)));
+        assert!(flow.switching.is_none());
+
+        // Switching only stops routes. Never reuse a previous five-target report,
+        // even if this switch also fails before committing the project.
+        let apply = || ProjectAction::Apply(Box::new(controller.backend().core().default_project()));
+        assert!(flow.stop_report.is_some());
+        flow.begin_switch(&controller, apply());
+        assert!(flow.stop_report.is_none());
+        flow.switching.as_mut().unwrap().deadline = Instant::now();
+        assert!(!flow.finish_switch(&controller));
+        assert_eq!(flow.last_stop, Some((2, false)));
+        assert!(flow.stop_report.is_none());
+
+        flow.begin_switch(&controller, apply());
+        while flow.finish_switch(&controller) {
+            std::thread::yield_now();
+        }
+        assert!(flow.notice == Some(text::APPLIED));
+        assert_eq!(flow.last_stop, None);
+        assert!(flow.stop_report.is_none());
+        assert_eq!(flow.stop_seq, 2, "Apply cannot acknowledge StopAll");
+        controller.shutdown();
     }
 
     #[test]

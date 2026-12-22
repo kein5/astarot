@@ -4,8 +4,10 @@
 //! while its neighbour has focus, before the new control has a measured rectangle.
 //! These pages record their controls in order on each pass.
 //!
-//! - When the keyboard reaches one of them, a nearby next stop is scrolled into view (the one before
-//!   it on the way back), so the Tab that follows finds it.
+//! - Pointer clicks never pre-scroll another stop into view: scrolling on mouse press would move
+//!   the clicked button out from under the cursor before release and drop the click.
+//! - When a newly inserted unmeasured control takes the place next to a keyboard-focused stop, it
+//!   is scrolled into view once its rectangle is measured so the following Tab finds it.
 //! - When Tab was pressed on one of them and CPUI still passed the next one over (it came after
 //!   the keyboard arrived, or the pointer scrolled it away), the keyboard is put on it.
 //!
@@ -13,8 +15,9 @@
 //! round from the last stop to the first and back, and a Tab that enters the stops lands on
 //! their first, or on their last on the way back, wherever the area is scrolled to.
 //!
-//! It scrolls when the keyboard arrives at a control and when another control takes the place
-//! after it, not every frame, so the pointer can still scroll the area while the keyboard rests.
+//! It scrolls only when Tab moves focus or a newly inserted neighbour becomes measurable next to a
+//! keyboard-focused stop, not on pointer press or every frame, so the pointer can click and scroll
+//! the area without interference.
 
 use std::time::Duration;
 
@@ -41,6 +44,8 @@ struct Last {
     stop: Id,
     back: bool,
     neighbour: Option<Id>,
+    /// Whether focus reached `stop` via keyboard or programmatic focus rather than a pointer click.
+    keyboard: bool,
     /// Retry the reveal once the newly added neighbour has a measured rectangle.
     awaiting_layout: bool,
 }
@@ -152,6 +157,16 @@ impl TabStops {
             return false;
         };
         let stop = self.stops[at].id();
+        let arrived = self.last.is_none_or(|last| last.stop != stop);
+        let pointer_active = ui.input().pressed || ui.input().down;
+        // Track whether focus arrived via keyboard/programmatic focus rather than a pointer press.
+        // Scrolling a neighbour into view on pointer press moves the clicked control out from under
+        // the pointer before release and drops the click; pointer-focused controls must also not
+        // pull the scroll area when sibling controls later enable or appear.
+        let keyboard = match self.last {
+            Some(last) if !arrived => last.keyboard && !pointer_active,
+            _ => !pointer_active && !ui.input().released,
+        };
         // The way the keyboard came: kept while it stays on the same control.
         let back = match self.last {
             Some(last) if last.stop == stop => last.back,
@@ -160,19 +175,29 @@ impl TabStops {
         };
         let neighbour = step(at, back, count, false);
         let neighbour_id = neighbour.map(|index| self.stops[index].id());
-        // Brought into view when the keyboard arrives, and again when another control took the
-        // neighbour's place (a button that appeared under the control).
-        let arrived = self.last.is_none_or(|last| last.stop != stop);
-        let replaced = self.last.is_some_and(|last| last.neighbour != neighbour_id);
-        let awaiting_layout = neighbour.is_some_and(|i| !measured(at) || !measured(i));
-        let measured_now = self.last.is_some_and(|last| last.awaiting_layout) && !awaiting_layout;
-        if let Some(index) = neighbour.filter(|_| arrived || replaced || measured_now) {
-            if awaiting_layout {
-                ui.request_repaint();
-            }
+        // CPUI 0.4.0 reveals existing off-screen controls on Tab itself; do not pre-scroll the
+        // next stop on focus arrival. Only reveal a newly inserted unmeasured neighbour (such as a
+        // Restart button appearing beneath a keyboard-focused control) once its rectangle is known.
+        let inserted = !arrived
+            && keyboard
+            && self.last.is_some_and(|last| last.neighbour != neighbour_id)
+            && neighbour.is_some_and(|i| !measured(i));
+        let awaiting_layout = keyboard
+            && (inserted
+                || (self.last.is_some_and(|last| last.awaiting_layout && last.neighbour == neighbour_id)
+                    && neighbour.is_some_and(|i| !measured(at) || !measured(i))));
+        let measured_now = keyboard
+            && !pointer_active
+            && self.last.is_some_and(|last| last.awaiting_layout && last.neighbour == neighbour_id)
+            && !awaiting_layout;
+        if awaiting_layout {
+            ui.request_repaint();
+        } else if measured_now
+            && let Some(index) = neighbour
+        {
             ui.scroll_into_view(&self.stops[if far(at, index) { at } else { index }]);
         }
-        self.last = Some(Last { at, stop, back, neighbour: neighbour_id, awaiting_layout });
+        self.last = Some(Last { at, stop, back, neighbour: neighbour_id, keyboard, awaiting_layout });
         true
     }
 }
@@ -380,5 +405,122 @@ mod tests {
             ctx.input.shift = expected == "API";
             ctx.input.keys.push(Key::Tab);
         }
+    }
+
+    #[test]
+    fn pointer_press_does_not_scroll_neighbour_or_drop_click() {
+        use cpui::{App, Context, Offscreen, Ui};
+
+        struct List {
+            stops: super::TabStops,
+            clicked: Vec<usize>,
+            scroll_offset: f32,
+        }
+
+        impl App for List {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().children(|ui| {
+                    self.stops.begin();
+                    let (_, area) = ui.scroll().w_fill().h(200).children_with_response(|ui| {
+                        for i in 0..8 {
+                            ui.column().h(90).children(|_| {});
+                            let btn = ui.button(format!("Item {i}")).response();
+                            self.stops.add(&btn);
+                            if btn.clicked() {
+                                self.clicked.push(i);
+                            }
+                        }
+                    });
+                    self.stops.end_in(ui, &area);
+                    self.scroll_offset = ui.scroll_offset(&area);
+                });
+            }
+        }
+
+        let mut app = List { stops: super::TabStops::new(), clicked: Vec::new(), scroll_offset: 0.0 };
+        let mut ctx = Context::new(cpui::Theme::dark());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(400.0, 220.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        // Item 0 sits in the lower half of the 200 px viewport while Item 1 sits below it.
+        // Pressing Item 0 must not scroll Item 1 into view before release.
+        let bounds = |ctx: &Context, label: &str| {
+            ctx.accessibility()
+                .nodes
+                .into_iter()
+                .find(|(_, n)| n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap()
+        };
+        let b0 = bounds(&ctx, "Item 0");
+        let (x, y) = (((b0.x0 + b0.x1) / 2.0) as f32, ((b0.y0 + b0.y1) / 2.0) as f32);
+        let offset_before = app.scroll_offset;
+        ctx.input.pointer = Some((x, y));
+        let _ = ctx.frame(&mut target, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(app.scroll_offset, offset_before, "pointer press must not scroll the area");
+        assert_eq!(bounds(&ctx, "Item 0").y0, b0.y0, "pressed button must stay under the pointer");
+        (ctx.input.released, ctx.input.down) = (true, false);
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(app.clicked, vec![0], "click must fire on release");
+        assert_eq!(app.scroll_offset, offset_before, "click release must not scroll the area");
+    }
+
+    #[test]
+    fn enabling_disabled_siblings_after_pointer_focus_does_not_scroll() {
+        use cpui::{App, Context, Offscreen, Ui};
+
+        struct List {
+            stops: super::TabStops,
+            busy: bool,
+            scroll_offset: f32,
+        }
+
+        impl App for List {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().children(|ui| {
+                    self.stops.begin();
+                    let (_, area) = ui.scroll().w_fill().h(200).children_with_response(|ui| {
+                        let first = ui.button("Header").response();
+                        self.stops.add(&first);
+                        ui.column().h(170).children(|_| {});
+                        let second = ui.button("Card").disabled(self.busy).response();
+                        if !self.busy {
+                            self.stops.add(&second);
+                        }
+                        ui.column().h(300).children(|_| {});
+                    });
+                    self.stops.end_in(ui, &area);
+                    self.scroll_offset = ui.scroll_offset(&area);
+                });
+            }
+        }
+
+        let mut app = List { stops: super::TabStops::new(), busy: true, scroll_offset: 0.0 };
+        let mut ctx = Context::new(cpui::Theme::dark());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(400.0, 220.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let b = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.label() == Some("Header")).unwrap().1.bounds().unwrap();
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        let _ = ctx.frame(&mut target, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(&mut target, &mut app);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(app.scroll_offset, 0.0);
+
+        // When the download finishes and Card re-enables below the viewport, scroll stays put.
+        app.busy = false;
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert_eq!(app.scroll_offset, 0.0, "re-enabling siblings must not scroll after a pointer click");
     }
 }

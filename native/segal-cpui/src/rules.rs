@@ -222,6 +222,7 @@ fn projected(t: &Theme) -> Vec<(&'static str, Color)> {
         row_height: _,
         spacing: _,
         motion: _,
+        motion_effects: _,
         disabled_opacity: _,
     } = *t;
     vec![

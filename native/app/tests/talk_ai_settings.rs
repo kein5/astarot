@@ -37,6 +37,7 @@ fn missing_manual_microphone_blocks_review_even_with_a_default() {
     });
     let mut stage = mount(&run, 720.);
     stage.frames_until("why the microphone cannot start", |s| s.says("The selected microphone is unavailable"));
+    assert!(stage.find(Role::Button, "Open Device settings").is_some(), "offers a direct path to Device selection");
     assert!(stage.node(Role::Button, "Start conversation").is_disabled());
     assert!(stage.find(Role::Button, "Agree and start").is_none());
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));

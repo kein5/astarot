@@ -203,6 +203,15 @@ pub enum Kept {
     InMemory,
 }
 
+/// Who hands the keys that wait to the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// A request, or a save a caller asks for. It also runs once the settings are closed.
+    Caller,
+    /// The saver, which starts no exchange with the store once the settings are closed.
+    Saver,
+}
+
 /// The keys on their way to or from the store.
 #[derive(Default)]
 pub(super) struct Secrets {
@@ -420,8 +429,8 @@ impl Config {
     /// Hands the changed keys to the store, and the keys `config.json` still holds. A failure
     /// keeps the key in memory (usable), is reported once per entry, and is tried again with the
     /// next save and every 30 s. Returns whether a key left the file (the file needs writing).
-    fn flush_secrets(&self) -> bool {
-        let (left_file, stored) = self.flush_secrets_locked();
+    fn flush_secrets(&self, by: By) -> bool {
+        let (left_file, stored) = self.flush_secrets_locked(by);
         // Told after the exchange with the store, so that they may use the settings again.
         for hook in stored {
             hook();
@@ -429,11 +438,13 @@ impl Config {
         left_file
     }
 
-    fn flush_secrets_locked(&self) -> (bool, Vec<SecretStored>) {
+    fn flush_secrets_locked(&self, by: By) -> (bool, Vec<SecretStored>) {
         let _io = self.store_lock.lock().unwrap();
         let (pending, in_file, unmoved) = {
             let state = self.state.lock().unwrap();
-            if !state.file.secrets.ready {
+            // Looked at under the store's mutex: a saver that waited for it behind the close's own
+            // exchange finds the settings closed.
+            if !state.file.secrets.ready || (by == By::Saver && state.file.closed) {
                 return (false, Vec::new());
             }
             let with_values = |entries: &std::collections::BTreeSet<String>| -> Vec<(String, Option<String>)> {
@@ -509,7 +520,7 @@ impl Config {
             state.file.secrets.pending.insert(entry.to_string(), Some(value.to_string()));
             state.file.secrets.on_stored.insert(entry.to_string(), on_stored);
         }
-        self.flush_secrets();
+        self.flush_secrets(By::Caller);
         if self.secret_in_memory(entry) { Kept::InMemory } else { Kept::Stored }
     }
 
@@ -521,7 +532,7 @@ impl Config {
             state.file.secrets.pending.insert(entry.to_string(), None);
             state.file.secrets.on_stored.remove(entry);
         }
-        self.flush_secrets();
+        self.flush_secrets(By::Caller);
     }
 
     /// Whether a key given to [`Config::keep_secret`] waits in memory for the store.
@@ -666,7 +677,7 @@ impl Config {
     /// Hands changed keys to the store now, so that a key is kept before the request answers.
     pub(super) fn flush_changed_secrets(&self) {
         if !self.state.lock().unwrap().file.secrets.pending.is_empty() {
-            self.flush_secrets();
+            self.flush_secrets(By::Caller);
         }
     }
 
@@ -709,7 +720,7 @@ impl Config {
                         state.file.retry_due = None;
                     }
                     drop(state);
-                    this.save_now();
+                    this.save_due();
                 }
                 Some(due) => {
                     let wait = (due - now).min(Duration::from_millis(500));
@@ -790,11 +801,32 @@ impl Config {
     }
 
     fn save(&self, only_if_changed: bool) -> SaveOutcome {
+        self.flush_secrets_left(By::Caller);
+        let _file = self.file_lock.lock().unwrap();
+        self.save_locked(only_if_changed)
+    }
+
+    /// The saver's save of what is due, unless the settings are closed. [`Config::close`] closes
+    /// them under the file's mutex: a save that finds them open is over before the close returns,
+    /// and one that finds them closed writes nothing. Nor does it start an exchange with the
+    /// store once they are closed ([`By::Saver`]).
+    fn save_due(&self) {
+        self.flush_secrets_left(By::Saver);
+        let _file = self.file_lock.lock().unwrap();
+        if !self.state.lock().unwrap().file.closed {
+            let _ = self.save_locked(false);
+        }
+    }
+
+    fn flush_secrets_left(&self, by: By) {
         let has_secrets = self.state.lock().unwrap().file.secrets.left();
         if has_secrets {
-            self.flush_secrets();
+            self.flush_secrets(by);
         }
-        let _file = self.file_lock.lock().unwrap();
+    }
+
+    /// Writes the file; the caller holds the file's mutex.
+    fn save_locked(&self, only_if_changed: bool) -> SaveOutcome {
         let (snapshot, changes) = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
@@ -888,8 +920,21 @@ impl Config {
         file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
     }
 
-    /// Saves what is pending and stops the saver.
+    /// Stops the saver and saves what is pending. The settings are closed first, under the file's
+    /// mutex: a save the saver was writing is over then, and from then on the saver starts no
+    /// write of the file and no exchange with the store ([`Config::save_due`]). The close itself
+    /// then saves what is left and tries the store with the keys that wait. A key the saver was
+    /// handing over at that moment waits until the store has answered, so the close's own try
+    /// comes after it, and the saver writes or deletes nothing in the store once the close has
+    /// returned. What the saver does with the store's answer (the `on_stored` hooks, the report
+    /// of a failure) may still run after that. A save a caller asks for still writes, and still
+    /// hands keys over.
     pub fn close(&self) {
+        {
+            let _file = self.file_lock.lock().unwrap();
+            self.state.lock().unwrap().file.closed = true;
+        }
+        self.wake.notify_all();
         let pending = {
             let state = self.state.lock().unwrap();
             state.file.save_due.is_some() || state.file.retry_due.is_some()
@@ -897,8 +942,6 @@ impl Config {
         if pending || self.holds_unsaved_change() {
             self.save_now();
         }
-        self.state.lock().unwrap().file.closed = true;
-        self.wake.notify_all();
     }
 
     pub(super) fn load(
@@ -1017,12 +1060,15 @@ impl Config {
             if key == "UI_LANGUAGE" && value.as_str().is_some_and(|v| RETIRED_UI_LANGUAGES.contains(&v)) {
                 continue;
             }
-            // The retired engines load as none: the user chooses again, as on a first start. Up
-            // to 0.5 a saved Whisper moved to speech.cpp instead (#288).
+            // The retired engines and empty/whitespace values load as none: the user chooses
+            // again, as on a first start. Up to 0.5 a saved Whisper moved to speech.cpp instead
+            // (#288); on Linux, `migrate_linux_transcription_engine` restores `"SpeechCpp"` only
+            // when working local realtime ASR settings are already configured.
             if key == "SELECTED_TRANSCRIPTION_ENGINE"
-                && [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
-                    .iter()
-                    .any(|retired| value.as_str() == Some(retired))
+                && (value.as_str().is_some_and(|v| v.trim().is_empty())
+                    || [crate::languages::RETIRED_WHISPER_ENGINE, crate::languages::RETIRED_GOOGLE_ENGINE]
+                        .iter()
+                        .any(|retired| value.as_str() == Some(retired)))
             {
                 continue;
             }
@@ -1068,6 +1114,7 @@ impl Config {
         self.migrate_first_run_setup_auto_open(&saved);
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
+        self.migrate_linux_transcription_engine(&saved);
         self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
@@ -1155,6 +1202,9 @@ impl Config {
     /// used the app already: a saved file without the key keeps it off, as it was (#935). A file
     /// that could not be read loads as nothing saved, so it counts as a new install.
     fn migrate_first_run_setup_auto_open(&self, saved: &Map<String, Value>) {
+        if !saved.is_empty() && !saved.get("WORKFLOW_CARD_DISMISSED").is_some_and(Value::is_boolean) {
+            self.set_loading("WORKFLOW_CARD_DISMISSED", json!(true));
+        }
         if !saved.is_empty() && !saved.contains_key("FIRST_RUN_SETUP_AUTO_OPEN") {
             self.set_loading("FIRST_RUN_SETUP_AUTO_OPEN", json!(false));
         }
@@ -1197,6 +1247,57 @@ impl Config {
         if !chose_bundled && realtime["server"] == "bundled" {
             realtime["server"] = json!("external");
             self.set_loading("REALTIME_ASR_SETTINGS", realtime);
+        }
+    }
+
+    /// On Linux, backfill `SELECTED_TRANSCRIPTION_ENGINE` to `"SpeechCpp"` when an existing
+    /// saved profile has no engine selected (null, empty, whitespace, or retired `Google`/`Whisper`)
+    /// yet already carries working realtime ASR settings (decision 421-1, Option A).
+    ///
+    /// Previously, Linux realtime toggles ignored `SELECTED_TRANSCRIPTION_ENGINE`, so working
+    /// profiles could stay unset after `/run/apply_user_model`, manual server/model setup, a
+    /// failed engine selection on catalog apply, or retired `Google`/`Whisper` upgrades. Narrowing
+    /// the backfill to active bundled `asr.{model, vad_model}` or active external local URL +
+    /// model keeps those profiles working while leaving empty/incomplete profiles unselected
+    /// (`asr_engine`). Windows profiles are never backfilled here.
+    fn migrate_linux_transcription_engine(&self, saved: &Map<String, Value>) {
+        if self.env.platform != super::Platform::Linux || saved.is_empty() {
+            return;
+        }
+        if self.state.lock().unwrap().file.newer.contains_key("SELECTED_TRANSCRIPTION_ENGINE") {
+            return;
+        }
+        // Only backfill when the raw saved value itself was absent, null, empty/whitespace, or a
+        // retired engine (`Google` / `Whisper`). Unknown engine names (e.g. from an unmarked
+        // future version or typo) rejected by validation must stay unselected rather than being
+        // overwritten with `SpeechCpp`.
+        let eligible_raw = match saved.get("SELECTED_TRANSCRIPTION_ENGINE") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(value)) => {
+                value.trim().is_empty()
+                    || value == crate::languages::RETIRED_WHISPER_ENGINE
+                    || value == crate::languages::RETIRED_GOOGLE_ENGINE
+            }
+            Some(_) => false,
+        };
+        if !eligible_raw {
+            return;
+        }
+        let current = self.get("SELECTED_TRANSCRIPTION_ENGINE");
+        if current.as_str().is_some_and(|value| !value.trim().is_empty()) {
+            return;
+        }
+        let realtime = self.read(super::keys::REALTIME_ASR_SETTINGS);
+        let has_working_asr = if realtime.bundled() {
+            let servers = self.read(super::keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(astarot_speech_server::settings::Profile::Asr);
+            !asr.model.trim().is_empty() && !asr.vad_model.trim().is_empty()
+        } else {
+            astarot_transcription::speechcpp::local_url(&realtime.base_url).is_some()
+                && !realtime.model.trim().is_empty()
+        };
+        if has_working_asr {
+            self.set_loading("SELECTED_TRANSCRIPTION_ENGINE", json!(crate::languages::LOCAL_SPEECH_ENGINE));
         }
     }
 
@@ -1336,6 +1437,15 @@ fn owner_only(path: &Path) -> bool {
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
     let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
     replace_locked(path, value)
+}
+
+/// Delete only the original document under the same lock as a save.
+pub(crate) fn delete_project(path: &Path, expected: &Value) -> io::Result<()> {
+    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
+    if super::project_file::read(path)? != *expected {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::remove_file(path)
 }
 
 /// Compare and replace under the same cross-process lock as the temporary file.
@@ -1584,6 +1694,7 @@ mod persistence_api_tests {
     use super::*;
     use crate::config::{Environment, Platform, secrets::MemoryStore};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn locked_project_comparison_rejects_duplicate_keys_and_oversized_equivalents() {
@@ -1766,6 +1877,123 @@ mod persistence_api_tests {
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
     }
 
+    // A change saved at once leaves its delayed save due, and the saver may be writing that save
+    // when the settings close. The close returned without waiting for it, so the old run's
+    // settings could land on the file the next run on the folder had written.
+    #[test]
+    fn a_save_the_saver_is_writing_ends_before_the_close_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let path = dir.path().join("config.json");
+        let on_disk = || -> Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        // Another writer keeps the lock, which holds the saver's save where it writes for the
+        // 500 ms a save waits for the lock.
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.state.lock().unwrap().file.save_due = Some(Instant::now());
+        config.wake.notify_all();
+        // The saver holds the file's mutex while it writes. On a machine that stalls here its
+        // save may give the lock up first: it is over then, and counts as failed.
+        let limit = Instant::now() + Duration::from_secs(10);
+        while config.file_lock.try_lock().is_ok() && !config.holds_unsaved_change() {
+            assert!(Instant::now() < limit, "the saver did not start its save");
+            std::thread::yield_now();
+        }
+        config.close();
+        // The next run on the folder writes its settings, and the other writer lets go.
+        fs::write(&path, r#"{"UI_SCALING": 170}"#).unwrap();
+        drop(held);
+        // Whatever the old run still wrote is over once its file mutex is free.
+        drop(config.file_lock.lock().unwrap());
+        assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(170), "the old run's saver wrote after its close");
+    }
+
+    // The saver looks for a due save without the file's mutex, so the settings can close between
+    // its look and its save.
+    #[test]
+    fn a_save_the_saver_found_due_before_the_close_writes_nothing_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let path = dir.path().join("config.json");
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.close();
+        let next = r#"{"UI_SCALING": 170}"#;
+        fs::write(&path, next).unwrap();
+        config.save_due();
+        assert_eq!(fs::read_to_string(&path).unwrap(), next);
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved, "a save a caller asks for still writes");
+        assert_ne!(fs::read_to_string(&path).unwrap(), next);
+    }
+
+    // The saver handed the keys over before it looked whether the settings were closed, so an old
+    // run's key could replace the one the next run on the store had kept.
+    #[test]
+    fn a_save_the_saver_found_due_before_the_close_hands_no_key_over_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::new();
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        store.set_faults(crate::config::secrets::Faults { write: true, ..Default::default() });
+        assert_eq!(config.keep_secret("TEST/entry", "old", Box::new(|| {})), Kept::InMemory);
+        config.close();
+        // The store answers again, and the next run keeps a key of its own.
+        store.set_faults(Default::default());
+        store.insert("TEST/entry", "new");
+        config.save_due();
+        assert_eq!(store.get("TEST/entry").as_deref(), Some("new"), "the old run's saver wrote its key after the close");
+        assert!(config.holds_unsaved_change(), "the key still waits for a save a caller asks for");
+    }
+
+    /// A store that takes no key and counts the tries.
+    #[derive(Default)]
+    struct RefusingStore {
+        writes: AtomicUsize,
+    }
+
+    impl secrets::SecretStore for RefusingStore {
+        fn kind(&self) -> &'static str {
+            "memory"
+        }
+
+        fn read(&self, _: &str) -> Result<Option<String>, secrets::StoreError> {
+            Ok(None)
+        }
+
+        fn write(&self, _: &str, _: &str) -> Result<(), secrets::StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Err(secrets::StoreError::WriteFailed)
+        }
+
+        fn delete(&self, _: &str) -> Result<(), secrets::StoreError> {
+            Ok(())
+        }
+    }
+
+    // The close closed the settings only after its own save. A saver that found a save due while
+    // the close was saving tried the store again, behind the close's own try.
+    #[test]
+    fn a_save_the_saver_finds_due_while_the_close_saves_hands_no_key_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(RefusingStore::default());
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        assert_eq!(config.keep_secret("TEST/entry", "value", Box::new(|| {})), Kept::InMemory);
+        // Another writer keeps the lock, which holds the close's save where it writes for the
+        // 500 ms a save waits for the lock: after its try of the store, before it returns. On a
+        // machine that stalls for longer here the close is over first, and nothing is shown.
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        let closing = config.clone();
+        let close = std::thread::spawn(move || closing.close());
+        let limit = Instant::now() + Duration::from_secs(10);
+        while store.writes.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < limit, "the close did not try the store");
+            std::thread::yield_now();
+        }
+        config.save_due();
+        drop(held);
+        close.join().unwrap();
+        assert_eq!(store.writes.load(Ordering::SeqCst), 2, "the store was tried by more than the request and the close");
+    }
+
     #[test]
     fn a_catalog_probe_ignores_pending_keys_and_retries_a_failed_store_only_on_the_next_view() {
         let dir = tempfile::tempdir().unwrap();
@@ -1877,5 +2105,181 @@ mod persistence_api_tests {
         let config = Config::open_with_linux_locale(env_marker, MemoryStore::new(), Some("ja_JP.UTF-8"), Some("ja_JP.UTF-8"));
         assert_eq!(config.get("UI_LANGUAGE"), json!("en"));
         config.close();
+    }
+
+    #[test]
+    fn linux_transcription_engine_backfill_option_a_respects_all_boundaries() {
+        let open = |platform: Platform, saved: Option<Value>| {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(saved) = saved {
+                fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+            }
+            let mut env = test_env(dir.path());
+            env.platform = platform;
+            env.version = "0.10.0".into();
+            let config = Config::open_with(env, MemoryStore::new());
+            let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
+            config.close();
+            let persisted: Value = fs::read_to_string(dir.path().join("config.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            (engine, persisted)
+        };
+
+        // 1. Fresh Linux profile (no config.json): stays unselected.
+        let (engine, _) = open(Platform::Linux, None);
+        assert_eq!(engine, Value::Null);
+
+        // 2. Saved Linux profile with bundled server + both asr.{model, vad_model} set:
+        //    null, omitted, empty, whitespace, and retired Google/Whisper all backfill SpeechCpp.
+        for unset in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!("   ")),
+            Some(json!("Google")),
+            Some(json!("Whisper")),
+        ] {
+            let mut saved = json!({
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            if let Some(val) = unset.clone() {
+                saved["SELECTED_TRANSCRIPTION_ENGINE"] = val;
+            }
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "bundled working settings with {unset:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 3. Bundled server with only one of model / vad_model (or whitespace) stays unselected,
+        //    including for retired Google/Whisper.
+        for (engine_in, model, vad) in [
+            (Value::Null, "/models/asr.gguf", ""),
+            (Value::Null, "/models/asr.gguf", "   "),
+            (Value::Null, "", "/models/vad.gguf"),
+            (json!("Google"), "/models/asr.gguf", ""),
+            (json!("Whisper"), "", ""),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": model, "vad_model": vad } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "incomplete bundled ({engine_in:?}, {model:?}, {vad:?})");
+        }
+
+        // 4. External server with valid local URL + non-empty model backfills SpeechCpp (even for
+        //    retired Google/Whisper and empty/whitespace engine values).
+        for engine_in in [Value::Null, json!(""), json!("  "), json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            });
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, json!("SpeechCpp"), "working external settings with {engine_in:?}");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("SpeechCpp"));
+        }
+
+        // 5. External server with missing model OR non-local URL stays unselected, even when
+        //    bundled asr.{model, vad_model} paths happen to be filled.
+        for (url, model) in [
+            ("http://127.0.0.1:8080", ""),
+            ("http://127.0.0.1:8080", "   "),
+            ("https://example.invalid", "qwen3-asr"),
+            ("", "qwen3-asr"),
+        ] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": null,
+                "REALTIME_ASR_SETTINGS": { "server": "external", "base_url": url, "model": model },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "invalid external ({url:?}, {model:?}) must not backfill");
+        }
+
+        // 6. Windows profiles are never backfilled, even with complete bundled or external ASR.
+        for engine_in in [Value::Null, json!("Google"), json!("Whisper")] {
+            let saved = json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": engine_in,
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            });
+            let (engine, _) = open(Platform::Windows, Some(saved));
+            assert_eq!(engine, Value::Null, "Windows must never backfill for {engine_in:?}");
+        }
+
+        // 7. Existing valid engine choice (e.g. OpenAI_Whisper) is preserved untouched.
+        let (engine, _) = open(
+            Platform::Linux,
+            Some(json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, json!("OpenAI_Whisper"));
+
+        // 8. An unknown engine written by a newer version is preserved in `newer`, not clobbered.
+        let (engine, persisted) = open(
+            Platform::Linux,
+            Some(json!({
+                NEWEST_SAVING_VERSION: "9.9.9",
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            })),
+        );
+        assert_eq!(engine, Value::Null);
+        assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], json!("FutureEngine"));
+
+        // 9. An unknown engine WITHOUT a newer-version marker (rejected by validation to null in
+        //    memory) must also stay unselected rather than being overwritten with SpeechCpp.
+        for saved in [
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": {
+                    "server": "external",
+                    "base_url": "http://127.0.0.1:8080",
+                    "model": "qwen3-asr"
+                }
+            }),
+            json!({
+                "SELECTED_TRANSCRIPTION_ENGINE": "FutureEngine",
+                "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+                "SPEECH_SERVER_SETTINGS": {
+                    "version": 1,
+                    "profiles": { "asr": { "model": "/models/asr.gguf", "vad_model": "/models/vad.gguf" } }
+                }
+            }),
+        ] {
+            let (engine, persisted) = open(Platform::Linux, Some(saved));
+            assert_eq!(engine, Value::Null, "unmarked unknown engine must stay unselected");
+            assert_eq!(persisted["SELECTED_TRANSCRIPTION_ENGINE"], Value::Null);
+        }
     }
 }

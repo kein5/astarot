@@ -39,7 +39,7 @@ use serde_json::{Map, Value};
 /// Main window title: what the taskbar and the custom title bar show. Single-instance window
 /// activation and the window chrome find the window by it, so they all use this constant.
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
-/// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
+/// Icon shared by the taskbar, Alt+Tab and the custom title bar.
 pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// The window's size until it is resized, in logical pixels: the core's default of
 /// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.

@@ -13,8 +13,10 @@
 //!   phrase read aloud and recorded (`/run/record_saved_phrases_audio`, asked again every half
 //!   second while it runs and stopped with `/run/stop_saved_phrases_recording`). Remove takes it
 //!   away (`/run/remove_saved_phrases_audio`). Nothing records by itself.
-//! - Each slot has a hotkey (the slot's id in `HOTKEYS`). The hotkeys are paused while the page
-//!   is shown, as on the Hotkeys page.
+//! - Each slot has a hotkey (the slot's id in `HOTKEYS`). The hotkeys are paused while the
+//!   window holds focus on this page, as on the Hotkeys page. Leaving focus saves any edited
+//!   phrase, and a slot whose phrase edit is still saving, unsaved or failed to save is held back
+//!   with a notice instead of silently sending its previous text.
 //! - A phrase is sent as typed text is (`/run/send_message_box`), naming its slot when it has
 //!   audio. A slot with audio and no words plays its audio alone (`/run/play_saved_phrases_audio`),
 //!   and a refusal of that is told. A slot with neither is told to be empty.
@@ -237,6 +239,21 @@ pub struct SavedPhrasesPage {
     /// A recording pressed for while the slot's phrase was being saved: it starts once the
     /// core has saved the phrase, so that it reads the words just typed.
     record_after_save: Option<&'static str>,
+    /// The slot whose text input held focus on the last frame, used to clear a stale refusal when
+    /// Escape reverts that field back to the saved phrase.
+    focused_slot: Option<&'static str>,
+}
+
+/// Why a slot's saved phrase must not be sent yet: an edit to its text (or audio) is still
+/// saving, failed to save, or has not been saved to the core yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendHold {
+    /// A save for this slot is still waiting for the core's answer.
+    Saving,
+    /// The last edit to this slot's phrase was rejected locally or refused by the core.
+    Failed(String),
+    /// The slot's text field holds edits that have not been saved to the core yet.
+    Unsaved,
 }
 
 impl SavedPhrasesPage {
@@ -334,6 +351,63 @@ impl SavedPhrasesPage {
         self.writes.has_pending() || self.audio_change.is_some()
     }
 
+    /// Whether sending slot `id` must be held back so a pending, unsaved or failed edit never
+    /// silently sends the previous saved text. Polls pending core replies first so a save that
+    /// already finished takes effect immediately.
+    pub fn send_hold(&mut self, config: &Config, link: &CoreLink, id: &str) -> Option<SendHold> {
+        self.writes.poll(link);
+        self.take_audio_answer(link);
+        let number = slot_number(id)?;
+        let slot_id = SLOTS[number - 1];
+        if self.writes.is_pending(slot_id)
+            || self.audio_change.as_ref().is_some_and(|(slot, _)| *slot == slot_id)
+        {
+            return Some(SendHold::Saving);
+        }
+        let audio_refused = self.audio_problem.as_ref().filter(|(slot, _)| *slot == slot_id).map(|(_, words)| words.as_str());
+        if let Some(reason) = self.texts.problem(slot_id).or_else(|| self.writes.refusal(slot_id)).or(audio_refused) {
+            return Some(SendHold::Failed(reason.to_owned()));
+        }
+        let saved = slot_of(&config.read_json(keys::SAVED_PHRASES), slot_id);
+        if self.texts.is_changed(slot_id) && self.texts.text(slot_id) != Some(saved.text.as_str()) {
+            return Some(SendHold::Unsaved);
+        }
+        None
+    }
+
+    /// Builds the user-visible notice explaining why slot `id` was held back from sending.
+    pub fn hold_notice(id: &str, hold: &SendHold) -> Option<Notice> {
+        let number = slot_number(id)?;
+        let (tone, text) = match hold {
+            SendHold::Saving => (
+                NoticeTone::Warning,
+                tr!(text::SAVING_NOTICE, number = number).to_string(),
+            ),
+            SendHold::Failed(reason) => (
+                NoticeTone::Failed,
+                tr!(text::SAVE_FAILED_NOTICE, number = number, reason = reason.as_str()).to_string(),
+            ),
+            SendHold::Unsaved => (
+                NoticeTone::Warning,
+                tr!(text::UNSAVED_NOTICE, number = number).to_string(),
+            ),
+        };
+        Some(Notice {
+            tone,
+            text,
+            key: format!("saved_phrase_hold_{number}"),
+            sticky: false,
+            replaces: None,
+        })
+    }
+
+    /// Refuses a slot's write directly in tests that drive [`SavedPhrasesPage`] without making the
+    /// core reject a valid text.
+    #[doc(hidden)]
+    pub fn refuse_write_for_test(&mut self, slot: &'static str, reason: &str) {
+        self.writes.refuse_for_test(slot, reason);
+    }
+
     /// Takes the answer to the audio taken in or removed, and why it failed.
     fn take_audio_answer(&mut self, link: &CoreLink) {
         if let Some((slot, change)) = &mut self.audio_change
@@ -346,14 +420,16 @@ impl SavedPhrasesPage {
         }
     }
 
-    /// The page is no longer shown: a phrase typed and not saved yet is saved now, as when the
-    /// keyboard leaves its field. A recording that waited for that save does not start: only
-    /// this page shows that the microphone records, and its Stop.
+    /// The page is no longer shown, or the window lost focus: a phrase typed and not saved yet is
+    /// saved now, as when the keyboard leaves its field. A recording that waited for that save
+    /// does not start: only this page shows that the microphone records, and its Stop.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
         self.record_after_save = None;
+        let saved = config.read_json(keys::SAVED_PHRASES);
         for (id, typed) in self.texts.take_left() {
-            let _ = config;
-            self.save_text(id, &typed, link);
+            if typed != slot_of(&saved, id).text {
+                self.save_text(id, &typed, link);
+            }
         }
     }
 
@@ -389,7 +465,7 @@ impl SavedPhrasesPage {
     }
 
     /// Draws the page. `hotkeys_page` draws each slot's key; the hotkeys are paused while the page
-    /// is shown.
+    /// is focused.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -402,7 +478,12 @@ impl SavedPhrasesPage {
         hotkeys_page: &mut HotkeysPage,
         hotkeys: &dyn HotkeyService,
     ) {
-        hotkeys_page.pause(hotkeys);
+        if ui.window_focused() {
+            hotkeys_page.pause(hotkeys);
+        } else {
+            self.left(config, link);
+            hotkeys_page.left(config, link, hotkeys);
+        }
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved = slots(config);
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
@@ -417,7 +498,9 @@ impl SavedPhrasesPage {
                 }
                 crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
                 if hotkeys.is_supported() {
-                    status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
+                    if hotkeys_page.is_paused() {
+                        status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
+                    }
                 } else {
                     status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
                 }
@@ -425,6 +508,8 @@ impl SavedPhrasesPage {
                     status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
                 }
                 setting_group(ui, theme, &text::SECTION_LABEL.to_string(), |ui| {
+                    let mut next_focused = None;
+                    let escaped = ui.key_pressed(cpui::Key::Escape);
                     for (index, id) in SLOTS.into_iter().enumerate() {
                         let number = index + 1;
                         let slot = &saved[index];
@@ -445,10 +530,18 @@ impl SavedPhrasesPage {
                         });
                         if let Some(typed) = self.texts.settle(id, &slot.text, focused, submitted) {
                             self.save_text(id, &typed, link);
+                        } else if ((focused || self.focused_slot == Some(id)) && escaped)
+                            || (submitted && self.texts.text(id) == Some(slot.text.as_str()))
+                        {
+                            self.writes.clear_refusal(id);
+                        }
+                        if focused {
+                            next_focused = Some(id);
                         }
                         self.audio_row(ui, theme, page, id, number, slot, link, ready, dialogs);
                         hotkeys_page.action_row(ui, theme, page, id, config, link, hotkeys);
                     }
+                    self.focused_slot = next_focused;
                 });
             });
         });
@@ -756,5 +849,26 @@ mod tests {
         // A code without words of its own is said with the code.
         recording.take(&json!({ "state": "idle", "last_run": 2, "last_slot": "saved_phrase_1", "outcome": "failed", "error_code": "odd_code" }));
         assert!(recording.failed.expect("said").1.contains("odd_code"));
+    }
+
+    #[test]
+    fn hold_notices_name_the_slot_and_reason_for_each_hold_state() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let saving = SavedPhrasesPage::hold_notice("saved_phrase_2", &SendHold::Saving).expect("saving notice");
+        assert_eq!(saving.tone, NoticeTone::Warning);
+        assert_eq!(saving.key, "saved_phrase_hold_2");
+        assert!(saving.text.contains("Saved phrase 2") && saving.text.contains("still saving"), "{}", saving.text);
+
+        let failed = SavedPhrasesPage::hold_notice("saved_phrase_2", &SendHold::Failed("Save refused.".into())).expect("failed notice");
+        assert_eq!(failed.tone, NoticeTone::Failed);
+        assert_eq!(failed.key, "saved_phrase_hold_2");
+        assert!(failed.text.contains("Saved phrase 2") && failed.text.contains("Save refused."), "{}", failed.text);
+
+        let unsaved = SavedPhrasesPage::hold_notice("saved_phrase_2", &SendHold::Unsaved).expect("unsaved notice");
+        assert_eq!(unsaved.tone, NoticeTone::Warning);
+        assert_eq!(unsaved.key, "saved_phrase_hold_2");
+        assert!(unsaved.text.contains("Saved phrase 2") && unsaved.text.contains("unsaved"), "{}", unsaved.text);
+
+        assert_eq!(SavedPhrasesPage::hold_notice("not_a_slot", &SendHold::Saving), None);
     }
 }
