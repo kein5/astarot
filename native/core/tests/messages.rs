@@ -223,8 +223,9 @@ fn a_translated_message_follows_the_format_and_the_only_translated_switch() {
     run.ui.stop();
 }
 
-// Settings that say nothing about sending to VRChat send nothing there: typed chat, the lines the
-// recognition areas hand over and the typing indicator all wait for the user's switch.
+// CT-18 (docs/spec/contracts.md): settings that say nothing about sending to VRChat send nothing
+// there: typed chat, the lines the recognition areas hand over and the typing indicator all wait
+// for the user's switch.
 #[test]
 fn a_new_install_sends_nothing_to_the_chatbox_until_sending_is_turned_on() {
     let run = start_as_saved(json!({}), None, None, None);

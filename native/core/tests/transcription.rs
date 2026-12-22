@@ -193,8 +193,9 @@ fn a_recognised_utterance_reaches_the_ui_the_chatbox_and_the_log_but_not_the_dia
     run.ui.stop();
 }
 
-// The settings screen's Start turns `transcription_send` on and asks for nothing else, so "Send
-// message to VRChat" is what stands between a new install and the chatbox. It starts off.
+// CT-18 (docs/spec/contracts.md): the settings screen's Start turns `transcription_send` on and
+// asks for nothing else, so "Send message to VRChat" is what stands between a new install and the
+// chatbox. It starts off.
 #[test]
 fn starting_recognition_on_a_new_install_sends_nothing_to_the_chatbox_until_sending_is_turned_on() {
     let run = start_as_saved(cloud(), devices(), astarot_transcription::recorder::STOP_WAIT);

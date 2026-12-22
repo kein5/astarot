@@ -266,6 +266,8 @@ fn a_saved_file_keeps_its_recognition_server_and_a_new_install_takes_the_bundled
     config.close();
 }
 
+// CT-18 (docs/spec/contracts.md): settings with no valid value for the key start with sending to
+// the chatbox off, and a saved choice is read as it is.
 #[test]
 fn sending_to_the_chatbox_starts_off_and_a_saved_choice_is_kept() {
     // Settings that say nothing about sending to VRChat's chatbox read as off: a new install, a
