@@ -279,7 +279,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 > **0.8.x screens.** The current version shows the use on Resources ([Workflows](workflows.md#the-main-window)). What the core measures still applies.
 
-- Trigger: While the engine runs, the figures are at the foot of the main window's rail, above the settings button; pressing them opens the breakdown beside the rail (#1924). In VR, the user presses "More windows" on the launcher, then "PC usage".
+- Trigger: While the engine runs, the figures are at the foot of the main window's rail, above the settings button; pressing them opens the breakdown beside the rail (#1924). In VR, the user presses "More windows" on the launcher, then "PC usage". With the hexagram on, its rings take the level's color, and resting on its middle shows the figure in the common settings.
 - Main flow: The readout shows the GPU memory (VRAM), the main memory (RAM) and the processor (CPU) that ASTAROT uses now, with a stripe in the level's color: lilac within the limits, amber once ASTAROT passes the limit that leaves room for VRChat ("Using VRChat's share"), red once a memory is nearly full, whoever fills it ("Memory nearly full"). The last two are said in words as well. The breakdown shows each memory as a bar as wide as its size, filled with ASTAROT's parts (speech recognition and text to speech, the voice changer, the app itself) and the other apps, with the mark of the limit; under it, each figure, the whole PC's use and the limit with what it leaves for VRChat. Then the CPU share by part. The limit is safe mode's (`RESOURCE_BUDGET_DEDUCTION_GIB`), shown whether safe mode is on or not. The readout only displays: it changes no setting and holds no switch (safe mode does that, #1971).
 - When it goes wrong: Before the first reading it says that it is measuring, and where the app's processes cannot be read it says so, without numbers. Without a separate GPU, only the main memory and the CPU are shown.
 - Related: `/get/data/resource_usage`, `/get/data/gpu_memory`, `RESOURCE_BUDGET_DEDUCTION_GIB`, [Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities), `native/core/src/process_usage/`, `src-ui/logics/resources/`, `src-ui/views/app/resource_usage/`.
@@ -581,7 +581,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 > **0.8.xの画面の記述。** 今の版では「リソース」に使用量を表示する（[ワークフロー](workflows.md#メインウィンドウ)）。中核が測るものは今も同じである。
 
-- きっかけ: 中核が動いている間、メイン画面の左の列の下、設定のボタンの上に数字が出る。押すと列の横に内訳が開く（#1924）。VRでは、ランチャーの「ほかのウィンドウ」から「PCの使用量」を押す。
+- きっかけ: 中核が動いている間、メイン画面の左の列の下、設定のボタンの上に数字が出る。押すと列の横に内訳が開く（#1924）。VRでは、ランチャーの「ほかのウィンドウ」から「PCの使用量」を押す。六芒星がオンのときは、外周の環が状態の色になり、真ん中に合わせると共通の設定に数字が出る。
 - 主な流れ: ASTAROTがいま使っているGPUのメモリ（VRAM）、メインメモリ（RAM）、CPUを、状態の色の帯とともに示す。上限の内側なら薄紫、VRChatの分を残す上限をASTAROTが超えたら琥珀色（「VRChatの分まで使用中」）、誰が使ったかにかかわらずメモリがほぼいっぱいなら赤（「メモリがほぼいっぱい」）。後の2つは言葉でも示す。内訳では、メモリごとに量の幅の棒に、ASTAROTの部分（音声認識と読み上げ、ボイスチェンジャー、本体）とほかのアプリの使用量を並べ、上限の印を付ける。その下に、それぞれの数字、PC全体の使用量、上限とVRChatに残す量を示す。続けて、部分ごとのCPUの割合を示す。上限は安全モードのもの（`RESOURCE_BUDGET_DEDUCTION_GIB`）で、安全モードのオンとオフにかかわらず示す。表示するだけで、設定は変えず、スイッチも止めない（止めるのは安全モード、#1971）。
 - うまくいかないとき: 最初の読み取りが終わるまでは測定中と示し、アプリのプロセスを読めない環境では、数字を出さずにその旨を示す。独立GPUがないときは、メインメモリとCPUだけを示す。
 - 関係: `/get/data/resource_usage`、`/get/data/gpu_memory`、`RESOURCE_BUDGET_DEDUCTION_GIB`、[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)、`native/core/src/process_usage/`、`src-ui/logics/resources/`、`src-ui/views/app/resource_usage/`。
