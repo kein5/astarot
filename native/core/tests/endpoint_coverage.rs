@@ -33,7 +33,7 @@ fn spec() -> Vec<Spec> {
             Spec {
                 endpoint: cells[0].trim_matches('`').to_string(),
                 waits: cells[2] == "waits",
-                immediate: cells[4].contains("immediate"),
+                immediate: cells[3].contains("immediate"),
             }
         })
         .collect()
@@ -195,34 +195,6 @@ fn the_core_refuses_the_vr_panel_keys_tokens_downloads_files_quitting_and_updati
         assert_eq!((*status, result), (403, &json!({ "error_code": "vr_panel_request_refused" })), "{endpoint:?} was not refused");
     }
     assert_eq!(ran.load(Ordering::SeqCst), 0, "a handler ran for the VR panel");
-}
-
-/// The browser checks its live receivers against this compatibility contract.
-fn ui_received_endpoints() -> BTreeSet<String> {
-    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../tests/contracts/route_manifest.json")).unwrap();
-    manifest["routes"].as_object().expect("the manifest lists its routes").keys().cloned().collect()
-}
-
-/// The voice endpoints (speech settings and status, the managed route, mute, direct voice, the
-/// voice audition): the UI hands the answer of each one the core serves to the voice hooks, and
-/// receives none the core does not serve. Until 0.6.0
-/// `tests/voice/test_headless_and_ui_contract.py` (v0.5.2) held the UI to the Python backend's list.
-#[test]
-fn the_ui_receives_the_answer_of_every_voice_endpoint_the_core_serves() {
-    let voice = |endpoint: &str| endpoint.contains("voice");
-    let ui: BTreeSet<String> = ui_received_endpoints().into_iter().filter(|e| voice(e)).collect();
-    assert!(ui.len() > 10, "the UI's routes were not read: {ui:?}");
-    let core: BTreeSet<String> = routes().endpoints().filter(|e| voice(e)).map(str::to_string).collect();
-    assert_eq!(
-        core.difference(&ui).collect::<Vec<_>>(),
-        Vec::<&String>::new(),
-        "the core serves these voice endpoints, but the UI's routes (tests/contracts/route_manifest.json) drop their answers"
-    );
-    assert_eq!(
-        ui.difference(&core).collect::<Vec<_>>(),
-        Vec::<&String>::new(),
-        "the UI's routes (tests/contracts/route_manifest.json) wait for these voice endpoints, but the core does not serve them"
-    );
 }
 
 #[test]

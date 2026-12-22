@@ -33,7 +33,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "spec" / "reference"
 CONTRACTS = ROOT / "tests" / "contracts"
 CORE_CATALOG = ROOT / "tools" / "spec_core_catalog.json"
-UI_ROUTES = CONTRACTS / "route_manifest.json"
 SCHEMA = ROOT / "native" / "core" / "src" / "config" / "schema.rs"
 UNSENT = ROOT / "tools" / "unsent_endpoints.toml"
 # The code whose strings name the requests the CPUI app sends.
@@ -106,14 +105,12 @@ ENDPOINT_WORDS = {
             "core retries it for up to about 30 seconds, then returns 423 if the lock has not opened). \"accepted\" "
             "marks a request that the core accepts right after startup.",
             "CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.",
-            "UI receiver (frozen 0.8.x snapshot, independent of CPUI): the browser hook that handles a 200 answer, as recorded in "
-            "`tests/contracts/route_manifest.json`. \"—\" means that there is no receiver.",
             "Masked in the log: `process.log` replaces the value with `***MASKED***` "
             "(`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.",
         ],
         "requests": "Requests ({count}: {summary})",
         "requests_text": "The rows are in the order in which the core adds the routes (`controller/routes.rs`).",
-        "request_columns": ("Endpoint", "Kind", "Before initialization", "UI receiver", "Notes"),
+        "request_columns": ("Endpoint", "Kind", "Before initialization", "Notes"),
         "kinds": {"get": "get", "set": "set", "delete": "delete", "enable": "enable", "disable": "disable",
                   "run": "run", "other": "other"},
         "summary_separator": ", ",
@@ -122,7 +119,6 @@ ENDPOINT_WORDS = {
         "immediate": "immediate (skips the queue)",
         "masked": "masked in the log",
         "notes_separator": ", ",
-        "receive_only": "(receive only)",
         "unsent": "Requests that no CPUI screen sends ({count})",
         "unsent_text": (
             "The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`, "
@@ -147,21 +143,7 @@ ENDPOINT_WORDS = {
             "endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, "
             "`native/core/tests/run_mapping.rs`)."
         ),
-        "notification_columns": ("Name", "Endpoint", "UI receiver"),
-        "unrouted": "Endpoints with no receiver in the UI ({count})",
-        "unrouted_text": (
-            "In the archived browser UI, if one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error "
-            "notifications that arrive with status 400 (`/run/error_…` and others) are handled by "
-            "`errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and "
-            "`/run/initialization_complete` is handled separately by "
-            "`receiveRoutes`, so an endpoint that is one of these does no harm."
-        ),
-        "ui_only": "Routes only in the UI ({count})",
-        "ui_only_text": (
-            "Routes that have a receiver in the UI but are not among the core's requests and notifications. Most "
-            "are made mechanically from the definitions in `ui_config_setter.ts` and are not used."
-        ),
-        "none": "None",
+        "notification_columns": ("Name", "Endpoint"),
     },
     "ja": {
         "title": "IPCエンドポイント一覧",
@@ -175,14 +157,12 @@ ENDPOINT_WORDS = {
             "初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。"
             "「可」は起動直後から受け付ける。",
             "CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。",
-            "UIの受信先（0.8.xの凍結記録。CPUIは対象外）: 200の応答を処理するブラウザー版のフック（`tests/contracts/route_manifest.json`に"
-            "記録）。「—」は受信先がない。",
             "ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。"
             "stdoutのIPCそのものは伏せない。",
         ],
         "requests": "要求（{count}件: {summary}）",
         "requests_text": "並びは中核が経路を足した順（`controller/routes.rs`）。",
-        "request_columns": ("エンドポイント", "種別", "初期化前", "UIの受信先", "備考"),
+        "request_columns": ("エンドポイント", "種別", "初期化前", "備考"),
         "kinds": {"get": "取得", "set": "設定", "delete": "削除", "enable": "有効化", "disable": "無効化",
                   "run": "実行", "other": "その他"},
         "summary_separator": "、",
@@ -191,7 +171,6 @@ ENDPOINT_WORDS = {
         "immediate": "即時（キューを通らない）",
         "masked": "ログで伏せる",
         "notes_separator": "、",
-        "receive_only": "（受け取るだけ）",
         "unsent": "CPUIの画面が送らない要求（{count}件）",
         "unsent_text": (
             "中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`、`native/ui-vr`）に名前が出てこない要求。"
@@ -214,27 +193,9 @@ ENDPOINT_WORDS = {
             "`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。"
             "表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。"
         ),
-        "notification_columns": ("名前", "エンドポイント", "UIの受信先"),
-        "unrouted": "UIに受信先がないエンドポイント（{count}件）",
-        "unrouted_text": (
-            "旧ブラウザー版で200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。"
-            "ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、"
-            "`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。"
-        ),
-        "ui_only": "UIだけにあるルート（{count}件）",
-        "ui_only_text": (
-            "UIに受信先が定義されているが、中核の要求と通知にはないもの。"
-            "多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。"
-        ),
-        "none": "なし",
+        "notification_columns": ("名前", "エンドポイント"),
     },
 }
-
-
-def ui_routes() -> dict[str, str | None]:
-    """Endpoint -> UI receiver ("useVoice.updateStatus"), or None for a route that only takes the
-    answer, from the UI's route manifest."""
-    return json.loads(UI_ROUTES.read_text(encoding="utf-8"))["routes"]
 
 
 def named_by_screens() -> set[str]:
@@ -276,26 +237,14 @@ def kind_of(endpoint: str) -> str:
 
 def render_endpoints() -> str:
     catalog = core_catalog()
-    routes = ui_routes()
     markers = tuple(catalog["sensitive_markers"])
     requests = catalog["endpoints"]
     pushes = catalog["notifications"]
 
     request_set = {entry["endpoint"] for entry in requests}
-    push_set = {entry["endpoint"] for entry in pushes}
-    unrouted = sorted((request_set | push_set) - set(routes))
-    ui_only = sorted(e for e in routes if e not in request_set | push_set)
     unsent = unsent_requests(request_set)
     kinds = [kind_of(entry["endpoint"]) for entry in requests]
     counts = [(kind, kinds.count(kind)) for kind in (*(kind for _, kind in KINDS), "other") if kind in kinds]
-
-    def receiver(endpoint: str, words: dict) -> str:
-        if endpoint not in routes:
-            return "—"
-        return cell(routes[endpoint] or words["receive_only"])
-
-    def endpoint_list(endpoints: list[str], words: dict) -> str:
-        return "\n".join(f"- {code(e)}" for e in endpoints) or words["none"]
 
     def unsent_section(lang: str) -> list[str]:
         words = ENDPOINT_WORDS[lang]
@@ -321,20 +270,15 @@ def render_endpoints() -> str:
             if any(m in endpoint.lower() for m in markers):
                 notes.append(words["masked"])
             rows.append([code(endpoint), words["kinds"][kind], words["waits" if entry["wait_for_init"] else "accepted"],
-                         receiver(endpoint, words), cell(words["notes_separator"].join(notes))])
+                         cell(words["notes_separator"].join(notes))])
         summary = words["summary_separator"].join(f"{words['kinds'][kind]} {n}" for kind, n in counts)
-        push_rows = [[code(entry["name"]), code(entry["endpoint"]), receiver(entry["endpoint"], words)]
-                     for entry in pushes]
+        push_rows = [[code(entry["name"]), code(entry["endpoint"])] for entry in pushes]
         return [words["intro"], words["columns"], bullets(words["column_items"]),
                 "## " + words["requests"].format(count=len(rows), summary=summary), words["requests_text"],
                 table(words["request_columns"], rows),
                 *unsent_section(lang),
                 "## " + words["notifications"].format(count=len(push_rows)), words["notifications_text"],
-                table(words["notification_columns"], push_rows),
-                "## " + words["unrouted"].format(count=len(unrouted)), words["unrouted_text"],
-                endpoint_list(unrouted, words),
-                "## " + words["ui_only"].format(count=len(ui_only)), words["ui_only_text"],
-                endpoint_list(ui_only, words)]
+                table(words["notification_columns"], push_rows)]
 
     return page({lang: ENDPOINT_WORDS[lang]["title"] for lang in LANGS}, version)
 
