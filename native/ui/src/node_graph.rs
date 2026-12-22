@@ -13,25 +13,26 @@ pub mod search;
 mod sidebar;
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use astarot_core::controller::messages::plan::{Project, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
     ConnectOutcome, GraphEditError, WorkflowTemplate, default_xy, ports_for_kind,
     requires_consent_kind,
 };
-use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport};
+use astarot_core::controller::messages::plan::view_state::{GraphViewState, SavedViewport, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, danger_theme, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, ToolStrip, danger_theme, status_readout};
 
 use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
 use crate::voice_controls::VoiceState;
 
-use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
+use self::canvas::{Camera, CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
 use self::card_frame::PortDirection;
 use self::catalog::{
     AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, TemplateDialog,
@@ -203,6 +204,8 @@ pub struct GraphLayoutMetrics {
     pub drawer_w: f32,
     pub drawer_h: f32,
     pub panel_rect: Option<Rect>,
+    /// The view commands over the canvas, or `None` where they are not shown.
+    pub tools_rect: Option<Rect>,
 }
 
 /// Stateful graph-first workspace.
@@ -581,10 +584,8 @@ impl NodeGraphViewState {
     }
 
     fn current_viewport(&self) -> SavedViewport {
-        SavedViewport {
-            zoom: self.canvas.camera.zoom,
-            pan: [self.canvas.camera.pan_x, self.canvas.camera.pan_y],
-        }
+        let camera = self.canvas.resting_camera();
+        SavedViewport { zoom: camera.zoom, pan: [camera.pan_x, camera.pan_y] }
     }
 
     fn record_viewport_dirty(&mut self) {
@@ -601,6 +602,8 @@ impl NodeGraphViewState {
 
     fn reset_transient_workspace_state(&mut self) {
         self.reset_graph_state();
+        // A move of the camera belongs to the workflow it started in.
+        self.canvas.stop_glide();
         self.template_dialog.close();
     }
 
@@ -816,6 +819,15 @@ impl NodeGraphViewState {
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
 
+        if self.canvas.is_gliding() {
+            let now = ui.input().time.unwrap_or_else(Instant::now);
+            if self.canvas.advance_glide(now, theme.motion.reduced) {
+                ui.request_repaint();
+            } else {
+                self.record_viewport_dirty();
+            }
+        }
+
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
             self.canvas
@@ -867,7 +879,7 @@ impl NodeGraphViewState {
                     } else {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
-                                self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
+                                self.render_canvas_toolbar(ui, theme, true, &project_snapshot, &catalog, unlocked, &mut actions);
                                 self.duplicate_button(ui, unlocked, &project_snapshot);
                                 if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
                                     && Self::is_applied(&project_snapshot, cx.projects) && has_mic_recognition(&project_snapshot)
@@ -910,6 +922,11 @@ impl NodeGraphViewState {
                     };
                     self.canvas.overlay_rect = panel_rect;
                     self.canvas.notice_rect = self.sidebar.notice_rect;
+                    let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
+                    self.canvas.tools_rect = show_tools
+                        .then(|| self.view_tools(theme, right_drawer, panel_rect))
+                        .flatten()
+                        .map(|strip| strip.rect());
 
                     if !project_snapshot.unresolved.is_empty() {
                         let kinds = project_snapshot.unresolved.join(", ");
@@ -961,6 +978,15 @@ impl NodeGraphViewState {
                             None
                         };
                         self.canvas.overlay_rect = active_overlay;
+
+                        let strip = show_tools.then(|| self.view_tools(theme, right_drawer, active_overlay)).flatten();
+                        self.canvas.tools_rect = strip.map(|strip| strip.rect());
+                        if let Some(strip) = strip
+                            && let Some(command) =
+                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
+                        {
+                            canvas_events.push(command);
+                        }
 
                         if let Some(rect) = active_overlay {
                             ui.overlay(Place::At(rect.x, rect.y))
@@ -1020,6 +1046,7 @@ impl NodeGraphViewState {
                         drawer_w: final_overlay.map_or(0.0, |r| r.w),
                         drawer_h: final_overlay.map_or(0.0, |r| r.h),
                         panel_rect: final_overlay,
+                        tools_rect: self.canvas.tools_rect,
                     };
 
                     if return_to_default {
@@ -1187,7 +1214,6 @@ impl NodeGraphViewState {
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         shallow: bool,
-        compact: bool,
         project: &Project,
         _catalog: &[NodeMeta],
         unlocked: bool,
@@ -1256,29 +1282,6 @@ impl NodeGraphViewState {
                     }
                     if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
                         self.redo_current();
-                    }
-                });
-                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                    if !compact {
-                        let wheel_label = if self.view_state.wheel_zoom {
-                            ng::WHEEL_ZOOM.to_string()
-                        } else {
-                            ng::WHEEL_PAN.to_string()
-                        };
-                        let wheel_btn = tools.command(ui, if self.view_state.wheel_zoom { IconName::Mouse } else { IconName::Move }, &wheel_label, None);
-                        if wheel_btn.clicked() {
-                            self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
-                            self.view_state_dirty = true;
-                        }
-                    }
-
-                    let animated = self.view_state.animate_edges && !theme.motion.reduced;
-                    let flow = if animated { ng::FLOW_ON } else { ng::FLOW_OFF }.to_string();
-                    let flow_button = tools.command(ui, if animated { IconName::Eye } else { IconName::EyeOff }, &flow,
-                        theme.motion.reduced.then_some(&ng::MOTION_OFF.to_string()));
-                    if flow_button.clicked() {
-                        self.view_state.animate_edges = !self.view_state.animate_edges;
-                        self.view_state_dirty = true;
                     }
                 });
                 tools.finish(ui);
@@ -1825,8 +1828,9 @@ impl NodeGraphViewState {
                 }
                 CanvasEvent::OpenSearch => self.open_search(),
                 CanvasEvent::ZoomIn => self.step_zoom(ZOOM_STEP),
-                CanvasEvent::ZoomOut => self.step_zoom(-ZOOM_STEP),
-                CanvasEvent::FitView => self.fit_view(project),
+                CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
+                CanvasEvent::ResetZoom => self.set_zoom(1.),
+                CanvasEvent::FitView => self.fit_view(project, right_drawer),
                 CanvasEvent::CenterSelection => self.center_on_selected(project),
             }
         }
@@ -2442,18 +2446,116 @@ impl NodeGraphViewState {
         self.drawer = self.previous_drawer.take().unwrap_or(DetailDrawer::Closed);
     }
 
-    fn step_zoom(&mut self, delta: f32) {
+    /// A step that lands next to 100% lands on it, so steps back and forth do not drift from it.
+    fn step_zoom(&mut self, factor: f32) {
+        let zoom = self.canvas.camera.zoom * factor;
+        self.set_zoom(if (zoom - 1.).abs() < 0.01 { 1. } else { zoom });
+    }
+
+    /// Zooms around the middle of the canvas.
+    fn set_zoom(&mut self, zoom: f32) {
         let cx = self.canvas.viewport.w * 0.5;
         let cy = self.canvas.viewport.h * 0.5;
-        let next = self.canvas.camera.zoom + delta;
-        self.canvas.camera.zoom_at(cx, cy, next);
+        self.canvas.camera.zoom_at(cx, cy, zoom);
         self.record_viewport_dirty();
     }
 
-    fn fit_view(&mut self, project: &Project) {
-        self.canvas
-            .camera
-            .fit_nodes(&project.graph.nodes, self.canvas.viewport.w, self.canvas.viewport.h);
+    /// The part of the canvas that `panel` leaves free.
+    fn free_canvas(&self, right_drawer: bool, panel: Option<Rect>) -> Rect {
+        let mut area = self.canvas.viewport;
+        if let Some(panel) = panel {
+            if right_drawer {
+                area.w = panel.x - area.x;
+            } else {
+                area.h = panel.y - area.y;
+            }
+        }
+        area
+    }
+
+    /// Lays out the view commands in the lower right corner of the free canvas, so they stay in
+    /// reach while a node or the search is open.
+    fn view_tools(&self, theme: &SegalTheme, right_drawer: bool, panel: Option<Rect>) -> Option<ToolStrip> {
+        let area = self.free_canvas(right_drawer, panel);
+        let margin = if right_drawer { OVERLAY_RIGHT_MARGIN } else { OVERLAY_BOTTOM_MARGIN };
+        ToolStrip::lower_right(theme, area, margin, 6)
+    }
+
+    /// Draws the view commands in ComfyUI's order: zoom in, zoom out, fit, how the canvas moves and
+    /// what it shows. The percentage stands between the two steps. The zoom belongs to the camera
+    /// alone: the strip reads it each frame and returns the same events as the keys do. Nothing
+    /// acts while it is `blocked` by a dialog.
+    fn show_view_tools(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        strip: ToolStrip,
+        project: &Project,
+        blocked: bool,
+    ) -> Option<CanvasEvent> {
+        let camera = self.canvas.camera;
+        let mut command = None;
+        strip.show(ui, theme, |ui, tools| {
+            let largest = (camera.zoom >= ZOOM_MAX).then(|| ng::ZOOM_AT_MAX.to_string());
+            if tools.repeat_command(ui, IconName::Plus, &ng::ZOOM_IN.to_string(), largest.as_deref()) {
+                command = Some(CanvasEvent::ZoomIn);
+            }
+            let percent = format!("{}%", camera.zoom_percent());
+            let reset = ng::RESET_ZOOM.to_string();
+            if tools.value_command(ui, &percent, &format!("{percent} · {reset}"), &reset).clicked() {
+                command = Some(CanvasEvent::ResetZoom);
+            }
+            let smallest = (camera.zoom <= ZOOM_MIN).then(|| ng::ZOOM_AT_MIN.to_string());
+            if tools.repeat_command(ui, IconName::Minus, &ng::ZOOM_OUT.to_string(), smallest.as_deref()) {
+                command = Some(CanvasEvent::ZoomOut);
+            }
+            if tools.command(ui, IconName::Expand, &ng::FIT_VIEW.to_string(), None).clicked() {
+                command = Some(CanvasEvent::FitView);
+            }
+            let (icon, wheel) = if self.view_state.wheel_zoom {
+                (IconName::Mouse, ng::WHEEL_ZOOM)
+            } else {
+                (IconName::Move, ng::WHEEL_PAN)
+            };
+            if tools.command(ui, icon, &wheel.to_string(), None).clicked() && !blocked {
+                self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
+                self.view_state_dirty = true;
+            }
+            let reduced = theme.motion.reduced.then(|| ng::MOTION_OFF.to_string());
+            let (icon, flow) = if self.view_state.animate_edges && reduced.is_none() {
+                (IconName::Eye, ng::FLOW_ON)
+            } else {
+                (IconName::EyeOff, ng::FLOW_OFF)
+            };
+            if tools.command(ui, icon, &flow.to_string(), reduced.as_deref()).clicked() && !blocked {
+                self.view_state.animate_edges = !self.view_state.animate_edges;
+                self.view_state_dirty = true;
+            }
+        });
+        if blocked {
+            return None;
+        }
+        if command == Some(CanvasEvent::FitView)
+            && let Some(id) = self
+                .selected_node_id()
+                .or(self.canvas.roving_focus_id.as_deref())
+                .or_else(|| project.graph.nodes.first().map(|n| n.id.as_str()))
+                .map(str::to_owned)
+        {
+            self.canvas.request_focus_node(id);
+        }
+        command
+    }
+
+    /// Moves the camera until every node shows beside the open panel.
+    fn fit_view(&mut self, project: &Project, right_drawer: bool) {
+        let mut free = self.free_canvas(right_drawer, self.canvas.overlay_rect);
+        if free.w.min(free.h) < 64. {
+            // A panel over the whole canvas leaves no room to fit into.
+            free = self.canvas.viewport;
+        }
+        let view = Rect::new(0., 0., free.w, free.h);
+        self.canvas.glide_to(Camera::fitting(&project.graph.nodes, view));
         self.record_viewport_dirty();
     }
 
@@ -2883,8 +2985,10 @@ pub(crate) mod tests {
         view.canvas.camera.pan_x = -999.0;
         view.canvas.camera.pan_y = -888.0;
 
-        // Switch to Plan B (id=2) which has NO saved viewport yet.
+        // Switch to Plan B (id=2) which has NO saved viewport yet, while Fit View moves the camera.
+        view.canvas.glide_to(Camera { zoom: 0.5, pan_x: 10.0, pan_y: 20.0 });
         view.open_plan(2, &projects);
+        assert!(!view.canvas.is_gliding(), "the move of the previous plan must not go on in Plan B");
         assert!(view.needs_initial_fit);
         assert_eq!(view.view_state.last_plan_id, 2);
         assert!(
