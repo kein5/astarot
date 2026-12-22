@@ -776,6 +776,7 @@ mod tests {
 
     #[test]
     fn feature_status_words_reflect_core_readiness_states() {
+        let _language = astarot_i18n::testing::use_language("en");
         let waiting = evaluate(&SetupInputs::default());
         assert_eq!(feature_status_words(waiting.feature(Feature::Tts).unwrap()), None);
 

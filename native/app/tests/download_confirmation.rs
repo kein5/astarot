@@ -44,6 +44,7 @@ impl App for Host {
 
 #[test]
 fn only_confirming_the_same_job_sends_one_cancellation() {
+    let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
     let mut host = Host { link: Arc::clone(&run.link), list: ModelDownloads::new(), pressed: RowAction::default() };

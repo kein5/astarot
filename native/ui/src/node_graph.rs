@@ -3741,6 +3741,7 @@ pub(crate) mod tests {
 
     #[test]
     fn caption_cards_separate_host_capture_from_saved_switches() {
+        let _lang = astarot_i18n::testing::use_language("ja");
         let mut project = sample_projects().default;
         project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
         let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
