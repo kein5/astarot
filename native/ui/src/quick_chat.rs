@@ -1,7 +1,7 @@
 //! Quick Chat: a small window to type a message from inside a game, opened by its hotkey.
 //!
-//! The rules are the shipping app's (`src-ui/views/quick_chat/QuickChat.tsx`,
-//! `src-tauri/src/quick_chat.rs`):
+//! The rules are those of 0.8.x (`src-ui/views/quick_chat/QuickChat.tsx` and
+//! `src-tauri/src/quick_chat.rs` in v0.8.0):
 //!
 //! - The window opens above the other windows with the keyboard in its field, wherever the
 //!   keyboard was. It keeps out of the taskbar.

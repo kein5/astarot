@@ -205,8 +205,8 @@ fn ui_received_endpoints() -> BTreeSet<String> {
 
 /// The voice endpoints (speech settings and status, the managed route, mute, direct voice, the
 /// voice audition): the UI hands the answer of each one the core serves to the voice hooks, and
-/// receives none the core does not serve. Until 0.6.0 tests/voice/test_headless_and_ui_contract.py
-/// held the UI to the Python backend's list.
+/// receives none the core does not serve. Until 0.6.0
+/// `tests/voice/test_headless_and_ui_contract.py` (v0.5.2) held the UI to the Python backend's list.
 #[test]
 fn the_ui_receives_the_answer_of_every_voice_endpoint_the_core_serves() {
     let voice = |endpoint: &str| endpoint.contains("voice");
