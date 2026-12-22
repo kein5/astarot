@@ -96,8 +96,10 @@ fn a_setting_changed_names_the_slice_it_is_in() {
     let answered = |endpoint: &'static str| {
         move |change: &UiChange| change.line.as_ref().is_some_and(|line| line.endpoint.as_deref() == Some(endpoint))
     };
-    // The phrases are shown only while their feature is on.
+    // The phrases are shown only while their feature is on. An answer reaches the sink before its
+    // change is read, so a setting sent before this change is heard would count as part of it.
     ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true })));
+    wait_for(&heard, "the feature turned on", answered("/set/data/experimental_features"));
     for (endpoint, value, slice) in [
         ("/set/data/theme", json!({ "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }), Changed::APPEARANCE),
         ("/set/data/saved_phrases", json!({ "saved_phrase_1": { "text": "hello" } }), Changed::COMPANION),
