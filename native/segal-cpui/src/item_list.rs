@@ -540,6 +540,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         }
         let scale = scale(theme);
         let height = row_height(scale);
+        let selection = ui.animate("row-selection", f32::from(active));
         ui.row()
             .w_fill()
             .h(height)
@@ -547,7 +548,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .gap(4. * scale)
             .pr(ROW_INSET_X - 8.) // CPUI 0.4.2 adds an 8 px gap after an unlabeled switch.
             .rounded(theme.radii.control)
-            .when(active, |r| r.bg(theme.palette.selected.alpha(0.55)))
+            .when(selection > 0., |r| r.bg(theme.palette.selected.alpha(0.55 * selection)))
             .when(picked, |r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
             .hover(|r| r.bg(if active { theme.palette.selected } else { theme.palette.surface }))
             .focus_within(|r| r.bg(theme.palette.surface_elevated).ring(2., theme.palette.focus))
