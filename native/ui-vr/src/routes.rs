@@ -462,6 +462,7 @@ mod tests {
         }
     }
 
+    // CT-24 (docs/spec/contracts.md): the panel is drawn for the headset, and its All off is pressed.
     #[test]
     fn vr_routes_panel_renders_to_panel_surface_resizes_and_handles_stop_all_click() {
         let _language = astarot_i18n::testing::use_language("ja");
