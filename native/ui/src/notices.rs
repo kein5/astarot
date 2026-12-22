@@ -25,6 +25,7 @@ use std::collections::VecDeque;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
+use astarot_i18n::keys::realtime::mic_wait;
 use astarot_i18n::keys::{common_error, common_warning, realtime_toggle};
 use astarot_i18n::{Key, tr};
 use serde_json::Value;
@@ -265,6 +266,16 @@ fn told(push: &Push) -> Option<Notice> {
 pub fn stopped_notice(exit_code: i32) -> Notice {
     let text = common_error::BACKEND_STOPPED.message().arg("code", exit_code).to_string();
     failed(text, "backend_stopped".to_owned(), true)
+}
+
+/// The key of [`mic_wait_notice`], to put it away by.
+pub(crate) const MIC_WAIT: &str = "mic_wait";
+
+/// The notice that Mic input's microphone has not opened yet. Only Windows asks for permission on
+/// the desktop; on Linux the device, or another app that holds it, keeps it closed (#1314).
+pub(crate) fn mic_wait_notice() -> Notice {
+    let text = if cfg!(windows) { mic_wait::WINDOWS } else { mic_wait::LINUX }.to_string();
+    Notice { tone: NoticeTone::Warning, text, key: MIC_WAIT.to_owned(), sticky: true, replaces: None }
 }
 
 /// Why the core did not start, by how its start-up ended (`STARTUP_FAILED_EXIT`,
