@@ -114,6 +114,7 @@ checks that its removal is reported, compares the device manager's list with the
 graph, and keeps the observation fresh while short-lived streams come and go, as the
 gate helper's own do.
 
-The Windows code type-checks with `cargo check --target x86_64-pc-windows-msvc`, and the
-core's tests run it on Windows in CI (`voice-tests.yml`, `core-integration`); the playback to a
-Windows device was measured with `tests/wasapi_live.rs` (above).
+The Windows code type-checks with `cargo check --target x86_64-pc-windows-msvc`. In CI
+(`voice-tests.yml`), its unit tests (`cargo test --lib`) run on Windows in `headless`, and the
+core's tests run it on Windows in `core-integration`; the playback to a Windows device was
+measured with `tests/wasapi_live.rs` (above).

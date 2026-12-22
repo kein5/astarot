@@ -1157,7 +1157,6 @@ mod tests {
             websocket_token: None,
         });
         options.logs = false;
-        options.watchdog = None;
         options.services.secret_store = std::sync::Arc::new(|_| MemoryStore::new());
         options.services.ops.telemetry_forced_off = std::sync::Arc::new(|| true);
         options.services.vr.runtime = std::sync::Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());

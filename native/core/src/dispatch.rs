@@ -14,8 +14,8 @@
 //!   the lock, only to find that start-up has not ended, do not count.
 //! - Before start-up ends, endpoints marked "wait" answer 423 inside; the request is tried again
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
-//! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
-//!   thread, so that busy workers delay neither.
+//! - The stop requests of the voice features skip the queue, so that busy workers do not delay
+//!   them.
 //! - A handler holds its request's lock key while it runs and never waits for another request, so
 //!   the keys do not nest. The core's own locks come after the key, in the order of
 //!   `controller/lock_order.rs` (#1344).
@@ -26,7 +26,6 @@ use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,7 +35,6 @@ pub const LOCK_BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 pub const LOCK_BUSY_MAX_RETRIES: u32 = 400;
 pub const ENDPOINT_LOCKED_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 pub const ENDPOINT_LOCKED_MAX_RETRIES: u32 = 300;
-pub const WATCHDOG_FEED_ENDPOINT: &str = "/run/feed_watchdog";
 
 /// Answered as they arrive: they only signal workers, and must not wait behind a busy one.
 pub const IMMEDIATE_ENDPOINTS: [&str; 9] = [
@@ -245,7 +243,7 @@ struct QueueState {
     unfinished: usize,
 }
 
-/// The receiver, the workers and the watchdog feed thread.
+/// The receiver and the workers.
 pub struct Dispatcher {
     routes: Routes,
     initialized: AtomicBool,
@@ -257,7 +255,6 @@ pub struct Dispatcher {
     queue: Mutex<QueueState>,
     ready: Condvar,
     idle: Condvar,
-    feed: Mutex<Option<mpsc::Sender<Value>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -275,7 +272,6 @@ impl Dispatcher {
             queue: Mutex::new(QueueState { pending: VecDeque::new(), busy: HashSet::new(), unfinished: 0 }),
             ready: Condvar::new(),
             idle: Condvar::new(),
-            feed: Mutex::new(None),
             threads: Mutex::new(Vec::new()),
         })
     }
@@ -284,7 +280,7 @@ impl Dispatcher {
         &self.routes
     }
 
-    /// Starts the workers and the watchdog feed thread.
+    /// Starts the workers.
     pub fn start(self: &Arc<Self>, workers: usize) {
         let mut threads = self.threads.lock().unwrap();
         for index in 0..workers.max(1) {
@@ -296,20 +292,6 @@ impl Dispatcher {
                     .expect("a worker thread starts"),
             );
         }
-        let (sender, receiver) = mpsc::channel::<Value>();
-        *self.feed.lock().unwrap() = Some(sender);
-        let this = Arc::clone(self);
-        threads.push(
-            std::thread::Builder::new()
-                .name("main_watchdog_feed".into())
-                .spawn(move || {
-                    while let Ok(data) = receiver.recv() {
-                        let reply = this.call(Some(WATCHDOG_FEED_ENDPOINT), &data);
-                        this.output.answer(reply.status, Some(WATCHDOG_FEED_ENDPOINT), &reply.result);
-                    }
-                })
-                .expect("the feed thread starts"),
-        );
     }
 
     /// Start-up has ended: every endpoint is open from now on.
@@ -346,12 +328,6 @@ impl Dispatcher {
         if let Some(name) = endpoint.as_deref() {
             if !crate::log::is_quiet_poll(name, 200) {
                 self.output.received(name, &data);
-            }
-            if name == WATCHDOG_FEED_ENDPOINT {
-                if let Some(sender) = self.feed.lock().unwrap().as_ref() {
-                    let _ = sender.send(data);
-                }
-                return;
             }
             if IMMEDIATE_ENDPOINTS.contains(&name) {
                 let reply = self.call(Some(name), &data);
@@ -532,7 +508,6 @@ impl Dispatcher {
     /// Stops the threads; requests still queued are not answered.
     pub fn stop(&self, wait: Duration) {
         self.stopping.store(true, Ordering::SeqCst);
-        self.feed.lock().unwrap().take();
         self.ready.notify_all();
         let deadline = Instant::now() + wait;
         let threads: Vec<_> = self.threads.lock().unwrap().drain(..).collect();
