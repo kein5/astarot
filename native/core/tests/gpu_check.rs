@@ -216,6 +216,54 @@ fn a_check_stops_when_asked_and_only_one_runs_at_a_time() {
     ui.stop();
 }
 
+/// Waits until the stand-in is in the run that leaves the file `left` beside `model`.
+fn running(ui: &Ui, model: &Value, left: &str) {
+    let file = PathBuf::from(format!("{}{left}", model.as_str().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !file.exists() {
+        let state = ui.ok("/get/data/gpu_check_state", None);
+        assert!(state["state"] == "running" && Instant::now() < deadline, "the check did not come to {left}: {state}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A stop ends the run it comes in, and `speech info` ended that way reads as a model that cannot
+/// be read.
+#[test]
+fn a_stop_while_a_model_is_read_ends_the_check_with_no_report() {
+    for (tts, asr, read) in [("tts-stall", "asr", "japanese"), ("tts", "asr-stall", "asr")] {
+        let bundle = Bundle::new();
+        let models = Models::new();
+        let settings = models.settings(tts, asr);
+        let model = settings["profiles"][read]["model"].clone();
+        let ui = start(&bundle, settings);
+        ui.ok("/run/start_gpu_check", None);
+        running(&ui, &model, ".info");
+        ui.ok("/run/stop_gpu_check", None);
+        let state = finished(&ui);
+        assert_eq!((state["outcome"].clone(), state["report"].clone()), (json!("cancelled"), Value::Null), "stopped while the {read} model was read");
+        ui.stop();
+    }
+}
+
+/// On a PC with no GPU the CPU's run is the only run of a step, so no later run of the step
+/// finds the stop.
+#[test]
+fn a_stop_in_the_last_run_of_a_step_ends_the_check_with_no_report() {
+    let bundle = Bundle::new();
+    std::fs::write(bundle.dir.path().join("cpu-only"), b"").unwrap();
+    let models = Models::new();
+    let settings = models.settings("tts-slow", "asr");
+    let model = settings["profiles"]["japanese"]["model"].clone();
+    let ui = start(&bundle, settings);
+    ui.ok("/run/start_gpu_check", None);
+    running(&ui, &model, ".tts");
+    ui.ok("/run/stop_gpu_check", None);
+    let state = finished(&ui);
+    assert_eq!((state["outcome"].clone(), state["report"].clone()), (json!("cancelled"), Value::Null));
+    ui.stop();
+}
+
 #[test]
 fn without_a_speech_build_the_check_fails_with_its_code() {
     let models = Models::new();
