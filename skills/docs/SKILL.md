@@ -66,7 +66,10 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow "The user guide (site/)" in `DESIGN.md` for its layout and design. Give a feature the same name on its main switch, its settings page, its hotkey and in the user guide (`DESIGN.md`).
 - Capture current CPUI screens for the guide when a screen changes.
-- The site is published from `main`. If the user guide describes the behavior of a version that is not released yet, it disagrees with the version users have. Some pull requests, such as the table of supported environments, are merged after the version is released (section 7 of the release skill).
+- The site is published from `main`, so a merged page reaches the users of the stable version at once. Which version a page describes was decided on 2026-12-22:
+  - The pages describe the latest stable version only. The description of the next version is published when that version is released. The steps for 0.8.0 move to a page for old versions.
+  - Until 0.10.0 is released, publish what is new in the 0.10.0 beta in sections marked as beta. End the heading with "(beta)" (「（ベータ）」), and say in a `> **Beta**` (`> **ベータ**`) note under it, or at the top of the page for several sections, that the stable version does not have it. Give a section that still shows 0.8.0 a `> **0.8.0**` note that says what differs in the stable version. `site/en/guide/tasks.mdx` and `site/ja/guide/tasks.mdx` show the form.
+  - After 0.10.0 is released, put the guide's changes for the next version in a pull request of their own, and merge it after the stable version is released. The table of supported environments already works this way (section 7 of the release skill).
 - To check locally, run the steps in the same order as the Pages workflow.
 
   ```sh

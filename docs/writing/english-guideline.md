@@ -273,7 +273,7 @@ English and Japanese UI text say the same thing with the same facts, conditions,
 
 ### User guide (site/en)
 
-Layout follows `DESIGN.md`, "The user guide (site/)". The text follows this section.
+Layout follows `DESIGN.md`, "The user guide (site/)". The text follows this section. Which version a page describes, and how to mark a beta, are in section 5 of the [docs skill](../../skills/docs/SKILL.md).
 
 ## Agent reports
 
@@ -582,7 +582,7 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 
 ### 利用者向けのガイド（site/en）
 
-組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章はこの章の決まりに従います。
+組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章はこの章の決まりに従います。どの版を説明するかとベータの印の付け方は、[docsスキル](../../skills/docs/SKILL.md)の5章に従います。
 
 ## エージェントの報告文
 

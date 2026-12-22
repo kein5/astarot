@@ -88,7 +88,7 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
 
   音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。0.9.0まではVR UIも使えます。
 
-RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。[モデル取得の仕様](/docs/internals/model-downloads.md)を参照してください。OS別の手順は[Windowsで音声機能を使う](/docs/internals/local-setup-windows.md)と[Linuxの手順](/docs/internals/local-setup-linux.md)にあります。
+RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。準備の手順は[ボイスチェンジャー（RVC）のガイド](https://kein5.github.io/astarot/ja/features/voice-conversion)にあります。VRChatへ音声を送る方法は[Windowsの音声経路](https://kein5.github.io/astarot/ja/guide/windows-audio)か[Linuxの音声経路](https://kein5.github.io/astarot/ja/guide/linux-audio)を参照してください。
 
 </details>
 
@@ -140,10 +140,10 @@ ASTAROTはご自身が求めた場合を除き、ネットワーク上のほか�
 ## ドキュメント
 
 - [English README](../../README.md)
-- [TTSの手引き：日本語の文を読み上げる](/docs/internals/tts-quickstart-ja.md)
-- [トラブルシューティング](/docs/internals/troubleshooting.md)
+- [テキスト読み上げ（TTS）](https://kein5.github.io/astarot/ja/features/tts)
+- [困ったとき](https://kein5.github.io/astarot/ja/guide/troubleshooting)
 - [アクセシビリティ：聞く・話す・読むことの支援と既知の制限](/ACCESSIBILITY.md#アクセシビリティ日本語)
-- [モデル取得とGPU・VRAMの目安](/docs/internals/model-downloads.md)
+- [モデル取得とGPU・VRAMの目安](https://kein5.github.io/astarot/ja/guide/models)
 - [本家VRCTのドキュメント](https://misyaguziya.github.io/VRCT-Docs/)（本家アプリの説明で、ASTAROTの音声機能は含みません）
 
 ## パフォーマンス
