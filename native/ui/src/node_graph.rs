@@ -11,6 +11,7 @@ mod plugin;
 mod rail;
 pub mod search;
 mod sidebar;
+mod lights;
 mod workflow_bar;
 
 use std::collections::{BTreeSet, HashMap};
@@ -92,6 +93,8 @@ pub struct LiveAudienceSummary {
     pub mic_chatbox_live: bool,
     pub mic_live: bool,
     pub mic_captions_live: bool,
+    /// Whether captions reach the user's own screen, from any source.
+    pub captions_live: bool,
     pub translation_live: bool,
     pub manual_chat_live: bool,
     pub talk_live: bool,

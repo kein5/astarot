@@ -1623,11 +1623,14 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
 }
 
 #[test]
-fn the_status_bar_names_no_destination_and_keeps_its_controls_in_place() {
+fn the_status_bar_lights_what_is_live_and_keeps_its_controls_in_place() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
-    let destinations = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER, ng::LIVE_AUDIENCE_RECORDING, flow_text::FILE_LIVE]
+    let separator = flow_text::LIST_SEPARATOR.to_string();
+    let destinations = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::SPEAKER, ng::sidebar::CAPTIONS, ng::LIVE_AUDIENCE_RECORDING]
         .map(|key| key.to_string());
+    let inputs = astarot_i18n::tr!(ng::lights::INPUTS, list = ng::CAPTURING.to_string()).to_string();
+    let outputs = astarot_i18n::tr!(ng::lights::OUTPUTS, list = destinations.join(&separator)).to_string();
     for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200)] {
         let mut host = sidebar_host(&run);
         host.width = width;
@@ -1642,7 +1645,10 @@ fn the_status_bar_names_no_destination_and_keeps_its_controls_in_place() {
             host.voice.apply_status(&json!({"active": state == "live", "queued": 0}));
             host.audience = LiveAudienceSummary::default();
             if matches!(state, "live" | "mixed") {
-                host.audience.active_routes = destinations[..4].to_vec();
+                host.audience.manual_chat_live = true;
+                host.audience.virtual_mic_live = true;
+                host.audience.local_speaker_live = true;
+                host.audience.captions_live = true;
                 host.audience.recording_files = Some(7);
             }
             host.audience.mic_live = matches!(state, "capturing" | "recording" | "mixed");
@@ -1671,26 +1677,26 @@ fn the_status_bar_names_no_destination_and_keeps_its_controls_in_place() {
             eprintln!("bar {width} {scale} {state} {controls:?}");
             assert_eq!(controls.last().unwrap().x1, f64::from(width));
             assert_eq!(baseline.get_or_insert(controls), &controls);
-            // Left of them stands one state of the app, or nothing. Where the output goes, the
-            // cards say.
-            let expected = match state {
-                "capturing" => Some(ng::CAPTURING),
-                "recording" => Some(flow_text::RECORDING_NOW),
-                "failed" | "mixed" => Some(ng::sidebar::UNCONFIRMED),
-                _ => None,
+            // Left of them stand one state of the app and the icons of what is live, or nothing.
+            let expected: Vec<_> = match state {
+                "live" => vec![outputs.clone()],
+                "capturing" => vec![inputs.clone()],
+                "recording" => vec![flow_text::RECORDING_NOW.to_string(), inputs.clone()],
+                "failed" => vec![ng::sidebar::UNCONFIRMED.to_string()],
+                "mixed" => vec![ng::sidebar::UNCONFIRMED.to_string(), format!("{inputs} {outputs}")],
+                _ => Vec::new(),
             };
-            let mut said = Vec::new();
+            let (mut said, mut edge) = (Vec::new(), 0.);
             for (_, node) in &tree.nodes {
                 let Some(rect) = node.bounds().filter(|rect| rect.y0 >= controls[2].y0) else { continue };
-                for text in [node.label(), node.value(), node.description()].into_iter().flatten() {
-                    assert!(!destinations.iter().any(|words| text.contains(words)), "{width} {scale} {state}: {text}");
-                }
                 if node.role() == Role::Status {
-                    assert!(rect.x0 >= 0. && rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
+                    // One beside the other, and none under the bell.
+                    assert!(rect.x0 >= edge && rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
+                    edge = rect.x1;
                     said.extend(node.label().map(str::to_owned));
                 }
             }
-            assert_eq!(said, expected.map(|key| key.to_string()).into_iter().collect::<Vec<_>>(), "{width} {scale} {state}");
+            assert_eq!(said, expected, "{width} {scale} {state}");
         }
     }
     run.shutdown();

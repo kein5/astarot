@@ -48,6 +48,9 @@ use ng::sidebar as words;
 
 pub(super) const BAR_HEIGHT: f32 = 52.;
 
+/// What the shown workflow keeps of a narrow bar: two steps and its menu.
+const WORKFLOW_ROOM: f32 = 150.;
+
 #[derive(Debug, Default, PartialEq)]
 enum Page {
     #[default]
@@ -433,25 +436,27 @@ impl NodeGraphViewState {
                     } else if cx.audience.recording_phrase {
                         // No card stands for this recording.
                         Some((flow_text::RECORDING_NOW, flow_text::RECORDING_NOW))
-                    } else if cx.audience.mic_live {
-                        Some((ng::CAPTURING, ng::CAPTURING))
                     } else if self.has_stop_receipt() {
                         Some((words::STOPPED, ng::EMERGENCY_STOPPED_BANNER))
                     } else if let Some(left) = self.sidebar.fallback_at
                         .and_then(|at| std::time::Duration::from_secs(12).checked_sub(at.elapsed())) {
                         ui.request_repaint_after(left);
                         Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
-                    } else if self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
+                    } else if !cx.audience.mic_live && self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
                         Some((ng::MIC_IDLE, ng::MIC_IDLE))
                     } else {
                         None
                     };
+                    // The bell, the mute and Stop keep their places, whatever is said beside them.
+                    let said = status.map_or(0., |(short, _)| {
+                        ui.font_system().measure(cpui::Font::ui(bar.font_size_sm), &short.to_string()) + edge
+                    });
+                    let room = cx.width - 2. * super::EDGE - left - 3. * (44. + edge) - said - edge;
+                    // Nothing is known of a core that does not answer.
+                    let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx.audience) };
+                    let lit = lights.width(t).min(room - if workflow { WORKFLOW_ROOM } else { 0. }).max(0.);
                     if workflow {
-                        // The bell, the mute and Stop keep their places, and so does what is captured.
-                        let said = status.map_or(0., |(short, _)| {
-                            ui.font_system().measure(cpui::Font::ui(bar.font_size_sm), &short.to_string()) + edge
-                        });
-                        let room = cx.width - 2. * super::EDGE - left - 3. * (44. + edge) - said - edge;
+                        let room = room - lit - edge;
                         // Over an open sidebar the steps start under the tools of the graph.
                         let start = (!self.sidebar.compact)
                             .then(|| super::sidebar_width(t, cx.width) + t.spacing.small + pane_inset(t) - left);
@@ -471,6 +476,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     });
+                    lights.show(ui, t, lit);
                     self.sidebar.notice_rect = None;
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = ui.with_theme(icons, |ui| {
@@ -1163,6 +1169,7 @@ impl LiveAudienceSummary {
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
         if summary.mic_captions_live || captions_live(&default, project, listening_on, ocr_on) {
+            summary.captions_live = true;
             summary.active_routes.push(words::CAPTIONS.to_string());
         }
         summary

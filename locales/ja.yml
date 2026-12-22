@@ -5415,6 +5415,13 @@ node_graph:
         saved: "変更はすべて保存してあります"
         edit_copy: "複製して編集"
         menu: "ワークフローの操作"
+    # The inputs and outputs that are live, as icons in the bottom bar.
+    lights:
+        inputs: "入力: {{list}}"
+        outputs: "出力: {{list}}"
+        listening: "相手の声を聞き取り中"
+        reading: "チャットを読み取り中"
+        talking: "おしゃべりAIと会話中"
     # How the graph is shown, in the menu of the commands over it.
     view:
         options: "表示の設定"

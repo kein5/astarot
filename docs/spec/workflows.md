@@ -31,13 +31,27 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23) |
 | Commands over the canvas, lower right | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
-| Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the capture, the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
+| Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the app when it matters, the icons of [what is live](#what-is-live), the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
 Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
 In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+
+### What is live
+
+The bottom bar shows a small icon for each input and output that is live now, with the green mark of a running card (decided on 2026-12-23). It stands on the graph, on Resources and in the settings, and shows what the app measured, not what the open workflow would do.
+
+| Icons | What is live |
+|---|---|
+| Inputs | The microphone, listening to others, reading the chat, Talk AI |
+| Outputs | The VRChat chat box, the virtual microphone, the user's own speaker, the captions, files |
+
+- Each icon is the one of its node, in the same color. A line separates the inputs from the outputs. The tooltip and the accessible name give both in words.
+- Nothing stands there while nothing is live, or while the core does not answer.
+- A voice that runs with no confirmed output has the mark for attention on the icon of the virtual microphone, and the words that others may hear it.
+- In a narrow bar, the icons that do not fit are counted as "+2".
 
 ## The list of workflows
 
@@ -246,13 +260,27 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定） |
 | キャンバスの右下のコマンド | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
-| ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、収音の状態、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
+| ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、知らせることがあるときのアプリの状態、[いま生きている入出力](#いま生きている入出力)のアイコン、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
 「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
 ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+
+### いま生きている入出力
+
+ボトムバーは、いま生きている入力と出力を1つずつ小さなアイコンで示し、動作中のカードと同じ緑の印を付ける（2026-12-23の決定）。グラフ、「リソース」、設定のどれでも出す。示すのはアプリが測った実際の状態で、開いているワークフローの予定ではない。
+
+| アイコン | 生きているもの |
+|---|---|
+| 入力 | マイク、相手の声の聞き取り、チャットの読み取り、おしゃべりAI |
+| 出力 | VRChatのチャット欄、仮想マイク、自分のスピーカー、字幕、ファイル |
+
+- アイコンと色はノードと同じにする。入力と出力のあいだに線を引く。ツールチップとアクセシブルな名前が、両方を言葉で示す。
+- 何も生きていないときと、中核が応答しないときは、何も出さない。
+- 声が動いているのに出力を確認できないときは、仮想マイクのアイコンに注意の印を付け、相手に聞こえているかもしれないことを言葉で示す。
+- 狭いバーに入りきらないアイコンは、「+2」のように数で示す。
 
 ## ワークフローの一覧
 
