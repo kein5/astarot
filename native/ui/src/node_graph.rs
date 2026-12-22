@@ -878,13 +878,14 @@ impl NodeGraphViewState {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
         let theme = cx.theme;
+        self.leave_settings();
         self.ensure_draft(cx.projects);
         let any_live = cx.audience.any_live();
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
 
         // Switching widths follow app width directly (< 960 narrow, < 680 compact).
         let vertical_mode = cx.width <= VERTICAL_BREAKPOINT;
-        let compact = self.sidebar.collapsed || cx.width < COMPACT_BREAKPOINT || cx.height < 380.;
+        let compact = self.sidebar_folds(cx.width, cx.height);
         let right_drawer = cx.width >= RIGHT_DRAWER_BREAKPOINT;
         let drawer_open = !matches!(self.drawer, DetailDrawer::Closed);
 
@@ -2841,9 +2842,11 @@ pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
 }
 
-/// The width of the sidebar in a window `width` wide, while it is not folded. The settings give
-/// their left pane the same one.
-pub(crate) fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {
+/// The room the host leaves around the sidebar and what stands beside it.
+pub(crate) const EDGE: f32 = 12.;
+
+/// The width of the sidebar in a window `width` wide, while it is not folded.
+fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {
     if width < RIGHT_DRAWER_BREAKPOINT {
         return 230.;
     }

@@ -302,7 +302,7 @@ fn check_scrolled_voice_actions(language: &str, scaling: i64) {
         let _ = ctx.frame(&mut target, &mut app);
     }
     let top = app.settings_frame().layout().page.y;
-    ctx.input.pointer = Some((200.0, 250.0));
+    ctx.input.pointer = Some((200.0, 200.0));
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.scroll = 600.0;
     for _ in 0..4 {
@@ -310,19 +310,30 @@ fn check_scrolled_voice_actions(language: &str, scaling: i64) {
     }
     assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::TOPBAR_STOP.to_string())));
-    for back in [false, true] {
-        let label = voice_ui::MUTE_ROW;
-        if back {
-            ctx.input.push_key(cpui::Key::Tab);
-            let _ = ctx.frame(&mut target, &mut app);
-        }
+    let label = voice_ui::MUTE_ROW.to_string();
+    let tab = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp, back: bool| {
         ctx.input.shift = back;
         ctx.input.push_key(cpui::Key::Tab);
-        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(target, app);
+        ctx.input.shift = false;
         let tree = ctx.accessibility();
-        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node);
-        assert_eq!(focused.and_then(|node| node.label()), Some(label.to_string().as_str()));
-        let bounds = focused.unwrap().bounds().unwrap();
+        tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node.clone())
+    };
+    // The keyboard passes the sidebar first, then what stands above the page.
+    let mut focused = None;
+    for _ in 0..40 {
+        focused = tab(&mut ctx, &mut target, &mut app, false).filter(|node| node.label() == Some(&label));
+        if focused.is_some() {
+            break;
+        }
+    }
+    for back in [false, true] {
+        if back {
+            let _ = tab(&mut ctx, &mut target, &mut app, false);
+            focused = tab(&mut ctx, &mut target, &mut app, true);
+        }
+        let node = focused.as_ref().filter(|node| node.label() == Some(&label)).expect("Tab reaches the mute");
+        let bounds = node.bounds().unwrap();
         assert!(bounds.x0 >= 0.0 && bounds.x1 <= 400.0 && bounds.y0 >= 0.0 && bounds.y1 <= 300.0, "{language} {scaling}%: {bounds:?}");
     }
     assert!(run.link.shutdown(TIMEOUT));
@@ -910,7 +921,7 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
 }
 
 #[test]
-fn settings_window_places_toasts_beside_the_sidebar_rail() {
+fn settings_window_places_toasts_beside_the_sidebar() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
@@ -942,12 +953,17 @@ fn settings_window_places_toasts_beside_the_sidebar_rail() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let toast = toast_bounds.expect("toast appeared in settings window");
-    let rail = app.settings_frame().layout().menu;
-    assert!(rail.w > 0.0, "sidebar rail laid out: {rail:?}");
-    assert!(
-        toast.x0 >= f64::from(rail.x + rail.w),
-        "toast {toast:?} overlaps sidebar rail {rail:?}"
-    );
+    let settings = astarot_i18n::keys::node_graph::COMMON_SETTINGS.to_string();
+    let sidebar = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == cpui::accesskit::Role::Button && n.label() == Some(settings.as_str()))
+        .and_then(|(_, n)| n.bounds())
+        .expect("the sidebar is beside the settings");
+    assert!(toast.x0 > sidebar.x1, "toast {toast:?} overlaps the sidebar's buttons {sidebar:?}");
+    let page = app.settings_frame().layout().page;
+    assert!(toast.x0 >= f64::from(page.x), "toast {toast:?} starts left of the page {page:?}");
     assert!(run.link.shutdown(TIMEOUT));
 }
 

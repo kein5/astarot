@@ -260,9 +260,8 @@ impl SettingsApp {
             realtime: Some(&snap),
             muted: self.voice.state().muted(),
         };
-        if self.graph_workspace || self.node_graph.recovery.pending {
-            self.switches.poll(controller.link(), now, &inputs);
-        }
+        // The sidebar says what runs beside every screen.
+        self.switches.poll(controller.link(), now, &inputs);
         if self.node_graph.stop_pending
             && let Some(result) = self.io_flow.last_stop()
         {

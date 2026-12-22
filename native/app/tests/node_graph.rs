@@ -3249,6 +3249,161 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert!(core.running_workflow().is_none());
     run.shutdown();
 }
+/// What stands in the sidebar: the role, the name and the place of every part of it.
+fn sidebar_parts(ctx: &Context, right: f64) -> Vec<(Role, String, [i64; 4])> {
+    let place = |r: cpui::accesskit::Rect| [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 10.).round() as i64);
+    ctx.accessibility()
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| {
+            let (label, bounds) = (n.label()?, n.bounds()?);
+            (bounds.x1 <= right).then(|| (n.role(), label.to_owned(), place(bounds)))
+        })
+        .collect()
+}
+
+fn described_as_open(ctx: &Context, key: astarot_i18n::Key) -> bool {
+    let (name, open) = (key.to_string(), ng::sidebar::SELECTED.to_string());
+    let tree = ctx.accessibility();
+    let (_, button) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(&name)).expect("a page button");
+    button.description() == Some(&open)
+}
+
+#[test]
+fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    for name in ["字幕A", "字幕B"] {
+        core.save_project(core.default_project().duplicate(name.into())).unwrap();
+    }
+    let (resources, settings) = (ng::sidebar::RESOURCES, ng::COMMON_SETTINGS);
+    // The widths of the sidebar: 270, 230 and the rail of icons.
+    for (width, height, right) in [(1280., 720., 283.), (870., 654., 243.), (640., 480., 83.)] {
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, height, 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        let beside_graph = sidebar_parts(&ctx, right);
+        let has = |key: astarot_i18n::Key| beside_graph.iter().any(|(_, label, _)| *label == key.to_string());
+        assert!(has(resources) && has(settings), "{width}: {beside_graph:?}");
+        if width > 680. {
+            assert!(beside_graph.iter().any(|(_, label, _)| label.contains("字幕B")), "{width}: {beside_graph:?}");
+        }
+        assert!(!described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
+
+        click_access_node(&mut ctx, &mut target, &mut app, &resources.to_string());
+        assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the resources");
+        assert!(described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
+
+        // Straight from the resources to the settings, and a second press stays there.
+        for _ in 0..2 {
+            click_access_node(&mut ctx, &mut target, &mut app, &settings.to_string());
+            assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the settings");
+            assert!(described_as_open(&ctx, settings) && !described_as_open(&ctx, resources));
+            assert!(app.settings_frame().layout().page.x as f64 >= right - 1., "{width}: {:?}", app.settings_frame().layout());
+        }
+
+        // And straight back to the resources.
+        click_access_node(&mut ctx, &mut target, &mut app, &resources.to_string());
+        assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the resources again");
+        assert!(described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
+    }
+    run.shutdown();
+}
+
+#[test]
+fn the_sidebar_keeps_its_scroll_and_the_keyboard_from_screen_to_screen() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    for number in 1..=30 {
+        core.save_project(core.default_project().duplicate(format!("字幕{number:02}"))).unwrap();
+    }
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    let row = |ctx: &Context, name: &str| {
+        ctx.accessibility().nodes.iter().find_map(|(_, n)| n.label()?.contains(name).then(|| n.bounds()).flatten()).map(|r| r.y0)
+    };
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let before = row(&ctx, "字幕05").expect("a row in sight");
+    ctx.input.pointer = Some((147., 300.));
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.scroll = 120.;
+    step_frames(&mut ctx, &mut target, &mut app, 40);
+    ctx.input.pointer = None;
+    let scrolled = row(&ctx, "字幕05").expect("still in sight");
+    assert!(scrolled < before - 50., "{before} → {scrolled}");
+
+    // The keyboard opens the settings and then the resources, and stays on the button it pressed.
+    let focused = |ctx: &Context| {
+        let tree = ctx.accessibility();
+        tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label().map(str::to_owned))
+    };
+    for (key, back) in [(ng::COMMON_SETTINGS, false), (ng::sidebar::RESOURCES, true), (ng::COMMON_SETTINGS, false)] {
+        let name = key.to_string();
+        for _ in 0..200 {
+            if focused(&ctx).as_ref() == Some(&name) {
+                break;
+            }
+            ctx.input.shift = back;
+            ctx.input.push_key(cpui::Key::Tab);
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+            ctx.input.shift = false;
+        }
+        assert_eq!(focused(&ctx), Some(name.clone()), "Tab reaches the button");
+        let place = row(&ctx, "字幕05");
+        ctx.input.push_key(cpui::Key::Enter);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert!(described_as_open(&ctx, key), "{name}");
+        assert_eq!(focused(&ctx), Some(name.clone()), "the keyboard stays where it was");
+        assert_eq!(row(&ctx, "字幕05"), place, "{name}: the list stays where it was");
+    }
+    run.shutdown();
+}
+
+#[test]
+fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    let saved = core.save_project(core.default_project().duplicate("字幕A".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    let settings = ng::COMMON_SETTINGS.to_string();
+    let shows_graph = |ctx: &Context| {
+        let fit = ng::FIT_VIEW.to_string();
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&fit))
+    };
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(shows_graph(&ctx));
+
+    click_access_node(&mut ctx, &mut target, &mut app, &settings);
+    assert!(!shows_graph(&ctx), "the settings are open");
+    click_access_node(&mut ctx, &mut target, &mut app, "字幕A");
+    assert!(shows_graph(&ctx), "a row opens the graph of its workflow");
+    assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    assert!(core.running_workflow().is_none(), "opening a workflow starts nothing");
+
+    // A new workflow starts from the settings as it does from the resources: on the graph.
+    for page in [&settings, &ng::sidebar::RESOURCES.to_string()] {
+        click_access_node(&mut ctx, &mut target, &mut app, page);
+        assert!(!shows_graph(&ctx), "{page}");
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
+        assert!(app.node_graph().template_dialog.open, "{page}");
+        ctx.input.push_key(cpui::Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert!(!app.node_graph().template_dialog.open && shows_graph(&ctx), "{page}");
+    }
+    assert_eq!(core.saved_projects().len(), 1);
+    run.shutdown();
+}
+
 /// The view commands over the canvas from the top: zoom in, the zoom with its reset, zoom out, fit,
 /// what the wheel does and whether the flow moves.
 fn view_tools(ctx: &Context) -> [cpui::accesskit::Node; 6] {

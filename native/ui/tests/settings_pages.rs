@@ -492,7 +492,8 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
         let button = |ctx: &Context| {
             let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Open Chat reading (OCR)"))?.1;
             let b = node.bounds()?;
-            (b.y0 >= 0.0 && b.y1 <= f64::from(height)).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+            // Above the bar with the stop, which does not scroll.
+            (b.y0 >= 0.0 && b.y1 <= f64::from(height) - 64.0).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
         };
         for _ in 0..120 {
             if button(&ctx).is_some() {
@@ -2132,7 +2133,8 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
     let font_set = segal_cpui::FontConfig::default().with_strategy(strategy).to_cpui_font_set();
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
-        for width in [870.0_f32, 600.0] {
+        // The usual window, and one whose sidebar is a rail of icons.
+        for width in [870.0_f32, 660.0] {
             let dir = tempfile::tempdir().expect("tempdir");
             let config = open_config(dir.path());
             config

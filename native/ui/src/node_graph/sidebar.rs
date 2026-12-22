@@ -35,6 +35,8 @@ use cpui::accesskit::Role;
 use ng::sidebar as words;
 
 pub(super) const BAR_HEIGHT: f32 = 52.;
+/// How wide the sidebar is as a rail of icons.
+const FOLDED_WIDTH: f32 = 70.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -43,6 +45,8 @@ enum Page {
     List,
     Resources,
     Audience,
+    /// The app's settings, which their host draws beside the sidebar.
+    Settings,
 }
 
 #[derive(Debug, Default)]
@@ -112,7 +116,54 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     }
 }
 
+/// Marks the button of the screen that is open.
+fn current_page<'u, 'a>(button: cpui::Element<'u, 'a, cpui::Button>) -> cpui::Element<'u, 'a, cpui::Button> {
+    button.variant(cpui::ButtonVariant::Secondary).aria_description(words::SELECTED.to_string())
+}
+
 impl NodeGraphViewState {
+    /// Whether the sidebar is a rail of icons in a window this large: folded by the user, or in a
+    /// window without room for its names.
+    pub(super) fn sidebar_folds(&self, width: f32, height: f32) -> bool {
+        self.sidebar.collapsed || width < COMPACT_BREAKPOINT || height < 380.
+    }
+
+    /// The width the sidebar leaves to the settings in a window `width` wide.
+    pub(crate) fn width_beside_sidebar(&self, theme: &SegalTheme, width: f32, height: f32) -> f32 {
+        let side = if self.sidebar_folds(width, height) { FOLDED_WIDTH } else { super::sidebar_width(theme, width) };
+        (width - 2. * super::EDGE - side - theme.spacing.small).max(1.)
+    }
+
+    /// Draws the sidebar while the settings stand beside it: the same one as beside the graph and
+    /// the resources. `cx` has the height of the whole workspace, as [`NodeGraphViewState::show`]
+    /// takes it. The host puts it as deep in its containers as that method does, so that the list
+    /// keeps its place and the keyboard its button from one screen to the next.
+    pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        self.sidebar.page = Page::Settings;
+        self.ensure_draft(cx.projects);
+        self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
+        let compact = self.sidebar_folds(cx.width, cx.height);
+        let beside = NodeGraphContext { height: (cx.height - BAR_HEIGHT).max(1.), ..*cx };
+        self.render_sidebar(ui, &beside, compact, self.workflow_dialog_open(), actions);
+    }
+
+    /// Ends the frame of the settings: the dialogs the sidebar opens, and the workflow picked in
+    /// it. Returns whether the user went to another screen, which the host then shows.
+    pub(crate) fn end_settings(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) -> bool {
+        self.workflow_dialog(ui, cx, actions);
+        if let Some(id) = self.sidebar.open.take() {
+            self.switch_plan(id, cx.projects);
+        }
+        let left = self.sidebar.page != Page::Settings;
+        if left {
+            // The keyboard is where the user picked the other screen.
+            self.sidebar.return_settings = false;
+            self.sidebar.return_resources = false;
+            ui.request_repaint();
+        }
+        left
+    }
+
     pub(crate) fn sidebar_memory(&mut self, memory: Option<(u64, Option<u64>)>, lines: &[MemoryLine], online: bool) {
         if self.sidebar.memory_lines != lines {
             self.sidebar.memory_lines = lines.to_vec();
@@ -131,7 +182,7 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let inset = pane_inset(t);
-        let width = if compact { 70. } else { super::sidebar_width(t, cx.width) };
+        let width = if compact { FOLDED_WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
@@ -527,15 +578,17 @@ impl NodeGraphViewState {
         ui.with_theme(controls, |ui| {
             // Align both buttons with the 70 px rail even when the list is open.
             ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
+                let in_settings = self.sidebar.page == Page::Settings;
                 let resources = ui.button("")
                     .small()
                     .ghost()
+                    .when(self.sidebar.page == Page::Resources, current_page)
                     .icon(IconName::Layers)
                     .icon_only()
                     .aria_label(tr!(words::RESOURCES))
                     .tooltip(tr!(words::RESOURCES))
                     .response();
-                if !blocked && std::mem::take(&mut self.sidebar.return_resources) {
+                if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_resources) {
                     ui.focus(&resources);
                 }
                 if resources.clicked() && !blocked {
@@ -545,15 +598,16 @@ impl NodeGraphViewState {
                     .button("")
                     .small()
                     .ghost()
+                    .when(in_settings, current_page)
                     .icon(IconName::Settings)
                     .icon_only()
                     .aria_label(tr!(ng::COMMON_SETTINGS))
                     .tooltip(tr!(ng::COMMON_SETTINGS))
                     .response();
-                if !blocked && std::mem::take(&mut self.sidebar.return_settings) {
+                if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_settings) {
                     ui.focus(&settings);
                 }
-                if settings.clicked() && !blocked {
+                if settings.clicked() && !blocked && !in_settings {
                     self.sidebar.return_settings = true;
                     actions.push(NodeGraphAction::OpenCommonSettings(Some(
                         PageId::Appearance,
@@ -565,6 +619,13 @@ impl NodeGraphViewState {
 
     pub(super) fn close_sidebar_page(&mut self) {
         self.sidebar.page = Page::Graph;
+    }
+
+    /// The workspace is drawn again after the settings: it opens on the graph.
+    pub(super) fn leave_settings(&mut self) {
+        if self.sidebar.page == Page::Settings {
+            self.sidebar.page = Page::Graph;
+        }
     }
 
     pub(crate) fn open_templates(&mut self) {

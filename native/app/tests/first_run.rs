@@ -281,6 +281,11 @@ mod walkthrough {
         }
     }
 
+    /// The button of the settings' menu, which this window is too narrow to keep beside the page.
+    fn menu_button() -> String {
+        astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string()
+    }
+
     struct AppStage {
         ctx: Context,
         target: Offscreen,
@@ -338,6 +343,14 @@ mod walkthrough {
                     .flatten()
                     .any(|t| t.contains(needle))
             })
+        }
+
+        /// Opens the settings' menu, looks for "First-run setup" in it and closes it again.
+        fn menu_offers_setup(&mut self) -> bool {
+            self.click(Role::Button, &menu_button());
+            let offers = self.find(Role::Button, &text::TITLE.to_string()).is_some();
+            self.click(Role::Button, &menu_button());
+            offers
         }
 
         fn click(&mut self, role: Role, label: &str) {
@@ -492,10 +505,10 @@ mod walkthrough {
         assert!(!stage.app.first_run_mut().is_open());
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Transcription);
         stage.frames(3);
-        // Contextual bridges to VRChat / Captions, Back to setup, and permanent sidebar entry exist.
+        // Contextual bridges to VRChat / Captions, Back to setup, and the permanent menu entry exist.
         assert!(stage.find(Role::Button, "Open the Captions and VR page").is_some());
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());
-        assert!(stage.find(Role::Button, &text::TITLE.to_string()).is_some());
+        assert!(stage.menu_offers_setup());
 
         // Simulate applying SpeechCpp with local model + VAD GGUF files (no large model download).
         let mock_asr = dir.path().join("mock-asr.gguf");
@@ -519,9 +532,9 @@ mod walkthrough {
         stage.until("core readiness marks speech recognition ready", |s| {
             s.app.setup_monitor_mut().readiness().is_ready(astarot_ui::Feature::MicInput) == Some(true)
         });
-        // Even after ASR is ready, BOTH "Back to setup" and sidebar "First-run setup" remain!
+        // Even after ASR is ready, BOTH "Back to setup" and the menu's "First-run setup" remain!
         assert!(stage.find(Role::Button, &safeguard::RETURN_SETUP.to_string()).is_some());
-        assert!(stage.find(Role::Button, &text::TITLE.to_string()).is_some());
+        assert!(stage.menu_offers_setup());
 
         // 4. Return to checklist -> Translation -> configure a ready translator (no download needed).
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
@@ -681,7 +694,7 @@ mod walkthrough {
     }
 
     #[test]
-    fn existing_profile_does_not_auto_open_and_sidebar_reopens_after_done() {
+    fn existing_profile_does_not_auto_open_and_the_menu_reopens_after_done() {
         let _language = astarot_i18n::testing::use_language("en");
         let dir = tempfile::tempdir().expect("existing config dir");
         std::fs::write(
@@ -724,7 +737,8 @@ mod walkthrough {
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Appearance);
         assert_eq!(config.read(keys::UI_LANGUAGE), "en");
 
-        // Reopen from permanent sidebar entry -> advance to Step 2 -> click "End setup guide".
+        // Reopen from the permanent menu entry -> advance to Step 2 -> click "End setup guide".
+        stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         assert!(stage.app.first_run_mut().is_open());
         assert_eq!(stage.app.first_run_mut().step(), Step::Uses);
@@ -734,7 +748,7 @@ mod walkthrough {
         stage.until("first_run_setup_pending turns false", |_| !config.read(keys::FIRST_RUN_SETUP_PENDING));
         assert!(!stage.app.first_run_mut().is_open());
 
-        // Even after Done, the sidebar entry can still reopen First-run setup.
+        // Even after Done, the menu, open behind the setup, can still reopen First-run setup.
         stage.click(Role::Button, &text::TITLE.to_string());
         assert!(stage.app.first_run_mut().is_open());
 

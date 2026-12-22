@@ -1087,17 +1087,40 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     // While the microphone can be stopped, the speech recognition page stays in the menu even if
     // the user switches uses to voice_changer and moves to another page.
     let transcription_label = astarot_ui::PageId::Transcription.label().to_string();
-    let menu_has_transcription = |ctx: &mut Context| {
-        ctx.accessibility()
+    // This window is too narrow to keep the menu beside the page, so a button opens it.
+    let menu_button = astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string();
+    let press_menu_button = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        let tree = ctx.accessibility();
+        let button = tree.nodes.iter().find(|(_, n)| n.label() == Some(menu_button.as_str())).map(|(id, _)| *id);
+        assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+            action: cpui::accesskit::Action::Click,
+            target_tree: cpui::accesskit::TreeId::ROOT,
+            target_node: button.expect("the button of the settings menu"),
+            data: None,
+        }));
+        for _ in 0..2 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let menu_has_transcription = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        press_menu_button(ctx, target, app);
+        let links: Vec<String> = ctx
+            .accessibility()
             .nodes
             .iter()
-            .any(|(_, n)| n.role() == cpui::accesskit::Role::Link && n.label() == Some(transcription_label.as_str()))
+            .filter(|(_, n)| n.role() == cpui::accesskit::Role::Link)
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        press_menu_button(ctx, target, app);
+        let device = astarot_ui::PageId::Device.label().to_string();
+        assert!(links.contains(&device), "the menu is open: {links:?}");
+        links.contains(&transcription_label)
     };
     realtime.config().write(astarot_core::config::keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
     app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Device);
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
-    assert!(menu_has_transcription(&mut ctx), "speech recognition stays in the menu while running");
+    assert!(menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition stays in the menu while running");
 
     // 10. Returning to the default must stop the same pipeline and keep the copy.
     let default = core.default_project();
@@ -1116,7 +1139,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     // Once stopped, the menu returns to the usage filter while another page is open.
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
-    assert!(!menu_has_transcription(&mut ctx), "speech recognition follows the usage filter once stopped");
+    assert!(!menu_has_transcription(&mut ctx, &mut target, &mut app), "speech recognition follows the usage filter once stopped");
     app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Transcription);
     // Nothing runs any more: there is nothing to stop, as on the Tauri app's stop button.
     let _ = ctx.frame(&mut target, &mut app);

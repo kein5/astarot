@@ -394,8 +394,9 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
     let _ = ctx_high.frame(&mut min_target, &mut app_high);
     let min_layout = app_high.last_layout().expect("settled 400x300 layout");
     assert!(min_layout.unified_scroll);
+    // The bar with the stop and the edges, which every screen has, take the rest.
     assert!(
-        min_layout.body_rect.h >= 250.0,
+        min_layout.body_rect.h >= 220.0,
         "400x300 @ 200% body scroll must not collapse: {:?}",
         min_layout.body_rect
     );
@@ -933,7 +934,9 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     assert!(ctx.frame(&mut target, &mut app).drawn);
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
 
-    let nodes = ctx.accessibility().nodes;
+    // The page's, without the workflows' in the sidebar beside it.
+    let left = f64::from(app.settings_frame().layout().page.x);
+    let nodes: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_, n)| n.bounds().is_some_and(|at| at.x0 >= left)).collect();
     let switches: Vec<(String, f64)> = nodes
         .iter()
         .filter(|(_, n)| n.role() == Role::Switch)
