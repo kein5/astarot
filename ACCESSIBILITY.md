@@ -6,7 +6,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 
 This page describes 0.9.0, the current stable version. What is marked "(beta)" is only in the 0.10.0 beta.
 
-If you still use 0.8.0, read [this page as it was for 0.8.0](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md): its main window and some of its features are different.
+If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md). It describes 0.7.0 and marks what was planned for 0.8.0. The main window and some features of 0.8.0 are different from those of 0.9.0.
 
 ## Help the app gives
 
@@ -25,7 +25,7 @@ If you still use 0.8.0, read [this page as it was for 0.8.0](https://github.com/
 - **Voice changer (RVC).** Your voice is changed into the voice of the model you choose. It has its own switch, separate from text to speech.
 - **Stop and mute.** Speech can be stopped, and the app's voice muted, from the control panel, from Settings or with a hotkey.
 - **Saved phrases (experimental).** Turn on "Saved phrases" under Settings → Experimental, then save up to 8 phrases and send and read aloud each one with its own hotkey. A phrase can play a sound file you prepared (WAV) instead of being read aloud.
-- **Checking recognized lines before they are sent (beta).** With "Check recognized lines before sending" under Settings → Speech recognition (ASR), what the microphone recognizes waits in the message box of the control panel or Quick Chat, so that you can correct a misheard line or leave it out.
+- **Checking recognized lines before they are sent (beta).** With "Check recognized lines before sending" under Settings → Speech recognition (ASR), what the microphone recognizes waits in the message box of the control panel, so that you can correct a misheard line or leave it out.
 
 ### Seeing
 
@@ -35,7 +35,7 @@ If you still use 0.8.0, read [this page as it was for 0.8.0](https://github.com/
   - Captions on the desktop: the text size and how dark the background is.
   - Captions in VR: the size and the opacity.
   - OBS browser source: the text size, color and outline.
-  - "Caption font" sets the font of the captions in VR and on the desktop.
+  - "Caption font" sets the font of the captions in VR. The font of the captions on the desktop cannot be changed.
 - **Theme.** Six dark themes, or your own two colors.
 
 ### Choosing what the app shows
@@ -49,7 +49,7 @@ If you still use 0.8.0, read [this page as it was for 0.8.0](https://github.com/
   - Move with Tab. The focused control gets a ring in the color of the theme.
   - Sliders move with the arrow keys, Home and End. Page Up and Page Down do nothing.
   - On a closed option list, Up and Down change the setting at once. Press Enter or Space to see the choices first, and Esc to close them.
-  - In the beta, the main window opens on the graph of your workflows. You can add, connect, rename, resize, duplicate and delete nodes with the keyboard as well as with the mouse.
+  - In the beta, the main window opens on the graph of your workflows. You can connect, resize, duplicate and delete nodes with the keyboard as well as with the mouse. Renaming a node needs the mouse, and so does placing a new node unless the window is 620 px wide or narrower.
 - **Hotkeys.** Under Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, stop speech, mute, and turn translation, voice recognition, TTS and the voice changer on or off. Only Quick Chat has a key at first.
   - Hotkeys pause while the Hotkeys or Saved phrases page is open. In the beta they pause only while the window with that page has the focus.
   - On Linux with Wayland, hotkeys work only in the beta, and only if your desktop supports them.
@@ -84,7 +84,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 この文書は今の正式版の0.9.0について書いています。「（ベータ）」と付けたものは0.10.0のベータ版だけにあります。
 
-0.8.0を使っている場合は、[0.8.0のときのこの文書](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md#アクセシビリティ日本語)を見てください。0.8.0とは、メイン画面と一部の機能が違います。
+0.8.0を使っている場合は、[0.8.0を公開したときのこの文書](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md#アクセシビリティ日本語)を見てください。0.7.0について書いたもので、0.8.0の機能は予定として載っています。0.8.0は、メイン画面と一部の機能が0.9.0と違います。
 
 ### アプリが提供する支援
 
@@ -103,7 +103,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 - ボイスチェンジャー（RVC）：自分の声を選んだモデルの声に変えて届けます。読み上げとは別のスイッチでオンとオフを切り替えます。
 - 停止とミュート：読み上げの停止とアプリの音声のミュートは、コントロールパネル、設定画面、ホットキーのどれからでもできます。
 - 定型文（実験的機能）：「設定」→「実験的機能」で「定型文」をオンにすると、登録しておいた8つまでの文を、それぞれのホットキーで送って読み上げます。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます。
-- 認識した文を送る前に確かめる（ベータ）：「設定」→「音声認識（ASR）」の「認識した文を送る前に確かめる」をオンにすると、マイクで認識した文は送られずに、コントロールパネルか小窓の入力欄に入ります。聞き違えた文は送る前に直すか、送らずにおけます。
+- 認識した文を送る前に確かめる（ベータ）：「設定」→「音声認識（ASR）」の「認識した文を送る前に確かめる」をオンにすると、マイクで認識した文は送られずに、コントロールパネルの入力欄に入ります。聞き違えた文は送る前に直すか、送らずにおけます。
 
 #### 見えの支援
 
@@ -113,7 +113,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
   - デスクトップの字幕：文字の大きさと、背景の濃さを変えられます。
   - VRの字幕：大きさと不透明度を変えられます。
   - OBSブラウザソース：文字の大きさ、色、縁取りを変えられます。
-  - 「字幕の書体」で、VRとデスクトップの字幕の書体を選べます。
+  - 「字幕の書体」で、VRの字幕の書体を選べます。デスクトップの字幕の書体は変えられません。
 - テーマ：暗い配色の6つのテーマと、自分で選んだ2色のテーマがあります。
 
 #### 表示するものを選ぶ
@@ -127,7 +127,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
   - Tabで移動します。フォーカスのある部品には、テーマの色の枠が付きます。
   - スライダーは矢印キーとHome、Endで動きます。Page UpとPage Downでは動きません。
   - 閉じた選択欄で上下の矢印キーを押すと、すぐに設定が変わります。先に候補を見るにはEnterかスペースで開きます。Escで閉じます。
-  - ベータ版のメイン画面には、ワークフローのグラフが出ます。ノードの追加、接続、名前と大きさの変更、複製、削除は、マウスでもキーボードでもできます。
+  - ベータ版のメイン画面には、ワークフローのグラフが出ます。ノードの接続、大きさの変更、複製、削除は、マウスでもキーボードでもできます。名前の変更にはマウスが要ります。新しいノードを置くときも、ウィンドウの幅が620pxより広ければマウスが要ります。
 - ホットキー：キーは「設定」→「ホットキー」で割り当てます。割り当てられるのは、ウィンドウの表示と非表示、小窓、読み上げの停止、ミュートと、翻訳・音声認識・TTS・ボイスチェンジャーのオンとオフです。最初からキーがあるのは小窓だけです。
   - 「ホットキー」か「定型文」のページを開いている間は、ホットキーは一時停止します。ベータ版で一時停止するのは、そのページのウィンドウにフォーカスがある間だけです。
   - WaylandのLinuxでホットキーを使えるのはベータ版だけです。デスクトップがホットキーの登録に対応している必要があります。
