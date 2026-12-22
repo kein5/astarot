@@ -12,6 +12,7 @@ pub mod node_settings;
 mod plugin;
 pub mod search;
 mod sidebar;
+mod workflow_preset;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -279,6 +280,8 @@ pub struct NodeGraphViewState {
     pub selected_node: Option<String>,
     pub drawer: DetailDrawer,
     previous_drawer: Option<DetailDrawer>,
+    /// Whether the menu of the workflow's language preset keeps the pointer and the keys from the graph.
+    preset_menu_open: bool,
     return_to_search: bool,
     search: SearchPanel,
     focus_inspector_next: bool,
@@ -323,6 +326,7 @@ impl Default for NodeGraphViewState {
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
+            preset_menu_open: false,
             return_to_search: false,
             search: SearchPanel::default(),
             focus_inspector_next: false,
@@ -782,7 +786,10 @@ impl NodeGraphViewState {
             self.sidebar.notifications_open = false;
             self.sidebar.focus_bell = true;
         }
-        self.canvas.input_blocked |= self.sidebar.notifications_open;
+        // A press beside the open menu closes it, and does nothing to the graph until it ends.
+        let preset_menu_open = self.preset_menu_open;
+        self.preset_menu_open &= ui.input().down || ui.input().released;
+        self.canvas.input_blocked |= self.sidebar.notifications_open || preset_menu_open;
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
@@ -904,6 +911,8 @@ impl NodeGraphViewState {
                     let shallow = cx.height < 270. * scale;
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
                         && (shallow || (!right_drawer && cx.height < 420. * scale));
+                    let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
+                    let mut preset_field = None;
                     if focus_drawer {
                         if let Some((tone, message)) = self.project_notice(cx) {
                             let color = if matches!(tone, ReadoutTone::Failed) {
@@ -919,7 +928,8 @@ impl NodeGraphViewState {
                         }
                     } else {
                         let mut controls = |ui: &mut Ui<'_>| {
-                            ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
+                            let bar = if shallow { ui.flow() } else { ui.flow().w_fill() };
+                            bar.items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, &project_snapshot, &catalog, unlocked, &mut actions);
                                 self.duplicate_button(ui, unlocked, &project_snapshot);
                                 if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
@@ -929,11 +939,12 @@ impl NodeGraphViewState {
                                     link.font_size_sm = link.font_size_sm.min(18.);
                                     ui.with_theme(link, |ui| {
                                         if ui.button(tr!(ng::OPEN_START)).small().primary()
-                                            .disabled(!can_edit_graph || self.canvas.input_blocked).clicked() {
+                                            .disabled(!can_edit_graph || (self.canvas.input_blocked && !preset_menu_open)).clicked() {
                                             actions.push(NodeGraphAction::OpenSetting("voice_route.start_stop"));
                                         }
                                     });
                                 }
+                                preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing, shallow));
                             });
                             self.render_recovery(ui, cx, &mut actions);
                             if shallow {
@@ -1094,6 +1105,14 @@ impl NodeGraphViewState {
                         }
                     }
 
+                    if let Some(field) = preset_field.filter(|_| preset_editing.can_edit) {
+                        let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, preset_editing, &field);
+                        self.preset_menu_open |= open;
+                        if let Some(tab) = chosen {
+                            self.choose_workflow_preset(tab, cx.projects);
+                        }
+                    }
+
                     if defer_history && !self.search.editing_query() && !self.settings.typing() {
                         self.graph_history_keys(ui);
                     }
@@ -1129,6 +1148,7 @@ impl NodeGraphViewState {
                         && !modal_open
                         && !discard_open
                         && !canvas_submode
+                        && !preset_menu_open
                         && drawer_open
                         && ui.take_key(Key::Escape)
                     {
@@ -1248,6 +1268,13 @@ impl NodeGraphViewState {
         if dup.clicked() {
             self.ask_to_leave(Leaving::Duplicate(None));
         }
+    }
+
+    fn choose_workflow_preset(&mut self, tab: &str, projects: &Projects) {
+        let mut candidate = self.current_project(projects);
+        candidate.tab = tab.to_owned();
+        candidate.sync_graph();
+        self.commit_candidate_edit(candidate, projects);
     }
 
     fn render_recovery(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
