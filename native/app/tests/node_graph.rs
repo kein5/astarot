@@ -151,6 +151,13 @@ fn step_frames(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp,
     }
 }
 
+/// Draws the frame after the last one, however long that one took: a move that runs on the clock
+/// goes on by one step.
+fn next_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    ctx.input.time = ctx.input.time.map(|now| now + Duration::from_millis(16));
+    let _ = ctx.frame(target, app);
+}
+
 fn click_at(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) {
     ctx.input.pointer = Some((x, y));
     let _ = ctx.frame(target, app);
@@ -3954,7 +3961,7 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     assert!(gliding > fitted.zoom);
     ctx.input.pointer = Some((vp.x + 330., vp.y + 230.));
     ctx.input.scroll = -24.;
-    step_frames(&mut ctx, &mut target, &mut app, 1);
+    next_frame(&mut ctx, &mut target, &mut app);
     ctx.input.scroll = 0.;
     let taken = app.node_graph().canvas.camera;
     assert!(taken.zoom > gliding * 0.9, "{gliding} -> {taken:?}");
@@ -4018,7 +4025,7 @@ fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
         } else {
             ctx.input.pointer = Some((vp.x + 330., vp.y + 330.));
             ctx.input.scroll = 24.;
-            step_frames(&mut ctx, &mut target, &mut app, 1);
+            next_frame(&mut ctx, &mut target, &mut app);
             ctx.input.scroll = 0.;
             ctx.input.pointer = None;
         }
