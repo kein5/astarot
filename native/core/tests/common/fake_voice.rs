@@ -6,7 +6,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,6 +23,7 @@ use astarot_test_fakes::capture::ToneCapture;
 use astarot_test_fakes::output::{FaultyOutput, Recorder};
 use astarot_test_fakes::transport::Served;
 use astarot_tts::in_app_voicevox::{Exit, Launcher, OwnedLauncher, Pipes};
+use astarot_voice_conversion::protocol::{Block, RATE};
 use astarot_voice_conversion::runtime::{Runtime, Target};
 use astarot_voice_conversion::{DirectBackend, Health};
 
@@ -48,6 +49,8 @@ struct Inner {
     loaded: Mutex<Vec<PathBuf>>,
     /// No capture for a conversion on the managed route (a Linux build without PipeWire).
     no_managed_vc: AtomicBool,
+    /// How much audio the managed route's microphone has handed over: the clock of its conversion.
+    managed_audio_ns: Arc<AtomicI64>,
     /// How the monitor's device fails.
     monitor_fault: Mutex<MonitorFault>,
     /// A capture fails to start with this code.
@@ -279,8 +282,28 @@ impl ManagedVcDevices for FakeVoice {
     fn open_output(&self, sink: &Endpoint) -> Result<Box<dyn Output>> {
         self.open(&sink.name, 48000, 1)
     }
+    /// The microphone hands over no more than one block ahead of what the conversion has written.
+    /// With [`Self::now_ns`], a test runner that stops a thread stops the audio with it: a
+    /// conversion on this route ends when a block is 160 ms old or when two wait, and a runner can
+    /// stop for longer than that (#1073).
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
-        RouteDevices::capture(self, source, callbacks)
+        let CaptureCallbacks { mut on_audio, on_error } = callbacks;
+        let output = self.0.played.lock().unwrap().iter().rev().find(|p| p.lock().unwrap().device == MANAGED_VC).cloned().expect("the output opens first");
+        let clock = self.0.managed_audio_ns.clone();
+        let mut handed = 0;
+        let on_audio = Box::new(move |pcm: &[u8]| {
+            if handed - output.lock().unwrap().bytes.len() >= Block::default().pcm_bytes() {
+                return true;
+            }
+            handed += pcm.len();
+            clock.fetch_add(pcm.len() as i64 * 1_000_000_000 / (2 * i64::from(RATE)), Ordering::SeqCst);
+            on_audio(pcm)
+        });
+        RouteDevices::capture(self, source, CaptureCallbacks { on_audio, on_error })
+    }
+    /// The time of the audio handed over, from one second on: a block never starts before zero.
+    fn now_ns(&self) -> i64 {
+        1_000_000_000 + self.0.managed_audio_ns.load(Ordering::SeqCst)
     }
 }
 
