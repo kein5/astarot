@@ -54,12 +54,12 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |  |
 | `TALK_AI_LOCAL_VISION` | `bool` | bool | `false` | batched after 2 seconds | The user's own server takes pictures of the screen: its model takes images. |
-| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list, validated by `crate::controller::talk_ai::valid_proxy_names` | `[]` | batched after 2 seconds | Proxy conversation's call names (#1563): at most five. |
+| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list, validated by `talk_ai::valid_proxy_names` | `[]` | batched after 2 seconds | Proxy conversation's call names (#1563): at most five. |
 | `TALK_AI_PROXY_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | The user's note about their situation for the proxy; empty for none. |
 | `TALK_AI_PROXY_BACKEND` | `String` | str, custom validation | `"openai"` | batched after 2 seconds | `openai` or `local`. |
 | `TALK_AI_PROXY_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | The engine's model; empty until the user names one. |
 | `TALK_AI_PROXY_LOCAL_URL` | `String` | str, custom validation | `"http://127.0.0.1:11434/v1"` | batched after 2 seconds | An OpenAI-compatible server on this PC or the LAN. |
-| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | validated by `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
+| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | validated by `talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
 | `TALK_AI_PROXY_NOTICE_ACK` | `i64` | int (0 to 1_000) | `0` | batched after 2 seconds | The version of the first-run notice the user acknowledged. |
 | `TALK_AI_AVATAR_OVERLAY` | `bool` | bool | `false` | batched after 2 seconds | The AI's avatar shows on the screen during a conversation (#977). |
 | `TALK_AI_AVATAR_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | The user's VRM file; empty for none yet. |
@@ -321,12 +321,12 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |  |
 | `TALK_AI_LOCAL_VISION` | `bool` | bool | `false` | 2秒後にまとめて | The user's own server takes pictures of the screen: its model takes images. |
-| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list、検証 `crate::controller::talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて | Proxy conversation's call names (#1563): at most five. |
+| `TALK_AI_PROXY_NAMES` | `Vec<String>` | list、検証 `talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて | Proxy conversation's call names (#1563): at most five. |
 | `TALK_AI_PROXY_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The user's note about their situation for the proxy; empty for none. |
 | `TALK_AI_PROXY_BACKEND` | `String` | str、独自の検証 | `"openai"` | 2秒後にまとめて | `openai` or `local`. |
 | `TALK_AI_PROXY_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The engine's model; empty until the user names one. |
 | `TALK_AI_PROXY_LOCAL_URL` | `String` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて | An OpenAI-compatible server on this PC or the LAN. |
-| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
+| `TALK_AI_PROXY_OPTIONS` | `ProxyOptions` | 検証 `talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて | The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox. |
 | `TALK_AI_PROXY_NOTICE_ACK` | `i64` | int（0〜1_000） | `0` | 2秒後にまとめて | The version of the first-run notice the user acknowledged. |
 | `TALK_AI_AVATAR_OVERLAY` | `bool` | bool | `false` | 2秒後にまとめて | The AI's avatar shows on the screen during a conversation (#977). |
 | `TALK_AI_AVATAR_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The user's VRM file; empty for none yet. |

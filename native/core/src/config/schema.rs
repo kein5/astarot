@@ -6,11 +6,10 @@
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
 use super::{
-    AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
+    talk_ai, voice_settings, AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use crate::languages;
 use crate::net_policy::valid_saved_api_url;
-use crate::voice_settings;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -1031,29 +1030,29 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini")))),
         // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
         // service's own (none for the model, which a start then asks for).
-        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_model))),
-        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
-        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
-        key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
+        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_voice))),
+        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_instructions))),
+        key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_local_url))),
         // Whether the user's own server takes pictures of the screen (#388): off until the user says
         // its model takes images, as Qwen3-Omni does.
         key("TALK_AI_LOCAL_VISION", b()),
         // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
         // names, their note about their situation, the engine and its model, and the limits.
-        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
-        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_note))),
+        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| talk_ai::valid_proxy_names(v))),
+        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_note))),
         key("TALK_AI_PROXY_BACKEND", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "local")))),
-        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_model))),
-        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_local_url))),
+        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_model))),
+        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_local_url))),
         key("TALK_AI_PROXY_OPTIONS", validated(|v, ctx| {
-            crate::controller::talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
+            talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
         })),
         // The version of the first-run notice the user acknowledged; 0 for none yet.
         key("TALK_AI_PROXY_NOTICE_ACK", int_in(0, 1_000)),
         // The AI's avatar on the screen (#977): whether it shows during a conversation, the user's
         // VRM file, the corner it stands in and its height as a share of the screen's.
         key("TALK_AI_AVATAR_OVERLAY", b()),
-        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_avatar_model))),
+        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_avatar_model))),
         key("TALK_AI_AVATAR_CORNER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("bottom_right" | "bottom_left")))),
         key("TALK_AI_AVATAR_SIZE", int_in(20, 80)),
         // What the settings menu and the main switches show (#554). It changes no feature.
@@ -1277,14 +1276,14 @@ fn obs_numeric(name: &'static str) -> Check {
 /// packaged font first (decision of 2026-12-07).
 pub const FONT_FAMILY_DEFAULT: &str = "Yu Gothic UI";
 
-pub fn defaults(env: &Environment) -> Map<String, Value> {
+/// Every setting's default. `weights` are the local translation's weights the settings may name: the
+/// built-in ones, then the engine entries the user added (`user:<id>`).
+pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
     let engines = languages::translation_engines();
     let transcription_engines = languages::transcription_engines();
     let compute = Value::Array(env.compute_devices.clone());
     // A device that needs the app started again is not in use yet.
     let compute_mode = if env.compute_devices.iter().any(|d| d["device"] == "cuda" && d["restart_required"] != true) { "cuda" } else { "cpu" };
-    // The built-in weights, then the engine entries the user added (`user:<id>`).
-    let weights = crate::controller::translation::weight_ids(env);
     let weight_dict: Map<String, Value> = weights.iter().map(|w| (w.clone(), json!(false))).collect();
     let engine_status: Map<String, Value> = engines.iter().map(|e| (e.clone(), json!(false))).collect();
     let transcription_status: Map<String, Value> = transcription_engines.iter().map(|e| (e.clone(), json!(false))).collect();
@@ -1391,7 +1390,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_PROXY_MODEL", json!("")),
         // Ollama's OpenAI-compatible API on this PC; LM Studio listens on port 1234.
         ("TALK_AI_PROXY_LOCAL_URL", json!("http://127.0.0.1:11434/v1")),
-        ("TALK_AI_PROXY_OPTIONS", crate::controller::talk_ai::proxy_options_default()),
+        ("TALK_AI_PROXY_OPTIONS", talk_ai::proxy_options_default()),
         ("TALK_AI_PROXY_NOTICE_ACK", json!(0)),
         ("TALK_AI_AVATAR_OVERLAY", json!(false)),
         ("TALK_AI_AVATAR_MODEL", json!("")),
