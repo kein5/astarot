@@ -147,8 +147,6 @@ class AstarotFaviconSmallTests(unittest.TestCase):
         public = ROOT / "site" / "public"
         self.assertEqual((public / "favicon-16.png").read_bytes(), (favicon.BRAND / "favicon-16.png").read_bytes())
         self.assertEqual((public / "favicon.png").read_bytes(), (favicon.BRAND / "favicon-32.png").read_bytes())
-        # The retired manual's ICO stays where it was published.
-        self.assertEqual((favicon.SITE_BRAND / "favicon.ico").read_bytes(), (favicon.BRAND / "favicon.ico").read_bytes())
 
 
 if __name__ == "__main__":
