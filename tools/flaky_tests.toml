@@ -330,3 +330,22 @@ test = "tests/platform/test_appimage.py::test_appimage_settings_open_save_and_fi
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2551
+
+# Two tests waited up to 5 s for a setting to reach `config.json`, though the core saves most
+# settings 2 s after the last change. Each failed at that wait twice on Windows, from 2026-12-09 to
+# 2026-12-13. The logs do not show what held the save up; in three of the four jobs, tests that
+# wait for no save took seconds longer too. On Linux, with every fsync 3.5 s slower or the test
+# process stopped for 4.5 s, both fail the same way. With #2558 the tests save at once and read
+# the file, and no run failed at the save. A stop of 5.5 s still fails the second test, at other
+# waits of 5 s. Nothing was run on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::tts_starts_off_and_its_switch_names_each_blocking_condition"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
+
+[[tests]]
+test = "native/core/tests/voice.rs::a_conversion_runs_through_the_worker_and_never_passes_the_microphone_through"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
