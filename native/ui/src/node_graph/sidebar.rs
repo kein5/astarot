@@ -41,6 +41,7 @@ enum Page {
     List,
     Resources,
     Audience,
+    Log,
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +62,8 @@ pub(super) struct Sidebar {
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
+    return_log: bool,
+    log: super::log_page::LogPage,
     setup: Option<crate::setup_progress::SetupProgress>,
     report: Option<StopReport>,
     notices: Vec<(std::time::Instant, crate::notices::Notice)>,
@@ -148,7 +151,9 @@ impl NodeGraphViewState {
             } else {
                 0.
             };
-        let tight = cx.height < reserved * scale;
+        let tight = cx.height < reserved * scale + PAGES_HEIGHT - PAGE_BUTTON;
+        // Too low a window for the pages' buttons and a row: they scroll with the rest.
+        let low = cx.height < PAGES_HEIGHT + 100.;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -170,8 +175,8 @@ impl NodeGraphViewState {
                 if !short && cx.width >= COMPACT_BREAKPOINT {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let mut controls = ui.theme();
-                    controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
-                    controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
+                    controls.control_height_sm = fold_side(&controls);
+                    controls.font_size_sm = fold_icon(&controls);
                     ui.with_theme(controls, |ui| {
                         ui.row().w_fill().px(if compact { inset - 1. } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
@@ -222,6 +227,9 @@ impl NodeGraphViewState {
                         self.plus(ui, cx, blocked);
                     }
                     self.setup_card(ui, t, compact, created, blocked, actions);
+                    if low {
+                        self.page_buttons(ui, compact, inset, blocked, actions);
+                    }
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -231,7 +239,9 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, compact, inset, blocked, actions);
+                if !low {
+                    self.page_buttons(ui, compact, inset, blocked, actions);
+                }
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -261,7 +271,18 @@ impl NodeGraphViewState {
             });
     }
 
-    pub(crate) fn notify(&mut self, notice: crate::notices::Notice) {
+    /// Reads what went in and out into the log, whether its page is open or not, up to the core's
+    /// line `read`, and takes the notices that came until then, each with the line it came after.
+    /// `talk_ai`: whether Talk AI is on, whose answers the log then says it has.
+    pub(crate) fn hear(&mut self, link: &crate::core_link::CoreLink, read: u64, notices: Vec<(u64, crate::notices::Notice)>, talk_ai: bool) {
+        self.sidebar.log.talk_ai = talk_ai;
+        self.sidebar.log.log.poll(link, read, &notices);
+        for (_, notice) in notices {
+            self.notify(notice);
+        }
+    }
+
+    fn notify(&mut self, notice: crate::notices::Notice) {
         let now = std::time::Instant::now();
         if notice.key == "/run/translation_compute_device_fallback" {
             self.sidebar.fallback_at = Some(now);
@@ -517,6 +538,8 @@ impl NodeGraphViewState {
         open
     }
 
+    /// The app's other pages, one above the other under the button that folds the sidebar, in both
+    /// widths: folding moves none of them. Every icon has that button's size.
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
@@ -525,39 +548,35 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let mut controls = ui.theme();
-        controls.control_height_sm = 32.;
-        controls.font_size_sm = controls.font_size_sm.min(20.);
+        let hints = ui.theme();
+        let mut controls = hints;
+        let fold = fold_side(&controls);
+        controls.control_height_sm = PAGE_BUTTON;
+        controls.font_size_sm = fold_icon(&controls);
+        // Without it the icon stands off the middle, beside the room for a name.
+        controls.spacing = 0.;
         ui.with_theme(controls, |ui| {
-            // Align both buttons with the 70 px rail even when the list is open.
-            ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
-                let resources = ui.button("")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Layers)
-                    .icon_only()
-                    .aria_label(tr!(words::RESOURCES))
-                    .tooltip(tr!(words::RESOURCES))
-                    .response();
-                if !blocked && std::mem::take(&mut self.sidebar.return_resources) {
-                    ui.focus(&resources);
+            ui.column().w(fold).ml(if compact { inset - 1. } else { 0. }).gap(PAGE_GAP).items_center().children(|ui| {
+                let page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, open: bool, back: &mut bool| {
+                    let button = ui.button("").w(PAGE_BUTTON).small().ghost().when(open, current_page).icon(icon).aria_label(name.to_string()).response();
+                    // Below its button, where `icon_only` opens it, a name would lie over the next one.
+                    ui.with_theme(hints, |ui| {
+                        ui.tooltip_with(&button, name.to_string()).side(cpui::Side::Right);
+                    });
+                    if !blocked && std::mem::take(back) {
+                        ui.focus(&button);
+                    }
+                    button.clicked() && !blocked
+                };
+                let (log, resources) = (self.sidebar.page == Page::Log, self.sidebar.page == Page::Resources);
+                if page(ui, IconName::History, words::LOG, log, &mut self.sidebar.return_log) && !log {
+                    self.sidebar.page = Page::Log;
+                    self.sidebar.log.opened();
                 }
-                if resources.clicked() && !blocked {
+                if page(ui, IconName::Layers, words::RESOURCES, resources, &mut self.sidebar.return_resources) {
                     self.sidebar.page = Page::Resources;
                 }
-                let settings = ui
-                    .button("")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Settings)
-                    .icon_only()
-                    .aria_label(tr!(ng::COMMON_SETTINGS))
-                    .tooltip(tr!(ng::COMMON_SETTINGS))
-                    .response();
-                if !blocked && std::mem::take(&mut self.sidebar.return_settings) {
-                    ui.focus(&settings);
-                }
-                if settings.clicked() && !blocked {
+                if page(ui, IconName::Settings, ng::COMMON_SETTINGS, false, &mut self.sidebar.return_settings) {
                     self.sidebar.return_settings = true;
                     actions.push(NodeGraphAction::OpenCommonSettings(Some(
                         PageId::Appearance,
@@ -859,6 +878,9 @@ impl NodeGraphViewState {
         if self.sidebar.page == Page::Graph {
             return false;
         }
+        if self.sidebar.page == Page::Log && !blocked {
+            self.sidebar.log.close_details(ui);
+        }
         ui.column().fill().gap(8.).children(|ui| {
             let back = ui
                 .flow()
@@ -872,10 +894,12 @@ impl NodeGraphViewState {
                 && (back.clicked() || ui.input().preedit.is_empty() && ui.take_key(Key::Escape))
             {
                 self.sidebar.return_resources = self.sidebar.page == Page::Resources;
+                self.sidebar.return_log = self.sidebar.page == Page::Log;
                 self.sidebar.page = Page::Graph;
                 return;
             }
             match self.sidebar.page {
+                Page::Log => self.sidebar.log.show(ui, cx.theme, blocked),
                 Page::Resources => {
                     ui.text(tr!(words::RESOURCES)).font_weight(FontWeight::BOLD);
                     let (usage, over) = memory_label(self.sidebar.memory);
@@ -936,6 +960,25 @@ impl NodeGraphViewState {
         true
     }
 }
+
+/// Marks the button of the page that is open.
+fn current_page<'u, 'a>(button: cpui::Element<'u, 'a, cpui::Button>) -> cpui::Element<'u, 'a, cpui::Button> {
+    button.variant(cpui::ButtonVariant::Secondary).aria_description(words::SELECTED.to_string())
+}
+
+/// The side of the button that folds the sidebar, and the size of its icon.
+fn fold_side(theme: &cpui::Theme) -> f32 {
+    theme.control_height_sm.clamp(32., 48.)
+}
+
+fn fold_icon(theme: &cpui::Theme) -> f32 {
+    theme.font_size_sm.clamp(18., 22.)
+}
+
+/// The side of a page's button, the gap between two, and what the three take in height.
+const PAGE_BUTTON: f32 = 32.;
+const PAGE_GAP: f32 = 4.;
+const PAGES_HEIGHT: f32 = 3. * PAGE_BUTTON + 2. * PAGE_GAP;
 
 /// The second line of a running workflow that has a microphone path. `live` is the number of
 /// cards the canvas shows as running. A capture that no switched-on microphone path accounts

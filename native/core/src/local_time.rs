@@ -1,10 +1,14 @@
 //! The local times the core writes: the name of a vocabulary export, the conversation log's file
-//! and the stamp on each of its lines, and the time of a message in the translation history.
+//! and the stamp on each of its lines, and the time of a message in the translation history and on
+//! the log page.
 //! The formats are the ones chrono wrote; jiff writes them since chrono stopped being maintained
 //! (#879, RUSTSEC-2026-0543). Each takes the moment, so a test can give a fixed one; [`now`] is
 //! the PC's local time.
 
 use jiff::ZonedDateTime;
+
+/// A moment in the PC's time zone, for a caller without jiff of its own.
+pub type LocalTime = ZonedDateTime;
 
 /// Now, in the PC's time zone.
 pub fn now() -> ZonedDateTime {
@@ -30,6 +34,11 @@ pub fn conversation_log_stamp(at: &ZonedDateTime) -> String {
 /// The time of a message in the translation history: `09:05`.
 pub fn message_time(at: &ZonedDateTime) -> String {
     at.strftime("%H:%M").to_string()
+}
+
+/// The time of a row of the log page: `09:05:03`, or `11/21 09:05` on another day than `today`.
+pub fn log_time(at: &ZonedDateTime, today: &ZonedDateTime) -> String {
+    at.strftime(if at.date() == today.date() { "%H:%M:%S" } else { "%m/%d %H:%M" }).to_string()
 }
 
 #[cfg(test)]
@@ -60,6 +69,14 @@ mod tests {
         assert_eq!(conversation_log_stamp(&moment), "2027-01-02 03:04:05,000");
         assert_eq!(message_time(&moment), "03:04");
         assert_eq!(conversation_log_stamp(&at(2027, 12, 31, 23, 59, 59, 999_999_999)), "2027-12-31 23:59:59,999");
+    }
+
+    #[test]
+    fn a_log_row_of_another_day_says_which() {
+        let moment = at(2026, 11, 21, 23, 59, 59, 999_999_999);
+        assert_eq!(log_time(&moment, &at(2026, 11, 21, 0, 0, 0, 0)), "23:59:59");
+        assert_eq!(log_time(&moment, &at(2026, 11, 22, 0, 0, 0, 0)), "11/21 23:59");
+        assert_eq!(log_time(&moment, &at(2027, 11, 21, 23, 59, 59, 0)), "11/21 23:59", "the same day of another year");
     }
 
     #[test]

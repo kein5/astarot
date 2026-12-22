@@ -28,13 +28,13 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
-| Sidebar, buttons | Open Resources and the settings. While the sidebar is a narrow strip, a list button opens the list as a page |
+| Sidebar, buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. While the sidebar is a narrow strip, a list button opens the list as a page |
 | Commands above the canvas | Add a node, search, wire with the keyboard, center the selected node, undo and redo, duplicate the workflow. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower right | Zoom in and out, return to 100%, fit all nodes, the wheel's behavior, the flow animation |
 | Row under the canvas | The state of the open workflow, with "Save plan" and "Discard changes" for a draft, or "Apply this route" for a saved workflow that is not applied. It is shown only when there is something to say, and moves above the canvas in a very low window |
 | Bottom bar | What others can hear, with a button that opens "Who can hear you now?" while something is live, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
 
-The settings open in the same window, on Appearance. The button "Route graph" goes back to the graph. On Resources, "Who can hear you now?" and the list page, Escape does the same.
+The settings open in the same window, on Appearance. The button "Route graph" goes back to the graph. On the log, Resources, "Who can hear you now?" and the list page, Escape does the same; on the log it first closes an open entry.
 
 Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
@@ -250,13 +250,13 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
-| サイドバーのボタン | 「リソース」と設定を開く。サイドバーが細いときは、一覧のボタンで一覧をページとして開く |
+| サイドバーのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、設定を開く。サイドバーが細いときは、一覧のボタンで一覧をページとして開く |
 | キャンバスの上のコマンド | ノードの追加、検索、キーボードでの接続、選んだノードを中央に表示、元に戻すとやり直す、ワークフローの複製。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの右下のコマンド | 拡大、縮小、100%に戻す、すべてのノードを表示、ホイールの働き、流れの表示 |
 | キャンバスの下の行 | 開いているワークフローの状態。下書きなら「計画を保存」と「変更を破棄」、保存済みで適用していないものなら「この経路を適用」も出す。伝えることがあるときだけ出し、高さのないウィンドウではキャンバスの上に出す |
 | ボトムバー | 相手に聞こえるもの（何かが動いている間は「今、誰に聞こえるか」を開くボタンも出す）、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
 
-設定は同じウィンドウで開き、最初に「デザイン」を表示する。「経路グラフ」のボタンでグラフへ戻る。「リソース」、「今、誰に聞こえるか」、一覧のページでは、Escでも戻る。
+設定は同じウィンドウで開き、最初に「デザイン」を表示する。「経路グラフ」のボタンでグラフへ戻る。「ログ」、「リソース」、「今、誰に聞こえるか」、一覧のページでは、Escでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
 
 「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 

@@ -42,7 +42,8 @@ fn start_at(url: String, network: Network, wait: Duration, key: Key, settings: S
     session::start(Box::new(Gemini::new(settings)), wait, move |cancel| connection::open_gemini(&url, key, network, wait, POLL, cancel), on_update)
 }
 
-/// Private input to the review controller. Never forward these values to avatar or status events.
+/// Private input to the review controller; the words also go to the log page's notice, which is
+/// never logged. Never forward these values to avatar or status events.
 pub enum Observation<'a> {
     Audio(u64),
     Text(u64, &'a str),

@@ -1046,6 +1046,139 @@ fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::th
     (address, answer, server)
 }
 
+/// A talk AI service that opens the session with `opening` (none for Gemini Live, which waits for
+/// the settings), takes the settings with `ready`, and then sends each message put in the channel,
+/// as it is. It ends when the channel is dropped or the conversation closes.
+fn scripted_server(opening: Option<&'static str>, ready: &'static str) -> (String, std::sync::mpsc::Sender<String>, std::thread::JoinHandle<()>) {
+    use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/live", listen.local_addr().unwrap());
+    let (say, script) = mpsc::channel::<String>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        if let Some(opening) = opening {
+            socket.send(Message::text(opening)).unwrap();
+        }
+        socket.read().unwrap();
+        socket.send(Message::text(ready)).unwrap();
+        // Not before the handshake, as in `answering_server`.
+        socket.get_ref().set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        loop {
+            match socket.read() {
+                Ok(message) if message.is_close() => break,
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            match script.try_recv() {
+                Ok(message) => socket.send(Message::text(message)).unwrap(),
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    });
+    (address, say, server)
+}
+
+/// Base64 of 20 ms of a service's voice, long enough to wait for being played.
+fn voice_of_20_ms() -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode([0; 960])
+}
+
+/// The log page's row of an answer: its words come once the service has finished it, again under
+/// the same number when it is stopped while it plays, and go to the window alone.
+#[test]
+fn each_answer_s_words_go_to_the_window_and_to_no_file() {
+    let (address, say, server) = scripted_server(Some(r#"{"type":"session.created","session":{}}"#), r#"{"type":"session.updated","session":{}}"#);
+    let folder = tempfile::tempdir().unwrap();
+    let (ui, session_id) = open_conversation(Setup { dir: Some(folder.path().to_path_buf()), ..Setup::default() }, &address);
+    let started = |id: &str| say.send(json!({ "type": "response.created", "response": { "id": id } }).to_string()).unwrap();
+    let words = |text: &str| say.send(json!({ "type": "response.output_audio_transcript.delta", "item_id": "item", "delta": text }).to_string()).unwrap();
+    let audio = |id: &str| say.send(json!({ "type": "response.output_audio.delta", "response_id": id, "item_id": "item", "delta": voice_of_20_ms() }).to_string()).unwrap();
+    let done = |id: &str, status: &str| say.send(json!({ "type": "response.done", "response": { "id": id, "status": status } }).to_string()).unwrap();
+    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": session_id, "id": id, "text": text, "cut": cut });
+    let wait = |what: &str, answer: &serde_json::Value| ui.wait_from(0, what, |line| line["endpoint"] == "/run/talk_ai_answer" && line["result"] == *answer);
+
+    started("r1");
+    words("こちらは");
+    words("晴れています。");
+    audio("r1");
+    done("r1", "completed");
+    wait("the whole answer", &answer(1, "こちらは晴れています。", false));
+    // Its voice waits to play when the next answer replaces it, which the service then cancels.
+    started("r2");
+    wait("the stopped answer", &answer(1, "こちらは晴れています。", true));
+    words("明日の天気は");
+    done("r2", "cancelled");
+    wait("the cancelled answer", &answer(2, "明日の天気は", true));
+    let told: Vec<_> = ui.on(0, "/run/talk_ai_answer").iter().map(|line| (line["status"].clone(), line["result"]["id"].clone())).collect();
+    assert_eq!(told, [(json!(200), json!(1)), (json!(200), json!(1)), (json!(200), json!(2))]);
+
+    ui.ok("/set/disable/talk_ai", None);
+    drop(say);
+    server.join().unwrap();
+    ui.ok("/run/shutdown", None);
+    ui.flush_log();
+    ui.stop();
+    let kept = common::files_holding(folder.path(), &["晴れています", "明日の天気は"]);
+    assert!(kept.is_empty(), "the answers reached {kept:?}");
+}
+
+/// Gemini Live says no start of an answer, and its words come apart from what the avatar hears.
+#[test]
+fn gemini_live_s_answers_are_told_by_their_turns() {
+    use std::{thread, time::{Duration, Instant}};
+
+    let (address, say, server) = scripted_server(None, r#"{"setupComplete":{}}"#);
+    let mut setup = Setup::default();
+    setup.services.talk_ai.gemini_url = Box::leak(address.clone().into_boxed_str());
+    let ui = crate::enabled(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("gemini")));
+    ui.ok("/set/data/talk_ai_gemini_model", Some(json!("test-live-model")));
+    ui.ok("/set/data/talk_ai_gemini_auth_key", Some(json!("test-gemini-key")));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "gemini", "destination": address, "indicator_visible": true, "consent": { "audio": true } })),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline, "Gemini Live answers the setup");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let part = |text: &str| {
+        let voice = json!({ "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": voice_of_20_ms() } }] });
+        say.send(json!({ "serverContent": { "modelTurn": voice, "outputTranscription": { "text": text } } }).to_string()).unwrap();
+    };
+    let answer = |id: u64, text: &str, cut: bool| json!({ "session_id": started["session_id"], "id": id, "text": text, "cut": cut });
+    let wait = |what: &str, answer: &serde_json::Value| ui.wait_from(0, what, |line| line["endpoint"] == "/run/talk_ai_answer" && line["result"] == *answer);
+
+    part("はい、");
+    part("聞こえています。");
+    say.send(r#"{"serverContent":{"turnComplete":true}}"#.into()).unwrap();
+    wait("the first turn", &answer(1, "はい、聞こえています。", false));
+    // The next turn comes while the first one's voice still waits to play, and the user cuts in.
+    part("それでは");
+    say.send(r#"{"serverContent":{"interrupted":true}}"#.into()).unwrap();
+    wait("the turn the user cut", &answer(2, "それでは", true));
+    say.send(r#"{"serverContent":{"turnComplete":true}}"#.into()).unwrap();
+    part("どうぞ。");
+    say.send(r#"{"serverContent":{"turnComplete":true}}"#.into()).unwrap();
+    wait("the turn after it", &answer(3, "どうぞ。", false));
+    let told: Vec<_> = ui.on(0, "/run/talk_ai_answer").into_iter().map(|line| line["result"].clone()).collect();
+    assert_eq!(told, [answer(1, "はい、聞こえています。", false), answer(1, "はい、聞こえています。", true), answer(2, "それでは", true), answer(3, "どうぞ。", false)]);
+
+    ui.ok("/set/disable/talk_ai", None);
+    drop(say);
+    server.join().unwrap();
+    ui.stop();
+}
+
 /// The server answers a handshake that comes long after the connection, longer than the 50 ms
 /// its loop waits in a read: on a busy machine the app's request can take that long.
 #[test]

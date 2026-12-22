@@ -10631,7 +10631,10 @@
       }
     },
     "/run/word_filter": {
-      "message": "Detected by word filter: this is spam"
+      "message": "Detected by word filter: this is spam",
+      "source": "mic",
+      "id": null,
+      "text": "this is spam"
     },
     "/run/transcription_recognition_error": {
       "text": "",
