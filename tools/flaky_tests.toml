@@ -256,3 +256,14 @@ test = "native/translation/src/lib.rs::http::tests::a_cancel_gives_up_a_connecti
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2540
+
+# The test gave the manager one second to close while a download's body stalled, and failed when
+# `close` returned false. In each log, no test of the binary finished for a second or more just
+# before the failure; the logs do not show where the job was. On Linux, with the whole test
+# process frozen for 1.1 s while the close waits, the test fails the same way. #2544 lets only the
+# close's abort end the read and no longer times the close. Nothing was run on Windows.
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::real_stopped_http_body_is_aborted_on_close"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2544
