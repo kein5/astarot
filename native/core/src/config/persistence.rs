@@ -1674,6 +1674,7 @@ mod persistence_api_tests {
     use super::*;
     use crate::config::{Environment, Platform, secrets::MemoryStore};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn locked_project_comparison_rejects_duplicate_keys_and_oversized_equivalents() {
@@ -1903,6 +1904,74 @@ mod persistence_api_tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), next);
         assert_eq!(config.try_save_now(), SaveOutcome::Saved, "a save a caller asks for still writes");
         assert_ne!(fs::read_to_string(&path).unwrap(), next);
+    }
+
+    // The saver handed the keys over before it looked whether the settings were closed, so an old
+    // run's key could replace the one the next run on the store had kept.
+    #[test]
+    fn a_save_the_saver_found_due_before_the_close_hands_no_key_over_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::new();
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        store.set_faults(crate::config::secrets::Faults { write: true, ..Default::default() });
+        assert_eq!(config.keep_secret("TEST/entry", "old", Box::new(|| {})), Kept::InMemory);
+        config.close();
+        // The store answers again, and the next run keeps a key of its own.
+        store.set_faults(Default::default());
+        store.insert("TEST/entry", "new");
+        config.save_due();
+        assert_eq!(store.get("TEST/entry").as_deref(), Some("new"), "the old run's saver wrote its key after the close");
+        assert!(config.holds_unsaved_change(), "the key still waits for a save a caller asks for");
+    }
+
+    /// A store that takes no key and counts the tries.
+    #[derive(Default)]
+    struct RefusingStore {
+        writes: AtomicUsize,
+    }
+
+    impl secrets::SecretStore for RefusingStore {
+        fn kind(&self) -> &'static str {
+            "memory"
+        }
+
+        fn read(&self, _: &str) -> Result<Option<String>, secrets::StoreError> {
+            Ok(None)
+        }
+
+        fn write(&self, _: &str, _: &str) -> Result<(), secrets::StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Err(secrets::StoreError::WriteFailed)
+        }
+
+        fn delete(&self, _: &str) -> Result<(), secrets::StoreError> {
+            Ok(())
+        }
+    }
+
+    // The close closed the settings only after its own save. A saver that found a save due while
+    // the close was saving tried the store again, behind the close's own try.
+    #[test]
+    fn a_save_the_saver_finds_due_while_the_close_saves_hands_no_key_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(RefusingStore::default());
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        assert_eq!(config.keep_secret("TEST/entry", "value", Box::new(|| {})), Kept::InMemory);
+        // Another writer keeps the lock, which holds the close's save where it writes for the
+        // 500 ms a save waits for the lock: after its try of the store, before it returns. On a
+        // machine that stalls for longer here the close is over first, and nothing is shown.
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        let closing = config.clone();
+        let close = std::thread::spawn(move || closing.close());
+        let limit = Instant::now() + Duration::from_secs(10);
+        while store.writes.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < limit, "the close did not try the store");
+            std::thread::yield_now();
+        }
+        config.save_due();
+        drop(held);
+        close.join().unwrap();
+        assert_eq!(store.writes.load(Ordering::SeqCst), 2, "the store was tried by more than the request and the close");
     }
 
     #[test]
