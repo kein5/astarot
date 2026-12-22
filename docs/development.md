@@ -338,7 +338,7 @@ On 2026-12-15 the condition for finishing Phase 3 changed. It is no longer the m
 
 ## Checking UI text and translations
 
-Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. Linux CI checks translations against the Segal revision pinned in Cargo.toml. The four old frontend checks run only on test fixtures.
+Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. The check for untranslated strings also reads the UI kit in `native/segal-cpui`. The four old frontend checks run only on test fixtures.
 
 ## Checking prose (docs/writing)
 
@@ -381,7 +381,7 @@ The English version of each document that people read is authoritative, and the 
 python tools/bilingual_docs.py --check
 ```
 
-- It reads the root `*.md` and the Markdown in `docs/` and `skills/`. Each bilingual file has the English version, a `---` line and the Japanese version under `# <title>（日本語版）`, in that order, and a link from under the English title to the Japanese title.
+- It reads the root `*.md`, the Markdown in `docs/` and `skills/`, and the `README.md` files in `native/` and `tools/`. Each bilingual file has the English version, a `---` line and the Japanese version under `# <title>（日本語版）`, in that order, and a link from under the English title to the Japanese title.
 - Below the two titles, the headings pair off one to one in the same order. Each pair has the same level, the same section number when the English heading starts with one, the same inline code and the same emoji. The English headings contain no kana.
 - `AGENTS.md`, the skills and `docs/agent-tools.md` are not compared with anything (`AGENT_ONLY`, as path patterns). The check fails when one of them carries a Japanese version (a title ending in `（日本語版）`) or a heading in Japanese. The `jp-writing` skill is listed apart (`JAPANESE_ONLY`): its title does not end in `（日本語版）`, and its body is in Japanese. For every skill, the `jp-writing` skill included, the description in the front matter is not empty, is in English and stays within 1,024 characters. Unless it is quoted or a block (`>` or `|` and the indented lines after it), it holds no `: ` or ` #` and does not start with one of YAML's indicators (`[`, `]`, `{`, `}`, `,`, `#`, `&`, `*`, `!`, `%`, `@`, a backquote, a `|` or `>` that opens no block, or `-`, `?` or `:` before a space); a description that opens with a quote closes it at the end of the value. The check reads the value whole, over the lines it runs over, whether it is quoted, plain or a block, and whether it starts on the `description:` line or on the line after it. It does not parse the front matter as YAML, so other mistakes in it pass (a line indented with a tab is one), and it is stricter than YAML in places (a comment after the value, which YAML drops, fails it). The check tells Japanese by its kana (hiragana and katakana) alone, so a heading or a description written in kanji only, such as `## 設定`, passes it. It does not read the body text of these files either, so a paragraph in the other language passes it. Review covers the headings, the descriptions, the body text and the rest of the front matter.
 - It cannot check whether the two versions say the same thing. A pattern cannot tell whether two sentences in different languages mean the same, so the check stops at the structure. The rule (change the English first, and the Japanese in the same pull request) and review cover the meaning. Read the two versions side by side before you open a pull request.
@@ -884,7 +884,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 
 ## UIの文言と翻訳の検査
 
-`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。Linux の CI は Cargo.toml で固定した Segal の翻訳も確認します。旧画面専用の検査4件は試験用の入力だけに適用します。
+`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。未翻訳の文字列の検査は、画面の部品のキット（`native/segal-cpui`）のソースも対象にします。旧画面専用の検査4件は試験用の入力だけに適用します。
 
 ## 文章の検査（docs/writing）
 
@@ -927,7 +927,7 @@ cargo run --locked -p text-gates -- writing --file <ファイル>     # PRの本
 python tools/bilingual_docs.py --check
 ```
 
-- 読むのは、ルートの `*.md` と、`docs/` と `skills/` の Markdown です。2か国語のファイルはどれも、英語版、`---` の行、`# <題>（日本語版）` で始まる日本語版の順に並び、英語版の題の下から日本語版の題へリンクします。
+- 読むのは、ルートの `*.md`、`docs/` と `skills/` の Markdown、`native/` と `tools/` の `README.md` です。2か国語のファイルはどれも、英語版、`---` の行、`# <題>（日本語版）` で始まる日本語版の順に並び、英語版の題の下から日本語版の題へリンクします。
 - 2つの題より下の見出しは、同じ順に1つずつ対になります。対の見出しは、階層が同じで、英語の見出しが番号で始まればその番号が同じで、インラインのコードと絵文字も同じです。英語版の見出しには仮名を使いません。
 - `AGENTS.md`、スキル、`docs/agent-tools.md` は、何とも比べません（`AGENT_ONLY`。パスのパターンで挙げます）。日本語版（`（日本語版）` で終わる題）か日本語の見出しがあると、検査が失敗します。`jp-writing` スキルは別に挙げてあります（`JAPANESE_ONLY`）。題は `（日本語版）` で終わらず、本文は日本語です。どのスキルも（`jp-writing` スキルも含みます）、front matter の description を空にせず、英語で書き、1,024 文字に収めます。引用符で囲まず、ブロック（`>` か `|` と、そのあとの字下げした行）でもないときは、`: ` と ` #` を入れず、YAML の記号（`[`、`]`、`{`、`}`、`,`、`#`、`&`、`*`、`!`、`%`、`@`、バッククォート、ブロックを始めない `|` と `>`、空白の前の `-`、`?`、`:`）で始めません。引用符で始めた description は、値の終わりで同じ引用符を閉じます。検査は、引用符で囲んだ値も、囲まない値も、ブロックの値も、複数の行にわたる全体を読みます。値が `description:` の次の行から始まるときも同じです。front matter を YAML として解析するわけではないので、ほかの間違いは通ります（タブで字下げした行がその例です）。YAML より厳しい所もあります（値のあとのコメントは、YAML では捨てられますが、検査は失敗にします）。この検査は、日本語かどうかを仮名（ひらがなとカタカナ）だけで見分けます。`## 設定` のように漢字だけで書いた見出しや description は通ります。本文も読まないので、本文にもう一方の言語の段落が入っても通ります。見出し、description、本文、front matter のほかの部分は、レビューで確かめます。
 - 2つの版が同じことを言っているかは確かめられません。言語の違う2つの文が同じ意味かを形で判断することはできないので、検査は構成までです。意味は、決まり（まず英語を変え、日本語を同じPRで合わせる）とレビューで担います。PRを出す前に、2つの版を読み比べます。

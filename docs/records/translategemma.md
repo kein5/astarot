@@ -161,7 +161,7 @@ The maintainers pass the gate of the official weights, convert only the text par
 - Precedent: Irodori-TTS v4 Large is downloaded from an ungated repository that holds `GEMMA_TERMS_OF_USE.md`, `GEMMA_PROHIBITED_USE_POLICY.md` and `NOTICE`. Its consent screen shows separate links to the terms and to the Prohibited Use Policy (`irodori_large` in `catalog.rs`). The project also publishes its own chat bubble detection model on Hugging Face (`DETECTOR_REPO` in `catalog.rs`).
 - Meet the four conditions of section 3.1 of the terms. Put a copy of the terms, the Prohibited Use Policy and `NOTICE` (with the fixed sentence) in the repository. State in the model card that the weights were converted and quantized, and that the prohibited-use restrictions also apply to users. Show the same on the app's consent screen, and download only after the user consents.
 - The project becomes a distributor and takes on the obligations of section 3.1. Google can restrict use that it believes violates the terms (section 3.2).
-- Publishing on Hugging Face is an external action, so the maintainers decide (`AGENTS.md`). Whether to publish local translation models at all is not decided yet (item 1 of "Decisions needed" in [core integration](../internals/core-integration.md), #565). Note of 2026-11-21: publishing was decided on 2026-11-19 and done in #687. This settled decision 1 of #565.
+- Publishing on Hugging Face is an external action, so the maintainers decide (`AGENTS.md`). Whether to publish local translation models at all is not decided yet (item 1 of "Decisions needed" in [core integration](core-integration.md), #565). Note of 2026-11-21: publishing was decided on 2026-11-19 and done in #687. This settled decision 1 of #565.
 
 ### (3) Download a third-party conversion that does not include the terms
 
@@ -394,7 +394,7 @@ Ollama、LM Studio、llama.cpp の server などに利用者がモデルを入�
 - 前例: Irodori-TTS v4 Large は、`GEMMA_TERMS_OF_USE.md`、`GEMMA_PROHIBITED_USE_POLICY.md`、`NOTICE` を置いたゲートのないリポジトリから取得している。同意の画面には規約と禁止用途のポリシーへのリンクを個別に出す（`catalog.rs` の `irodori_large`）。プロジェクトは自前のチャットの吹き出しの検出モデルも Hugging Face に公開している（`catalog.rs` の `DETECTOR_REPO`）。
 - 規約の 3.1 節の4つの条件を満たす。リポジトリに規約の写し、禁止用途のポリシー、`NOTICE`（決まった一文）を置く。モデルカードに、変換と量子化をしたことと、禁止用途の制限が利用者にも及ぶことを書く。アプリの同意の画面にも同じことを示し、利用者が同意してから取得する。
 - プロジェクトは配る側になり、3.1 節の義務を負う。Google は規約に反すると考える利用を制限できる（3.2 節）。
-- Hugging Face への公開は外部への操作なので、保守担当者が決める（`AGENTS.md`）。ローカル翻訳のモデルの公開そのものも、まだ決まっていない（[中核の統合](../internals/core-integration.md)の「判断が要ること」の 1、#565）。2026-11-21 の注記：2026-11-19 に公開すると決まり、#687 で公開した。#565 の判断 1 はこれで片付いた。
+- Hugging Face への公開は外部への操作なので、保守担当者が決める（`AGENTS.md`）。ローカル翻訳のモデルの公開そのものも、まだ決まっていない（[中核の統合](core-integration.md)の「判断が要ること」の 1、#565）。2026-11-21 の注記：2026-11-19 に公開すると決まり、#687 で公開した。#565 の判断 1 はこれで片付いた。
 
 ### (3) 規約を添えていない第三者の変換から取得する
 

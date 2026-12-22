@@ -17,7 +17,7 @@ mise install
 
 
 
-From 0.5.0 the backend is the Rust core, which runs inside the app (`astarot.exe` from 0.7.0, `vrct-vox.exe` up to 0.6.x) ([core integration](internals/core-integration.md)). The packages contain no Python. Python is used only to run the build tools and the tests. The Python backend (`src-python/`) and the environment for the app's dependencies (`mise run setup:app`, `npm run setup-python`) were removed in 0.6.0.
+From 0.5.0 the backend is the Rust core, which runs inside the app (`astarot.exe` from 0.7.0, `vrct-vox.exe` up to 0.6.x) ([the backend core](internals/core.md)). The packages contain no Python. Python is used only to run the build tools and the tests. The Python backend (`src-python/`) and the environment for the app's dependencies (`mise run setup:app`, `npm run setup-python`) were removed in 0.6.0.
 
 The Windows build downloads a pinned version of speech.cpp (the Vulkan build, about 21 MB) from the official release, checks its hash and then bundles it. If `build/speechcpp` already holds the same version, it is not downloaded again; if a different version is left there, it is replaced (`speechcpp_bundle.py --replace`). Nothing else in `build/` is touched. Downloading models and building the app itself are separate operations.
 
@@ -126,7 +126,7 @@ mise install
 
 
 
-0.5.0からバックエンドはアプリ（0.7.0から`astarot.exe`、0.6.xまでは`vrct-vox.exe`）の中で動くRustの中核です（[中核の統合](internals/core-integration.md)）。配布物にPythonは入りません。Pythonはビルドの道具と試験を動かすためだけに使います。Pythonのバックエンド（`src-python/`）とアプリの依存の環境（`mise run setup:app`、`npm run setup-python`）は0.6.0で消しました。
+0.5.0からバックエンドはアプリ（0.7.0から`astarot.exe`、0.6.xまでは`vrct-vox.exe`）の中で動くRustの中核です（[バックエンドの中核](internals/core.md)）。配布物にPythonは入りません。Pythonはビルドの道具と試験を動かすためだけに使います。Pythonのバックエンド（`src-python/`）とアプリの依存の環境（`mise run setup:app`、`npm run setup-python`）は0.6.0で消しました。
 
 Windowsのビルドは、固定版のspeech.cpp（Vulkan版、約21 MB）を公式リリースから取得し、ハッシュを確かめてから同梱します。`build/speechcpp`に同じ版があれば取り直さず、別の版が残っていれば置き換えます（`speechcpp_bundle.py --replace`）。`build/`のほかのものには触れません。モデルの取得と本体のビルドは別の操作です。
 

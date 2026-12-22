@@ -19,7 +19,8 @@ section 3):
 
     python tools/bilingual_docs.py --check   # exit 1 on any problem below
 
---check reads the root *.md, docs/ and skills/ and reports, for each file:
+--check reads the root *.md, docs/, skills/ and the README.md files in native/ and tools/ (the
+READMEs of the crates and the tools), and reports, for each file:
 
 - a file with no Japanese version (an H1 ending in "（日本語版）"), unless it is listed below
   as exempt, as English only (the release notes and the changelog), as read by agents only, as
@@ -129,6 +130,8 @@ DESCRIPTION_LIMIT = 1024
 PLAIN_SCALAR_INDICATORS = frozenset("[]{},#&*!|>%@`")
 
 SCOPE_DIRS = ("docs", "skills")
+# Where only the README.md files are in scope: the READMEs of the crates and the tools.
+README_DIRS = ("native", "tools")
 SKIPPED_DIRS = {".git", "node_modules", "target", "dist", "build", ".venv"}
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -633,8 +636,9 @@ def check_section_links(
 
 
 def markdown_files(root: Path) -> list[str]:
-    """The root *.md and the Markdown under docs/ and skills/, as git sees them (untracked files
-    included, ignored ones left out), or from the file system outside a git checkout."""
+    """The root *.md, the Markdown under docs/ and skills/ and the README.md files under native/ and
+    tools/, as git sees them (untracked files included, ignored ones left out), or from the file
+    system outside a git checkout."""
     try:
         run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
                               "--exclude-standard", "--", "*.md"], capture_output=True, text=True,
@@ -645,16 +649,16 @@ def markdown_files(root: Path) -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         pass
     found = [path.name for path in root.glob("*.md")]
-    for directory in SCOPE_DIRS:
+    for directory in (*SCOPE_DIRS, *README_DIRS):
         for current, subdirs, files in os.walk(root / directory):
             subdirs[:] = [d for d in subdirs if d not in SKIPPED_DIRS]
             found += [Path(current, name).relative_to(root).as_posix() for name in files if name.endswith(".md")]
-    return sorted(found)
+    return sorted(name for name in found if in_scope(name))
 
 
 def in_scope(name: str) -> bool:
     parts = PurePosixPath(name).parts
-    return len(parts) == 1 or parts[0] in SCOPE_DIRS
+    return len(parts) == 1 or parts[0] in SCOPE_DIRS or (parts[0] in README_DIRS and parts[-1] == "README.md")
 
 
 def english_only(path: str) -> bool:

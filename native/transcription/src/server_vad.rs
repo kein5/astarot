@@ -1,5 +1,5 @@
 //! Voice activity detection of the recorder on a speech.cpp server (decision 13 in
-//! `docs/internals/core-integration.md`: Silero VAD as the GGUF model speech.cpp fetches).
+//! `docs/records/core-integration.md`: Silero VAD as the GGUF model speech.cpp fetches).
 //!
 //! speech.cpp (0.11.2 to 0.20.0) runs a detection model only inside transcriptions and Realtime sessions:
 //! its worker refuses detection models, and `speech vad` reads whole files. So a segmenter opens
