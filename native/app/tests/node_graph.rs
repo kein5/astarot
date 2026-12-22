@@ -3482,6 +3482,56 @@ fn rail_controls_stand_in_the_fold_buttons_column_and_the_heading_icon_with_them
 }
 
 #[test]
+fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
+    use astarot_ui::setup_progress::ReadinessSource;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::isolated(false, |_| {});
+    let core = run.realtime.backend().core();
+    core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 8);
+    if app.first_run_mut().is_open() {
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+    }
+    let ready = json!({"ready": true});
+    let blocked = |reason: &str| json!({"ready": false, "reason": reason});
+    // What the core reports, the row's words, the reason it keeps, and the setting it opens.
+    let cases = [
+        ("transcription_send", "asr_engine", "音声認識エンジンを選ぶ", "音声認識エンジンが未選択です。", "transcription.engine"),
+        ("transcription_send", "asr_models", "音声認識モデルを取得する", "音声認識モデルまたはVADモデルが未設定です。", "transcription.downloads"),
+        ("translation", "translation_model", "翻訳モデルを取得する", "翻訳モデルが未取得です。", "translation.downloads"),
+        // Nothing to do while the download runs: the row names the model and shows where it is.
+        ("translation", "translation_downloading", "翻訳モデル", "翻訳モデルを取得中です…", "translation.downloads"),
+    ];
+    for (feature, reason, label, why, setting) in cases {
+        let mut readiness = json!({"transcription_send": ready, "translation": ready});
+        readiness[feature] = blocked(reason);
+        app.open_graph_workspace();
+        app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        save_offscreen_png(&target, &format!("setup-shortcut-{reason}.png"));
+        let tree = ctx.accessibility();
+        let row = tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Button && n.label() == Some(label) && n.description() == Some(why)).then(|| n.bounds()).flatten()
+        });
+        let row = row.unwrap_or_else(|| panic!("{reason}: no row says {label} with {why}"));
+        // The row fits the open sidebar with its arrow.
+        let plus = tree.nodes.iter().find_map(|(_, n)| {
+            (n.label()? == ng::stage2::NEW_WORKFLOW.to_string()).then(|| n.bounds()).flatten()
+        }).unwrap();
+        assert!(row.x1 <= plus.x1, "{reason}: {row:?} {plus:?}");
+        click_at(&mut ctx, &mut target, &mut app, ((row.x0 + row.x1) / 2.) as f32, ((row.y0 + row.y1) / 2.) as f32);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert_eq!(app.settings_frame().revealed_setting().map(|entry| entry.id), Some(setting), "{reason}");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");

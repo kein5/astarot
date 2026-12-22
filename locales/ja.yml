@@ -5266,9 +5266,12 @@ node_graph:
     center_selection: "選択したノードを中央に表示"
     zoom_in: "拡大"
     resize_hint: "右端のドラッグかShiftと左右の矢印で幅を変えます。Shiftと下矢印で元の幅に戻せます。"
-    setup_engine: "音声認識エンジン"
-    setup_asr_models: "音声認識モデル"
-    setup_translation_model: "翻訳モデル"
+    # 準備カードの近道のラベルには行き先ですることを書く。理由は読み上げの説明とツールチップに出る。
+    setup_engine: "音声認識エンジンを選ぶ"
+    setup_asr_models: "音声認識モデルを取得する"
+    setup_translation_model: "翻訳モデルを取得する"
+    # 翻訳モデルを取得しているあいだの近道のラベル。行き先ですることがないので名前だけを出す。
+    setup_translation_downloading: "翻訳モデル"
     setup_short: "準備"
     graph_zoom: "グラフの倍率（%）"
     reset_zoom: "倍率を100%に戻す"

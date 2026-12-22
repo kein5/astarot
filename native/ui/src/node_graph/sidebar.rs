@@ -1745,8 +1745,11 @@ impl NodeGraphViewState {
             let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
                 Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
                 Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
-                Some("translation_model" | "translation_downloading") =>
+                Some("translation_model") =>
                     (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
+                // The download is running, so the row has no action to name.
+                Some("translation_downloading") =>
+                    (ng::SETUP_TRANSLATION_DOWNLOADING, NodeGraphAction::OpenSetting("translation.downloads")),
                 _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
             };
             let label = label.to_string();

@@ -5281,9 +5281,14 @@ node_graph:
     center_selection: "Center the selected node"
     zoom_in: "Zoom in"
     resize_hint: "Drag the right edge or press Shift+Left or Shift+Right to resize. Shift+Down resets the width."
-    setup_engine: "ASR engine"
-    setup_asr_models: "ASR models"
-    setup_translation_model: "Translation model"
+    # The labels of the setup card's shortcut. Each says what to do where it leads. The reason
+    # is in the accessible description and the tooltip.
+    setup_engine: "Choose an ASR engine"
+    setup_asr_models: "Get ASR models"
+    setup_translation_model: "Get the translation model"
+    # The shortcut's label while the translation model downloads. There is nothing to do
+    # where it leads, so it only names the model.
+    setup_translation_downloading: "Translation model"
     setup_short: "Setup"
     graph_zoom: "Graph zoom (%)"
     reset_zoom: "Reset zoom to 100%"
