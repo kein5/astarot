@@ -468,6 +468,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::Sender;
 
     const DEVICE_RATE: u32 = 48000;
     const CHANNELS: usize = 2;
@@ -596,13 +597,25 @@ mod tests {
 
     impl Feeding {
         fn new(resolve: Result<String, Unusable>, max_seconds: f64) -> Feeding {
+            Feeding::resolving(Arc::new(move || resolve.clone()), max_seconds)
+        }
+
+        /// A session that goes on opening until the test sends the word, and is refused then.
+        fn refused_on_word() -> (Feeding, Sender<()>) {
+            let (word, heard) = channel();
+            let heard = Mutex::new(heard);
+            let resolve: Resolve = Arc::new(move || {
+                // A test that fails first drops its sender, which ends this wait too.
+                let _ = heard.lock().unwrap().recv();
+                Err(UiErrorCode::SpeechServerNotReady.into())
+            });
+            (Feeding::resolving(resolve, MAX), word)
+        }
+
+        fn resolving(resolve: Resolve, max_seconds: f64) -> Feeding {
             let reports = Arc::new(Mutex::new(Vec::new()));
             let told = Arc::clone(&reports);
-            let engine = ServerVad::new(
-                Arc::new(move || resolve.clone()),
-                Arc::new(move |why: &Unusable| told.lock().unwrap().push(why.clone())),
-                PYTHON,
-            );
+            let engine = ServerVad::new(resolve, Arc::new(move |why: &Unusable| told.lock().unwrap().push(why.clone())), PYTHON);
             let fallback = Box::new(EnergyListener::new(DEVICE_RATE, CHANNELS, 300.0, false, 0.0));
             Feeding {
                 segmenter: engine.segmenter(DEVICE_RATE, CHANNELS, max_seconds, fallback),
@@ -714,25 +727,15 @@ mod tests {
     #[test]
     fn a_phrase_cut_while_the_session_opens_is_kept_if_it_does_not_open() {
         // A closed port can take seconds to refuse: the phrase heard meanwhile is not lost.
-        let reports = Arc::new(Mutex::new(Vec::new()));
-        let told = Arc::clone(&reports);
-        let engine = ServerVad::new(
-            Arc::new(|| {
-                std::thread::sleep(Duration::from_millis(800));
-                Err(UiErrorCode::SpeechServerNotReady.into())
-            }),
-            Arc::new(move |why: &Unusable| told.lock().unwrap().push(why.clone())),
-            PYTHON,
-        );
-        let fallback = Box::new(EnergyListener::new(DEVICE_RATE, CHANNELS, 300.0, false, 0.0));
-        let mut feeding = Feeding { segmenter: engine.segmenter(DEVICE_RATE, CHANNELS, MAX, fallback), reports, fed: 0, segments: Vec::new(), energies: 0, noted: Vec::new() };
-        // Fed at once, well before the refusal comes.
+        let (mut feeding, refuse) = Feeding::refused_on_word();
+        // All of it is fed before the refusal comes.
         for (ms, loud) in [(200, false), (500, true), (1200, false)] {
             let count = u64::from(DEVICE_RATE) * ms / 1000;
             let found = feeding.segmenter.feed(&frames(feeding.fed, count, loud));
             feeding.fed += count;
             assert!(found.segments.is_empty(), "held while the session opens");
         }
+        refuse.send(()).unwrap();
         feeding.until(|f| !f.segments.is_empty());
         assert_eq!(*feeding.reports.lock().unwrap(), [Unusable::Code(UiErrorCode::SpeechServerNotReady)]);
         assert_eq!(feeding.segments.len(), 1);
@@ -742,25 +745,14 @@ mod tests {
     fn a_phrase_cut_before_a_reset_while_the_session_opens_is_not_kept() {
         // The recorder resets when VRChat holds the microphone back (RR-02): what was heard before
         // is not given once the session fails, only what was heard after.
-        let reports = Arc::new(Mutex::new(Vec::new()));
-        let told = Arc::clone(&reports);
-        let engine = ServerVad::new(
-            Arc::new(|| {
-                std::thread::sleep(Duration::from_millis(800));
-                Err(UiErrorCode::SpeechServerNotReady.into())
-            }),
-            Arc::new(move |why: &Unusable| told.lock().unwrap().push(why.clone())),
-            PYTHON,
-        );
-        let fallback = Box::new(EnergyListener::new(DEVICE_RATE, CHANNELS, 300.0, false, 0.0));
-        let mut feeding = Feeding { segmenter: engine.segmenter(DEVICE_RATE, CHANNELS, MAX, fallback), reports, fed: 0, segments: Vec::new(), energies: 0, noted: Vec::new() };
+        let (mut feeding, refuse) = Feeding::refused_on_word();
         let feed_at_once = |feeding: &mut Feeding, ms: u64, loud: bool| {
             let count = u64::from(DEVICE_RATE) * ms / 1000;
             let found = feeding.segmenter.feed(&frames(feeding.fed, count, loud));
             feeding.fed += count;
             assert!(found.segments.is_empty(), "held while the session opens");
         };
-        // Fed at once, well before the refusal comes: a phrase, the reset, then another phrase.
+        // All of it is fed before the refusal comes: a phrase, the reset, then another phrase.
         for (ms, loud) in [(200, false), (500, true), (1200, false)] {
             feed_at_once(&mut feeding, ms, loud);
         }
@@ -769,6 +761,7 @@ mod tests {
         for (ms, loud) in [(500, true), (1200, false)] {
             feed_at_once(&mut feeding, ms, loud);
         }
+        refuse.send(()).unwrap();
         feeding.until(|f| !f.segments.is_empty());
         assert_eq!(*feeding.reports.lock().unwrap(), [Unusable::Code(UiErrorCode::SpeechServerNotReady)]);
         feeding.feed(500, false);
