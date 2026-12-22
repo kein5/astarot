@@ -66,6 +66,8 @@ enum Stage {
     /// The host was asked to save. It does so in the same frame or not at all, and nothing is
     /// unsaved once it has.
     Saving,
+    /// The user went back to the edits from outside the question.
+    Withdrawn,
 }
 
 #[derive(Debug, Clone)]
@@ -115,10 +117,13 @@ impl NodeGraphViewState {
     }
 
     /// Opens the workflow `id`, or the default as 0. Unsaved edits of another one are asked about
-    /// first; the open one stays as it is.
+    /// first; the open one stays as it is, and a question about leaving it is taken back.
     pub fn open_workflow(&mut self, id: u64) {
         if id == self.current_plan_id() {
             self.close_sidebar_page();
+            if let Some(question) = &mut self.leaving {
+                question.stage = Stage::Withdrawn;
+            }
         } else {
             self.ask_to_leave(Leaving::Open(id));
         }
@@ -188,7 +193,9 @@ impl NodeGraphViewState {
                 question.stage = Stage::Open;
                 question.save_failed = true;
             }
-            if self.leads_nowhere(&question.leaving, cx.projects) {
+            if question.stage == Stage::Withdrawn {
+                self.go_back(ui, &question.leaving);
+            } else if self.leads_nowhere(&question.leaving, cx.projects) {
                 ui.close_dialog(LEAVE_DIALOG);
                 self.close_sidebar_page();
                 self.toast = Some(GraphToast {
@@ -227,11 +234,7 @@ impl NodeGraphViewState {
                         self.leave(question.leaving, cx.projects, actions);
                         ui.request_repaint();
                     }
-                    Some(Answer::Stay) => {
-                        ui.close_dialog(LEAVE_DIALOG);
-                        self.restart_put_off |= question.leaving.restarts();
-                        ui.request_repaint();
-                    }
+                    Some(Answer::Stay) => self.go_back(ui, &question.leaving),
                     None => self.leaving = Some(question),
                 }
             }
@@ -239,6 +242,12 @@ impl NodeGraphViewState {
         if std::mem::take(&mut self.restart_put_off) {
             actions.push(NodeGraphAction::RestartPutOff);
         }
+    }
+
+    fn go_back(&mut self, ui: &mut Ui<'_>, leaving: &Leaving) {
+        ui.close_dialog(LEAVE_DIALOG);
+        self.restart_put_off |= leaving.restarts();
+        ui.request_repaint();
     }
 
     fn leave(&mut self, leaving: Leaving, projects: &Projects, actions: &mut Vec<NodeGraphAction>) {
@@ -828,6 +837,24 @@ mod tests {
             desk.ask(host(first));
             desk.ask(host(second.clone()));
             assert!(desk.asks() && desk.host.asked.is_empty(), "{second:?}");
+        }
+    }
+
+    #[test]
+    fn opening_the_workflow_that_is_open_takes_the_question_back() {
+        for leaving in steps() {
+            let mut desk = Desk::new();
+            let before = desk.open();
+            desk.ask(leaving.clone());
+            assert!(desk.asks(), "{leaving:?}");
+            desk.host.view.open_workflow(before.0);
+            desk.frames();
+            assert!(!desk.asks(), "{leaving:?}");
+            assert_eq!(desk.open(), before, "{leaving:?}");
+            assert_eq!(desk.saved(1).unwrap().name, "Plan A");
+            let put_off = leaving.restarts().then_some(NodeGraphAction::RestartPutOff);
+            assert_eq!(desk.host.asked, put_off.into_iter().collect::<Vec<_>>());
+            assert!(desk.host.view.redo_current() && desk.host.view.undo_current(), "{leaving:?}");
         }
     }
 
