@@ -148,12 +148,6 @@ impl BootstrapConfig {
         self.ui.appearance.theme.as_ref()
     }
 
-    /// The typed slices the windows read (`ui_snapshot`), as the file holds them: not ready, and
-    /// each value of another shape as its default. The hexagram is [`BootstrapConfig::hexagram`].
-    pub fn ui_slices(&self) -> &Slices {
-        &self.ui
-    }
-
     /// Whether the tray companion's hexagram was on when the settings were last saved. Only a
     /// saved `true` counts, so a missing or broken file starts without it. A file with the setting
     /// goes by it; one saved while the tray companion was experimental goes by that feature's value.

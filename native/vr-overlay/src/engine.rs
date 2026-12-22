@@ -1884,10 +1884,6 @@ impl Overlay {
     pub fn panel_locked(&self) -> bool {
         self.lock().panel_locked
     }
-
-    pub fn launcher_auto_hide(&self) -> bool {
-        self.lock().launcher.auto_hide
-    }
 }
 
 fn clear_rect(pixels: &mut [u8], size: (u32, u32), rect: (i64, i64, i64, i64)) {

@@ -85,20 +85,13 @@ fn capture_error(reason: &'static str) -> Failure {
 /// Captures an X11/XWayland window; the facade handles failure diagnostics.
 pub struct X11WindowCapture {
     pub window_title: String,
-    display_name: Option<String>,
     connection: Option<(RustConnection, usize)>,
     window: Option<Window>,
 }
 
 impl X11WindowCapture {
     pub fn new(window_title: &str) -> Self {
-        X11WindowCapture { window_title: if window_title.is_empty() { VRCHAT_WINDOW_TITLE.into() } else { window_title.into() }, display_name: None, connection: None, window: None }
-    }
-
-    /// A specific display instead of `$DISPLAY`.
-    pub fn with_display(mut self, display: &str) -> Self {
-        self.display_name = Some(display.into());
-        self
+        X11WindowCapture { window_title: if window_title.is_empty() { VRCHAT_WINDOW_TITLE.into() } else { window_title.into() }, connection: None, window: None }
     }
 
     fn open(&mut self) -> bool {
@@ -106,7 +99,7 @@ impl X11WindowCapture {
             return true;
         }
         self.window = None;
-        match x11rb::connect(self.display_name.as_deref()) {
+        match x11rb::connect(None) {
             Ok(connection) => {
                 self.connection = Some(connection);
                 true
@@ -310,7 +303,7 @@ impl MonitorCapture {
 
 impl WindowCapture for X11WindowCapture {
     fn is_available(&mut self) -> bool {
-        if self.display_name.is_none() && std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
+        if std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
             return false;
         }
         self.open()

@@ -233,11 +233,6 @@ impl Camera {
         self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
-    /// Pans minimally only if `node` lies outside the padded viewport (keyboard navigation).
-    pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
-        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
-    }
-
     /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
     /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
     pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
@@ -1702,15 +1697,6 @@ impl GraphCanvas {
     }
 }
 
-/// Finds the nearest compatible target port within `max_radius` (graph px), sorted by distance.
-pub fn find_nearest_compatible_port(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(nodes_by_id, wire, max_radius, None)
-}
-
 /// Finds the nearest visible compatible target port within `max_radius` (graph px),
 /// skipping candidates outside `viewport` or under one of `covers`.
 fn find_nearest_compatible_port_visible(
@@ -1720,20 +1706,6 @@ fn find_nearest_compatible_port_visible(
     camera: Camera,
     viewport: Rect,
     covers: &[Option<Rect>],
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(
-        nodes_by_id,
-        wire,
-        max_radius,
-        Some((camera, viewport, covers)),
-    )
-}
-
-fn find_nearest_compatible_port_inner(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-    visibility: Option<(Camera, Rect, &[Option<Rect>])>,
 ) -> Option<(String, String)> {
     let target_dir = match wire.from_dir {
         PortDirection::Out => PortDirection::In,
@@ -1756,15 +1728,13 @@ fn find_nearest_compatible_port_inner(
             let (lx, ly) = port_center_at(node.card_width() as f32, target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
-            if let Some((camera, viewport, covers)) = visibility {
-                let (vx, vy) = camera.graph_to_local(gx, gy);
-                let wx = viewport.x + vx;
-                let wy = viewport.y + vy;
-                if !viewport.contains(wx, wy)
-                    || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
-                {
-                    continue;
-                }
+            let (vx, vy) = camera.graph_to_local(gx, gy);
+            let wx = viewport.x + vx;
+            let wy = viewport.y + vy;
+            if !viewport.contains(wx, wy)
+                || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
+            {
+                continue;
             }
             let dist = (wire.current_graph.0 - gx).hypot(wire.current_graph.1 - gy);
             if dist <= max_radius && best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
@@ -1792,11 +1762,6 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
         selected = sel.to_string()
     )
     .to_string()
-}
-
-/// Port color from screen rules (Audio = teal, Text = purple).
-pub fn port_color(kind: PortKind, theme: &SegalTheme) -> Color {
-    port_kind_color(kind, theme)
 }
 
 /// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
