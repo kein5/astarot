@@ -872,7 +872,11 @@ fn a_chunked_body_is_read_whole() {
     assert_eq!(out, b"GGUFabc");
 }
 
-/// Answers 200 with a long declared length, sends one byte and stalls.
+/// How long a stalled server keeps its connection, and how long a read of its body waits for
+/// data: longer than a test waits for a close ([`STUCK`]), so that neither ends the read first.
+const OUTLASTS_THE_TEST: Duration = STUCK.saturating_mul(2);
+
+/// Answers 200 with a long declared length, sends one byte and stalls until it is released.
 fn stalled_server() -> (crate::testing::Server, Arc<Flag>, Arc<Flag>) {
     let (entered, release) = (Arc::new(Flag::default()), Arc::new(Flag::default()));
     let (e, r) = (entered.clone(), release.clone());
@@ -880,27 +884,40 @@ fn stalled_server() -> (crate::testing::Server, Arc<Flag>, Arc<Flag>) {
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nG");
         let _ = stream.flush();
         e.set();
-        r.wait(Duration::from_secs(5));
+        r.wait(OUTLASTS_THE_TEST);
     });
     (server, entered, release)
 }
 
-// A body that stalls after its first byte ends as soon as the manager closes, on Windows too:
-// there a read blocked on the socket did not end when another thread shut the socket down, and
-// closing waited for the read's timeout (15 s, #884). Reads now wait with poll and look whether
-// they were stopped (`astarot_net_transport::Socket`).
+// A body that stalls after its first byte ends when the manager closes, on Windows too: there a
+// read blocked on the socket did not end when another thread shut the socket down, and closing
+// waited for the read's timeout (15 s, #884). Reads now wait with poll and look whether they
+// were stopped (`astarot_net_transport::Socket`).
+//
+// The test closes once the job has counted the first byte: the job is then in the read that
+// stalls, past its last look at the cancel flag. Only the close's abort can end that read: the
+// server keeps the connection, and the read's own timeout is longer than the test waits. So the
+// test does not time the close. With a limit of one second it failed when the runner stood still
+// for a second while the close waited (#1073).
 #[test]
 fn real_stopped_http_body_is_aborted_on_close() {
     let s = setup();
     let (server, entered, release) = stalled_server();
     let url = server.url("/body");
-    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url)?)) }));
+    s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url, OUTLASTS_THE_TEST)?)) }));
     start(&s.manager).unwrap();
     assert!(entered.wait(STUCK));
-    thread::sleep(Duration::from_millis(100));
     let began = Instant::now();
-    assert!(s.manager.close(Duration::from_secs(1)));
-    assert!(began.elapsed() < Duration::from_secs(1));
+    loop {
+        // As in `finish`, the limit is looked at before the job.
+        let late = began.elapsed() >= STUCK;
+        if job(&s.manager).get("received_bytes") == Some(&Json::from(1u64)) {
+            break;
+        }
+        assert!(!late, "the job did not count the first byte: {:?}", s.manager.state());
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(s.manager.close(STUCK), "the close did not end the stalled read: {:?}", s.manager.state());
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
     assert!(partials(&s.root).is_empty() && files_named(&s.root, ".gguf").is_empty());
     release.set();

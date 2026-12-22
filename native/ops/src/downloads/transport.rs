@@ -239,13 +239,14 @@ pub fn probe_download_host(timeout: Duration) -> bool {
 }
 
 /// A plain-HTTP body from a loopback test server: the production path refuses HTTP and local
-/// hosts, so tests inject at the transport boundary, as the Python tests did.
+/// hosts, so tests inject at the transport boundary, as the Python tests did. `timeout` is for
+/// connecting and for each read and write, as in [`connect`].
 #[cfg(test)]
-pub(crate) fn open_loopback(url: &str) -> io::Result<PublicResponse> {
+pub(crate) fn open_loopback(url: &str, timeout: Duration) -> io::Result<PublicResponse> {
     let parts = url::urlsplit(url).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let host = parts.hostname().unwrap_or_default();
     let port = parts.port().ok().flatten().unwrap_or(80);
-    let (mut stream, cancel) = connect(&host, port, TIMEOUT, None)?;
+    let (mut stream, cancel) = connect(&host, port, timeout, None)?;
     let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
     send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
     Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel, length: None })
