@@ -134,6 +134,10 @@ fn main() -> Result<(), cpui::Error> {
 
     // Before the core opens the settings: it may save them again as soon as it starts.
     let opening = startup_opening(&folders.state_dir);
+    // Before anything looks for a shipped file: the font below, then the libraries and the core.
+    if let Some(checkout) = astarot_app::development_checkout() {
+        astarot_core::resources::use_development_checkout(checkout);
+    }
     let font_strategy = resolve_font_strategy(&folders);
     // One updater for the screen and for the core: the core's check at start, which it runs
     // only while "Check for updates at start" is on, asks it, and the Updater page shows what

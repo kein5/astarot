@@ -55,6 +55,18 @@ pub struct AppFolders {
     pub data_dir: PathBuf,
 }
 
+/// The checkout this build was made from, for a debug build. Its `build/` holds what a package has
+/// in `_internal` (speech.cpp, the helper programs, the workers, ONNX Runtime, the OpenVR client
+/// library), so the app started from source needs no copy of them beside its executable. `None`
+/// for a release build, which looks only at the files it ships.
+///
+/// `main` hands it to [`astarot_core::resources::use_development_checkout`].
+pub fn development_checkout() -> Option<PathBuf> {
+    // This crate's folder is `native/app` in the checkout.
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)?;
+    cfg!(debug_assertions).then(|| checkout.to_path_buf())
+}
+
 /// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
 /// compute device enumeration (`use_libraries` + `compute_devices_for`) as the Tauri app of 0.8.x had.
 pub fn build_environment(folders: &AppFolders, version: impl Into<String>) -> Environment {
@@ -259,6 +271,31 @@ pub fn build_window_options(
 mod tests {
     use super::*;
     use astarot_core::config::keys;
+
+    #[test]
+    fn only_a_debug_build_names_the_checkout_it_was_made_from() {
+        let checkout = development_checkout();
+        if cfg!(debug_assertions) {
+            let checkout = checkout.expect("a debug build names its checkout");
+            // The root, where the tools put `build/`.
+            assert!(checkout.join("tools/app_resources.py").is_file(), "{}", checkout.display());
+            assert!(checkout.join("native/app/Cargo.toml").is_file(), "{}", checkout.display());
+        } else {
+            assert_eq!(checkout, None);
+        }
+    }
+
+    /// The call went missing once, when the app's `main` was written anew: a debug build then found
+    /// no speech.cpp, although `build/` held it. The first look for a shipped file comes after it.
+    #[test]
+    fn main_names_the_checkout_before_it_looks_for_a_shipped_file() {
+        let main = include_str!("main.rs");
+        let at = |call: &str| main.find(call).unwrap_or_else(|| panic!("main.rs has no `{call}`"));
+        let named = at("resources::use_development_checkout(checkout)");
+        for looks in ["resolve_font_strategy(&folders)", "talk_screen::install(services", "build_environment(&folders"] {
+            assert!(named < at(looks), "`{looks}` comes before the checkout is named");
+        }
+    }
 
     #[test]
     fn build_window_options_reads_real_config_and_sets_japanese_fonts() {
