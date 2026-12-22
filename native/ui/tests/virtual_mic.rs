@@ -193,6 +193,8 @@ fn each_outcome_of_the_test_is_said_in_its_own_words() {
 
     let muted = Stage::open(found(true), Check::Failed("virtual_mic_voice_muted".into()));
     assert!(muted.says("The voice is muted, so no test sound is played."));
+    // The mute, and the switch the guide ends with, are in the control panel.
+    assert!(!muted.says("main screen"));
     let unknown = Stage::open(found(true), Check::Failed("made_up_code".into()));
     assert!(unknown.says("The test could not run. Try again."));
 }
