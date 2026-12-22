@@ -998,12 +998,6 @@ impl SettingsApp {
         &self.frame
     }
 
-    /// The Resources page, for tests injecting deterministic memory snapshots.
-    #[doc(hidden)]
-    pub fn resources_page_mut(&mut self) -> &mut ResourcesPage {
-        &mut self.resources
-    }
-
     /// The frame of the settings, for opening a page or a setting from outside the screen.
     pub fn settings_frame_mut(&mut self) -> &mut SettingsFrame {
         &mut self.frame

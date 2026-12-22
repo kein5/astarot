@@ -622,12 +622,12 @@ class HistoryTests(unittest.TestCase):
     def test_the_command_line_names_a_pytest_test_by_its_file_as_the_weekly_count_does(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "job.log"
-            path.write_text(log("FAILED tests/voice::test_teardown_stops_owned_child_even_when_driver_exits_first[False-False] - x"),
+            path.write_text(log("FAILED tests/voice::test_loss_of_display_power_invalidates_success[arguments0] - x"),
                             encoding="utf-8")
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(flaky_tests.main(["--log", str(path)]), 0)
-        self.assertEqual(out.getvalue(), "tests/platform/test_native_driver_teardown.py::"
-                                         "test_teardown_stops_owned_child_even_when_driver_exits_first  [python]\n")
+        self.assertEqual(out.getvalue(), "tests/platform/test_display_power_guard.py::"
+                                         "test_loss_of_display_power_invalidates_success  [python]\n")
 
     def test_a_log_file_is_read_from_the_command_line(self):
         with tempfile.TemporaryDirectory() as folder:

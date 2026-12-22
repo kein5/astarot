@@ -150,7 +150,7 @@ From 0.6.0, the uninstaller deletes both the old and the new keys. When "Delete 
 
 The ZIP version runs in its extraction folder, so its storage location does not change. Only the executable name changes, and shortcuts the user made have to be set up again.
 
-Moving the install location and renaming the executable (decision 4) change the path of the main executable. Windows Firewall records permission per executable path, so its prompt appears again at the first launch after the update. Cancelling it creates a blocking rule, and OSCQuery (mDNS) no longer gets through. Depending on the Windows version, microphone permission may also be asked again per executable (not verified). So that the prompt appears only once, the install location move and the executable rename ship in the same version. After the fix in #442, the Windows app does not receive mDNS traffic, so no firewall prompt appears (`docs/internals/local-setup-windows.md`). The release notes tell users to pin their pinned items again. On the firewall, they only warn people who cancelled the prompt in an earlier version and got a blocking rule, and they do not tell users to choose to allow (#901).
+Moving the install location and renaming the executable (decision 4) change the path of the main executable. Windows Firewall records permission per executable path, so its prompt appears again at the first launch after the update. Cancelling it creates a blocking rule, and OSCQuery (mDNS) no longer gets through. Depending on the Windows version, microphone permission may also be asked again per executable (not verified). So that the prompt appears only once, the install location move and the executable rename ship in the same version. After the fix in #442, the Windows app does not receive mDNS traffic, so no firewall prompt appears (`docs/spec/external-interfaces.md`). The release notes tell users to pin their pinned items again. On the firewall, they only warn people who cancelled the prompt in an earlier version and got a blocking rule, and they do not tell users to choose to allow (#901).
 
 ### 2.6 App ID and Linux desktop integration
 
@@ -441,7 +441,7 @@ Linux では次の手順で移す。
 
 ZIP 版は展開先で動くので、保存先は変わらない。実行ファイル名だけが変わり、利用者が作ったショートカットは付け直しになる。
 
-インストール先の移動と実行ファイル名の変更（判断 4）で、本体のパスが変わる。Windows のファイアウォールの許可は実行ファイルのパスごとに記録されるので、更新のあとの最初の起動で確認がもう一度出る。キャンセルすると遮断の規則ができて、OSCQuery（mDNS）が届かなくなる。Windows の版によっては、マイクの許可も実行ファイルごとに聞き直される（未確認）。確認が一度で済むように、インストール先の移動と実行ファイル名の変更は同じ版で出す。#442 で直したあとは、Windows のアプリは mDNS のために受信しないので、ファイアウォールの確認は出ない（`docs/internals/local-setup-windows.md`）。リリースノートでは固定した項目を固定し直すことを案内する。ファイアウォールについては、前の版で確認をキャンセルしてブロックの規則ができた人への注意だけを書き、許可を選ぶ案内は入れない（#901）。
+インストール先の移動と実行ファイル名の変更（判断 4）で、本体のパスが変わる。Windows のファイアウォールの許可は実行ファイルのパスごとに記録されるので、更新のあとの最初の起動で確認がもう一度出る。キャンセルすると遮断の規則ができて、OSCQuery（mDNS）が届かなくなる。Windows の版によっては、マイクの許可も実行ファイルごとに聞き直される（未確認）。確認が一度で済むように、インストール先の移動と実行ファイル名の変更は同じ版で出す。#442 で直したあとは、Windows のアプリは mDNS のために受信しないので、ファイアウォールの確認は出ない（`docs/spec/external-interfaces.md`）。リリースノートでは固定した項目を固定し直すことを案内する。ファイアウォールについては、前の版で確認をキャンセルしてブロックの規則ができた人への注意だけを書き、許可を選ぶ案内は入れない（#901）。
 
 ### 2.6 アプリ ID と Linux のデスクトップ連携
 

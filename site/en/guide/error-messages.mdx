@@ -1,0 +1,85 @@
+# Error messages and codes
+
+When a voice feature fails, ASTAROT shows a message, a code such as `realtime_asr_timeout`, or both. Find the message or the code in the tables below to see what to do.
+
+For a problem without a message, start from [Troubleshooting](./troubleshooting). Messages about a model file you chose yourself are also in [Use your own models](./custom-models).
+
+## Text to speech (TTS) {#tts}
+
+> **0.8.0** When a message cannot be read aloud, 0.8.0 shows one of these codes on the "Text to speech (TTS)" page of the settings. 0.9.0 and the 0.10.0 beta do not show them. In those versions, check the points in the right-hand column from the top.
+
+| Code | What happened | What to do |
+|---|---|---|
+| `http_404`, `http_503` | The server answered, but it has no speech model loaded, or it is a server for something else | Check that a speech model is set for the language. If you use an external server, check that it was started with a speech model |
+| `http_400` | The server refused the request | Check the voice name and the language. If you set a seed or an instruction the model does not support, clear it |
+| `expected_pcm`, `invalid_sample_rate` | The external server did not answer in the form ASTAROT plays | Check that its `/v1/audio/speech` returns `audio/pcm` with the correct `X-Sample-Rate` |
+| `transport_error`, `request_timeout` | ASTAROT could not connect to the server, or the answer did not finish within 30 seconds | Check that the server is running, that the port in its URL is right, and that other apps are not keeping the GPU busy. ASTAROT does not try again by itself, so send the message again |
+| `first_audio_timeout` | No sound came back within 10 seconds | Right after the server starts, wait a little and send the message again. Shorten long sentences, and close other apps that use the GPU |
+| `language_or_text_unavailable` | There is no text to read in a language a server can read | Check "Your language" and the "Translation slot" to read, and that the translation succeeded. If you run external servers for Japanese and for other languages, give each its own port |
+| `output_missing`, `output_missing_or_ambiguous`, `output_disconnected` | The output device was not found, or it was disconnected | Press "Refresh devices" and choose the output device again. ASTAROT does not switch to the default device by itself |
+| `output_stalled`, `output_drain_timeout` | The output device stopped taking the sound | On Linux, check that the virtual microphone is still connected in PipeWire. Also check which microphone is chosen in VRChat |
+
+### A message is skipped {#skipped}
+
+ASTAROT skips a message that waits more than 5 seconds for its turn, so that old lines are not read late. It also skips messages when too many are waiting. Send them more slowly, or in shorter parts.
+
+### Text still goes to the chatbox {#text-continues}
+
+Messages are still sent to VRChat's chatbox while text to speech is off or failing.
+
+## Speech recognition and realtime captions {#captions}
+
+| Code | Message | What to do |
+|---|---|---|
+| `realtime_asr_timeout` | The speech recognition server did not return a result in time. | Turn the switch off and on again. ASTAROT does not reconnect by itself. If it keeps happening, close other apps that use the GPU. In 0.8.0 you can also choose another "Inference device" |
+| `asr_capture_stream_create_failed` | The microphone could not be opened. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
+| `asr_capture_start_timeout` | No audio arrived from the microphone. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
+| `realtime_capture_failed` | Audio capture stopped. | Check whether the device was unplugged or changed, then turn the switch on again |
+| `realtime_endpoint_feedback` | The chosen device carries what ASTAROT sends to its voice output, so it would caption your own voice. | Choose another device. A cable you use for something else can be captioned |
+| `audio_devices_unavailable` | The audio devices could not be listed. | Wait a moment and try again. On Windows, check that the devices appear in Windows' own sound settings. On Linux, check that PipeWire is running in your session |
+
+ASTAROT waits up to 120 seconds for the first result after a switch turns on, because the model may still be getting ready. After that it stops when a result takes more than 15 seconds.
+
+## The bundled server and its models {#server}
+
+The server that comes with ASTAROT (speech.cpp) runs both text to speech and speech recognition.
+
+| Code | Message | What to do |
+|---|---|---|
+| `speech_server_vulkan_missing` | The Vulkan library was not found. | Install or update your GPU driver. On Linux, also install the Vulkan loader (`libvulkan1` or `vulkan-loader`). In 0.8.0 on Linux, you can choose "CPU" under "Inference device" instead |
+| `speech_server_device_failed` | The selected inference device could not run the model. | Update your GPU driver. In 0.8.0 you can also choose another "Inference device" or the CPU |
+| `speech_server_model_unreadable` | The server could not read one of its model files. | The file is damaged, incomplete or not a GGUF file. If ASTAROT downloaded it, its card says "Cannot be read": download it again there. For a file of your own, choose another file |
+| `speech_server_model_too_new` (0.9.0 and later) | A model file needs a newer version of ASTAROT. | The file is not damaged, so downloading it again does not help. Update ASTAROT under Settings → "Updater", or choose another file |
+| `speech_server_model_unsupported` (0.9.0 and later) | A model file is a kind of model this version of ASTAROT cannot use. | Choose another file. A later version of ASTAROT may run the model if it is made for speech.cpp. A file made for another program does not work in any version |
+| `speech_bundle_missing_or_invalid` | The bundled speech.cpp is missing or damaged. | Install ASTAROT again |
+
+## Voice changer (RVC) {#rvc}
+
+| Code | Message | What to do |
+|---|---|---|
+| `vc_feedback_blocked` | The input and output are the two ends of one virtual cable, which would feed the voice back into itself. | Choose your real microphone as the input |
+| `vc_capture_overrun` | Conversion could not keep up and stopped. | Set "Retrieval blend" to 0, or close other apps that use the GPU. When conversion runs on the CPU, also close apps that use a lot of the CPU |
+| `vc_block_expired` | Conversion fell too far behind and stopped. | The same as `vc_capture_overrun` |
+| `vc_cpu_too_slow` | Your PC's CPU cannot convert the voice in time, so it did not start. | Use a GPU that can convert ([What you need](../features/voice-conversion#what-you-need)) |
+
+While conversion runs, "Inputs and outputs" shows the voice changer's round trip in ms. A large number means that each piece of your voice takes long to come back.
+
+## Hearing it on your own speakers {#monitor}
+
+These concern only the monitor output, the one you listen on yourself. The voice that goes to VRChat continues.
+
+| Code | Message | What to do |
+|---|---|---|
+| `monitor_output_missing` | Monitor output not found. | Choose "Monitor output" again on the "Text to speech (TTS)" page |
+| `monitor_output_disconnected` | Monitor output disconnected. | Connect the device again, or choose another "Monitor output" |
+| `monitor_pipewire_unavailable` | Monitor output unavailable: PipeWire did not respond. | Check that PipeWire is running, then choose "Monitor output" again |
+| `monitor_feedback_blocked` | The monitor cannot use the same device as the voice output. | Choose your speakers or headphones. The virtual microphone and the speech output cannot be the monitor |
+
+## The managed virtual microphone (Linux) {#managed}
+
+| Code | Message | What to do |
+|---|---|---|
+| `managed_setup_tools_missing` | Automatic setup needs pw-loopback and systemctl. | Install the PipeWire tools. If your system does not use systemd, [set up the virtual microphone by hand](./linux-audio#manual-setup) |
+| `managed_setup_conflict` | Existing virtual microphone settings conflict. | A service or a device under the same name was not made by ASTAROT, or it was changed since. ASTAROT leaves it as it is. Remove it yourself, then set the virtual microphone up again |
+| `managed_setup_manual_config_pending` | An existing manual PipeWire configuration is not active yet. | Restart PipeWire so that it reads the file you placed, or remove the file |
+| `mute_state_unavailable`, `invalid_mute_state` | (code only) | ASTAROT could not read or write `voice_mute_state.json` in its settings folder, so it stays muted. Check the free space and the folder's permissions, press "Mute now", then press "Unmute" |

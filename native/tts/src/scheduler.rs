@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -276,17 +276,13 @@ struct State {
     ready_at: Option<Instant>,
 }
 
-struct Hooks {
-    converted_router: Option<Arc<dyn ConvertedRouter>>,
-    on_first_audio: Option<FirstAudioHook>,
-    monitor_factory: Option<MonitorFactory>,
-}
-
 struct Inner {
     audio_tap: Option<AudioTap>,
     state: Mutex<State>,
     changed: Condvar,
-    hooks: RwLock<Hooks>,
+    converted_router: Option<Arc<dyn ConvertedRouter>>,
+    on_first_audio: Option<FirstAudioHook>,
+    monitor_factory: Option<MonitorFactory>,
     provider_factory: ProviderFactory,
     warm_up: WarmUp,
     engine_factory: Option<EngineFactory>,
@@ -365,7 +361,9 @@ impl VoiceEventBus {
                     ready_at: None,
                 }),
                 changed: Condvar::new(),
-                hooks: RwLock::new(Hooks { converted_router: options.converted_router, on_first_audio: options.on_first_audio, monitor_factory: options.monitor_factory }),
+                converted_router: options.converted_router,
+                on_first_audio: options.on_first_audio,
+                monitor_factory: options.monitor_factory,
                 provider_factory: options.provider_factory,
                 warm_up: options.warm_up,
                 engine_factory: options.engine_factory,
@@ -380,20 +378,6 @@ impl VoiceEventBus {
                 on_failure: options.on_failure,
             }),
         }
-    }
-
-    /// Speech through the running voice conversion, when settings ask for it.
-    pub fn set_converted_router(&self, router: Option<Arc<dyn ConvertedRouter>>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).converted_router = router;
-    }
-
-    /// Called on the worker thread when a message becomes audible.
-    pub fn set_on_first_audio(&self, hook: Option<FirstAudioHook>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).on_first_audio = hook;
-    }
-
-    pub fn set_monitor_factory(&self, factory: Option<MonitorFactory>) {
-        self.inner.hooks.write().unwrap_or_else(|p| p.into_inner()).monitor_factory = factory;
     }
 
     pub fn settings(&self) -> Arc<VoiceSettings> {
@@ -824,7 +808,7 @@ impl RequestTimer {
 /// speech error.
 fn open_monitor(inner: &Arc<Inner>, settings: &VoiceSettings, epoch: u64) -> Option<Arc<dyn Monitor>> {
     let (device, volume) = settings.monitor_choice()?;
-    let factory = inner.hooks.read().unwrap_or_else(|p| p.into_inner()).monitor_factory.clone()?;
+    let factory = inner.monitor_factory.clone()?;
     let weak: Weak<Inner> = Arc::downgrade(inner);
     let failed: Notice = Arc::new(move |code: &str| {
         if let Some(inner) = weak.upgrade() {
@@ -1068,11 +1052,8 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
             }
         }));
     }
-    let (converted_router, on_first_audio) = {
-        let hooks = inner.hooks.read().unwrap_or_else(|p| p.into_inner());
-        (hooks.converted_router.clone(), hooks.on_first_audio.clone())
-    };
-    let converted_router = converted_router.filter(|router| convertible && settings.conversion == "on" && router.available());
+    let on_first_audio = inner.on_first_audio.clone();
+    let converted_router = inner.converted_router.clone().filter(|router| convertible && settings.conversion == "on" && router.available());
     let converted = converted_router.is_some();
     let mut first_audio = |timestamp: i64, rate: u32| -> Result<(), SpeechError> {
         *first_write = Some((timestamp, rate));

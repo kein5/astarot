@@ -927,12 +927,6 @@ impl FeatureSwitches {
         self.captions = captions.clone();
         self.readiness_known = true;
     }
-
-    /// Shows or hides a blocked switch's reason, for a screen drawn without a core.
-    #[doc(hidden)]
-    pub fn explain_for_test(&mut self, feature: Option<Feature>) {
-        self.explained = feature;
-    }
 }
 
 fn mic_on_or_pending(snap: &RealtimeSnapshot) -> bool {

@@ -55,14 +55,6 @@ pub struct AppFolders {
     pub data_dir: PathBuf,
 }
 
-/// Resolves `state_dir`, `app_dir`, and `data_dir` following the same environment variable
-/// precedence (`ASTAROT_CONFIG_DIR` / `VRCT_CONFIG_DIR`, `ASTAROT_DATA_DIR` / `VRCT_DATA_DIR`)
-/// as the Tauri app of 0.8.x had, without moving or rewriting anything. The app's start settles
-/// the folders with [`folders::settle_folders`] instead, which also carries out the moves.
-pub fn resolve_folders(executable: &Path) -> AppFolders {
-    folders::folders_in_place(executable)
-}
-
 /// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
 /// compute device enumeration (`use_libraries` + `compute_devices_for`) as the Tauri app of 0.8.x had.
 pub fn build_environment(folders: &AppFolders, version: impl Into<String>) -> Environment {

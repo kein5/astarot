@@ -1521,6 +1521,12 @@ fn route_settled(run: &Run) {
     });
 }
 
+/// Waits until every monitor opened so far has closed: none of them plays any more.
+fn monitors_closed(run: &Run) {
+    let monitors = || run.voice.played().into_iter().filter(|p| p.device.starts_with("monitor:")).map(|p| (p.closed, p.bytes.len())).collect::<Vec<_>>();
+    eventually_or("the monitor closes", || monitors().iter().all(|(closed, _)| *closed), || format!("(closed, bytes) of each: {:?}", monitors()));
+}
+
 fn start_direct(run: &Run, body: Value) -> Value {
     // The receiver stamps the generation; the UI never sends it.
     run.ui.request("/run/start_direct_voice", Some(body))
@@ -1899,10 +1905,10 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     run.ui.ok("/run/mute_voice", None);
     eventually("the gate is closed", || *gate.source_muted.lock().unwrap());
     assert_eq!(run.ui.backend.core().voice_output_routes(), (true, false));
-    // What the monitor had taken before the mute may still play out (at most 500 ms).
-    std::thread::sleep(Duration::from_millis(700));
+    monitors_closed(&run);
     let (heard, written) = (monitor_bytes(), converted());
-    eventually("the conversion goes on while muted", || converted() > written + 7680);
+    // Several blocks: a monitor that opened again would have been given some of them.
+    eventually("the conversion goes on while muted", || converted() > written + 4 * 7680);
     assert_eq!(monitor_bytes(), heard, "the monitor went on while muted");
     route_settled(&run);
     run.ui.ok("/run/resume_voice", None);
@@ -1913,9 +1919,9 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     gate.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     run.ui.ok("/run/mute_voice", None);
     eventually("the failure is reported", || run.ui.ok("/get/data/voice_route", None)["error"] == "managed_endpoint_missing_or_invalid");
-    std::thread::sleep(Duration::from_millis(700));
+    monitors_closed(&run);
     let (heard, written) = (monitor_bytes(), converted());
-    eventually("the conversion goes on", || converted() > written + 7680);
+    eventually("the conversion goes on", || converted() > written + 4 * 7680);
     assert_eq!(monitor_bytes(), heard, "the monitor went on while the gate failed");
     let state = run.ui.ok("/get/data/direct_voice_state", None);
     assert_eq!((state["requested"].clone(), state["active"].clone()), (json!(true), json!(true)));
@@ -1927,7 +1933,11 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
         state["requested"] == false && state["pending"] == false
     });
 
-    // The external route converts nothing and never touches the gate.
+    // The external route converts nothing and never touches the gate. The managed one is left once
+    // it has confirmed the mute that failed: it tries again at most once in 2 s, and leaving waits
+    // only 3 s for a confirmed mute (#1073).
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the mute", || route()["phase"] == "muted", || route().to_string());
     assert_eq!(run.settings(json!({ "routing": "external" }))["status"], 200);
     let (source_muted, direct_muted) = (*gate.source_muted.lock().unwrap(), *gate.direct_muted.lock().unwrap());
     assert_eq!(error_code(&start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))), "source_bridge_managed_required");
@@ -2000,9 +2010,10 @@ fn a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on() {
     let monitor_bytes = || run.voice.played().iter().filter(|p| p.device == monitor).map(|p| p.bytes.len()).sum::<usize>();
     assert_eq!(start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))["status"], 200);
     eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+    // Several blocks: a monitor that should be silent would have been given some of them.
     let next_conversion = || {
         let bytes = run.played_on(MANAGED_VC);
-        eventually("another converted block reaches the managed route", || run.played_on(MANAGED_VC) > bytes);
+        eventually("more converted blocks reach the managed route", || run.played_on(MANAGED_VC) > bytes + 4 * 7680);
     };
     next_conversion();
     assert_eq!(monitor_bytes(), 0, "the monitor was heard while the route was muted");
@@ -2019,7 +2030,7 @@ fn a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on() {
     run.ui.ok("/run/mute_voice", None);
     route_settled(&run);
     assert!(*gate.source_muted.lock().unwrap());
-    next_conversion();
+    monitors_closed(&run);
     let heard = monitor_bytes();
     next_conversion();
     assert_eq!(monitor_bytes(), heard, "the monitor went on while muted");

@@ -1843,11 +1843,6 @@ impl ModelDownloads {
         }
     }
 
-    /// Drains the card containers drawn in this pass for a standalone scroll area's [`ScrollAnchor`](crate::scroll_anchor::ScrollAnchor).
-    pub fn take_scroll_anchors(&mut self) -> Vec<(cpui::Response, bool)> {
-        std::mem::take(&mut self.scroll_anchors)
-    }
-
     /// Draws the list of models: each with its license and size, what its download is doing,
     /// its downloaded/in-use status, and the buttons to review, cancel or apply it.
     pub fn show(

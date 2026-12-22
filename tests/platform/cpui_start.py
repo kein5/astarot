@@ -27,7 +27,7 @@ def isolated_environment(home, **extra):
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(('ASTAROT_', 'VRCT_')) or key in ('ASTAROT_TEST_XVFB',)}
+           if not key.startswith(('ASTAROT_', 'VRCT_'))}
     env.update({key: str(value) for key, value in folders.items()})
     # The settings folder named, as docs/spec/ipc-protocol.md asks of a release build tested with
     # its own XDG folders: the app then keeps out of the single-instance check, and an ASTAROT

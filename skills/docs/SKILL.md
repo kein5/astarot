@@ -69,7 +69,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - The site is published from `main`, so a merged page reaches the users of the stable version at once. Which version a page describes was decided on 2026-12-22:
   - The pages describe the latest stable version only. The description of the next version is published when that version is released. The steps for 0.8.0 move to a page for old versions.
   - Until 0.10.0 is released, publish what is new in the 0.10.0 beta in sections marked as beta. End the heading with "(beta)" (「（ベータ）」), and say in a `> **Beta**` (`> **ベータ**`) note under it, or at the top of the page for several sections, that the stable version does not have it. Give a section that still shows 0.8.0 a `> **0.8.0**` note that says what differs in the stable version. `site/en/guide/tasks.mdx` and `site/ja/guide/tasks.mdx` show the form.
-  - After 0.10.0 is released, put the guide's changes for the next version in a pull request of their own, and merge it after the stable version is released. The table of supported environments already works this way (section 7 of the release skill).
+  - After 0.10.0 is released, put the guide's changes for the next version in a pull request of their own, and merge it after the stable version is released. The table of supported environments already works this way (section 7 of the release skill). What to do on the site when 0.10.0 is released is in "Update the user guide after publishing" in `docs/internals/release-candidates.md`.
 - To check locally, run the steps in the same order as the Pages workflow.
 
   ```sh

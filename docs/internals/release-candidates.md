@@ -56,7 +56,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
+7. After publishing, update the user guide and the support matrix, and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
@@ -131,7 +131,7 @@ To go on by hand, run "Release: verified draft" by hand on the same commit of `r
 
 This workflow accepts only successful manual builds, and checks the source repository, workflow, branch and commit, and that the branch matches the version format. For the downloaded candidates it also compares the version, the set of files, the sizes and SHA-256, and exits on any difference. It then checks the provenance of every file with `gh attestation verify`: that the signer is that platform's candidate workflow, that the commit and branch are the draft's, and that the files were built on a GitHub runner. If any of these cannot be confirmed, it makes no draft. It does not run any downloaded code.
 
-It makes a draft for `v<version>`. If a tag with that name already exists, it stops, even when the target commit is the same; choose a new version. A failed tag lookup stops it too, and it never overwrites an existing release or publishes on its own. For a stable release, the draft's description is made from this version's section of `CHANGELOG.md` (without the section, no draft is made). For a beta, it is made from the commits since the previous tag. The automation goes as far as making the draft and does not publish. Before publishing, check that the draft's tag name is `v<version>` and that its target commit is the commit the candidates were built from (steps in [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing)). Publishing creates that tag, and a release tag cannot be moved afterwards. For a beta, put the notes directly in the draft. For a stable release or patch, replace the body with the notes in `docs/release-notes/<version>.md` (the format from 0.5.0 is in [release notes format](../release-notes/README.md)). For both channels, check installing on Windows, updating from an older version and uninstalling before you publish. A successful build alone does not confirm that TTS and RVC work on a real Windows PC. The steps for that check are in [Using the voice features on Windows](local-setup-windows.md).
+It makes a draft for `v<version>`. If a tag with that name already exists, it stops, even when the target commit is the same; choose a new version. A failed tag lookup stops it too, and it never overwrites an existing release or publishes on its own. For a stable release, the draft's description is made from this version's section of `CHANGELOG.md` (without the section, no draft is made). For a beta, it is made from the commits since the previous tag. The automation goes as far as making the draft and does not publish. Before publishing, check that the draft's tag name is `v<version>` and that its target commit is the commit the candidates were built from (steps in [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing)). Publishing creates that tag, and a release tag cannot be moved afterwards. For a beta, put the notes directly in the draft. For a stable release or patch, replace the body with the notes in `docs/release-notes/<version>.md` (the format from 0.5.0 is in [release notes format](../release-notes/README.md)). For both channels, check installing on Windows, updating from an older version and uninstalling before you publish. A successful build alone does not confirm that TTS and RVC work on a real Windows PC. The steps for that check are in [Windows audio route](../../site/en/guide/windows-audio.md), [Text to speech](../../site/en/features/tts.mdx) and [Voice changer](../../site/en/features/voice-conversion.mdx).
 
 The Windows setup is copied to `ASTAROT_setup.exe` when the candidate is built. Keep the name `ASTAROT.zip`, which the installer downloads, unchanged as well. In-app updates use [the installer, AppImage and tar.gz](#updater-signatures-and-latestjson).
 
@@ -214,7 +214,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## Check on a Linux desktop before publishing
 
-The candidate build checks automatically that the AppImage starts and draws its window, and up to 0.8.x that the Tauri app's settings screen can be used. Tests that use VRChat need VRChat and the OCR models, so CI does not run them. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
+The candidate build checks automatically that the AppImage starts and draws its window. No test in this repository connects the app to VRChat. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
 
 ```bash
 # Download the draft's AppImage and check its SHA-256
@@ -225,7 +225,7 @@ cd <repository>
 
 ```
 
-From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs CPUI tests on Xvfb by default. Only `--legacy-tauri` uses the old WebDriver groups. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
+From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` runs its tests on Xvfb. For the real desktop check, run the following test on X11 or XWayland to confirm that the draft AppImage starts and draws its window.
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -233,21 +233,14 @@ ASTAROT_TEST_APPIMAGE=<absolute path of the AppImage> ASTAROT_TEST_APPIMAGE_FUSE
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-The text and the table below describe `tools/native_acceptance.py` with the Tauri app up to 0.8.x.
-
-`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. The tests open the real app on screen. Give the location of `tauri-driver` 2.1.0 with `--driver` or `ASTAROT_TEST_DRIVER`.
+`tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. A group that skips a test fails. Both groups need `xvfb-run`, xauth, xdotool and ImageMagick; the [E2E skill](../../skills/e2e/SKILL.md) has the setup and the commands.
 
 | Group | What it checks | What it needs |
 |---|---|---|
-| `appimage` | Starting through FUSE and by extraction, drawing, shutdown, using the settings screen | AppImage |
-| `ui` | The main screen and the settings screen (display scale 100% and 150%). Unmuting the managed route turns the screen to "Voice enabled (confirmed)", and after a restart the route is muted again (#838) | `xwininfo` (for the test of the desktop subtitle window; the `xorg-xwininfo` package on CachyOS and Arch Linux, `x11-utils` on Ubuntu and Debian), the gate helper built with `python tools/build_voice_gate.py` (for the managed route test) |
-| `vrchat` | A sentence typed in the app appears in a real VRChat chatbox bubble and can be read back with chat reading | `--vrchat`, the OCR models |
-| `vrchat-voice` | One typed sentence appears in a real VRChat bubble and is heard exactly once through the managed virtual microphone. Mute stops only the voice, and after the app exits the microphone is silent (#746) | `--vrchat`, the OCR models, a prepared managed route, `pw-record` |
-| `quick_chat` | The Quick Chat hotkey brings up the input window above a fullscreen window and gives it focus without bringing back the main window. The text being written is kept and goes once each to translation, OSC and text to speech. Actions from other windows are refused. On Wayland, it shows that the shortcut is registered through the desktop portal, and the button opens the window | KDE (X11 or XWayland), `xdotool` and `xprop`, `python3` with GTK. The one Wayland case runs only with a development build on a Wayland desktop |
+| `appimage` | Starting through FUSE and by extraction, and drawing the main window | AppImage |
+| `ui` | Changing the theme in a 640 × 480 settings window and finding the choice after a restart | Tesseract with English data, `python-xlib` |
 
-`--vrchat` starts two VRChat clients in the chatbox lab, in a private instance that exists only on the PC running the tests, runs the round-trip tests and then exits. The VRChat account is the one already signed in on that PC.
-
-Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
+Up to 0.5 there were also the groups `voice`, `tts-model`, `asr`, `downloads`, `rvc`, `seed-vc`, `vrchat-voice` and `vr-ui`, and `--fetch-models` and `--fetch-runtimes` to download models and runtimes. They used parts of the Python backend (the PipeWire gate, the TTS calls, recording, and the download and setup machinery) to play and listen to the app's audio through a test-only PipeWire graph, so 0.6.0 removed them together with the backend (#285). `vrchat-voice` was rebuilt so that the core drives the route (#746). The groups of the Tauri app (`vrchat`, `vrchat-voice`, `quick_chat` and the WebDriver tests in `appimage` and `ui`) were removed when 0.8.x stopped being maintained (2026-12-22). There are now no tests that check TTS quality, speech recognition or RVC on a real PC. TTS and latency can be measured with the core's examples (`native/core/examples/live_speech.rs`, `pipeline_latency.rs`).
 
 The following baseline from #516 applies alongside the [checks for changed areas](#decide-whether-to-publish).
 
@@ -257,7 +250,7 @@ The following baseline from #516 applies alongside the [checks for changed areas
 
 Write which tests you ran and which you did not under `## 🐞 Known issues` in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
 
-If a control could not be operated, look at `blocked-<action>.json` in the test output folder. It records what was covering the control and which dialogs were open.
+If the `ui` group fails, look at the last screenshot of each step in `ui/tmp/` in the output folder.
 
 ## Check the beta period's telemetry before publishing
 
@@ -349,6 +342,34 @@ After publishing, check these four points.
    ```
 
    Check that `want` and `published` are equal and that `missing` and `extra` are empty. If the count differs from the previous version, check whether added or removed release files (dropped or renamed ones) explain it. If the draft step changes how the assets are put together, update this expression too.
+
+## Update the user guide after publishing
+
+The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). What the next version adds is marked as beta, or waits in a PR of its own, until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
+
+After each merge, check that "Publish: user documentation" succeeded, and open the changed pages on the site in both languages.
+
+### Site work for 0.10.0
+
+The guide has beta marks and steps for 0.8.0 until 0.10.0 is published. Do the three items below when 0.10.0 is released, and remove this list in the last of their PRs. The README has a list of its own for 0.10.0, R-1 to R-5 (#2583).
+
+| No. | What to do | How |
+|---|---|---|
+| S-1 | Remove the beta marks from the sections about 0.10.0 | Remove "(beta)" and 「（ベータ）」 from the headings, and the `> **Beta**` and `> **ベータ**` notes. Rewrite each section as a description of the stable version. The sections were written for the betas, so compare them with 0.10.0 itself, and drop sentences that only say 0.9.0 does not have the feature. Update the stable version named on the top page (`releaseNote` in `site/en/index.md` and `site/ja/index.md`), and the tests in `site/theme/guide.test.mjs` that look for the marks. |
+| S-2 | Move the steps for 0.8.0 to a page for old versions | Create the page in both languages and add it to `sidebarGroups` in `site/rspress.config.ts`; there is no such page yet. Move the sections that have a `> **0.8.0**` note or a heading ending in "(0.8.0)", and those under "The steps and screenshots below are for 0.8.0 unless marked otherwise." Leave the steps for 0.10.0 on the original page, with a link to the old ones where a reader of 0.8.0 needs it. Correct the links to headings that moved. |
+| S-3 | Merge the site PRs that waited for the release | List the open PRs that touch `site/` with the command below, and pick those whose description says they wait for 0.10.0. Bring `main` into each one, wait for CI and merge it. Where they touch the same pages as S-1 and S-2, merge them first, so that S-1 also covers the text they add. |
+
+To find what S-1 and S-2 have to change, search for the version numbers and the word "beta". The update channel "Beta" also matches, and stays.
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+The 44 screenshots in `site/public/screenshots/` show the screens of 0.8.0 or earlier. Retake them for 0.10.0 along with S-1 (#2579).
 
 ## Update the support matrix after publishing
 
@@ -448,7 +469,7 @@ If the replacement fails, the added items are moved to `.upd\discard` and the ol
 
 When migrating from WiX, the old uninstaller runs after verification and unpacking. When updating an older NSIS installation in the same location, the old uninstaller does not run. When moving to another location, the old version is removed after the new version is in place, and the registry is updated after that. A failure to remove the old version is treated as a warning. The marker that the file replacement has completed is removed before the old version in the other location is removed and before the registry is updated. This is so that, even if the marker cannot be removed, the installer stops in a state where the old version can be restored.
 
-If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
+If "Delete the application data" is chosen when uninstalling, the following app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, `plugins` (the plugins' list, `consent.json` and the app's copies), `mic-caption-worker.json`, `graph-view-state.json`, `updates`, the logs and `weights`. The reference list, with what stays, is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
 
 The regression tests run in [installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml), on manual runs and on PRs that change NSIS, the test scripts or the workflow itself. Only inside the Windows job's checkout, the download source is rewritten to a local HTTP server, and the real NSIS installer downloads and unpacks a light dummy payload. The silent tests check file replacement on success and that user data is kept, installation into a folder whose name has characters outside the ANSI code page, matching paths and hashes on each failure, rollback, recovery from an interruption, and switching to a single connection when a Range request fails. They also start a second installer while the first is stopped partway through its download, and check that the second exits with exit code 2 without changing the install location, the registry or `%TEMP%` and without network access, and that the first then succeeds. Every run checks that the downloaded files are in the per-run folder and do not remain afterwards, and that other files with the same names in `%TEMP%` are left unchanged. To check only the real tar without building an installer, use `python tests/installer/windows_update_scenarios.py --mode tar`. The GUI's default selection, and that a second installer with a window shows a message and exits with exit code 2, are checked in a separate step that uses pywinauto. This is not a test of real audio processing or of the release payload.
 
@@ -520,7 +541,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
+7. 公開後に利用者ガイドと対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
@@ -595,7 +616,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 この処理は成功した手動ビルドだけを受け付け、元のリポジトリ、ワークフロー、ブランチ、コミット、ブランチと版の形式の対応を確認します。取得した候補についても版・ファイル集合・容量・SHA-256を照合し、差異があれば終了します。続けて全ファイルの来歴を`gh attestation verify`で確かめます。署名したのがそのプラットフォームの候補のワークフローであること、コミットとブランチが下書きのものと同じこと、GitHubのランナーで作ったことです。1つでも確かめられなければ下書きを作りません。ダウンロードしたコードは実行しません。
 
-作成するのは`v<version>`の下書きです。既存の同名タグがある場合は、対象コミットが同じでも停止します。新しい版を選んでください。タグ照会の失敗も続行せず、既存リリースの上書きや自動公開は行いません。下書きの説明は、正式版なら`CHANGELOG.md`のこの版の節から作ります（節がなければ下書きを作りません）。ベータ版なら前のタグからのコミットから作ります。自動の処理は下書きを作るところまでで、公開はしません。公開する前に、下書きのタグ名が`v<version>`であることと、対象のコミットが候補を作ったコミットであることを確かめます（手順は[公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)）。公開するとそのタグができ、リリースのタグはあとから動かせません。ベータ版は下書きに直接ノートを書きます。正式版とパッチ版は本文を`docs/release-notes/<version>.md`のノート（0.5.0からの書式は[リリースノートの書式](../release-notes/README.md)）に差し替えます。どちらのチャンネルでもWindowsのインストール・旧版からの更新・アンインストールを確認してから公開してください。ビルド成功だけではWindowsのTTS/RVC実機動作まで確認したことになりません。確認の手順は[Windowsの音声機能](local-setup-windows.md)にあります。
+作成するのは`v<version>`の下書きです。既存の同名タグがある場合は、対象コミットが同じでも停止します。新しい版を選んでください。タグ照会の失敗も続行せず、既存リリースの上書きや自動公開は行いません。下書きの説明は、正式版なら`CHANGELOG.md`のこの版の節から作ります（節がなければ下書きを作りません）。ベータ版なら前のタグからのコミットから作ります。自動の処理は下書きを作るところまでで、公開はしません。公開する前に、下書きのタグ名が`v<version>`であることと、対象のコミットが候補を作ったコミットであることを確かめます（手順は[公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)）。公開するとそのタグができ、リリースのタグはあとから動かせません。ベータ版は下書きに直接ノートを書きます。正式版とパッチ版は本文を`docs/release-notes/<version>.md`のノート（0.5.0からの書式は[リリースノートの書式](../release-notes/README.md)）に差し替えます。どちらのチャンネルでもWindowsのインストール・旧版からの更新・アンインストールを確認してから公開してください。ビルド成功だけではWindowsのTTS/RVC実機動作まで確認したことになりません。確認の手順は[Windowsの音声経路](../../site/ja/guide/windows-audio.md)、[テキスト読み上げ](../../site/ja/features/tts.mdx)、[ボイスチェンジャー](../../site/ja/features/voice-conversion.mdx)にあります。
 
 Windowsのsetupは、候補を作る際に`ASTAROT_setup.exe`へコピーします。インストーラーが取得する`ASTAROT.zip`の名前も維持してください。アプリ内の更新には[インストーラー、AppImage、tar.gz](#updaterの署名とlatestjson)を使います。
 
@@ -678,7 +699,7 @@ $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 
 ## 公開前にLinuxのデスクトップで確かめる
 
-候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。0.8.xまでは、Tauriのアプリの設定画面の操作も確かめていました。VRChatを使う試験はVRChatとOCRのモデルが要るので、CIでは実行しません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
+候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。アプリをVRChatにつなぐ試験は、このリポジトリにありません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
 
 ```bash
 # 下書きのAppImageを取得し、SHA-256を確かめる
@@ -689,7 +710,7 @@ cd <リポジトリ>
 
 ```
 
-0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は既定でCPUIの試験をXvfb上で実行します。旧版のWebDriverを使う試験は`--legacy-tauri`を指定したときだけ実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
+0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は試験をXvfb上で実行します。実機では下の試験をX11かXWaylandで実行し、下書きのAppImageが起動してウィンドウを描くことを確かめます。
 
 ```bash
 python tools/dev.py setup --scope headless
@@ -697,21 +718,14 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
   /usr/bin/python3 tools/display_power_guard.py -- build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
 ```
 
-下の説明と表は、0.8.xまでのTauriのアプリでの`tools/native_acceptance.py`のことです。
-
-`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験は実際のアプリを画面に開きます。`tauri-driver` 2.1.0の場所は`--driver`か`ASTAROT_TEST_DRIVER`で指定します。
+`tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験をスキップしたグループは失敗になります。どちらのグループにも`xvfb-run`、xauth、xdotool、ImageMagickが要ります。準備とコマンドは[e2eスキル](../../skills/e2e/SKILL.md)にあります。
 
 | グループ | 確かめること | 要るもの |
 |---|---|---|
-| `appimage` | FUSEと展開の両方式での起動、描画、終了、設定画面の操作 | AppImage |
-| `ui` | 基本画面と設定画面（表示倍率100%と150%）。管理対象の経路のミュートを解除すると画面が「Voice enabled (confirmed)」になり、再起動のあとはミュートに戻ること（#838） | `xwininfo`（デスクトップの字幕の窓の試験。CachyOSとArch Linuxでは `xorg-xwininfo`、UbuntuとDebianでは `x11-utils` のパッケージ）、`python tools/build_voice_gate.py`で組んだゲートの補助（管理対象の経路の試験） |
-| `vrchat` | アプリで入力した文が実際のVRChatの吹き出しに出て、チャット読み取りで読み戻せること | `--vrchat`、OCRのモデル |
-| `vrchat-voice` | 入力した1つの文が、実際のVRChatの吹き出しに出て、管理対象の仮想マイクで1回だけ聞こえること。ミュートで声だけが止まり、アプリを終了したあとはマイクが無音になること（#746） | `--vrchat`、OCRのモデル、準備済みの管理対象の経路、`pw-record` |
-| `quick_chat` | Quick Chatのショートカットで、入力の窓が全画面の窓の上に出てフォーカスを取り、メインの窓を戻さないこと。下書きを保ち、翻訳、OSC、読み上げへ1回ずつ流れること。ほかの窓からの操作を断ること。Waylandではショートカットをデスクトップのポータルで登録すると示し、ボタンで開けること | KDE（X11かXWayland）、`xdotool`と`xprop`、GTKの入った`python3`。Waylandの1件は、Waylandのデスクトップで開発用のビルドを使うときだけ流れる |
+| `appimage` | FUSEと展開の両方式での起動と、メインウィンドウの描画 | AppImage |
+| `ui` | 640×480の設定ウィンドウでテーマを変え、起動し直したあとも選択が残ること | 英語のデータを入れたTesseract、`python-xlib` |
 
-`--vrchat`は、チャットボックスのラボのVRChatを2つ、このPCの中だけの非公開のインスタンスで起動し、往復の試験を流してから終了します。VRChatのアカウントは、このPCでサインイン済みのものです。
-
-0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
+0.5までは、ほかに`voice`、`tts-model`、`asr`、`downloads`、`rvc`、`seed-vc`、`vrchat-voice`、`vr-ui`のグループと、モデルと実行環境を取得する`--fetch-models`、`--fetch-runtimes`がありました。これらは試験専用のPipeWireグラフでアプリの音声を流したり聞いたりするのに、Pythonのバックエンドの部品（PipeWireのゲート、読み上げの呼び出し、録音、取得と準備の仕組み）を使っていたので、0.6.0でバックエンドと一緒に消しました（#285）。`vrchat-voice`は、中核が経路を動かす形で作り直しました（#746）。Tauriのアプリのグループ（`vrchat`、`vrchat-voice`、`quick_chat`と、`appimage`と`ui`のWebDriverの試験）は、0.8.xの保守を終えたときに消しました（2026-12-22）。読み上げの品質、音声認識、RVCを実機で確かめる試験は、今はありません。読み上げと遅延は、中核の例（`native/core/examples/live_speech.rs`、`pipeline_latency.rs`）で測れます。
 
 [#516で決めた範囲](https://github.com/kein5/astarot/issues/516)に加えて、[変更した領域](#公開の条件)を確かめます。
 
@@ -721,7 +735,7 @@ ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 AST
 
 実行した試験と実行しなかった試験を、リリースノートの`## 🐞 Known issues`に書いてください。結果は、版、ディストリビューション、デスクトップ環境、配布形式と一緒に控えます。公開したあと、[対応環境の表と検証の記録](#公開したあとに対応環境の表を更新する)に足します。
 
-操作できなかった部品があるときは、試験の出力先の`blocked-<操作>.json`を見てください。何が覆っていたかと、開いていたダイアログを記録してあります。
+`ui`のグループが失敗したときは、出力先の`ui/tmp/`にある各段階の最後の画面を見てください。
 
 ## 公開前にベータ期間のテレメトリを確かめる
 
@@ -813,6 +827,34 @@ gh api repos/{owner}/{repo}/releases/<id> \
    ```
 
    `want`と`published`が同じで、`missing`と`extra`が空であることを確かめます。前の版と件数が違うときは、配布物の増減（なくした配布物、名前を変えた配布物）で説明がつくかを確かめます。下書きを作る手順が資産の組み方を変えたら、この式も直します。
+
+## 公開したあとに利用者ガイドを更新する
+
+利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、その版を公開するまで、ベータの印を付けた節に書くか、別のPRに分けて待たせます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
+
+マージするたびに「Publish: user documentation」が成功したことを確かめ、変えたページをサイトで日英とも開いて確かめます。
+
+### 0.10.0の公開に合わせるサイトの作業
+
+0.10.0を公開するまで、ガイドにはベータの印と0.8.0の手順が残っています。0.10.0を公開したら下の3つを済ませ、最後のPRでこの一覧も消します。READMEで0.10.0に合わせて直す項目は、別の一覧のR-1からR-5にあります（#2583）。
+
+| 番号 | すること | 進め方 |
+|---|---|---|
+| S-1 | 0.10.0の節からベータの印を外す | 見出しの"(beta)"と「（ベータ）」、`> **Beta**`と`> **ベータ**`の断りを外します。節の文章は、正式版の説明として整えます。どの節もベータ版に合わせて書いたものなので、公開した0.10.0と見比べ、0.9.0にはないと断るだけの文は消します。トップページで正式版として挙げている版（`site/en/index.md`と`site/ja/index.md`の`releaseNote`）と、印を探す`site/theme/guide.test.mjs`の試験も直します。 |
+| S-2 | 0.8.0の手順を古い版のページへ移す | 古い版のページはまだないので、日英で作り、`site/rspress.config.ts`の`sidebarGroups`に足します。移すのは、`> **0.8.0**`の断りがある節、見出しが「（0.8.0）」で終わる節、「以下の手順と画面は、版の指定がなければ0.8.0のものです。」の下にある節です。元のページには0.10.0の手順を残し、0.8.0の利用者が必要とする所には古い版のページへのリンクを置きます。移した見出しへのリンクも直します。 |
+| S-3 | 公開まで待たせたサイトのPRをマージする | 下のコマンドで`site/`を変える開いているPRを一覧にし、0.10.0の公開を待つと本文に書いてあるものを選びます。それぞれに`main`を取り込み、CIを待ってからマージします。S-1やS-2と同じページを変えるPRは先にマージし、そのPRで足した文章もS-1で整えます。 |
+
+S-1とS-2で直す所は、版の番号と「ベータ」で検索して探します。更新チャンネルの「ベータ」も結果に出ますが、これは残します。
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+`site/public/screenshots/`の画像44枚には、0.8.0以前の画面が写っています。S-1と一緒に0.10.0で撮り直します（#2579）。
 
 ## 公開したあとに対応環境の表を更新する
 
@@ -912,7 +954,7 @@ tarは引数をANSIコードページで受け取るので、ユーザー名な�
 
 WiXからの移行では検証・展開の後に旧アンインストーラーを実行します。NSISの旧版と同じ場所に更新する場合、旧アンインストーラーは実行しません。別の場所への移行では、新版の配置が成功してから旧版を削除し、その後にレジストリを更新します。旧版の削除失敗は警告として扱います。ファイルの置き換えが完了したマーカーは、別の場所の旧版削除やレジストリ更新より前に消します。マーカーを消せない場合でも、旧版を戻せる状態で停止するためです。
 
-アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータをすべて消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、ログ、`weights`が当たり、一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
+アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータのうち、次のものを消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、`plugins`（プラグインの一覧、`consent.json`、アプリが作ったコピー）、`mic-caption-worker.json`、`graph-view-state.json`、`updates`、ログ、`weights`が当たり、残すものも含めた一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
 
 回帰試験は[installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml)で実行します。手動実行と、NSIS・試験スクリプト・同ワークフローを変更するPRが対象です。Windowsジョブのcheckout内だけで取得先をローカルHTTPサーバーに書き換え、軽いダミーのペイロードを実際のNSISインストーラーで取得・展開します。サイレント試験では成功時のファイル置き換えと利用者データの保持、ANSIコードページの外の文字を含むフォルダーへのインストール、各失敗時のパス・ハッシュの一致、ロールバック、中断からの復旧、Range失敗時の単一接続への切り替えを調べます。取得の途中で止めたインストーラーがある間に2つ目を起動し、2つ目が終了コード2で終わってインストール先、レジストリ、`%TEMP%`を変えず、通信もしないこと、1つ目がそのまま成功することも調べます。どの実行でも、取得したファイルが実行ごとのフォルダーにあり、終わったあとに残らないこと、`%TEMP%`にある同じ名前のほかのファイルを変えないことを確かめます。インストーラーを作らずに実際のtarだけを確かめるときは、`python tests/installer/windows_update_scenarios.py --mode tar`を使います。GUIの既定選択と、画面のある2つ目のインストーラーがメッセージを出して終了コード2で終わることは、pywinautoを使う別ステップで確認します。これは実際の音声処理や配布用ペイロードの動作試験ではありません。
 

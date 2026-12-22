@@ -650,15 +650,6 @@ impl Core {
         result.map(|_| ())
     }
 
-    /// Shows a sent, received or read message on the logs that are on (the message pipeline's
-    /// `small_overlay` and `large_overlay` sinks). `current` says whether the message is still
-    /// wanted (it turns false when the pipeline was cancelled). Returns when it was shown or
-    /// dropped; a large log not shown keeps the message out of its history.
-    #[allow(dead_code)]
-    pub(crate) fn show_overlay_message(&self, message: &OverlayMessage, current: &dyn Fn() -> bool) {
-        let _ = self.show_overlay_logs(message, true, true, current);
-    }
-
     /// One log's sink of the message pipeline (`small_overlay` or `large_overlay` in
     /// `_processMessage`): the pipeline decides per log whether the message goes there. `Err`
     /// when the picture could not be made or shown (the sink raised in Python), so that the

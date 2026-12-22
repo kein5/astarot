@@ -151,7 +151,7 @@ ASTAROTはご自身が求めた場合を除き、ネットワーク上のほか�
 
 ### Windowsでの音声認識と翻訳
 
-2026年12月13日に測定しました。使ったのはCore i7-1255UとGeForce RTX 3060 Tiを搭載したWindows 11のPC1台です。上下のグラフで目盛りの幅が異なります。
+2026年12月13日に測定しました。使ったのはCore i7-1255UとGeForce RTX 3060 Tiを搭載したWindows 11のPC1台です。上下のグラフで目盛りの幅が異なります。各アプリの版と条件は[測定の記録](../records/readme-performance-2026-12-13.md#readme-のグラフのもとになった計測2026-12-13日本語版)にあります。
 
 ![ウォームアップ後の1発話あたりの認識時間の中央値（ASTAROT 93.8 ms、TTS Voice Wizard 100.2 ms、VRCS 110.4 ms、VRCT 1,244.3 ms）と1文あたりの日英翻訳時間の中央値（ASTAROT 366.5 ms、VRCT 685.7 ms）。](images/speech-translation-ja.svg)
 
@@ -163,7 +163,7 @@ ASTAROTはご自身が求めた場合を除き、ネットワーク上のほか�
 
 ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTの0.9.0はCPUIを使っています。
 
-2026年12月13日に、同じLinux PC（Wayland）で8種類の試作を測定しました。CPUIとTauriはほかの6種類とは別の時間帯に測定し、PCの負荷も異なりました。そのため、CPUIとTauriの結果はほかの6種類の結果と直接比較できません。
+2026年12月13日に、同じLinux PC（Wayland）で8種類の試作を測定しました。CPUIとTauriはほかの6種類とは別の時間帯に測定し、PCの負荷も異なりました。そのため、CPUIとTauriの結果はほかの6種類の結果と直接比較できません。値の範囲と測り方は[測定の記録](../records/readme-performance-2026-12-13.md#linux-での画面の試作)にあります。
 
 ![初回描画までの時間と待機時のPSS · CPUI 0.3.0 (16.5 ms, 20.8 MiB) · Slint 1.19.1 (93.7 ms, 113.3 MiB) · egui 0.37.0 (163.7 ms, 159.6 MiB) · iced 0.14.0 (169.2 ms, 156.1 MiB) · GPUI 0.2.2 (173.2 ms, 210.0 MiB) · zgui 0.1.0 (177.2 ms, 162.3 MiB) · Tauri 2.13.0 (301.1 ms, 336.6 MiB) · NativeShell 0.1.12 (770.6 ms, 192.7 MiB)](images/prototypes-ja.svg)
 
