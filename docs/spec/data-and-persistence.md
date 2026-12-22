@@ -515,6 +515,23 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. The `astarot-routes-1` export carries neither positions nor widths. Reading a width never changes a route.
 
+A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. Every value is part of the workflow and follows its edits, saving and undo. The translation switch belongs to a route. The device, the language preset, the voice, the pitch and the retrieval blend belong to the node, which holds them in its `settings` in schema 3:
+
+| Key | Node | Value |
+|---|---|---|
+| `device` | `core.mic`, `core.speaker` | `{"auto": true}` for the default device of the OS, or `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `device` | `core.output` | `{"id": "...", "name": "..."}` |
+| `languagePreset` | `core.translate` | `"1"`, `"2"` or `"3"`: a language preset of the workflow, with its languages and its translator |
+| `voice` | `core.tts`, `core.tts.irodori` | A name of up to 128 characters. `none` reads without a reference recording |
+| `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
+| `indexRate` | `core.rvc` | A number from 0 to 1 |
+
+A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. The `astarot-routes-1` export carries none.
+
+Applying a workflow puts its nodes' values over the common ones while it is applied, and does not write them to `config.json`. The pages of Common settings then name the items that the workflow takes from its nodes. One microphone, one listening capture, one voice, one conversion and one output run at a time. When several nodes of a kind are on, the core takes the settings of one: a node with connected wires goes before one without, and then the node placed first. The others show whose settings run. The device of a `core.output` node waits while the voice route is the managed one.
+
+The translations do not share one preset. A message takes the languages and the translator of the translation its input goes through, for each of the four inputs (`core.mic`, `core.chat`, `core.speaker`, `core.ocr`). One translation serves an input. When several are on and connected to it, the core takes one that leads to an output before one that does not, and then the one placed first. An input without a translation uses the workflow's preset. While a saved workflow is applied, speech recognition listens for the languages of the same preset: your languages for the microphone, the other person's for listening. A workflow can be applied only while every preset it uses has the translator it was saved with.
+
 In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
@@ -543,6 +560,10 @@ In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfi
 | `secrets.json` | The same folder as `config.json` | API keys ([Where API keys are stored](#where-api-keys-are-stored)). Encrypted on Windows, permissions 0600 on Linux |
 | `exports/` | The same folder as `config.json` | Term dictionaries the user exported (`vocabulary-YYYYMMDD-HHMMSS.txt`, [Exporting to and importing from a file](#exporting-to-and-importing-from-a-file)). The app does not read them |
 | `saved_phrases/` | The same folder as `config.json` | The saved phrases' audio (#1746): a copy of each WAV file the user chose for a slot, as 16-bit PCM at the file's own rate and channels, and each phrase's recorded voice, named as `SAVED_PHRASES` names them. Written to a `.part` file first and then renamed. After each change of a slot's audio, the files of such names that no slot names are deleted; nothing else in the folder is touched. The app reads only the files the slots name |
+| `plugins/` | The same folder as `config.json` | The plugins registered for the node graph. `registry.json` lists them, and `consent.json` records what the user allowed each of them. Each plugin has a folder named by its installation ID, with the app's copy of the program (`plugin.exe`) and the folder it runs in (`work/`). The lock and the temporary files of a save in `plugins/` are named as those of `config.json` are. Removing a plugin in the app deletes its folder. The folder the user registered it from is not changed |
+| `mic-caption-worker.json` | The same folder as `config.json` | Whether the user allows the microphone captions to run in a separate process, and for which server and model ([Speech recognition server](#speech-recognition-server)). When the file is not valid JSON and the user decides again, its earlier content is kept in `mic-caption-worker.json.unreadable-*` |
+| `graph-view-state.json` | The same folder as `config.json` | How the user last saw the node graph: the ID of the workflow opened last, the zoom and position in each workflow, and whether the wheel zooms and the flow animation is on. Written to `graph-view-state.json.tmp-<process ID>` first and then renamed. When it cannot be read, the app starts with the defaults |
+| `updates/` | The same folder as `config.json` | An update the app fetched, in a folder for each run (`run-<process ID>-<number>/`). A later start deletes the folders of the runs that ended and keeps `updates/` itself |
 | `storage_migration.json` | The settings folder and the data folder of the Linux release builds (from 0.6.0) | The record of whether the folder was newly created or moved from `vrct-vox` ([Moving the storage folders on Linux](#moving-the-storage-folders-on-linux)) |
 | `config.json.before-migration-storage` | The same folder as `config.json` | The `config.json` before paths were rewritten, when the Linux storage folders were moved and at the first startup after the Windows installer moved the install folder (without the API keys; permissions 0600 on Linux). The app does not read it |
 | `installer_moved_from.txt` | The Windows install folder (from 0.7.0) | The path of the old install folder (UTF-16 with a byte order mark), placed when the installer moves the install folder. The app rewrites the paths at the next startup and deletes the file ([Moving the install folder on Windows](#moving-the-install-folder-on-windows)) |
@@ -560,6 +581,10 @@ On Windows, the folder that holds `config.json` is the install folder, so the it
 - API keys: the keys of this folder in Credential Manager ([Where API keys are stored](#where-api-keys-are-stored)), `secrets.json`, `secrets.json.*`
 - `user_models.json`, `transcription_catalog.json`, `translation_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, and the temporary files from writes of each of them that stopped midway
 - `downloaded_models/`, `vc_runtimes/`, `logs/`, `weights/`, and `saved_phrases/`, the copies of the saved phrases' audio the app made (#1746; the files the user chose stay where they are)
+- `plugins/`: the list of the plugins, the record of what the user allowed them (`consent.json`), and the app's copies with the folders they run in. The folders the user registered them from stay. If a plugin left a link or a junction in its folder, the uninstaller deletes the link and not what it leads to
+- `mic-caption-worker.json`, the record of whether the user allows the microphone captions in a separate process, and `mic-caption-worker.json.*` (`unreadable-*`)
+- `graph-view-state.json`, how the user last saw the node graph, and `graph-view-state.json.*` (the temporary file from a save that stopped midway)
+- `updates/`: the updates the app fetched. If `updates/` or a folder in it is a link or a junction, the uninstaller deletes the link and not what it leads to
 - The logs that the Python backend up to 0.5 wrote next to the app (`process.log`, `error.log`, `crash_trace.log`, `freeze_trace.log`, `startup_timing.log`)
 - WebView2 data left by versions through 0.8.x (the folders of the app ID in `%APPDATA%` and `%LOCALAPPDATA%`)
 
@@ -1142,6 +1167,23 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 
 形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。共有用の `astarot-routes-1` に座標と幅は入りません。幅を読み込んでも経路は変わりません。
 
+ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。どの値もワークフローの一部で、編集、保存、取り消しもワークフローに従います。翻訳のスイッチは経路の設定です。デバイス、言語プリセット、声、ピッチ、検索結果の混合率はノードの設定で、スキーマ3のノードの `settings` に入ります。
+
+| キー | ノード | 値 |
+|---|---|---|
+| `device` | `core.mic`、`core.speaker` | OSの既定のデバイスなら `{"auto": true}`、選んだデバイスなら `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `device` | `core.output` | `{"id": "...", "name": "..."}` |
+| `languagePreset` | `core.translate` | `"1"`、`"2"`、`"3"`。ワークフローの言語プリセットの番号で、言語と翻訳エンジンが決まる |
+| `voice` | `core.tts`、`core.tts.irodori` | 128文字までの名前。`none` は参照音声なし |
+| `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
+| `indexRate` | `core.rvc` | 0〜1の数 |
+
+キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。`astarot-routes-1` の書き出しには含めません。
+
+ワークフローを適用すると、適用中だけノードの値が共通の値より優先されます。`config.json` には書きません。そのあいだ「共通設定」のページは、ワークフローがノードから取る項目の名前を示します。同時に動くのは、マイク、聞き取り、声、声の変換、出力がそれぞれ1つです。同じ種類のノードがいくつもオンのとき、中核は1つの設定を使います。線がつながっているノードを優先し、次に先に置いたノードを選びます。ほかのノードには、どのノードの設定が使われるかを表示します。音声経路が管理対象の仮想マイクのとき、`core.output` のデバイスは使いません。
+
+言語プリセットは翻訳のノードごとに使い分けます。メッセージは、4つの入力（`core.mic`、`core.chat`、`core.speaker`、`core.ocr`）ごとに、その入力が通る翻訳のノードの言語と翻訳エンジンを使います。1つの入力に使う翻訳のノードは1つです。オンのノードがいくつもつながっているときは、出力先までつながっているノードを優先し、次に先に置いたノードを選びます。翻訳のノードを通らない入力には、ワークフローのプリセットを使います。保存したワークフローを適用しているあいだは、音声認識も同じプリセットの言語で聞き取ります。マイクは自分の言語、聞き取りは相手の言語です。ワークフローを適用できるのは、使うプリセットの翻訳エンジンがどれも保存時と同じときだけです。
+
 `config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
 
 設定と同じ場所に置く `workflow-order.json` に、保存した行の順番を記録します。たとえば `{"schema":1,"ids":[2,1]}` は2番、1番の順です。番号は符号なし64ビット整数です。既定の行は先頭に固定します。記録がない行は末尾に番号順で並びます。新規と複製は末尾に加え、改名では位置を変えません。並べ替えても、削除した行の番号はすべて元の位置に残します。削除の前と並べ替えのときに、同じ一覧を `workflow-reserved.json` にも書きます。順番のファイルがないか読めないときは、この控えを使って削除済みの番号の再利用を防ぎます。控えにワークフローの内容は含めません。両方のファイルがなければ番号順で表示します。読めないファイルや未知の版は上書きしません。最後に削除した内容を、取り消し、次の削除、終了のいずれかまでメモリに保持します。取り消すときに既存のファイルは上書きしません。
@@ -1170,6 +1212,10 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `secrets.json` | `config.json`と同じフォルダ | APIキー（[APIキーの保存先](#apiキーの保存先)）。Windowsでは暗号化、Linuxでは権限0600 |
 | `exports/` | `config.json`と同じフォルダー | 利用者が書き出した用語辞書（`vocabulary-年月日-時分秒.txt`、[ファイルへの書き出しと読み込み](#ファイルへの書き出しと読み込み)）。アプリは読まない |
 | `saved_phrases/` | `config.json`と同じフォルダー | 定型文の音声（#1746）。利用者が枠に選んだWAVファイルの写しを、元のサンプリング周波数とチャンネル数のまま16ビットのPCMで置き、文を録音した声も置く。名前は`SAVED_PHRASES`が呼ぶもの。先に`.part`のファイルに書いてから名前を変える。枠の音声を変えるたびに、そうした名前のファイルのうち、どの枠も呼ばないものを消す。フォルダーのほかのものには触れない。アプリが読むのは、枠が呼ぶファイルだけである |
+| `plugins/` | `config.json`と同じフォルダー | ノードグラフに登録したプラグイン。`registry.json`が登録の一覧で、`consent.json`は利用者がそれぞれに許可した内容の記録。プラグインごとに登録番号の名前のフォルダーがあり、アプリが作ったプログラムのコピー（`plugin.exe`）と、それを実行するフォルダー（`work/`）が入る。`plugins/`の中で保存に使うロックと一時ファイルの名前は、`config.json`のものと同じである。アプリでプラグインを削除すると、そのフォルダーを消す。利用者が登録に使った元のフォルダーは変えない |
+| `mic-caption-worker.json` | `config.json`と同じフォルダー | マイクの字幕を別プロセスで処理することを利用者が許可したかどうかと、対象のサーバーとモデル（[音声認識のサーバー](#音声認識のサーバー)）。ファイルがJSONとして読めないときに利用者が選び直すと、元の内容を`mic-caption-worker.json.unreadable-*`に残す |
+| `graph-view-state.json` | `config.json`と同じフォルダー | ノードグラフを最後に見たときの表示。最後に開いたワークフローのID、ワークフローごとの拡大率と位置、ホイールで拡大縮小するかどうか、流れの表示がオンかどうかを記録する。先に`graph-view-state.json.tmp-<プロセスID>`に書いてから名前を変える。読めないときは既定の表示で始める |
+| `updates/` | `config.json`と同じフォルダー | アプリが取得した更新。実行ごとのフォルダー（`run-<プロセスID>-<番号>/`）に置く。後の起動で、終わった実行のフォルダーを消す。`updates/`自体は残す |
 | `storage_migration.json` | Linux配布版の設定のフォルダーとデータのフォルダー（0.6.0から） | そのフォルダーを新しく作ったか、`vrct-vox`から移したかの記録（[Linuxの保存先の移動](#linuxの保存先の移動)） |
 | `config.json.before-migration-storage` | `config.json`と同じフォルダ | Linuxの保存先を移したときと、Windowsのインストーラーがインストール先を移したあとの最初の起動で、パスを付け替える前の`config.json`（APIキーを除く。Linuxでは権限0600）。アプリは読まない |
 | `installer_moved_from.txt` | Windowsのインストール先（0.7.0から） | インストーラーがインストール先を移したときに置く、旧のインストール先のパス（バイト順マーク付きのUTF-16）。アプリが次の起動でパスを付け替えて消す（[Windowsのインストール先の移動](#windowsのインストール先の移動)） |
@@ -1187,6 +1233,10 @@ Windowsでは`config.json`を置くフォルダーがインストール先なの
 - APIキー: 資格情報マネージャーにあるこのフォルダーのキー（[APIキーの保存先](#apiキーの保存先)）、`secrets.json`、`secrets.json.*`
 - `user_models.json`、`transcription_catalog.json`、`translation_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`と、それぞれを書く途中で止まったときの一時ファイル
 - `downloaded_models/`、`vc_runtimes/`、`logs/`、`weights/`と、アプリが作った定型文の音声の写しの`saved_phrases/`（#1746。利用者が選んだファイルは元の場所に残る）
+- `plugins/`: プラグインの登録の一覧、利用者が許可した内容の記録（`consent.json`）、アプリが作ったコピーと、それを実行するフォルダー。利用者が登録に使った元のフォルダーは残る。プラグインが自分のフォルダーにリンクやジャンクションを残していれば、リンクだけを消し、リンク先は消さない
+- `mic-caption-worker.json`（マイクの字幕を別プロセスで処理することを利用者が許可したかどうかの記録）と`mic-caption-worker.json.*`（`unreadable-*`）
+- `graph-view-state.json`（ノードグラフを最後に見たときの表示）と`graph-view-state.json.*`（保存の途中で止まったときの一時ファイル）
+- `updates/`: アプリが取得した更新。`updates/`かその中のフォルダーがリンクやジャンクションなら、リンクだけを消し、リンク先は消さない
 - 0.5までのPythonバックエンドがアプリの隣に書いたログ（`process.log`、`error.log`、`crash_trace.log`、`freeze_trace.log`、`startup_timing.log`）
 - 0.8.xまでの版が残したWebView2のデータ（`%APPDATA%`と`%LOCALAPPDATA%`のアプリIDのフォルダー）
 

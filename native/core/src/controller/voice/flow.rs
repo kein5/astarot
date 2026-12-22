@@ -11,16 +11,23 @@ use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+/// The languages an input is translated in: of the preset the applied workflow gives it.
+pub(crate) struct Languages {
+    pub translation: bool,
+    pub source: Value,
+    pub targets: Vec<Value>,
+    /// The target that speech reads.
+    pub speech: Value,
+}
+
 /// What [`describe`] reads: the controller gathers it.
 pub(crate) struct FlowState {
     pub mic_on: bool,
     pub realtime: bool,
     pub engine: Value,
-    pub translation: bool,
-    pub source_language: Value,
+    pub voice_languages: Languages,
+    pub chat_languages: Languages,
     pub mic_language: Value,
-    pub targets: Vec<Value>,
-    pub speech_language: Value,
     pub send_to_vrc: bool,
     /// The route switches (#1077): the chatbox of the voice and of typed chat.
     pub routes: crate::config::RouteSwitches,
@@ -52,12 +59,12 @@ fn output(name: &str, on: bool, reason: &str, detail: &[(&str, Value)]) -> Value
 
 /// The chatbox of the voice (`mic_chatbox`) or of typed chat (`chat_chatbox`): off with sending to
 /// VRChat or with its route switch (#1077), and the original alone without the route's translation.
-fn chatbox(state: &FlowState, route: &str) -> Value {
+fn chatbox(state: &FlowState, languages: &Languages, route: &str) -> Value {
     let route = state.routes.get(route);
     if !state.send_to_vrc || !route.on {
         return output("chatbox", false, "vrchat_off", &[]);
     }
-    let content = if !state.translation || !route.translate {
+    let content = if !languages.translation || !route.translate {
         "original"
     } else if state.only_translated {
         "translation"
@@ -83,15 +90,15 @@ fn speech_path(state: &FlowState) -> &'static str {
     if state.voice["conversion"] == "on" && state.direct_mode == "converted" && state.direct_active { "converted" } else { "device" }
 }
 
-fn translation(state: &FlowState) -> Value {
-    json!({ "on": state.translation, "source": state.source_language, "targets": if state.translation { state.targets.clone() } else { Vec::new() } })
+fn translation(languages: &Languages) -> Value {
+    json!({ "on": languages.translation, "source": languages.source, "targets": if languages.translation { languages.targets.clone() } else { Vec::new() } })
 }
 
 fn voice(state: &FlowState) -> Value {
     let mode = state.voice["mic_mode"].as_str().unwrap_or("off");
     let reason = if mode == "off" {
         Some("mic_speech_off")
-    } else if mode == "translated" && !state.translation {
+    } else if mode == "translated" && !state.voice_languages.translation {
         Some("translation_off")
     } else if !state.realtime {
         Some("not_realtime")
@@ -99,7 +106,7 @@ fn voice(state: &FlowState) -> Value {
         speech_block(state)
     };
     let speaking = reason.is_none();
-    let language = if mode == "original" { &state.mic_language } else { &state.speech_language };
+    let language = if mode == "original" { &state.mic_language } else { &state.voice_languages.speech };
     let live = if state.muted {
         "muted"
     } else if state.direct_mode == "off" || !state.direct_active {
@@ -110,7 +117,7 @@ fn voice(state: &FlowState) -> Value {
     };
     let during_speech = if speaking && matches!(live, "converted" | "passthrough") { state.voice.get("direct_policy").cloned().unwrap_or(json!("suppress")) } else { Value::Null };
     let outputs = vec![
-        chatbox(state, "mic_chatbox"),
+        chatbox(state, &state.voice_languages, "mic_chatbox"),
         output(
             "speech",
             speaking,
@@ -126,7 +133,7 @@ fn voice(state: &FlowState) -> Value {
     json!({
         "on": state.mic_on,
         "recognition": { "realtime": state.realtime, "engine": if state.realtime { Value::Null } else { state.engine.clone() } },
-        "translation": translation(state),
+        "translation": translation(&state.voice_languages),
         "outputs": outputs,
     })
 }
@@ -135,15 +142,15 @@ fn chat(state: &FlowState) -> Value {
     let mode = state.voice.get("mode").and_then(Value::as_str).unwrap_or("off");
     let reason = if mode == "off" {
         Some("chat_speech_off")
-    } else if mode == "translated" && !state.translation {
+    } else if mode == "translated" && !state.chat_languages.translation {
         Some("translation_off")
     } else {
         speech_block(state)
     };
     let speaking = reason.is_none();
-    let language = if mode == "translated" { state.speech_language.clone() } else { state.source_language.clone() };
+    let language = if mode == "translated" { state.chat_languages.speech.clone() } else { state.chat_languages.source.clone() };
     let outputs = vec![
-        chatbox(state, "chat_chatbox"),
+        chatbox(state, &state.chat_languages, "chat_chatbox"),
         output(
             "speech",
             speaking,
@@ -158,7 +165,7 @@ fn chat(state: &FlowState) -> Value {
         output("vr_log", state.large_log, "setting_off", &[]),
         output("websocket", state.websocket, "setting_off", &[]),
     ];
-    json!({ "on": true, "translation": translation(state), "outputs": outputs })
+    json!({ "on": true, "translation": translation(&state.chat_languages), "outputs": outputs })
 }
 
 pub(crate) fn describe(state: &FlowState) -> Value {

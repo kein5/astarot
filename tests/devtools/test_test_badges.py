@@ -148,7 +148,7 @@ class TestBadgesTests(unittest.TestCase):
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(data["schemaVersion"], 1)
         self.assertIn("core", data["label"].lower())
-        self.assertEqual(data["message"], "96.0%")
+        self.assertEqual(data["message"], "96.5%")
 
 
 if __name__ == "__main__":

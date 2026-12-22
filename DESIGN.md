@@ -222,7 +222,7 @@ Keep workflow switches on the row at every scale. Extend the background through 
 
 A closed card already tells what is chosen, whether the node runs and, if it is stopped, why. Every kind of node has the same card: a header with its icon, name and switch, one line of status, and its ports. Only the words of the status line, the ports and the settings an open card lists differ.
 
-The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
+The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip. The cards do not draw the yellow and the green ring yet ([#2593](https://github.com/kein5/astarot/issues/2593)).
 
 The header has a chevron that opens and closes the card as an accordion (decided on 2026-12-22). An open card grows downward and lists the node's main settings, whose values are changed in place:
 
@@ -302,6 +302,12 @@ A switch that misses something it needs says why when pressed, with a button to 
 The panel lists each input and output format of the files it saves. While saving is on, the panel and the VR log show it and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
 
 At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
+
+Quick Chat is one surface to type on. The text has no frame, and the window grows with it. The line under the text shows how much of VRChat's 144 characters is used, and the part past them is tinted.
+
+The window has no title bar. Dragging it anywhere outside the text and the buttons moves it, and the pointer turns into a hand there. A close icon stands at its top right.
+
+Send is an icon that turns into a spinner while the message is on its way and a check mark once it is sent. Its tooltip says what Enter does. When VRChat or another output does not get the message, Quick Chat names it and says why.
 
 After five seconds without an answer, Quick Chat offers to resume editing and warns about duplicate messages.
 
@@ -497,7 +503,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ### Parts of a page
 
-- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign).
+- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign, [#2594](https://github.com/kein5/astarot/issues/2594)).
 - A section heading is the title with a hairline running to the right and no rule above.
 - Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
 - A short list of features is `{.feature-rows}`: the name, which is the link, in its own column and one line of what it does.
@@ -683,7 +689,7 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 状態の印はワークフローの行に合わせます。ノードがオフなら淡い輪、オンでも止まっていれば黄色い輪、動いていれば緑の輪です。
 
-異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
+異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。黄色い輪と緑の輪はまだカードに描いていません（[#2593](https://github.com/kein5/astarot/issues/2593)）。
 
 見出しの山形の印で、カードをアコーディオンとして開け閉めします（2026-12-22の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
 
@@ -773,6 +779,12 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルとVRログにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
 
 いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
+
+Quick Chatは、窓全体が1つの入力面です。文を枠で囲わず、文が増えると窓が伸びます。文の下の線は、VRChatに表示される144文字のうちどこまで使ったかを示し、超えた部分には色を付けます。
+
+窓にタイトルバーはありません。文とボタンのほかの場所をドラッグすると窓が動き、そこではポインターが手の形になります。右上に閉じるアイコンを置きます。
+
+送信ボタンはアイコンだけです。送っている間はスピナーに、送り終えるとチェックに変わります。ツールチップはEnterの働きを示します。VRChatなどの出力先にメッセージが届かなかったときは、出力先と理由を表示します。
 
 Quick Chatは5秒たっても応答がなければ、編集に戻れることを示し、同じメッセージが重なる場合があると知らせます。
 
@@ -998,7 +1010,7 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ### ページの部品
 
-- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8）。
+- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8、[#2594](https://github.com/kein5/astarot/issues/2594)）。
 - 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
 - 注意の枠、「必要なもの」の行（`{.needs}`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
 - 機能の短い一覧は`{.feature-rows}`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。

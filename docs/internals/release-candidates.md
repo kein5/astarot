@@ -56,7 +56,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
+7. After publishing, update the user guide and the support matrix, and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
@@ -350,6 +350,34 @@ After publishing, check these four points.
 
    Check that `want` and `published` are equal and that `missing` and `extra` are empty. If the count differs from the previous version, check whether added or removed release files (dropped or renamed ones) explain it. If the draft step changes how the assets are put together, update this expression too.
 
+## Update the user guide after publishing
+
+The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). What the next version adds is marked as beta, or waits in a PR of its own, until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
+
+After each merge, check that "Publish: user documentation" succeeded, and open the changed pages on the site in both languages.
+
+### Site work for 0.10.0
+
+The guide has beta marks and steps for 0.8.0 until 0.10.0 is published. Do the three items below when 0.10.0 is released, and remove this list in the last of their PRs. The README has a list of its own for 0.10.0, R-1 to R-5 (#2583).
+
+| No. | What to do | How |
+|---|---|---|
+| S-1 | Remove the beta marks from the sections about 0.10.0 | Remove "(beta)" and 「（ベータ）」 from the headings, and the `> **Beta**` and `> **ベータ**` notes. Rewrite each section as a description of the stable version. The sections were written for the betas, so compare them with 0.10.0 itself, and drop sentences that only say 0.9.0 does not have the feature. Update the stable version named on the top page (`releaseNote` in `site/en/index.md` and `site/ja/index.md`), and the tests in `site/theme/guide.test.mjs` that look for the marks. |
+| S-2 | Move the steps for 0.8.0 to a page for old versions | Create the page in both languages and add it to `sidebarGroups` in `site/rspress.config.ts`; there is no such page yet. Move the sections that have a `> **0.8.0**` note or a heading ending in "(0.8.0)", and those under "The steps and screenshots below are for 0.8.0 unless marked otherwise." Leave the steps for 0.10.0 on the original page, with a link to the old ones where a reader of 0.8.0 needs it. Correct the links to headings that moved. |
+| S-3 | Merge the site PRs that waited for the release | List the open PRs that touch `site/` with the command below, and pick those whose description says they wait for 0.10.0. Bring `main` into each one, wait for CI and merge it. Where they touch the same pages as S-1 and S-2, merge them first, so that S-1 also covers the text they add. |
+
+To find what S-1 and S-2 have to change, search for the version numbers and the word "beta". The update channel "Beta" also matches, and stays.
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+The 44 screenshots in `site/public/screenshots/` show the screens of 0.8.0 or earlier. Retake them for 0.10.0 along with S-1 (#2579).
+
 ## Update the support matrix after publishing
 
 After publishing a stable release, bring the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)), and the [platform verification records](platform-verification.md) behind them, up to the published version (#516). The same goes for patch versions. The guide site is published from `main`, so make the update a PR into `main` and merge it after the version is published. Merging it before publishing would show users the contents of a version that is not out yet.
@@ -448,7 +476,7 @@ If the replacement fails, the added items are moved to `.upd\discard` and the ol
 
 When migrating from WiX, the old uninstaller runs after verification and unpacking. When updating an older NSIS installation in the same location, the old uninstaller does not run. When moving to another location, the old version is removed after the new version is in place, and the registry is updated after that. A failure to remove the old version is treated as a warning. The marker that the file replacement has completed is removed before the old version in the other location is removed and before the registry is updated. This is so that, even if the marker cannot be removed, the installer stops in a state where the old version can be restored.
 
-If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
+If "Delete the application data" is chosen when uninstalling, the following app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, `plugins` (the plugins' list, `consent.json` and the app's copies), `mic-caption-worker.json`, `graph-view-state.json`, `updates`, the logs and `weights`. The reference list, with what stays, is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
 
 The regression tests run in [installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml), on manual runs and on PRs that change NSIS, the test scripts or the workflow itself. Only inside the Windows job's checkout, the download source is rewritten to a local HTTP server, and the real NSIS installer downloads and unpacks a light dummy payload. The silent tests check file replacement on success and that user data is kept, installation into a folder whose name has characters outside the ANSI code page, matching paths and hashes on each failure, rollback, recovery from an interruption, and switching to a single connection when a Range request fails. They also start a second installer while the first is stopped partway through its download, and check that the second exits with exit code 2 without changing the install location, the registry or `%TEMP%` and without network access, and that the first then succeeds. Every run checks that the downloaded files are in the per-run folder and do not remain afterwards, and that other files with the same names in `%TEMP%` are left unchanged. To check only the real tar without building an installer, use `python tests/installer/windows_update_scenarios.py --mode tar`. The GUI's default selection, and that a second installer with a window shows a message and exits with exit code 2, are checked in a separate step that uses pywinauto. This is not a test of real audio processing or of the release payload.
 
@@ -520,7 +548,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
+7. 公開後に利用者ガイドと対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
@@ -814,6 +842,34 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
    `want`と`published`が同じで、`missing`と`extra`が空であることを確かめます。前の版と件数が違うときは、配布物の増減（なくした配布物、名前を変えた配布物）で説明がつくかを確かめます。下書きを作る手順が資産の組み方を変えたら、この式も直します。
 
+## 公開したあとに利用者ガイドを更新する
+
+利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、その版を公開するまで、ベータの印を付けた節に書くか、別のPRに分けて待たせます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
+
+マージするたびに「Publish: user documentation」が成功したことを確かめ、変えたページをサイトで日英とも開いて確かめます。
+
+### 0.10.0の公開に合わせるサイトの作業
+
+0.10.0を公開するまで、ガイドにはベータの印と0.8.0の手順が残っています。0.10.0を公開したら下の3つを済ませ、最後のPRでこの一覧も消します。READMEで0.10.0に合わせて直す項目は、別の一覧のR-1からR-5にあります（#2583）。
+
+| 番号 | すること | 進め方 |
+|---|---|---|
+| S-1 | 0.10.0の節からベータの印を外す | 見出しの"(beta)"と「（ベータ）」、`> **Beta**`と`> **ベータ**`の断りを外します。節の文章は、正式版の説明として整えます。どの節もベータ版に合わせて書いたものなので、公開した0.10.0と見比べ、0.9.0にはないと断るだけの文は消します。トップページで正式版として挙げている版（`site/en/index.md`と`site/ja/index.md`の`releaseNote`）と、印を探す`site/theme/guide.test.mjs`の試験も直します。 |
+| S-2 | 0.8.0の手順を古い版のページへ移す | 古い版のページはまだないので、日英で作り、`site/rspress.config.ts`の`sidebarGroups`に足します。移すのは、`> **0.8.0**`の断りがある節、見出しが「（0.8.0）」で終わる節、「以下の手順と画面は、版の指定がなければ0.8.0のものです。」の下にある節です。元のページには0.10.0の手順を残し、0.8.0の利用者が必要とする所には古い版のページへのリンクを置きます。移した見出しへのリンクも直します。 |
+| S-3 | 公開まで待たせたサイトのPRをマージする | 下のコマンドで`site/`を変える開いているPRを一覧にし、0.10.0の公開を待つと本文に書いてあるものを選びます。それぞれに`main`を取り込み、CIを待ってからマージします。S-1やS-2と同じページを変えるPRは先にマージし、そのPRで足した文章もS-1で整えます。 |
+
+S-1とS-2で直す所は、版の番号と「ベータ」で検索して探します。更新チャンネルの「ベータ」も結果に出ますが、これは残します。
+
+```bash
+grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
+for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
+  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
+    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
+done
+```
+
+`site/public/screenshots/`の画像44枚には、0.8.0以前の画面が写っています。S-1と一緒に0.10.0で撮り直します（#2579）。
+
 ## 公開したあとに対応環境の表を更新する
 
 正式版を公開したら、利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）と、その根拠の[対応環境の検証の記録](platform-verification.md)を、公開した版に合わせて更新します（#516）。パッチ版も同じです。ガイドのサイトは`main`から公開されるので、更新は`main`へのPRにし、版を公開したあとにマージします。公開の前にマージすると、まだ出していない版の内容を利用者に見せることになります。
@@ -912,7 +968,7 @@ tarは引数をANSIコードページで受け取るので、ユーザー名な�
 
 WiXからの移行では検証・展開の後に旧アンインストーラーを実行します。NSISの旧版と同じ場所に更新する場合、旧アンインストーラーは実行しません。別の場所への移行では、新版の配置が成功してから旧版を削除し、その後にレジストリを更新します。旧版の削除失敗は警告として扱います。ファイルの置き換えが完了したマーカーは、別の場所の旧版削除やレジストリ更新より前に消します。マーカーを消せない場合でも、旧版を戻せる状態で停止するためです。
 
-アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータをすべて消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、ログ、`weights`が当たり、一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
+アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータのうち、次のものを消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、`plugins`（プラグインの一覧、`consent.json`、アプリが作ったコピー）、`mic-caption-worker.json`、`graph-view-state.json`、`updates`、ログ、`weights`が当たり、残すものも含めた一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
 
 回帰試験は[installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml)で実行します。手動実行と、NSIS・試験スクリプト・同ワークフローを変更するPRが対象です。Windowsジョブのcheckout内だけで取得先をローカルHTTPサーバーに書き換え、軽いダミーのペイロードを実際のNSISインストーラーで取得・展開します。サイレント試験では成功時のファイル置き換えと利用者データの保持、ANSIコードページの外の文字を含むフォルダーへのインストール、各失敗時のパス・ハッシュの一致、ロールバック、中断からの復旧、Range失敗時の単一接続への切り替えを調べます。取得の途中で止めたインストーラーがある間に2つ目を起動し、2つ目が終了コード2で終わってインストール先、レジストリ、`%TEMP%`を変えず、通信もしないこと、1つ目がそのまま成功することも調べます。どの実行でも、取得したファイルが実行ごとのフォルダーにあり、終わったあとに残らないこと、`%TEMP%`にある同じ名前のほかのファイルを変えないことを確かめます。インストーラーを作らずに実際のtarだけを確かめるときは、`python tests/installer/windows_update_scenarios.py --mode tar`を使います。GUIの既定選択と、画面のある2つ目のインストーラーがメッセージを出して終了コード2で終わることは、pywinautoを使う別ステップで確認します。これは実際の音声処理や配布用ペイロードの動作試験ではありません。
 

@@ -91,7 +91,7 @@ impl DesktopCaptions {
                             theme,
                             &mut shown,
                             "",
-                            SwitchOptions { disabled, name: Some(&label), description: Some(&description), at_row_end: true },
+                            SwitchOptions { disabled, name: Some(&label), description: Some(&description), at_row_end: true, ..SwitchOptions::default() },
                         );
                         land(ui, page, "vr.desktop_overlay", &response, disabled);
                         pressed = response.changed() && !disabled;

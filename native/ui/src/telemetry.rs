@@ -444,7 +444,7 @@ impl Telemetry {
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: Some(description), at_row_end: true, ..SwitchOptions::default() },
         );
         if !disabled {
             placed(ui, &switch);

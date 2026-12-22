@@ -386,7 +386,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true, ..SwitchOptions::default() },
         );
         land(ui, page, row.id, &response, disabled);
         pressed = response.changed();

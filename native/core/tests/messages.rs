@@ -1287,6 +1287,48 @@ fn a_project_limits_typed_chat_on_both_paths_without_duplicating_delivery() {
 }
 
 #[test]
+fn a_workflow_translates_each_source_by_the_language_preset_of_its_translation() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    for tab in ["1", "2"] {
+        engines[tab] = json!("DeepL_API");
+    }
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    // Preset 1 is Japanese to English. In preset 2 what others say in Korean is read in French.
+    for (endpoint, language) in [("selected_your_languages", slot("French", "France")), ("selected_target_languages", slot("Korean", "South Korea"))] {
+        let mut languages = run.ui.ok(&format!("/get/data/{endpoint}"), None);
+        languages["2"]["1"] = language;
+        run.ui.ok(&format!("/set/data/{endpoint}"), Some(languages));
+    }
+    let core = run.ui.backend.core();
+    let mut plan = core.default_project().duplicate("Two languages".into());
+    let speaker = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.speaker").unwrap();
+    assert!(speaker.set_own(&NodeValue::Languages("2".into())));
+    let plan = core.save_project(plan).unwrap();
+    assert!(core.select_project(plan, core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    let asked = || {
+        let sent = run.fake.seen_under("/deepl-free/v2/translate").pop().unwrap();
+        (sent.body["source_lang"].as_str().unwrap().to_owned(), sent.body["target_lang"].as_str().unwrap().to_owned())
+    };
+    run.chat("typed", "こんにちは");
+    assert_eq!(asked(), ("JA".into(), "EN-US".into()));
+    core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Speaker, heard("annyeong", "Korean"), None);
+    run.ui.wait_endpoint(mark, "/run/transcription_receive_speaker_message");
+    assert_eq!(asked(), ("KO".into(), "FR".into()));
+    // The flow of typed chat and of your voice keeps the languages of theirs.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    for side in ["chat", "voice"] {
+        assert_eq!(flow[side]["translation"], json!({ "on": true, "source": "Japanese", "targets": ["English"] }), "{side}");
+    }
+    run.ui.stop();
+}
+
+#[test]
 fn imported_outputs_do_not_grant_public_delivery_or_record_unconfirmed_lines() {
     use astarot_core::controller::messages::plan::files::TXT;
     let run = start(json!({"MIC_CONFIRM_BEFORE_SEND":true,"SEND_MESSAGE_TO_VRC":false}), None);

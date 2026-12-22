@@ -1205,7 +1205,11 @@ impl SettingsApp {
     }
 
     fn first_run_found(&self) -> first_run::Found {
-        let mic: String = self.config.read(keys::SELECTED_MIC_DEVICE);
+        // The microphone a node of the applied workflow holds goes before the common one.
+        let mic = self.core_link.as_ref()
+            .and_then(|link| link.backend().core().audio_devices().node_choice(astarot_core::controller::audio_devices::Source::Mic))
+            .filter(|device| !device.auto)
+            .map_or_else(|| self.config.read(keys::SELECTED_MIC_DEVICE), |device| device.name);
         let desktop_captions = self
             .realtime
             .as_ref()
@@ -1216,6 +1220,30 @@ impl SettingsApp {
             mic: (!mic.trim().is_empty() && mic != "NoDevice").then_some(mic),
             virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
             desktop_captions,
+        }
+    }
+
+    /// Says on a page of the common settings that the applied workflow does not take its values,
+    /// where a node holds its own.
+    fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
+        use astarot_i18n::keys::config_page::device as device_text;
+        use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text};
+        if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc) {
+            return;
+        }
+        let Some(project) = self.core_link.as_ref().and_then(|link| link.backend().core().active_project()) else { return };
+        let values = project.node_values();
+        let items = match page {
+            PageId::Transcription => [(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (false, device_text::SECTION_LABEL_SPEAKER)],
+            PageId::Device => [(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
+            PageId::Tts => [(values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some(), node_text::VOICE)],
+            _ => [(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
+        };
+        let items: Vec<String> = items.into_iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
+        if !items.is_empty() {
+            let items = items.join(&node_text::ITEM_SEPARATOR.to_string());
+            let words = tr!(node_text::PAGE_NOTICE, name = project.name.as_str(), items = items).to_string();
+            segal_cpui::status_readout(ui, theme, ReadoutTone::Info, &words);
         }
     }
 
@@ -1718,6 +1746,7 @@ impl App for SettingsApp {
                     if let Some(controller) = &self.realtime {
                         self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
                     }
+                    self.node_graph.settings.frame(&self.config, self.core_link.as_deref());
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else {
@@ -3139,6 +3168,9 @@ impl SettingsApp {
 
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
+        // A node of the applied workflow goes before the same setting of these pages.
+        self.tell_node_values(ui, theme, page.id());
+
         if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
             page.section(ui, sections::VOICE_ROUTE, |ui, page| {
             setting_group(
