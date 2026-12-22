@@ -85,6 +85,18 @@ state = "fixed"
 fixed = 2026-12-10
 pull_request = 2045
 
+# The test checks that the run's end is the last change that the windows hear, and its failures
+# are at that check. Their logs do not show which change came last. On Linux, with the tests'
+# stop as it was, /run/config_save_failed comes after the end: the stop removed the settings
+# folder while the core's own stop was still saving the settings. #2082 makes the tests' stop
+# wait for the core's stop, and no job that started after its merge has failed on the test. The
+# weekly list first named the test after that merge, so #2082 added no entry.
+[[tests]]
+test = "native/core/tests/ui_snapshot.rs::every_line_is_numbered_in_the_order_it_is_sent_and_the_start_ups_end_follows_its_line"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2082
+
 [[tests]]
 test = "native/core/tests/adapters_servers.rs::after_a_shutdown_neither_server_starts_again"
 state = "fixed"
