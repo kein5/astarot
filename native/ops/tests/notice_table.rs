@@ -2,7 +2,7 @@
 //! reference for the licenses of the models the app downloads. A model added to the catalog alone,
 //! or a row taken out of the table, fails here.
 //!
-//! The table is written for people, so names are compared as a person reads them ([`lists`]): the
+//! The table is written for people, so names are compared as a person reads them ([`names`]): the
 //! case, the punctuation and the notes in parentheses do not matter, one row covers all the files of
 //! a model (`· Q8_0`, `· F16`), and a cell may list several models. The VOICEVOX voice models have
 //! one row, which points to a section that lists them by file. No other section counts, such as
@@ -58,32 +58,46 @@ fn words(name: &str) -> Vec<String> {
     plain(name).split(|c: char| !c.is_alphanumeric() && c != '.').filter(|word| !word.is_empty() && *word != "for").map(str::to_owned).collect()
 }
 
-/// Whether a cell of the table lists the model called `name`. A cell lists several models as a
-/// sentence does, with commas and "and", and leaves out what the names share:
+/// What a word is: a number (`0.6b`, `2.0`), a version or a code (`v5`, `pdd4`), or letters (`thai`).
+fn kind(word: &str) -> (bool, bool) {
+    (word.starts_with(|c: char| c.is_ascii_digit()), word.contains(|c: char| c.is_ascii_digit()))
+}
+
+/// The names a cell of the table lists, each in full and as its words. A cell lists several models
+/// as a sentence does, with commas and "and", and leaves out what the names share:
 ///
-/// - "Qwen3-ASR 0.6B and 1.7B": a later name takes its first words from one before it.
-/// - "Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice": the words after the first of the last name belong
-///   to the ones before it too.
-///
-/// Every other word must be there, so "Irodori-TTS v5 Small MF" alone does not list v5 Small.
-fn lists(cell: &str, name: &[String]) -> bool {
-    let parts = plain(cell).replace(" and ", ",");
-    let items: Vec<Vec<String>> = parts.split(',').map(words).filter(|item| !item.is_empty()).collect();
-    let shared_end = items.last().map_or(&[][..], |last| &last[1..]);
-    items.iter().enumerate().any(|(i, item)| {
-        let ends_with_item = |name: &[String]| {
-            let shared_start = name.strip_suffix(item.as_slice());
-            shared_start.is_some_and(|start| start.is_empty() || items[..i].iter().any(|earlier| earlier.starts_with(start)))
-        };
-        ends_with_item(name) || name.strip_suffix(shared_end).is_some_and(ends_with_item)
-    })
+/// - "Qwen3-ASR 0.6B and 1.7B": a later name begins at the word it changes, which is the last word
+///   of the same [`kind`] in the last name written in full.
+/// - "Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice": after "and", the words that follow a changed word
+///   belong to the names before it too. In "Cohere Transcribe 2.0 and 2.0 Nano", "2.0" is repeated,
+///   so "Nano" tells the two apart and is not shared.
+fn names(cell: &str) -> Vec<Vec<String>> {
+    let mut names: Vec<Vec<String>> = Vec::new();
+    // The last name written in full, and where it is in `names`.
+    let (mut full, mut group) = (Vec::new(), 0);
+    for part in plain(cell).split(',') {
+        for (i, item) in part.split(" and ").map(words).enumerate() {
+            let Some(first) = item.first() else { continue };
+            let changed = full.iter().rposition(|word: &String| kind(word) == kind(first));
+            let Some(at) = changed.filter(|_| *first != full[0]) else {
+                (full, group) = (item.clone(), names.len());
+                names.push(item);
+                continue;
+            };
+            if i > 0 && !names[group..].iter().flatten().any(|word| word == first) {
+                names[group..].iter_mut().for_each(|name| name.extend_from_slice(&item[1..]));
+            }
+            names.push([&full[..at], &item].concat());
+        }
+    }
+    names
 }
 
 /// The models NOTICE.md does not list, as `name (id)`.
 fn missing(notice: &str, models: &[Model]) -> Vec<String> {
-    let table = cells(notice, MODELS, "Model");
+    let table: Vec<Vec<String>> = cells(notice, MODELS, "Model").into_iter().flat_map(names).collect();
     let voices = cells(notice, VOICES, "Component");
-    let voices_have_a_row = table.iter().any(|cell| words(cell).iter().any(|word| word == "voicevox"));
+    let voices_have_a_row = table.iter().flatten().any(|word| word == "voicevox");
     let listed = |model: &Model| {
         if model.target == VOICEVOX_TARGET {
             return voices_have_a_row && model.artifacts.iter().all(|file| voices.iter().any(|cell| cell.contains(&format!("`{}`", file.filename))));
@@ -91,7 +105,7 @@ fn missing(notice: &str, models: &[Model]) -> Vec<String> {
         // What follows the `·` tells a model's files apart (`Q8_0`) or describes it. Where the
         // table names a model by it (`PP-OCRv5 mobile · Thai`), only the whole name is there.
         let short = model.name.split('·').next().unwrap_or_default();
-        [short, &model.name, &model.id].into_iter().map(words).any(|name| table.iter().any(|cell| lists(cell, &name)))
+        [short, &model.name].into_iter().any(|name| table.contains(&words(name)))
     };
     models.iter().filter(|model| !listed(model)).map(|model| format!("{} ({})", model.name, model.id)).collect()
 }
@@ -153,31 +167,20 @@ fn a_model_the_notice_leaves_out_is_reported() {
 }
 
 #[test]
-fn a_cell_lists_the_models_it_names_and_no_other() {
-    let cases: [(&str, &[&str], &[&str]); 6] = [
-        ("Qwen3-ASR 0.6B and 1.7B (GGUF)", &["Qwen3-ASR 0.6B", "Qwen3-ASR 1.7B"], &["Qwen3-ASR 4B", "Qwen3-TTS 0.6B", "Qwen3-ASR"]),
+fn a_cell_is_read_as_the_full_names_it_lists() {
+    let cases: [(&str, &[&str]); 9] = [
+        ("Silero VAD v6.2 (GGUF)", &["Silero VAD v6.2"]),
+        ("Qwen3-ASR 0.6B and 1.7B (GGUF)", &["Qwen3-ASR 0.6B", "Qwen3-ASR 1.7B"]),
         // The case, the punctuation and the order are the writer's choice.
-        ("qwen3 asr 1.7B, 0.6B", &["Qwen3-ASR 0.6B", "Qwen3-ASR 1.7B"], &["Qwen3-ASR 4B"]),
-        ("Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice (GGUF)", &["Qwen3-TTS 12Hz 0.6B CustomVoice", "Qwen3-TTS 12Hz 1.7B CustomVoice"], &["Qwen3-TTS 12Hz 4B CustomVoice", "Qwen3-TTS 12Hz 1.7B"]),
-        // v4.1 Small MF is not there, though each of its words is.
-        (
-            "Irodori-TTS v4.1 Small, v5 Small and v5 Small MF",
-            &["Irodori-TTS v4.1 Small", "Irodori-TTS v5 Small", "Irodori-TTS v5 Small MF"],
-            &["Irodori-TTS v4.1 Small MF", "Irodori-TTS v5 Small PDD4"],
-        ),
-        ("Parakeet TDT-CTC 0.6B ja and Parakeet TDT 0.6B v3 (GGUF)", &["Parakeet TDT-CTC 0.6B ja", "Parakeet TDT 0.6B v3"], &["Parakeet TDT 0.6B ja", "Parakeet TDT-CTC 0.6B ja dialogue"]),
-        (
-            "PP-OCRv6 small, and PP-OCRv5 mobile for Korean, Cyrillic and Thai (ONNX)",
-            &["PP-OCRv6 small", "PP-OCRv5 mobile · Korean", "PP-OCRv5 mobile · Thai"],
-            &["PP-OCRv5 mobile · Greek", "PP-OCRv5 mobile"],
-        ),
+        ("qwen3 asr 1.7B, 0.6B", &["Qwen3-ASR 1.7B", "Qwen3-ASR 0.6B"]),
+        ("Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice (GGUF)", &["Qwen3-TTS 12Hz 0.6B CustomVoice", "Qwen3-TTS 12Hz 1.7B CustomVoice"]),
+        ("Cohere Transcribe 2.0 and 2.0 Nano (GGUF)", &["Cohere Transcribe 2.0", "Cohere Transcribe 2.0 Nano"]),
+        ("Irodori-TTS v4.1 Small, v5 Small and v5 Small MF", &["Irodori-TTS v4.1 Small", "Irodori-TTS v5 Small", "Irodori-TTS v5 Small MF"]),
+        ("Irodori-TTS v5 Small PDD4 and PDD2 (GGUF)", &["Irodori-TTS v5 Small PDD4", "Irodori-TTS v5 Small PDD2"]),
+        ("Parakeet TDT-CTC 0.6B ja and Parakeet TDT 0.6B v3 (GGUF)", &["Parakeet TDT-CTC 0.6B ja", "Parakeet TDT 0.6B v3"]),
+        ("PP-OCRv6 small, and PP-OCRv5 mobile for Korean, Cyrillic and Thai (ONNX)", &["PP-OCRv6 small", "PP-OCRv5 mobile · Korean", "PP-OCRv5 mobile · Cyrillic", "PP-OCRv5 mobile · Thai"]),
     ];
-    for (cell, listed, others) in cases {
-        for name in listed {
-            assert!(lists(cell, &words(name)), "\"{cell}\" lists {name}");
-        }
-        for name in others {
-            assert!(!lists(cell, &words(name)), "\"{cell}\" does not list {name}");
-        }
+    for (cell, listed) in cases {
+        assert_eq!(names(cell), listed.iter().map(|name| words(name)).collect::<Vec<_>>(), "{cell}");
     }
 }
