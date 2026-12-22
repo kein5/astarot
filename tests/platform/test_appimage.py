@@ -64,9 +64,10 @@ def test_appimage_gui_renders_and_exits(appimage, tmp_path):
 def test_appimage_settings_open_save_and_fit_a_small_window(appimage, tmp_path, scaling):
     """Opens settings, changes tabs, unfolds a setup section, saves and returns.
 
-    Needs no audio and no models, so it also runs in CI, on every pull request
-    that touches the UI. The other native tests are run by hand before a
-    release, and their helpers once fell behind the UI unnoticed.
+    Needs no audio and no models. CI ran it on the pull requests that touched
+    the UI until it built the CPUI app's image instead (#2155). It is now run
+    by hand against a 0.8.x image, as the other native tests are
+    (tools/native_acceptance.py --legacy-tauri).
     """
     from test_native_tts_settings import test_split_settings_small_window_keyboard_and_long_paths
     test_split_settings_small_window_keyboard_and_long_paths(tmp_path, scaling)

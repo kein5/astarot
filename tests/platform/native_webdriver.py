@@ -136,12 +136,44 @@ class NativeWebDriver:
         menu widens over the start of the page while the pointer is on it (SidebarSection), and
         pressing one of its pages leaves the pointer there, over a fold's summary at the start of
         a row (#1266 ★5).
+
+        An element click moves the pointer without the actions' own record of its place, and a move
+        to the place in that record is not sent. The release forgets the place, so the next move
+        aside is sent as well.
         """
         width, height = self.evaluate("return [innerWidth, innerHeight]")
         self.command("POST", "/actions", {"actions": [{
             "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
             "actions": [{"type": "pointerMove", "duration": 0, "origin": "viewport", "x": width - 2, "y": height // 2}],
         }]})
+        self.command("DELETE", "/actions")
+
+    def leave_settings_menu(self, selector):
+        """Move on from the settings menu to the page that holds `selector`, and wait until the menu
+        no longer lies over it.
+
+        The driver looks at what lies at a control's center, then presses there a few milliseconds
+        later. In a narrow window the menu widens over the page for 0.12 s once the pointer is on it
+        (SidebarSection in 0.8.x). Right after one of its pages was pressed, it could reach a summary
+        between the look and the press: the press opened the menu's next page, and the field already
+        found went away with its own ("stale element reference", #1073). Once the pointer and the
+        focus have left the menu and it has folded back, it does not move over the page again.
+
+        The focus counts as well: a key pressed less than a second before the menu's page makes it a
+        keyboard focus, which keeps the menu wide (isKeyboardFocus).
+        """
+        self._move_pointer_aside()
+        self.evaluate("const menu = document.querySelector('[aria-current=page]').closest('nav');"
+                      " if (menu.contains(document.activeElement)) document.activeElement.blur(); return true;")
+        # The menu's boxes, from its list to the outermost that does not hold the page as well: none
+        # is changing, and none reaches over the left edge of the page's outermost box.
+        self.wait("const page = document.querySelector(" + json.dumps(selector) + ");"
+                  " const menu = document.querySelector('[aria-current=page]').closest('nav');"
+                  " let edge = 0;"
+                  " for (let e = page; !e.contains(menu); e = e.parentElement) if (e.getClientRects().length) edge = e.getBoundingClientRect().left;"
+                  " for (let e = menu; !e.contains(page); e = e.parentElement)"
+                  "  if (e.getAnimations().length || e.getBoundingClientRect().right > edge + 1) return false;"
+                  " return true;")
 
     def click(self, selector):
         element = self.command("POST", "/element", {"using": "css selector", "value": selector})
@@ -254,7 +286,8 @@ class NativeWebDriver:
                     f".find(e => e.getAttribute('aria-label') === {json.dumps(tab)} && e.getClientRects().length)")
             self.wait(f"return !!{find}")
             self.element_command(self.evaluate(f"return {find}"), "click")
-        self.wait(f"return document.querySelector({json.dumps(selector)}) !== null")
+            self.wait(f"return document.querySelector({json.dumps(selector)}) !== null")
+            self.leave_settings_menu(selector)
         self.open_fold_around(selector)
 
     def open_fold_around(self, selector):
