@@ -166,10 +166,6 @@ impl VrRoutesPanel {
         &self.state
     }
 
-    pub fn state_mut(&mut self) -> &mut VrRoutesState {
-        &mut self.state
-    }
-
     pub fn theme(&self) -> &SegalTheme {
         &self.theme
     }

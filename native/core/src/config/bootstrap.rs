@@ -132,12 +132,6 @@ impl BootstrapConfig {
         self.ui.appearance.theme.as_ref()
     }
 
-    /// The typed slices the windows read (`ui_snapshot`), as the file holds them: not ready, and
-    /// each value of another shape as its default.
-    pub fn ui_slices(&self) -> &Slices {
-        &self.ui
-    }
-
     /// The device the saved settings run the local translation on (`cpu`, `cuda`, `directml`),
     /// as the file names it. It is checked later, against the devices of the library loaded.
     pub fn translation_compute_device(&self) -> Option<&str> {

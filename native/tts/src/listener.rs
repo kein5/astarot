@@ -508,11 +508,6 @@ impl ListenerTableProbe {
         };
         !worker || self.0.finished.wait(Some(timeout))
     }
-
-    /// Whether the worker thread has been started.
-    pub fn has_worker(&self) -> bool {
-        lock(&self.0.state).worker
-    }
 }
 
 fn table_worker(inner: Arc<TableInner>) {
