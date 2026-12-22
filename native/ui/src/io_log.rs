@@ -9,8 +9,8 @@
 //!   translations, then its outcome. The steps share a connection and an item. The text while
 //!   someone speaks is no entry.
 //! - `/run/io_trace` says where a line of the microphone or of the message box went, and when. Typed
-//!   text is known from it alone, so that its text and its translation are as the core cut them.
-//!   Speech that starts later sends the trace again.
+//!   text and its translations are known from it alone. Speech that starts later sends the trace
+//!   again.
 //! - `/run/word_filter` says which line the word filter took. Of a recorder's line and one read in
 //!   the chat it is all there is.
 //!
@@ -39,8 +39,6 @@ pub const KEEP: usize = 500;
 /// How long a line may be without an outcome. The core settles a final within seconds, so after
 /// this the outcome was lost: the connection to the core ended.
 pub const SETTLES_WITHIN: Duration = Duration::from_secs(60);
-/// The core cuts the text of a trace here.
-const TRACE_TEXT: usize = 200;
 /// How far back a recorder's line, which has no id, is looked for. Its trace follows it within the
 /// same message.
 const LOOK_BACK: usize = 16;
@@ -510,7 +508,7 @@ impl IoLog {
                 && entry.line.is_none()
                 && entry.trace.is_none()
                 && entry.outcome != Outcome::Withheld(Reason::Held)
-                && same_text(&entry.text, trace.text())
+                && entry.text == trace.text().trim()
         });
         let line = trace.id().to_owned();
         if let Some(entry) = recorded {
@@ -521,24 +519,11 @@ impl IoLog {
         if trace.text().trim().is_empty() {
             return;
         }
-        let said = uncut(trace.text());
-        let entry = self.add(kind, &said, at.clone());
-        entry.translations = result["translation"].as_str().filter(|text| !text.trim().is_empty()).map(uncut).into_iter().collect();
+        let entry = self.add(kind, trace.text(), at.clone());
+        entry.translations = translations(result);
         entry.line = Some(line);
         entry.trace = Some(trace);
     }
-}
-
-/// Whether a trace's text is the text of a line, of which the trace holds the start.
-fn same_text(whole: &str, traced: &str) -> bool {
-    let start: String = traced.trim().to_owned();
-    if traced.chars().count() < TRACE_TEXT { whole == start } else { whole.starts_with(&start) }
-}
-
-/// The text of a trace, with a mark where the core cut it.
-fn uncut(traced: &str) -> String {
-    let text = traced.trim();
-    if traced.chars().count() < TRACE_TEXT { text.to_owned() } else { format!("{text}…") }
 }
 
 fn translations(result: &Value) -> Vec<String> {
@@ -575,7 +560,7 @@ mod tests {
     }
 
     fn trace(id: &str, input: &str, text: &str, outputs: Value) -> (&'static str, Value) {
-        ("/run/io_trace", json!({ "id": id, "input": input, "text": text, "translation": "", "origin": "send", "stages": { "deliver": 4 }, "outputs": outputs }))
+        ("/run/io_trace", json!({ "id": id, "input": input, "text": text, "translations": [], "origin": "send", "stages": { "deliver": 4 }, "outputs": outputs }))
     }
 
     fn mark(log: &IoLog, at: usize) -> Option<(String, Tone)> {
@@ -648,12 +633,10 @@ mod tests {
         // Its speech starts: the same trace again, not another line's.
         heard(&mut log, &[trace("a", "voice", "はい", json!({ "chatbox": { "state": "sent", "at_ms": 5 }, "speech": { "state": "playing", "at_ms": 900 } }))]);
         assert_eq!((mark(&log, 0), mark(&log, 1)), (None, Some(("送信済み・読み上げ".into(), Tone::Plain))));
-        // A text longer than the trace holds is still its own.
-        let long = "あ".repeat(TRACE_TEXT + 20);
-        heard(&mut log, &[line(&long), trace("b", "voice", &"あ".repeat(TRACE_TEXT), sent)]);
-        assert_eq!(log.entries().len(), 3);
-        assert_eq!(log.entries()[2].text, long);
-        assert!(log.entries()[2].trace.is_some());
+        // The start of another text is not that text.
+        heard(&mut log, &[line("はい、そうです"), trace("b", "voice", "はい、", sent)]);
+        assert_eq!(log.entries().len(), 4);
+        assert!(log.entries()[2].trace.is_none());
     }
 
     #[test]
@@ -709,13 +692,15 @@ mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let mut log = IoLog::default();
         let mut typed = trace("cpui-message-1", "chat", "よろしく", json!({ "chatbox": { "state": "off", "at_ms": null } }));
-        typed.1["translation"] = json!("Nice to meet you");
+        typed.1["translations"] = json!(["Nice to meet you", "잘 부탁해요"]);
         heard(&mut log, &[typed]);
         let entry = &log.entries()[0];
-        assert_eq!((entry.kind, entry.text.as_str(), entry.translations[0].as_str()), (Kind::Typed, "よろしく", "Nice to meet you"));
+        assert_eq!((entry.kind, entry.text.as_str()), (Kind::Typed, "よろしく"));
+        assert_eq!(entry.translations, ["Nice to meet you", "잘 부탁해요"]);
         assert_eq!(mark(&log, 0), Some(("送信オフ".into(), Tone::Plain)));
-        heard(&mut log, &[trace("cpui-message-2", "chat", &"あ".repeat(TRACE_TEXT), json!({ "chatbox": { "state": "failed", "at_ms": null } }))]);
-        assert!(log.entries()[1].text.ends_with("あ…"), "the core cut it");
+        let long = "あ".repeat(1_000);
+        heard(&mut log, &[trace("cpui-message-2", "chat", &long, json!({ "chatbox": { "state": "failed", "at_ms": null } }))]);
+        assert_eq!(log.entries()[1].text, long);
         assert_eq!(mark(&log, 1), Some(("送信失敗".into(), Tone::Failed)));
     }
 

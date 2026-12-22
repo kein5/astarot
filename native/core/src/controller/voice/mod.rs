@@ -2492,7 +2492,7 @@ impl Core {
         let (Some(trace), Some(voice)) = (trace, self.voice()) else { return };
         if let Some(translations) = translations {
             trace.stage("translate", Some(translate_ms as f64));
-            trace.set_translation(translations.iter().find(|t| !t.is_empty()).map(String::as_str).unwrap_or(""));
+            trace.set_translations(translations);
         }
         trace.stage("deliver", Some(deliver_ms as f64));
         for failure in failures {

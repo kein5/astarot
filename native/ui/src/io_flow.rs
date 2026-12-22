@@ -31,6 +31,8 @@ pub const FLOW_EVERY: Duration = Duration::from_millis(1000);
 pub const GPU_EVERY: Duration = Duration::from_millis(2000);
 /// How many traces are kept, newest last.
 pub const TRACE_KEEP: usize = 20;
+/// How much of the latest message the panel shows, in letters.
+const LATEST_CHARS: usize = 200;
 /// A reading of the GPUs' memory older than this was taken before the section was opened again.
 const STALE_MS: u64 = 5000;
 /// A GPU with less memory of its own than this counts as integrated, working in system memory,
@@ -239,7 +241,7 @@ impl Trace {
         self.input
     }
 
-    /// The text said or typed, cut by the core.
+    /// The text said or typed, all of it.
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
@@ -455,6 +457,14 @@ fn output_detail(row: &Value) -> String {
     }
 }
 
+/// The start of a text, which the panel shows to tell which message its times are of.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(LATEST_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
     let outputs = lane.get("outputs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let is_on = |row: &&Value| row.get("on").and_then(Value::as_bool) == Some(true);
@@ -483,7 +493,7 @@ fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
         note: (input == Input::Voice && !lane_on).then(|| text::MIC_OFF_LANE.to_string()),
         used,
         unused,
-        latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = &trace.text).to_string()),
+        latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = shortened(&trace.text)).to_string()),
         origin: latest.and_then(Trace::origin_words),
         rows: latest.map(Trace::rows).unwrap_or_default(),
         total: latest.and_then(Trace::total).map(|total| format_ms(Some(total))),
@@ -1498,6 +1508,10 @@ mod tests {
         assert_eq!(voice.origin.as_deref(), Some("Counted from the final recognition result. The app does not know when you stopped speaking."));
         assert_eq!(voice.total.as_deref(), Some("500 ms"));
         assert_eq!(voice.median.as_deref(), Some("Median of the last 2: 500 ms"));
+        // The core sends all of a text, and the panel shows the start of a long one.
+        let long = json!({ "id": "c", "input": "voice", "text": "あ".repeat(LATEST_CHARS + 1), "origin": "final", "stages": { "recognition": 500 }, "outputs": {} });
+        io.set_for_test(Some(flow()), None, &[long]);
+        assert_eq!(io.view().lanes[0].latest, Some(format!("Latest: “{}…”", "あ".repeat(LATEST_CHARS))));
 
         let chat = &view.lanes[1];
         assert_eq!(chat.note, None);

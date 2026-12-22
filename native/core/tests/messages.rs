@@ -503,6 +503,28 @@ fn a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_l
 }
 
 #[test]
+fn the_trace_of_a_typed_message_has_all_of_its_text_and_every_translation() {
+    let slot = |language: &str, country: &str| json!({ "language": language, "country": country, "enable": true });
+    let run = start(json!({}), None);
+    let mut targets = run.ui.ok("/get/data/selected_target_languages", None);
+    targets["1"]["2"] = slot("Korean", "South Korea");
+    targets["1"]["3"] = slot("French", "France");
+    run.ui.ok("/set/data/selected_target_languages", Some(targets));
+    run.translate_with_deepl();
+    let long = "とても長い話です。".repeat(60);
+    let mark = run.ui.lines().len();
+    let answer = run.chat("m-1", &long);
+    let trace = run.ui.wait_endpoint(mark, "/run/io_trace")["result"].clone();
+    assert_eq!((trace["id"].as_str(), trace["text"].as_str()), (Some("m-1"), Some(long.as_str())));
+    let translated: Vec<&Value> = answer["translations"].as_array().unwrap().iter().map(|text| &text["message"]).collect();
+    assert_eq!(translated.len(), 3);
+    assert_eq!(trace["translations"].as_array().unwrap().iter().collect::<Vec<_>>(), translated);
+    assert!(trace["translations"][2].as_str().unwrap().ends_with(&long), "{trace}");
+    assert!(!run.process_log().contains("とても長い話"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
 fn a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_log() {
     // RR-10 (#1999): typed chat shares the order with the microphone. A typed message waits for
     // its translation while a microphone line taken after it goes out: the typed message is not

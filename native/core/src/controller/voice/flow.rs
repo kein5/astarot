@@ -172,15 +172,10 @@ pub(crate) fn describe(state: &FlowState) -> Value {
     json!({ "voice": voice(state), "chat": chat(state), "conversion_round_trip_ms": state.round_trip_ms })
 }
 
-const TEXT_LIMIT: usize = 200;
 const KEEP: usize = 32;
 
 fn ms(ns: i64) -> i64 {
     ((ns as f64) / 1e6).round().max(0.0) as i64
-}
-
-fn cut(text: &str) -> String {
-    text.chars().take(TEXT_LIMIT).collect()
 }
 
 /// One message's trace (`IoTrace`).
@@ -195,7 +190,8 @@ pub(crate) struct IoTrace {
 
 #[derive(Default)]
 struct TraceInner {
-    translation: String,
+    /// In the order of their targets. A target that got none has no place here.
+    translations: Vec<String>,
     stages: Map<String, Value>,
     outputs: Map<String, Value>,
     published: bool,
@@ -225,14 +221,14 @@ impl IoTrace {
         }
     }
 
-    pub fn set_translation(&self, text: &str) {
-        self.inner.lock().unwrap().translation = text.to_owned();
+    pub fn set_translations(&self, texts: &[String]) {
+        self.inner.lock().unwrap().translations = texts.iter().filter(|text| !text.trim().is_empty()).cloned().collect();
     }
 
     fn to_json(&self) -> Value {
         let inner = self.inner.lock().unwrap();
         json!({
-            "id": self.id, "input": self.source, "text": self.text, "translation": cut(&inner.translation),
+            "id": self.id, "input": self.source, "text": self.text, "translations": inner.translations.clone(),
             "origin": self.origin, "stages": inner.stages.clone(), "outputs": inner.outputs.clone(),
         })
     }
@@ -250,7 +246,7 @@ impl IoTraces {
     }
 
     pub fn begin(&self, id: &str, source: &'static str, text: &str, origin: &'static str, origin_ns: i64) -> Arc<IoTrace> {
-        let trace = Arc::new(IoTrace { id: id.to_owned(), source, text: cut(text), origin, origin_ns, inner: Mutex::default() });
+        let trace = Arc::new(IoTrace { id: id.to_owned(), source, text: text.to_owned(), origin, origin_ns, inner: Mutex::default() });
         let mut traces = self.traces.lock().unwrap();
         traces.retain(|t| t.id != trace.id);
         traces.push_back(trace.clone());

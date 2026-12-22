@@ -556,9 +556,12 @@ fn tone_color(palette: &segal_cpui::SegalPalette, tone: Tone, plain: Color) -> C
 /// The height of a line of text for its size.
 const LINE: f32 = 1.4;
 
+/// More letters than a row has room for in any window. The rest of a long text is not measured.
+const FIT_CHARS: usize = 1_000;
+
 /// As much of `text` as fits on one line.
 fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, color: Color) {
-    let line = text.replace(['\r', '\n'], " ");
+    let line: String = text.chars().take(FIT_CHARS).map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c }).collect();
     let shown = sentence_prefix(&line, room, |part| p.measure(font, part));
     p.text(font, at, shown, color);
 }

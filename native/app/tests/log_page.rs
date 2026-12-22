@@ -102,7 +102,7 @@ fn typed(core: &Core, id: &str, text: &str, outputs: Value) {
 
 fn traced(core: &Core, id: &str, text: &str, stages: Value, outputs: Value) {
     core.run(200, "/run/io_trace", json!({
-        "id": id, "input": "chat", "text": text, "translation": "", "origin": "send", "stages": stages, "outputs": outputs,
+        "id": id, "input": "chat", "text": text, "translations": [], "origin": "send", "stages": stages, "outputs": outputs,
     }));
 }
 
@@ -120,7 +120,7 @@ fn line(core: &Core, source: &str, item: usize, text: &str, translation: &str, o
     caption(json!({}));
     if outputs.is_object() {
         core.run(200, "/run/io_trace", json!({
-            "id": format!("c:{item}"), "input": "voice", "text": text, "translation": translation, "origin": "final",
+            "id": format!("c:{item}"), "input": "voice", "text": text, "translations": [translation], "origin": "final",
             "stages": { "wait": 2, "translate": 184, "deliver": 9 }, "outputs": outputs,
         }));
     }
