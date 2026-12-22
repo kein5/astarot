@@ -22,8 +22,9 @@ pub mod keyboard;
 use std::time::{Duration, Instant};
 
 use astarot_i18n::Key;
-use astarot_i18n::keys::common_error;
-use serde_json::json;
+use astarot_i18n::keys::main_page::message_log;
+use astarot_i18n::keys::{backend_errors, common_error, message_outputs};
+use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 
@@ -54,7 +55,7 @@ pub struct SendRules {
     pub clear_on_send: bool,
 }
 
-/// Keep the unavailable send action legible on the panel and in Quick Chat.
+/// Keep the unavailable send action legible on the panel.
 pub(crate) fn send_theme(base: cpui::Theme) -> cpui::Theme {
     cpui::Theme { disabled_opacity: 0.8, ..base }
 }
@@ -76,6 +77,15 @@ impl SendRules {
     }
 }
 
+/// An output that did not get a message the core took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undelivered {
+    /// Which output, and why.
+    pub words: String,
+    /// The output failed. Otherwise the settings, or a newer message, kept the message from it.
+    pub failed: bool,
+}
+
 /// The message box over a [`CoreLink`].
 #[derive(Default)]
 pub struct MessageBox {
@@ -90,6 +100,7 @@ pub struct MessageBox {
     /// typing again at once does not ask twice within [`TYPING_EVERY`].
     typing_asked: Option<Instant>,
     failure: Option<String>,
+    undelivered: Option<Undelivered>,
     /// Numbers the messages of this run, for their ids.
     count: u64,
 }
@@ -131,6 +142,17 @@ impl MessageBox {
         self.failure.as_deref()
     }
 
+    /// The output that did not get the message the core took last, until the next send or
+    /// [`Self::forget_undelivered`].
+    pub fn undelivered(&self) -> Option<&Undelivered> {
+        self.undelivered.as_ref()
+    }
+
+    /// What became of the last message has been read: other text is in the box now.
+    pub fn forget_undelivered(&mut self) {
+        self.undelivered = None;
+    }
+
     /// Once a frame: takes the answer to the message on its way. Says whether the core handled
     /// the message, in the frame its answer comes; none in the other frames.
     pub fn poll(&mut self, link: &CoreLink) -> Option<bool> {
@@ -138,7 +160,10 @@ impl MessageBox {
         let sent = self.sent.take();
         let handled = match &reply.outcome {
             // A core that is shutting down answers with nothing: the message was not handled.
-            Ok(answer) => !answer.is_null(),
+            Ok(answer) => {
+                self.undelivered = Undelivered::of(answer);
+                !answer.is_null()
+            }
             Err(error) => {
                 let code = error.error_code().map(str::to_owned).unwrap_or_else(|| reply.endpoint.clone());
                 self.failure = Some(failure_words(error.status(), &code));
@@ -167,6 +192,7 @@ impl MessageBox {
             return false;
         }
         self.failure = None;
+        self.undelivered = None;
         self.count += 1;
         // Unique among the messages of every run: the time of day and this run's count.
         let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
@@ -204,6 +230,24 @@ impl MessageBox {
         if std::mem::take(&mut self.typing) && link.is_ready() {
             link.send(&endpoint::run("stop_typing_message_box"), None);
         }
+    }
+}
+
+impl Undelivered {
+    /// What the core's answer to a message says about it, in the words of the conversation log.
+    fn of(answer: &Value) -> Option<Self> {
+        let words = match answer["delivery_reason"].as_str() {
+            Some("vrchat_off") => message_log::SENT_VRCHAT_OFF.to_string(),
+            Some("superseded") => message_log::NOT_SENT_SUPERSEDED.to_string(),
+            _ => {
+                let failed = answer["output_failures"].as_array()?.first()?;
+                let output = failed["output"].as_str().and_then(|output| Key::find(&format!("message_outputs.{output}")));
+                let output = output.unwrap_or(message_outputs::UNKNOWN).to_string();
+                let words = backend_errors::MESSAGE_OUTPUT_FAILED.message().arg("output", output).to_string();
+                return Some(Self { words, failed: true });
+            }
+        };
+        Some(Self { words, failed: false })
     }
 }
 
@@ -259,5 +303,21 @@ mod tests {
         assert_eq!(failure_words(Some(423), "/run/send_message_box"), common_error::REQUEST_423.to_string());
         let unknown = failure_words(Some(500), "/run/send_message_box");
         assert!(unknown.contains("/run/send_message_box"), "{unknown}");
+    }
+
+    #[test]
+    fn an_answer_says_which_output_did_not_get_the_message() {
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(Undelivered::of(&json!(null)), None);
+        assert_eq!(Undelivered::of(&json!({ "id": "1", "output_failures": [] })), None);
+        let not_sent = |reason: &str| Undelivered::of(&json!({ "delivery_reason": reason }));
+        let off = Undelivered { words: message_log::SENT_VRCHAT_OFF.to_string(), failed: false };
+        assert_eq!(not_sent("vrchat_off"), Some(off));
+        let superseded = Undelivered { words: message_log::NOT_SENT_SUPERSEDED.to_string(), failed: false };
+        assert_eq!(not_sent("superseded"), Some(superseded));
+        for (output, name) in [("osc", message_outputs::OSC), ("not_known_here", message_outputs::UNKNOWN)] {
+            let failed = Undelivered::of(&json!({ "output_failures": [{ "output": output }] })).expect("a failed output");
+            assert!(failed.failed && failed.words.contains(&name.to_string()), "{failed:?}");
+        }
     }
 }

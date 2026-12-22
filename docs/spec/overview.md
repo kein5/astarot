@@ -101,7 +101,7 @@ The theme (#965) is chosen from the presets or from "Custom", which the user def
 
 ### Other windows
 
-- Quick Chat: opens with a hotkey or with a button on the Hotkeys page. It is an input-only window, and sending goes through the main screen. Over 144 characters, it shows the same warning below the input field.
+- Quick Chat: opens with a hotkey or with a button on the Hotkeys page. It is an input-only window, and it sends a message to the core as the control panel does. The window has no title bar: dragging it outside the text and the buttons moves it, and a close button or Esc closes it. The window grows with the text. Over 144 characters, it tints the part that VRChat does not show and says so below the text. When the core's answer says that an output did not get the message (`delivery_reason`, `output_failures`), it says which one and why.
 - VR panel: when the VR UI is on, it shows a wrist launcher and a log inside VR ([UC-13](use-cases.md#uc-13-view-and-operate-in-vr)). In 0.8.x it also had windows for the language, the routes, the inputs and outputs, and the settings.
 
 In 0.8.x, the VR settings window arranges its tabs in the order Device, Appearance, Translation, Speech recognition (ASR), VRChat, VR (using the desktop names except for the last tab, which is labeled "VR" instead of "Captions and VR"). VRChat holds sending to the chatbox, sending the translation only, the notification sound, sending received messages, VRC mic mute sync and chat reading. VRC mic mute sync is also on Device, and the hiragana and romaji display is on Appearance. The chat reading controls are the source language, the reading interval, the minimum recognition score and the minimum text length. Settings such as destinations, keys and audio routes, and model downloads, are not added, so that [the range the VR panel relays](external-interfaces.md#tauri-commands) stays as it is.
@@ -211,7 +211,7 @@ flowchart LR
 
 ### そのほかのウィンドウ
 
-- チャット入力の小窓（Quick Chat）: ホットキーかホットキーのページのボタンで開く。入力だけの窓で、送信はメイン画面を通る。144文字を超えると、入力欄の下に同じ警告を出す。
+- チャット入力の小窓（Quick Chat）: ホットキーかホットキーのページのボタンで開く。入力だけの窓で、文はコントロールパネルと同じように中核へ送る。窓にタイトルバーはなく、文とボタンのほかの場所をドラッグすると動き、閉じるボタンかEscで閉じる。窓は文に合わせて伸びる。144文字を超えると、VRChatに表示されない部分に色を付け、文の下でそのことを知らせる。中核の応答が、メッセージの届かなかった出力先を示しているとき（`delivery_reason`、`output_failures`）は、出力先と理由を表示する。
 - VRパネル: VR UIがオンのとき、VRの中に手首のランチャーとログを出す（[UC-13](use-cases.md#uc-13-vrの中で見る操作する)）。0.8.xには言語、経路、入力と出力、設定のウィンドウもあった。
 
 0.8.xのVRの設定ウィンドウは、デバイス、デザイン、翻訳、音声認識（ASR）、VRChat、VRの順にタブを並べる（最後のタブだけデスクトップの「字幕とVR」ではなく「VR」と表示し、ほかはデスクトップと同じ名前を使う）。VRChatにはチャットボックスへの送信、訳だけの送信、通知音、受信したメッセージの送信、VRCマイクミュート同期とチャット読み取りを置く。VRCマイクミュート同期はデバイスにも置き、ひらがな・ローマ字の表示はデザインに置く。チャット読み取りで操作できるのは読み取り言語、読み取り間隔、認識スコアの下限、最小文字数である。接続先、キー、音声経路などの設定やモデル取得は追加せず、[VRパネルの中継範囲](external-interfaces.md#tauriのコマンド)を保つ。

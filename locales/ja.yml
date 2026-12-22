@@ -2559,8 +2559,8 @@ quick_chat:
     message: "メッセージ"
     send: "送信"
     sending: "送信中…"
-    hint: "Shift+Enter: 改行 · Esc: 閉じる"
-    hint_enter_newline: "Enter: 改行 · Esc: 閉じる"
+    hint: "Enterで送信し、Shift+Enterで改行します。Escで閉じます。"
+    hint_enter_newline: "Enterで改行し、Escで閉じます。"
     open: "入力の小窓を開く"
     shortcut_hint: "小窓を開くキーを設定できます。Escで閉じても下書きは残ります。"
     clear_shortcut: "ショートカットを解除: {{action}}"
@@ -5006,7 +5006,14 @@ cpui:
         reason_rvc: "モデル、実行環境、または音声経路が未設定です。"
     # 入力の小窓（native/ui/src/quick_chat.rs）。
     quick_chat:
-        not_ready: "ASTAROT の起動が終わると送信できます。入力した文は残ります。"
+        not_ready: "起動が終わると送信できます"
+        new_line: "改行"
+        close: "閉じる"
+        sent: "送信しました"
+        # 欄の中で色の付いた、144文字を超えた部分のこと。読み上げにはstudio.chatbox_too_longを使う。
+        too_long: "色の付いた部分はVRChatに表示されません"
+        # 残りが少なくなったときだけ出す文字数。
+        count: "{{length}} / {{max}}"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:
         phase_initializing: "初期化中"
