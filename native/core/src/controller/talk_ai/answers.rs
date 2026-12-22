@@ -45,11 +45,9 @@ pub(super) struct Answers {
     /// The words of the answer told last (`id`), while it may still be playing: stopped now, it is
     /// told again as cut short.
     told: Option<String>,
-    /// Answers the service started and finished. Every answer it starts it also finishes, so an
-    /// end belongs to an earlier answer while fewer finished than started. A service that never
-    /// says it starts one (Gemini Live) finishes more.
-    started: u64,
-    finished: u64,
+    /// Answers the service said it started, and did not yet say it finished. Gemini Live never says
+    /// it starts one.
+    unfinished: u64,
 }
 
 impl Answers {
@@ -61,7 +59,7 @@ impl Answers {
     pub(super) fn hear(&mut self, update: &Update) -> Option<Value> {
         match update {
             Update::Event(Event::AnswerStarted) => {
-                self.started += 1;
+                self.unfinished += 1;
                 let cut = self.end(true);
                 self.open = Some(Answer::default());
                 cut
@@ -74,12 +72,16 @@ impl Answers {
             }
             Update::Event(Event::Transcript { text, .. }) => self.say(None, text),
             Update::Event(Event::AnswerDone { status }) => {
-                self.finished += 1;
-                if self.finished < self.started {
+                // A status the app does not know says nothing about the answer being cut short.
+                let cut = matches!(status, Status::Cancelled | Status::Incomplete | Status::Failed);
+                // An answer that was cut can end after the next one started. The end of a whole one
+                // is always the open one's, also where the service left out an end before it.
+                if cut && self.unfinished > 1 {
+                    self.unfinished -= 1;
                     return None;
                 }
-                // A status the app does not know says nothing about the answer being cut short.
-                self.end(matches!(status, Status::Cancelled | Status::Incomplete | Status::Failed))
+                self.unfinished = 0;
+                self.end(cut)
             }
             Update::Event(Event::StopPlayback) => {
                 // The next answer's words can come while the one before it still plays.
@@ -234,6 +236,18 @@ mod tests {
         answers.hear(&words("つぎ"));
         assert_eq!(answers.hear(&done(Status::Cancelled)), None, "the first one's end");
         assert_eq!(answers.hear(&done(Status::Completed)), told(2, "つぎ", false));
+    }
+
+    #[test]
+    fn an_end_the_service_left_out_does_not_cut_the_later_answers() {
+        let mut answers = Answers::new(7);
+        heard(&mut answers, &[started(), words("まえ")]);
+        assert_eq!(answers.hear(&started()), told(1, "まえ", true));
+        for (id, text) in [(2, "つぎ"), (3, "そのつぎ")] {
+            answers.hear(&words(text));
+            assert_eq!(answers.hear(&done(Status::Completed)), told(id, text, false));
+            answers.hear(&started());
+        }
     }
 
     #[test]

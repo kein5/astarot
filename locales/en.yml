@@ -5113,7 +5113,7 @@ node_graph:
         title: "Log"
         kept: "What you said and typed, what Listening and Chat reading picked up, and your notifications. Past {{count}} entries, the oldest are removed. This log is not saved to a file and is cleared when you quit the app."
         # Added to `kept` while Talk AI is on.
-        kept_talk_ai: "Of Talk AI, only the answers are logged. What you say to it, drafts of VRChat replies and proxy conversations are not."
+        kept_talk_ai: "Of Talk AI, only the answers are logged. What you say to it, drafts of VRChat replies and the answers in a proxy conversation are not."
         all: "All"
         latest: "Go to the latest entry"
         latest_new: "Go to the latest entry ({{count}} new)"

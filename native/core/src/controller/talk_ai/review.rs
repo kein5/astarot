@@ -61,6 +61,8 @@ pub(super) struct Review {
     busy: bool,
     grant: Option<OscTarget>,
     request: Option<Request>,
+    /// A request was dropped after the user spoke, and the answer to it did not come yet.
+    dropped: bool,
     candidate: Option<Candidate>,
     failed: bool,
     serial: u64,
@@ -91,6 +93,7 @@ impl Review {
             busy: false,
             grant: None,
             request: None,
+            dropped: false,
             candidate: None,
             failed: false,
             serial: 0,
@@ -146,8 +149,9 @@ impl Review {
     }
 
     pub(super) fn discard(&mut self) {
-        let requested = self.request.take().is_some();
-        if self.candidate.take().is_some() || requested {
+        let request = self.request.take();
+        self.dropped |= request.as_ref().is_some_and(|r| r.spoke && r.answer.is_none());
+        if self.candidate.take().is_some() || request.is_some() {
             self.mark("discard");
         }
         self.generation += 1;
@@ -196,10 +200,10 @@ impl Review {
         }
     }
 
-    /// Whether what the answer of `turn` says next goes to the draft the user asked for. Only the
-    /// review shows a draft.
+    /// Whether the user asked for what the answer of `turn` says next as a reply to VRChat. Only the
+    /// review shows a reply, and nothing shows the answer to a request dropped before it.
     pub(super) fn drafts(&self, turn: u64) -> bool {
-        self.request.as_ref().is_some_and(|r| r.spoke && r.answer.is_none_or(|answer| answer == turn))
+        self.dropped || self.request.as_ref().is_some_and(|r| r.spoke && r.answer.is_none_or(|answer| answer == turn))
     }
 
     pub(super) fn observe(&mut self, event: Observation<'_>) {
@@ -228,6 +232,7 @@ impl Review {
                         r.audio = true;
                     }
                 }
+                self.dropped = false;
             }
             Observation::Text(turn, text) => {
                 self.busy = true;
@@ -243,6 +248,7 @@ impl Review {
                         r.text.push_str(text);
                     }
                 }
+                self.dropped = false;
             }
             Observation::Generated(turn) => {
                 if let Some(r) = &mut self.request {
@@ -500,6 +506,42 @@ impl Core {
 mod tests {
     use super::*;
 
+    fn request(core: &Core, spoke: bool) -> Request {
+        Request {
+            until: Instant::now() + REQUEST,
+            epoch: core.delivery_epoch(),
+            losses: core.transcription().mute_sync_losses(),
+            spoke,
+            answer: None,
+            audio: false,
+            finished: false,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_answer_to_a_dropped_request_is_no_ordinary_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::tests::core(dir.path());
+        let mut r = Review::new(&core, 1);
+        r.request = Some(request(&core, false));
+        r.discard();
+        assert!(!r.drafts(3), "nothing was said for it");
+        for first in [Observation::Audio(3), Observation::Text(3, "draft")] {
+            r.request = Some(request(&core, true));
+            // A mute, a pause or the time limit.
+            r.discard();
+            assert!(r.drafts(3));
+            r.observe(first);
+            assert!(!r.drafts(4), "the next answer is an ordinary one");
+        }
+        // One that already answers is known by its turn.
+        r.request = Some(request(&core, true));
+        r.observe(Observation::Audio(5));
+        r.discard();
+        assert!(!r.drafts(6));
+    }
+
     #[test]
     fn only_a_complete_requested_answer_can_survive() {
         let dir = tempfile::tempdir().unwrap();
@@ -533,16 +575,7 @@ mod tests {
             "ok",
         ] {
             if case != "unrequested" {
-                r.request = Some(Request {
-                    until: Instant::now() + REQUEST,
-                    epoch: core.delivery_epoch(),
-                    losses: core.transcription().mute_sync_losses(),
-                    spoke: true,
-                    answer: None,
-                    audio: false,
-                    finished: false,
-                    text: String::new(),
-                });
+                r.request = Some(request(&core, true));
             }
             assert_eq!(r.drafts(3), case != "unrequested", "{case}");
             r.observe(Observation::Audio(3));
