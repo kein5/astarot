@@ -4,7 +4,7 @@
 //! wiring, marquee multi-selection, roving `tab_stop` (Report C §3), and <= 620px vertical layout.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
@@ -30,11 +30,17 @@ use super::catalog::{
 };
 use super::search::{NodeLane, NodeMeta};
 
-/// Maximum automatic Fit View zoom (Report C §2: 135%).
-pub const FIT_MAX_ZOOM: f32 = 1.35;
+/// Share of the free canvas that Fit View fills, as in ComfyUI.
+const FIT_SHARE: f32 = 0.75;
 
-/// Manual +/- zoom step in logical ratio (Report C §2: 20 percentage points).
-pub const ZOOM_STEP: f32 = 0.20;
+/// Smallest side of the area Fit View frames, in graph px, so that one node keeps some space around it.
+const FIT_MIN_SPAN: f32 = 300.0;
+
+/// How long Fit View takes to move the camera.
+const GLIDE: Duration = Duration::from_millis(350);
+
+/// Factor of one step of the zoom commands and keys, as in ComfyUI.
+pub const ZOOM_STEP: f32 = 1.1;
 
 /// Width at or below which the graph switches to vertical stacked lanes (Report C §2: 620px).
 pub const VERTICAL_BREAKPOINT: f32 = 620.0;
@@ -154,11 +160,16 @@ impl Camera {
         self.pan_y = (ly - gy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
     }
 
-    /// Fits all variable-height nodes inside `(viewport_w, viewport_h)` up to [`FIT_MAX_ZOOM`].
+    /// Fits all variable-height nodes inside `(viewport_w, viewport_h)`.
     pub fn fit_nodes(&mut self, nodes: &[GraphNode], viewport_w: f32, viewport_h: f32) {
-        if nodes.is_empty() || viewport_w <= 1.0 || viewport_h <= 1.0 {
-            *self = Self::default();
-            return;
+        *self = Self::fitting(nodes, Rect::new(0.0, 0.0, viewport_w, viewport_h));
+    }
+
+    /// The camera that shows all variable-height nodes in the middle of `view`, the part of the
+    /// viewport no panel covers, in viewport-local coordinates.
+    pub fn fitting(nodes: &[GraphNode], view: Rect) -> Self {
+        if nodes.is_empty() || view.w <= 1.0 || view.h <= 1.0 {
+            return Self::default();
         }
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
@@ -173,17 +184,31 @@ impl Camera {
             max_x = max_x.max(x + nw);
             max_y = max_y.max(y + nh);
         }
-        let pad = 36.0;
-        let content_w = (max_x - min_x).max(1.);
-        let content_h = (max_y - min_y).max(card_height(1, 1));
-        let avail_w = (viewport_w - pad * 2.0).max(64.0);
-        let avail_h = (viewport_h - pad * 2.0).max(64.0);
-        let zoom = (avail_w / content_w).min(avail_h / content_h).clamp(ZOOM_MIN, FIT_MAX_ZOOM);
-        let cx = (min_x + max_x) * 0.5;
-        let cy = (min_y + max_y) * 0.5;
-        self.zoom = zoom;
-        self.pan_x = (viewport_w * 0.5 - cx * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
-        self.pan_y = (viewport_h * 0.5 - cy * zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
+        let fit_w = FIT_SHARE * view.w / (max_x - min_x).max(FIT_MIN_SPAN);
+        let fit_h = FIT_SHARE * view.h / (max_y - min_y).max(FIT_MIN_SPAN);
+        let zoom = fit_w.min(fit_h).clamp(ZOOM_MIN, ZOOM_MAX);
+        Self::looking_at(
+            ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
+            zoom,
+            (view.x + view.w * 0.5, view.y + view.h * 0.5),
+        )
+    }
+
+    /// The camera that shows the graph point `at` in the viewport-local place `local`.
+    fn looking_at(at: (f32, f32), zoom: f32, local: (f32, f32)) -> Self {
+        Self {
+            zoom,
+            pan_x: (local.0 - at.0 * zoom).clamp(-PAN_LIMIT, PAN_LIMIT),
+            pan_y: (local.1 - at.1 * zoom).clamp(-PAN_LIMIT, PAN_LIMIT),
+        }
+    }
+
+    /// The camera at `t` (0 to 1) of the way to `to`. The zoom changes at an even pace for the
+    /// eye, and the graph point at `middle` moves in a straight line.
+    fn toward(self, to: Self, t: f32, middle: (f32, f32)) -> Self {
+        let (a, b) = (self.local_to_graph(middle.0, middle.1), to.local_to_graph(middle.0, middle.1));
+        let at = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        Self::looking_at(at, self.zoom * (to.zoom / self.zoom).powf(t), middle)
     }
 
     /// Centers the camera on `node` using its variable card height. When `ensure_readable` is true
@@ -348,17 +373,29 @@ pub enum CanvasEvent {
     CenterSelection,
 }
 
+/// A move of the camera to another view. Whatever else moves the camera, or a press on the canvas, ends it.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    from: Camera,
+    to: Camera,
+    /// When the first frame of the move was drawn.
+    start: Option<Instant>,
+    /// Where the move has put the camera.
+    shown: Camera,
+}
+
 /// Interactive state of the graph canvas.
 #[derive(Debug, Default)]
 pub struct GraphCanvas {
     pub camera: Camera,
+    glide: Option<Glide>,
     pub viewport: Rect,
     /// Window-space rectangle currently covered by an overlaid detail or search panel.
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
     pub(super) notice_rect: Option<Rect>,
-    /// Window-space rectangle of the view commands floating over the canvas. A press, a wheel turn
-    /// or the end of a wire there never reaches the graph under them.
+    /// Window-space rectangle of the view commands floating over the canvas. A press or the end of
+    /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
     drag: Option<DragGesture>,
@@ -399,6 +436,38 @@ impl GraphCanvas {
 
     pub fn cancel_drag(&mut self) {
         self.drag = None;
+    }
+
+    /// Moves the camera to `to` over the next frames. [`Self::camera`] stays the only view.
+    pub(super) fn glide_to(&mut self, to: Camera) {
+        self.glide = Some(Glide { from: self.camera, to, start: None, shown: self.camera });
+    }
+
+    pub(super) fn is_gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// Moves the camera on. Returns whether the move goes on after this frame.
+    pub(super) fn advance_glide(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let Some(mut glide) = self.glide.take().filter(|g| g.shown == self.camera && self.drag.is_none()) else {
+            return false;
+        };
+        let start = *glide.start.get_or_insert(now);
+        let t = now.saturating_duration_since(start).as_secs_f32() / GLIDE.as_secs_f32();
+        if reduced_motion || t >= 1.0 {
+            self.camera = glide.to;
+            return false;
+        }
+        let eased = if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) };
+        self.camera = glide.from.toward(glide.to, eased, (self.viewport.w * 0.5, self.viewport.h * 0.5));
+        glide.shown = self.camera;
+        self.glide = Some(glide);
+        true
+    }
+
+    /// The view to remember: where the camera is, or where it is going.
+    pub(super) fn resting_camera(&self) -> Camera {
+        self.glide.filter(|g| g.shown == self.camera).map_or(self.camera, |g| g.to)
     }
 
     pub fn active_wire(&self) -> Option<&WireDragState> {
@@ -1041,9 +1110,15 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_overlay = pointer.is_some_and(|(x, y)| {
-            [self.notice_rect, self.overlay_rect, self.tools_rect].into_iter().flatten().any(|r| r.contains(x, y))
+        let pointer_over_panel = pointer.is_some_and(|(x, y)| {
+            [self.notice_rect, self.overlay_rect].into_iter().flatten().any(|r| r.contains(x, y))
         });
+        let tools_rect = self.tools_rect;
+        let over_tools = |(x, y): (f32, f32)| tools_rect.is_some_and(|r| r.contains(x, y));
+        let pointer_over_overlay = pointer_over_panel || pointer.is_some_and(over_tools);
+        // The view commands take presses but, unlike a panel, leave the wheel to the canvas.
+        let wheel_in_viewport =
+            !pointer_over_panel && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
         let pointer_in_viewport =
             !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
@@ -1106,7 +1181,12 @@ impl GraphCanvas {
 
         // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
         // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
-        if !pointer_over_overlay && let Some(pinch) = ui.pinch_on(bg_resp) {
+        let pinch = ui.pinch_on(bg_resp).or_else(|| {
+            let mut pinch = ui.input().pinch.filter(|pinch| over_tools(pinch.center))?;
+            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
+            Some(pinch)
+        });
+        if !pointer_over_panel && let Some(pinch) = pinch {
             let next = self.camera.zoom * pinch.factor;
             self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
             events.push(CanvasEvent::CameraChanged);
@@ -1115,7 +1195,7 @@ impl GraphCanvas {
         // 2. Mouse wheel over viewport: bare wheel zooms by default (22%..180%).
         let scroll_y = ui.input().scroll;
         let scroll_x = ui.input().scroll_x;
-        if pointer_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
+        if wheel_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
             let (px, py) = pointer.unwrap_or((viewport.x + viewport.w * 0.5, viewport.y + viewport.h * 0.5));
             let lx = px - viewport.x;
             let ly = py - viewport.y;
@@ -2105,6 +2185,108 @@ mod tests {
         let saved = SavedViewport { zoom: cam.zoom, pan: [cam.pan_x, cam.pan_y] }.sanitized().unwrap();
         assert!((saved.pan[0] - cam.pan_x).abs() < 0.5);
         assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
+    }
+
+    fn node(id: &str, xy: [i32; 2]) -> GraphNode {
+        GraphNode { id: id.into(), kind: "core.mic".into(), version: 1, xy, settings: std::collections::BTreeMap::new() }
+    }
+
+    /// The screen area of `nodes` in viewport-local coordinates: left, top, right and bottom.
+    fn shown_area(camera: Camera, nodes: &[GraphNode]) -> [f32; 4] {
+        nodes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[l, t, r, b], n| {
+            let (w, h) = size_of_node(n);
+            let (x, y) = camera.graph_to_local(n.xy[0] as f32, n.xy[1] as f32);
+            [l.min(x), t.min(y), r.max(x + w * camera.zoom), b.max(y + h * camera.zoom)]
+        })
+    }
+
+    #[test]
+    fn fit_shows_every_node_in_the_middle_three_quarters_of_the_free_canvas() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{a} is not {b}");
+        // The nodes fill three quarters of the free width, then of the free height.
+        for (nodes, axis) in [
+            (vec![node("a", [-300, 40]), node("b", [1500, 240])], 0),
+            (vec![node("a", [100, -500]), node("b", [160, 900])], 1),
+        ] {
+            for view in [Rect::new(0., 0., 1000., 600.), Rect::new(0., 0., 588., 600.), Rect::new(0., 0., 700., 260.)] {
+                let camera = Camera::fitting(&nodes, view);
+                let [l, t, r, b] = shown_area(camera, &nodes);
+                near((l + r) / 2., view.w / 2.);
+                near((t + b) / 2., view.h / 2.);
+                if camera.zoom > ZOOM_MIN {
+                    let share = [(r - l) / view.w, (b - t) / view.h];
+                    near(share[axis], 0.75);
+                    assert!(share[1 - axis] <= 0.75, "{share:?}");
+                }
+            }
+        }
+        // One node grows no further than the space around it allows, and never past the largest zoom.
+        let one = [node("a", [900, 700])];
+        near(Camera::fitting(&one, Rect::new(0., 0., 480., 400.)).zoom, 1.);
+        near(Camera::fitting(&one, Rect::new(0., 0., 2000., 1600.)).zoom, ZOOM_MAX);
+        // A graph too large for the smallest zoom still stands in the middle.
+        let far = [node("a", [-20_000, 0]), node("b", [20_000, 0])];
+        let camera = Camera::fitting(&far, Rect::new(0., 0., 800., 600.));
+        near(camera.zoom, ZOOM_MIN);
+        near(camera.local_to_graph(400., 300.).0, size_of_node(&far[0]).0 / 2.);
+        assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
+        assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
+    }
+
+    #[test]
+    fn a_glide_ends_at_its_view_unless_something_else_moves_the_camera() {
+        let (from, to) = (Camera { zoom: 0.4, pan_x: 20., pan_y: -60. }, Camera { zoom: 1.6, pan_x: -900., pan_y: 300. });
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let canvas = || {
+            let mut canvas = GraphCanvas { camera: from, viewport: Rect::new(40., 30., 800., 600.), ..GraphCanvas::new() };
+            canvas.glide_to(to);
+            canvas
+        };
+        let mut moving = canvas();
+        // The view to remember is the end of the move from the first frame on.
+        assert_eq!((moving.camera, moving.resting_camera()), (from, to));
+        assert!(moving.advance_glide(at(0), false));
+        assert_eq!(moving.camera.zoom, from.zoom);
+        // Halfway the zoom has grown by half of the ratio, and the middle is halfway between the two.
+        assert!(moving.advance_glide(at(175), false));
+        assert!((moving.camera.zoom - 0.8).abs() < 1e-3, "{:?}", moving.camera);
+        let middle = |camera: Camera| camera.local_to_graph(400., 300.);
+        let (a, b, half) = (middle(from), middle(to), middle(moving.camera));
+        assert!((half.0 - (a.0 + b.0) / 2.).abs() < 0.1 && (half.1 - (a.1 + b.1) / 2.).abs() < 0.1, "{a:?} {half:?} {b:?}");
+        assert!(moving.advance_glide(at(349), false));
+        assert_eq!(moving.resting_camera(), to);
+        // It starts and ends slowly.
+        let mut steps = canvas();
+        let zooms = [0, 50, 150, 200, 300, 349].map(|ms| {
+            assert!(steps.advance_glide(at(ms), false));
+            steps.camera.zoom.ln()
+        });
+        let pace = |from: usize| (zooms[from + 1] - zooms[from]) / [50., 100., 50., 100., 49.][from];
+        assert!(pace(0) * 3. < pace(2) && pace(4) * 3. < pace(2), "{zooms:?}");
+        assert!(!moving.advance_glide(at(350), false));
+        assert_eq!((moving.camera, moving.is_gliding()), (to, false));
+
+        // The wheel, a step or a press on the canvas takes over where the camera is.
+        for press in [false, true] {
+            let mut taken = canvas();
+            for ms in [0, 100] {
+                assert!(taken.advance_glide(at(ms), false));
+            }
+            if press {
+                taken.drag = Some(DragGesture::Pan { start_pointer: (0., 0.), start_pan: (0., 0.), moved: false, middle: false });
+            } else {
+                taken.camera.pan_x += 5.;
+                assert_eq!(taken.resting_camera(), taken.camera);
+            }
+            let here = taken.camera;
+            assert!(!taken.advance_glide(at(120), false));
+            assert_eq!((taken.camera, taken.resting_camera(), taken.is_gliding()), (here, here, false));
+        }
+        // Reduced motion shows the view at once.
+        let mut still = canvas();
+        assert!(!still.advance_glide(at(0), true));
+        assert_eq!(still.camera, to);
     }
 
     #[test]

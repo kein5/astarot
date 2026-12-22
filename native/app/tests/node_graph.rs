@@ -25,7 +25,7 @@ use astarot_platform::Platform;
 use astarot_ui::io_flow::Projects;
 use astarot_ui::node_graph::{
     DetailDrawer, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView,
-    canvas::{LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
+    canvas::{Camera, LOD_DETAIL_THRESHOLD, WireDragState, port_graph_position},
     card_frame::PortDirection,
     catalog::AddDialogMode,
 };
@@ -122,9 +122,13 @@ impl TestRealtime {
     }
 
     fn build_app(&self) -> SettingsApp {
+        self.build_app_with_motion(true)
+    }
+
+    fn build_app_with_motion(&self, reduced: bool) -> SettingsApp {
         SettingsApp::new(
             self.realtime.config(),
-            Platform::noop("0.10.0-test", true),
+            Platform::noop("0.10.0-test", reduced),
             jp_font_config(),
         )
         .with_graph_workspace(true)
@@ -1672,12 +1676,16 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
             ctx.input.pointer = pointer;
             ctx.input.time = Some(start + Duration::from_millis(ms));
             let output = ctx.frame(&mut target, host);
-            // The toolbar has a different flow icon under reduced motion. Compare the
-            // graph and sidebar below it on the first reduced frame and at rest.
+            // The flow command has a different icon under reduced motion. Compare the
+            // rest of the window on the first reduced frame and at rest.
             let snap = target.snapshot();
-            let pixels = &snap.pixels[host.view.canvas.viewport.y as usize * snap.width as usize..];
+            let mut pixels = snap.pixels.clone();
+            let flow = view_tool_bounds(&ctx)[5];
+            for y in flow.y0 as usize..flow.y1.ceil() as usize {
+                pixels[y * snap.width as usize..][flow.x0 as usize..flow.x1.ceil() as usize].fill(0);
+            }
             if !reduced && matches!(ms, 380 | 580 | 750) {
-                settled.push(pixels.to_vec());
+                settled.push(pixels.clone());
             }
             if reduced && let Some(index) = [220, 420, 590].iter().position(|&time| ms == time) {
                 assert!(pixels == settled[index], "did not snap at {ms} ms");
@@ -3241,21 +3249,31 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert!(core.running_workflow().is_none());
     run.shutdown();
 }
-/// The view commands over the canvas from the top: zoom in, the zoom with its reset, zoom out, fit.
-fn view_tools(ctx: &Context) -> [cpui::accesskit::Node; 4] {
+/// The view commands over the canvas from the top: zoom in, the zoom with its reset, zoom out, fit,
+/// what the wheel does and whether the flow moves.
+fn view_tools(ctx: &Context) -> [cpui::accesskit::Node; 6] {
     let tree = ctx.accessibility();
-    [ng::ZOOM_IN, ng::RESET_ZOOM, ng::ZOOM_OUT, ng::FIT_VIEW].map(|key| {
-        let name = key.to_string();
+    [
+        [ng::ZOOM_IN; 2],
+        [ng::RESET_ZOOM; 2],
+        [ng::ZOOM_OUT; 2],
+        [ng::FIT_VIEW; 2],
+        [ng::WHEEL_ZOOM, ng::WHEEL_PAN],
+        [ng::FLOW_ON, ng::FLOW_OFF],
+    ]
+    .map(|names| {
+        let names = names.map(|key| key.to_string());
         let mut found = tree.nodes.iter().filter(|(_, n)| {
-            n.role() == Role::Button && n.label().is_some_and(|label| label == name || label.ends_with(&format!("% · {name}")))
+            n.role() == Role::Button
+                && n.label().is_some_and(|label| names.iter().any(|name| label == name || label.ends_with(&format!("% · {name}"))))
         });
-        let node = found.next().unwrap_or_else(|| panic!("missing {name}")).1.clone();
-        assert!(found.next().is_none(), "{name} is shown twice");
+        let node = found.next().unwrap_or_else(|| panic!("missing {names:?}")).1.clone();
+        assert!(found.next().is_none(), "{names:?} is shown twice");
         node
     })
 }
 
-fn view_tool_bounds(ctx: &Context) -> [cpui::accesskit::Rect; 4] {
+fn view_tool_bounds(ctx: &Context) -> [cpui::accesskit::Rect; 6] {
     view_tools(ctx).map(|node| node.bounds().unwrap())
 }
 
@@ -3273,7 +3291,7 @@ fn middle(r: cpui::accesskit::Rect) -> (f32, f32) {
 fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
-    let mut app = run.build_app();
+    let mut app = run.build_app_with_motion(false);
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
@@ -3298,12 +3316,20 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     let vp = app.node_graph().canvas.viewport;
     let center = app.node_graph().canvas.camera.local_to_graph(vp.w / 2., vp.h / 2.);
     click(&mut ctx, &mut target, &mut app, 0);
-    assert_eq!(percent(&app), 120);
+    assert_eq!(percent(&app), 110);
+    // The step back lands on exactly 100% again.
     click(&mut ctx, &mut target, &mut app, 2);
+    assert_eq!(app.node_graph().canvas.camera.zoom, 1.);
     click(&mut ctx, &mut target, &mut app, 2);
-    assert_eq!(percent(&app), 80);
+    assert_eq!(percent(&app), 91);
     let kept = app.node_graph().canvas.camera.local_to_graph(vp.w / 2., vp.h / 2.);
     assert!((kept.0 - center.0).abs() < 0.1 && (kept.1 - center.1).abs() < 0.1, "{center:?} -> {kept:?}");
+
+    // A step from a zoom the wheel left close by lands on 100% too.
+    app.node_graph_mut().canvas.camera.zoom = 0.904;
+    click(&mut ctx, &mut target, &mut app, 0);
+    assert_eq!(app.node_graph().canvas.camera.zoom, 1.);
+    click(&mut ctx, &mut target, &mut app, 2);
 
     // The wheel, the keys and a restored view reach the same number.
     ctx.input.pointer = Some((vp.x + 330., vp.y + 230.));
@@ -3313,37 +3339,123 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     ctx.input.pointer = None;
     step_frames(&mut ctx, &mut target, &mut app, 3);
     let wheel = percent(&app);
-    assert_ne!(wheel, 80);
+    assert_ne!(wheel, 91);
     assert_eq!(shown_zoom(&ctx), wheel);
+    let stepped = (app.node_graph().canvas.camera.zoom * 110.).round() as i32;
     app.node_graph_mut().canvas.request_focus_node("in.mic".into());
     step_frames(&mut ctx, &mut target, &mut app, 2);
     ctx.input.text = "+".into();
     step_frames(&mut ctx, &mut target, &mut app, 1);
     ctx.input.text.clear();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    assert_eq!(percent(&app), wheel + 20);
-    assert_eq!(shown_zoom(&ctx), wheel + 20);
+    assert_eq!((percent(&app), shown_zoom(&ctx)), (stepped, stepped));
     app.node_graph_mut().canvas.camera.zoom = 0.73;
     step_frames(&mut ctx, &mut target, &mut app, 2);
     assert_eq!(shown_zoom(&ctx), 73);
     save_offscreen_png(&target, "view-tools-73.png");
 
-    // Fit shows every node and hands the keyboard to one, so the arrow keys go on from there.
+    // Fit glides until every node shows, with the number, and hands the keyboard to one, so the
+    // arrow keys go on from there.
+    let nodes = run.realtime.backend().core().default_project().graph.nodes;
+    let fitted = Camera::fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
     click(&mut ctx, &mut target, &mut app, 3);
+    let gliding = percent(&app);
+    assert!(gliding < 73 && gliding > fitted.zoom_percent(), "{gliding} {fitted:?}");
+    // It asks for its frames itself, until it is there.
+    let mut frames = 0;
+    loop {
+        ctx.input.time = ctx.input.time.map(|now| now + Duration::from_millis(16));
+        if !ctx.frame(&mut target, &mut app).repaint {
+            break;
+        }
+        frames += 1;
+        assert!(frames < 60, "still moving");
+    }
+    assert_eq!(app.node_graph().canvas.camera, fitted);
+    assert_eq!(shown_zoom(&ctx), fitted.zoom_percent());
     assert!(focused_label(&ctx).contains("マイク"), "{}", focused_label(&ctx));
     let camera = app.node_graph().canvas.camera;
-    for node in &run.realtime.backend().core().default_project().graph.nodes {
+    for node in &nodes {
         let (x, y) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
         assert!(x >= 0. && y >= 0. && x < vp.w && y < vp.h, "{} at {x} {y}", node.id);
     }
 
-    // The next start shows the zoom the commands left.
-    click(&mut ctx, &mut target, &mut app, 0);
-    let left = percent(&app);
-    let mut again = run.build_app();
-    let mut ctx = Context::new(again.theme().to_cpui_theme());
-    step_frames(&mut ctx, &mut target, &mut again, 4);
-    assert_eq!((shown_zoom(&ctx), percent(&again)), (left, left));
+    // The wheel takes over a glide where it is.
+    click(&mut ctx, &mut target, &mut app, 1);
+    click(&mut ctx, &mut target, &mut app, 3);
+    let gliding = app.node_graph().canvas.camera.zoom;
+    assert!(gliding > fitted.zoom);
+    ctx.input.pointer = Some((vp.x + 330., vp.y + 230.));
+    ctx.input.scroll = -24.;
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.scroll = 0.;
+    let taken = app.node_graph().canvas.camera;
+    assert!(taken.zoom > gliding * 0.9, "{gliding} -> {taken:?}");
+    step_frames(&mut ctx, &mut target, &mut app, 30);
+    assert_eq!(app.node_graph().canvas.camera, taken);
+    ctx.input.pointer = None;
+
+    // The next start shows the view the commands left, also when the app closes during a glide or
+    // when a press on the canvas stopped one.
+    for (tool, press) in [(0, false), (3, false), (1, false), (3, true)] {
+        click(&mut ctx, &mut target, &mut app, tool);
+        if press {
+            click_at(&mut ctx, &mut target, &mut app, vp.x + 8., vp.y + 8.);
+            step_frames(&mut ctx, &mut target, &mut app, 30);
+            assert!(percent(&app) > fitted.zoom_percent());
+        }
+        let left = if tool == 3 && !press { fitted.zoom_percent() } else { percent(&app) };
+        let mut again = run.build_app();
+        let mut ctx = Context::new(again.theme().to_cpui_theme());
+        step_frames(&mut ctx, &mut target, &mut again, 4);
+        assert_eq!((shown_zoom(&ctx), percent(&again)), (left, left));
+    }
+    run.shutdown();
+}
+
+#[test]
+fn wheel_and_flow_commands_change_how_the_canvas_moves_and_are_kept() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app_with_motion(false);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let names = |ctx: &Context| view_tools(ctx).map(|tool| tool.label().unwrap().to_owned());
+    let (places, vp) = (view_tool_bounds(&ctx), app.node_graph().canvas.viewport);
+    assert_eq!(names(&ctx)[4..], [ng::WHEEL_ZOOM.to_string(), ng::FLOW_ON.to_string()]);
+    // Both stand only here, below the commands for the zoom, and no longer in the tools above the canvas.
+    assert!(places.windows(2).all(|pair| pair[0].y1 <= pair[1].y0) && places[0].y0 > f64::from(vp.y));
+
+    let wheel = |ctx: &mut Context, app: &mut SettingsApp| {
+        let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+        let before = app.node_graph().canvas.camera;
+        ctx.input.pointer = Some((vp.x + 330., vp.y + 230.));
+        ctx.input.scroll = 24.;
+        step_frames(ctx, &mut target, app, 1);
+        ctx.input.scroll = 0.;
+        step_frames(ctx, &mut target, app, 2);
+        let after = app.node_graph().canvas.camera;
+        (after.zoom != before.zoom, after.pan_y - before.pan_y)
+    };
+    assert!(wheel(&mut ctx, &mut app).0);
+    // Each choice takes effect and is there again after a restart.
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    for (tool, now) in [(4, [ng::WHEEL_PAN, ng::FLOW_ON]), (5, [ng::WHEEL_PAN, ng::FLOW_OFF])] {
+        let (x, y) = middle(places[tool]);
+        click_at(&mut ctx, &mut target, &mut app, x, y);
+        let now = now.map(|key| key.to_string());
+        assert_eq!(names(&ctx)[4..], now);
+        assert_eq!(view_tool_bounds(&ctx), places);
+        let mut again = run.build_app_with_motion(false);
+        let mut ctx = Context::new(again.theme().to_cpui_theme());
+        step_frames(&mut ctx, &mut target, &mut again, 4);
+        assert_eq!(names(&ctx)[4..], now);
+        assert_eq!(again.node_graph().canvas.animate_active_edges, tool == 4);
+    }
+    let (zoomed, moved) = wheel(&mut ctx, &mut app);
+    assert_eq!((zoomed, moved), (false, -24.));
     run.shutdown();
 }
 
@@ -3367,7 +3479,7 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
                 break;
             }
         }
-        for _ in 0..12 {
+        for _ in 0..26 {
             ctx.input.push_key(Key::Enter);
             step_frames(&mut ctx, &mut target, &mut app, 3);
         }
@@ -3391,7 +3503,32 @@ fn view_commands_work_by_keyboard_and_say_why_they_stop_at_the_limits() {
     ctx.input.push_key(Key::Space);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     assert_eq!(shown_zoom(&ctx), 100);
-    assert!(view_tools(&ctx).iter().all(|tool| !tool.is_disabled()));
+    // Reduced motion shows the whole graph at once, without waiting for more input.
+    for _ in 0..2 {
+        ctx.input.push_key(Key::Tab);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
+    assert_eq!(focused_label(&ctx), ng::FIT_VIEW.to_string());
+    ctx.input.push_key(Key::Enter);
+    let _ = ctx.frame(&mut target, &mut app);
+    let (nodes, vp) = (run.realtime.backend().core().default_project().graph.nodes, app.node_graph().canvas.viewport);
+    let fitted = Camera::fitting(&nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+    assert_eq!(app.node_graph().canvas.camera, fitted);
+    // So does its key on the canvas.
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    ctx.input.text = "+".into();
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.text.clear();
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(app.node_graph().canvas.camera.zoom > fitted.zoom);
+    ctx.input.text = "0".into();
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.text.clear();
+    assert_eq!(app.node_graph().canvas.camera, fitted);
+    // Nothing but the flow, which the reduced motion of this run keeps still, is unavailable.
+    let tools = view_tools(&ctx);
+    assert_eq!(tools.each_ref().map(|tool| tool.is_disabled()), [false, false, false, false, false, true]);
+    assert_eq!(tools[5].description(), Some(ng::MOTION_OFF.to_string().as_str()));
     run.shutdown();
 }
 
@@ -3400,6 +3537,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let overlaps = |a: cpui::Rect, b: cpui::Rect| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    let mut covered = 0;
     for (width, height) in [(1280., 720.), (960., 640.), (860., 640.), (640., 740.)] {
         for scale in [40, 100, 125, 150, 200] {
             let mut host = sidebar_host(&run);
@@ -3442,12 +3580,41 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 let zoom_out = view_tool_bounds(&ctx)[2];
                 click_graph_control(&mut ctx, &mut target, &mut host, zoom_out);
                 assert!(host.view.canvas.camera.zoom < before);
+                // Fit centers the graph in what the panel leaves.
+                let fit = view_tool_bounds(&ctx)[3];
+                click_graph_control(&mut ctx, &mut target, &mut host, fit);
+                let after = std::time::Instant::now() + Duration::from_secs(1);
+                for ms in [0, 400] {
+                    ctx.input.time = Some(after + Duration::from_millis(ms));
+                    let _ = ctx.frame(&mut target, &mut host);
+                }
+                ctx.input.time = None;
+                let free = if width >= 960. { (panel.x - vp.x, vp.h) } else { (vp.w, panel.y - vp.y) };
+                if free.0.min(free.1) >= 64. {
+                    let fitted = Camera::fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., free.0, free.1));
+                    assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
+                }
                 assert_eq!(host.view.drawer, DetailDrawer::Node("out.audio".into()));
             } else {
                 assert!(panel.w >= vp.w - 8. && panel.h >= vp.h - 8., "{width}x{height} {scale} {panel:?} {vp:?}");
+                covered += 1;
+                // The key for Fit then shows the graph in the middle of the canvas behind the panel.
+                host.view.canvas.request_focus_node("out.audio".into());
+                let _ = ctx.frame(&mut target, &mut host);
+                ctx.input.text = "0".into();
+                let _ = ctx.frame(&mut target, &mut host);
+                ctx.input.text.clear();
+                let start = Instant::now();
+                for ms in [0, 400] {
+                    ctx.input.time = Some(start + Duration::from_millis(ms));
+                    let _ = ctx.frame(&mut target, &mut host);
+                }
+                let fitted = Camera::fitting(&host.projects.default.graph.nodes, cpui::Rect::new(0., 0., vp.w, vp.h));
+                assert_eq!(host.view.canvas.camera, fitted, "{width}x{height} {scale}");
             }
         }
     }
+    assert!(covered > 0, "no panel covered the canvas");
     // A low window lays them in one row in the same corner. The list of a narrow window has no zoom.
     for (width, height, row) in [(700., 200., true), (600., 720., false)] {
         let mut host = sidebar_host(&run);
@@ -3473,7 +3640,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
     core.save_project(core.default_project().duplicate("重なり".into())).unwrap();
-    let mut app = run.build_app();
+    let mut app = run.build_app_with_motion(false);
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
@@ -3485,7 +3652,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     let node = project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap().clone();
 
     // Each part of a card in turn lies under a command: the switch, the port, the name and the body.
-    let [plus, _, minus, _] = view_tool_bounds(&ctx).map(middle);
+    let [plus, reset, minus, fit, wheel, flow] = view_tool_bounds(&ctx).map(middle);
     let port = port_graph_position(&node, PortDirection::Out, "audio").unwrap();
     let card = (node.xy[0] as f32, node.xy[1] as f32);
     for part in [(card.0 + 250., card.1 + 26.), port, (card.0 + 90., card.1 + 26.), (card.0 + 90., card.1 + 62.)] {
@@ -3500,18 +3667,40 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
         }
         // Two presses in a row are two steps, not a double click on the canvas.
         click_at(&mut ctx, &mut target, &mut app, plus.0, plus.1);
+        let once = app.node_graph().canvas.camera;
         click_at(&mut ctx, &mut target, &mut app, plus.0, plus.1);
-        assert_eq!(app.node_graph().canvas.camera.zoom_percent(), 140);
-        // A press that leaves the command does nothing: no step, no pan and no move of a node.
+        assert_eq!((once.zoom_percent(), app.node_graph().canvas.camera.zoom_percent()), (110, 121));
+        // A press that slides off a step keeps to that step: no pan and no move of a node. The other
+        // commands do nothing.
+        for (from, after) in [(plus, once), (reset, camera), (fit, camera), (wheel, camera), (flow, camera)] {
+            app.node_graph_mut().canvas.camera = camera;
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            drag_between(&mut ctx, &mut target, &mut app, from, (from.0 - 220., from.1 - 90.));
+            step_frames(&mut ctx, &mut target, &mut app, 30);
+            assert_eq!(app.node_graph().canvas.camera, after, "from {from:?}");
+        }
+        assert_eq!(view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned())[4..], [ng::WHEEL_ZOOM.to_string(), ng::FLOW_ON.to_string()]);
+        // The wheel and a pinch over the strip zoom around the pointer, as they do beside it.
+        let under = |camera: Camera| camera.local_to_graph(plus.0 - vp.x, plus.1 - vp.y);
+        for pinch in [false, true] {
+            app.node_graph_mut().canvas.camera = camera;
+            ctx.input.pointer = Some(plus);
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            if pinch {
+                ctx.input.pinch = Some(cpui::Pinch { factor: 1.25, center: plus });
+            } else {
+                ctx.input.scroll = -120. * 1.25_f32.ln() * 2.;
+            }
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+            (ctx.input.scroll, ctx.input.pinch) = (0., None);
+            let zoomed = app.node_graph().canvas.camera;
+            assert!((zoomed.zoom - 1.25).abs() < 1e-3, "{pinch} {zoomed:?}");
+            let (kept, before) = (under(zoomed), under(camera));
+            assert!((kept.0 - before.0).abs() < 0.1 && (kept.1 - before.1).abs() < 0.1, "{pinch} {before:?} -> {kept:?}");
+        }
         app.node_graph_mut().canvas.camera = camera;
-        step_frames(&mut ctx, &mut target, &mut app, 2);
-        drag_between(&mut ctx, &mut target, &mut app, plus, (plus.0 - 220., plus.1 - 90.));
-        assert_eq!(app.node_graph().canvas.camera, camera);
-        // Neither do the wheel and the middle button over the strip.
-        ctx.input.pointer = Some(plus);
-        ctx.input.scroll = -120.;
+        // The middle button there does not take hold of the canvas.
         step_frames(&mut ctx, &mut target, &mut app, 1);
-        ctx.input.scroll = 0.;
         (ctx.input.middle_pressed, ctx.input.middle_down) = (true, true);
         step_frames(&mut ctx, &mut target, &mut app, 1);
         ctx.input.middle_pressed = false;
@@ -3556,9 +3745,9 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
 
     // While a node waits to be placed, the commands still zoom and do not place it.
     app.node_graph_mut().canvas.placing_kind = Some("core.mic".into());
-    let zoom = app.node_graph().canvas.camera.zoom_percent();
+    let zoom = app.node_graph().canvas.camera.zoom;
     click_at(&mut ctx, &mut target, &mut app, plus.0, plus.1);
-    assert_eq!(app.node_graph().canvas.camera.zoom_percent(), zoom + 20);
+    assert!((app.node_graph().canvas.camera.zoom / zoom - 1.1).abs() < 1e-3);
     assert_eq!(app.node_graph().canvas.placing_kind.as_deref(), Some("core.mic"));
     assert_eq!(core.saved_projects(), [project]);
     run.shutdown();
