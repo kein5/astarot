@@ -27,5 +27,3 @@ Before publishing this draft (tools/changelog.py puts the English part of this l
 - 0.7.xまでのリリースは、古いリンクが切れないように各ファイルを0.6.xまでの名前でも載せます（`VRCT-VOX.zip`、`VRCT-VOX_setup.exe`、`VRCT-VOX-<version>-linux-x64-release.*`）。写しは元と同じバイト列で、それぞれに`SHA256SUMS`の行があり、`VRCT-VOX.zip`には`.sha256`もあります（`tools/release_candidate.py`）。どの写しも元のファイルと並んでいることを確かめます。
 - 署名後に下書きの`latest.json`を確認します。インストーラーには`windows-x86_64`と`windows-x86_64-cpui`、AppImageには`linux-x86_64`と`linux-x86_64-cpui`、tar.gzには`linux-x86_64-cpui-archive`が必要です。写しが含まれていないことも確かめます。
 - 設定とデータは、Linuxでは0.6.0から`astarot`の下にあります（初回の起動で`vrct-vox`から移します）。Windowsではインストール先のフォルダーにあります（既定は`%LOCALAPPDATA%\ASTAROT`です。0.7.0からはインストーラーが0.5.0以前のインストールも`%LOCALAPPDATA%\VRCT-VOX`からそこへ移します）。キャッシュのフォルダーはありません。
-
-<!-- trial of the code owner label check -->
