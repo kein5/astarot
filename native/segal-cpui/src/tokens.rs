@@ -15,6 +15,9 @@
 
 use cpui::{Color, Theme};
 
+/// The fixed off thumb shared by the native switch and the zoomable node card.
+pub(crate) const SWITCH_THUMB_OFF: Color = Color::hex(0xffffff);
+
 /// Minimum allowed UI scaling percentage.
 pub const UI_SCALING_MIN: i64 = 40;
 /// Maximum allowed UI scaling percentage.
@@ -513,7 +516,7 @@ impl SegalTheme {
             // lighter step would leave the knob below 3:1, so a field's edge does not change
             // under the pointer.
             border_strong: p.field_border,
-            switch_thumb_off: Color::hex(0xffffff),
+            switch_thumb_off: SWITCH_THUMB_OFF,
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,
@@ -558,6 +561,7 @@ impl SegalTheme {
             row_height: even(32.0),
             spacing: self.spacing.small,
             motion: self.motion.effective_fast(),
+            motion_effects: cpui::MotionEffects::all(),
             disabled_opacity: 0.5,
         }
     }
@@ -617,6 +621,8 @@ mod tests {
         assert_eq!(cpui.accent, SegalPalette::dark_studio().primary);
         assert_eq!(cpui.accent_foreground, SegalPalette::dark_studio().on_primary);
         assert_eq!(cpui.motion, 0.0);
+        assert!(!cpui.motion_enabled(cpui::MotionEffect::Feedback));
+        assert!(SegalTheme::dark_studio().to_cpui_theme().motion_enabled(cpui::MotionEffect::Feedback));
         assert!(cpui.font_size > SegalTypography::default_scale().body);
         assert!(cpui.spacing > SegalSpacing::default_scale().small);
     }

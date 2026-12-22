@@ -82,6 +82,8 @@ fn start_with(platform: Platform, saved: Value, realtime_limits: RealtimeLimits)
         ("OSC_IP_ADDRESS", json!(VRCHAT)),
         ("OSC_PORT", json!(chatbox.local_addr().unwrap().port())),
         ("LOGGER_FEATURE", json!(true)),
+        // The user has turned "Send message to VRChat" on: what was heard is checked in the chat box.
+        ("SEND_MESSAGE_TO_VRC", json!(true)),
         // Received speech goes to the chat box too, so that both sources can be checked there.
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(true)),
         ("AUTH_KEYS", json!({ "DeepL_API": deepl_key() })),
@@ -403,6 +405,21 @@ fn a_start_of_mic_input_that_failed_after_mute_sync_was_lost_does_not_let_settin
     let answer = run.ui.ok("/set/enable/transcription_send", Some(json!({ "reason": "settings_resume" })));
     assert_eq!(answer, false, "the failed start let closing Settings turn Mic input on again");
     assert_eq!(run.capture.running(Source::Mic), 0, "the resume opened the microphone");
+    run.ui.stop();
+}
+
+#[test]
+fn settings_resume_decline_still_precedes_unselected_engine_refusal_on_linux() {
+    let run = mic_input_paused_and_lost();
+    run.ui.backend.core().config().write_json(astarot_core::config::keys::SELECTED_TRANSCRIPTION_ENGINE, Value::Null).unwrap();
+    // Closing Settings after mute-sync loss declines cleanly (200 false), before checking engine selection.
+    let resumed = run.ui.request("/set/enable/transcription_send", Some(json!({ "reason": "settings_resume" })));
+    assert_eq!(resumed["status"], 200, "{resumed}");
+    assert_eq!(resumed["result"], false, "{resumed}");
+    // A manual turn-on without an engine is refused with 400 TRANSCRIPTION_ENGINE_NOT_SELECTED.
+    let manual = run.ui.request("/set/enable/transcription_send", None);
+    assert_eq!(manual["status"], 400, "{manual}");
+    assert_eq!(manual["result"]["error_code"], "TRANSCRIPTION_ENGINE_NOT_SELECTED", "{manual}");
     run.ui.stop();
 }
 

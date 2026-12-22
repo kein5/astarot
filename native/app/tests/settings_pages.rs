@@ -61,6 +61,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    tts_live_servers: Option<serde_json::Value>,
     rvc: RvcPage,
     saved_phrases: SavedPhrasesPage,
     experimental: ExperimentalPage,
@@ -227,7 +228,11 @@ impl App for Host {
                 }
                 PageId::Tts => {
                     let now = Instant::now();
-                    self.tts.poll(&link, config, now);
+                    if let Some(live) = self.tts_live_servers.clone() {
+                        self.tts.poll_with_server_state_for_test(&link, config, now, live);
+                    } else {
+                        self.tts.poll(&link, config, now);
+                    }
                     self.tts.show_main(ui, &theme, page, config, Some(&link));
                     self.tts.show_engines(ui, &theme, page, config, Some(&link));
                     if let Some(open) = self.tts.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now) {
@@ -240,6 +245,10 @@ impl App for Host {
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::SavedPhrases => {
+                    if !ui.window_focused() {
+                        self.saved_phrases.left(config, Some(&link));
+                        self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                    }
                     self.hotkeys.poll(&link);
                     let _ = self.saved_phrases.poll(&link, self.dialogs.as_ref(), Instant::now());
                     self.saved_phrases.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &mut self.hotkeys, self.keys.as_ref());
@@ -277,7 +286,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1454,7 +1463,7 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
 #[test]
 fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_starting_capture() {
     let _language = astarot_i18n::testing::use_language("en");
-    let saved = "speaker:PipeWire:7:11:usb";
+    let saved = "pipewire:gone";
     let run = Run::start_on(astarot_core::config::Platform::Linux, |config, services| {
         services.audio = Arc::new(support::TestAudio::PipeWireSpeaker);
         config["AUTO_SPEAKER_SELECT"] = serde_json::json!(false);
@@ -1482,7 +1491,7 @@ fn refreshing_devices_keeps_the_missing_speaker_until_reselected_without_startin
     stage.tab_to(Role::ComboBox, device);
     stage.key(Key::Down);
     stage.frames_until("the replacement is saved", |s| {
-        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "speaker:PipeWire:7:12:usb" && !s.node(Role::ComboBox, device).is_disabled()
+        s.app.config().read(keys::SELECTED_SPEAKER_DEVICE_ID) == "pipewire:usb" && !s.node(Role::ComboBox, device).is_disabled()
     });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Headset"));
     assert!(!stage.says(warning));
@@ -1591,14 +1600,18 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, "Theme").is_disabled());
+    stage.tab_to(Role::Button, "Theme  Dark Plum");
+    stage.key(Key::Space);
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Dark Plum").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
     let own = theme_of(&stage)["custom"].clone();
     assert_eq!(theme_of(&stage)["preset"], "dark_plum");
-    stage.tab_to(Role::ComboBox, "Theme");
-    stage.key(Key::Down);
+    assert_eq!(stage.node(Role::Button, "Dark Plum").toggled(), Some(Toggled::True));
+    stage.tab_to(Role::Button, "Midnight");
+    stage.key(Key::Space);
     stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
+    assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
     assert_eq!(theme_of(&stage)["custom"], own);
 
     // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
@@ -1825,9 +1838,9 @@ fn desktop_hotkeys_show_actual_assignments_and_submit_one_batch_without_trials()
 // CT-13 (docs/spec/contracts.md): the page identifies the action that kept the shortcut.
 #[test]
 fn quick_chat_names_the_action_that_already_uses_its_default() {
-    for (language, more, reason) in [
-        ("en", "More settings", "Ctrl+Shift+Q is already assigned to “Stop speech”."),
-        ("ja", "詳細設定", "Ctrl+Shift+Qは「読み上げを停止」に割り当て済みです。"),
+    for (language, reason) in [
+        ("en", "Ctrl+Shift+Q is already assigned to “Stop speech”."),
+        ("ja", "Ctrl+Shift+Qは「読み上げを停止」に割り当て済みです。"),
     ] {
         let _language = astarot_i18n::testing::use_language(language);
         let run = Run::start_with(|settings, _| {
@@ -1838,11 +1851,85 @@ fn quick_chat_names_the_action_that_already_uses_its_default() {
         let mut stage = stage_on(&run, PageId::Hotkeys);
         stage.target = cpui::Offscreen::new(620.0, 1200.0, 1.0).unwrap();
         stage.frames(3);
-        stage.click(Role::Button, more);
         assert_eq!(saved_hotkey(&stage, "open_quick_chat"), serde_json::Value::Null);
         assert!(stage.says(reason), "{language}");
         assert!(run.link.shutdown(TIMEOUT));
     }
+}
+
+// CT-13 (docs/spec/contracts.md): losing focus on the Hotkeys page resumes hotkeys and cancels recording.
+#[test]
+fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
+    use astarot_platform::hotkey::ShortcutStatus;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+    stage.app.keys = Arc::new(KeysOnRecord {
+        desktop: Some(ShortcutStatus::Active {
+            configurable: true,
+            assigned: std::collections::HashMap::from([("open_quick_chat".into(), "Ctrl+Shift+Q".into())]).into(),
+        }),
+        ..Default::default()
+    });
+    stage.target = cpui::Offscreen::new(620.0, 1200.0, 1.0).unwrap();
+
+    // Opening the Hotkeys page while focused shows Quick Chat directly and pauses desktop hotkeys.
+    stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.find(Role::Button, "Open quick chat: Ctrl + Shift + Q").is_some());
+    assert!(stage.says("Desktop shortcut: Ctrl+Shift+Q"));
+    assert_eq!(stage.app.keys.calls(), ["pause"]);
+
+    // Starting recording and losing focus (switching to desktop shortcut settings, another app,
+    // or minimizing on Wayland) cancels recording and resumes hotkeys.
+    stage.click(Role::Button, "Stop speech: Not set");
+    assert_eq!(stage.app.hotkeys.recording(), Some("stop_voice"));
+    stage.ctx.set_window_focused(false);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    assert_eq!(stage.app.hotkeys.recording(), None);
+    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q"]);
+
+    // Returning focus to the Hotkeys page pauses hotkeys again without re-registering.
+    stage.ctx.set_window_focused(true);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q", "pause"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// CT-13 (docs/spec/contracts.md): losing focus on Saved phrases resumes hotkeys and refocusing pauses them again.
+#[test]
+fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("saved phrases feature enabled", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+
+    stage.app.keys.forget();
+    stage.ctx.set_window_focused(false);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(stage.app.keys.calls(), ["unregister_all", "register open_quick_chat Ctrl+Shift+Q"]);
+
+    stage.app.keys.forget();
+    stage.ctx.set_window_focused(true);
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 // CT-13 (docs/spec/contracts.md): pause shortcuts during recording and restore them on exit.
@@ -2301,6 +2388,385 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
 }
 
 #[test]
+fn in_app_voicevox_lists_downloaded_pack_voices_and_saves_choice_through_core() {
+    use astarot_core::controller::voice::{NativeVoice, VoicePlatform};
+    use astarot_voice_conversion::runtime::{Target, voicevox_runtime};
+
+    struct ShippedVoicevox(std::path::PathBuf);
+    impl VoicePlatform for ShippedVoicevox {
+        fn direct_sources(&self) -> astarot_audio_routing::Result<Vec<astarot_audio_routing::graph::Source>> {
+            NativeVoice.direct_sources()
+        }
+        fn default_microphone(&self) -> Option<String> {
+            None
+        }
+        fn speech_output(&self, device: &str, rate: u32, channels: u16) -> astarot_audio_routing::Result<Box<dyn astarot_audio_routing::router::Output>> {
+            NativeVoice.speech_output(device, rate, channels)
+        }
+        fn monitor_output(&self) -> astarot_audio_routing::monitor::MonitorFactory {
+            NativeVoice.monitor_output()
+        }
+        fn gate(&self, app_dir: &std::path::Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> {
+            NativeVoice.gate(app_dir)
+        }
+        fn passthrough(&self, app_dir: &std::path::Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> {
+            NativeVoice.passthrough(app_dir, output)
+        }
+        fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> {
+            NativeVoice.route_devices()
+        }
+        fn rvc_worker(&self, app_dir: &std::path::Path) -> std::path::PathBuf {
+            NativeVoice.rvc_worker(app_dir)
+        }
+        fn voicevox_worker(&self, _app_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            Some(self.0.clone())
+        }
+        fn runtime_transport(&self) -> Arc<dyn astarot_ops::downloads::transport::Transport> {
+            NativeVoice.runtime_transport()
+        }
+        fn nvidia_driver(&self) -> bool {
+            false
+        }
+        fn runtime_target(&self) -> Option<Target> {
+            Some(Target::Linux)
+        }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let worker_dir = tempfile::tempdir().expect("worker dir");
+    let worker = worker_dir.path().join("astarot-voicevox-worker");
+    std::fs::write(&worker, b"stub-worker").expect("write stub worker");
+
+    let run = Run::start_with(move |_, services| {
+        services.voice = Arc::new(ShippedVoicevox(worker));
+    });
+    run.ready();
+
+    // Place a downloaded 0.vvm (from the catalog's own destination) and the VOICEVOX runtime
+    // files into the test core's state_dir.
+    let state_dir = run.link.backend().core().config().path().parent().expect("state dir").to_path_buf();
+    let catalog = run.read("model_download_catalog");
+    let pack = catalog["models"].as_array().expect("models").iter().find(|m| m["id"] == "voicevox-vvm-0").expect("0.vvm in catalog");
+    let model_dir = state_dir.join(pack["destination"].as_str().expect("destination"));
+    std::fs::create_dir_all(&model_dir).expect("mkdir model");
+    let filename = pack["artifacts"][0]["filename"].as_str().expect("filename");
+    std::fs::write(model_dir.join(filename), b"vvm").expect("write 0.vvm");
+    let runtime = voicevox_runtime(Target::Linux);
+    let rt_catalog = run.read("vc_runtime_catalog");
+    let rt_entry = rt_catalog["runtimes"].as_array().expect("runtimes").iter().find(|r| r["id"] == "voicevox").expect("voicevox runtime in catalog");
+    let rt_dir = state_dir.join("vc_runtimes").join(runtime.id);
+    let lib_dir = rt_dir.join("lib");
+    std::fs::create_dir_all(&lib_dir).expect("mkdir runtime");
+    std::fs::write(rt_dir.join("receipt.json"), serde_json::json!({ "version": rt_entry["version"] }).to_string()).expect("write receipt");
+    for lib in &runtime.libraries {
+        for (_, dst) in &lib.members {
+            std::fs::write(lib_dir.join(dst), b"stub").expect("write runtime member");
+        }
+    }
+
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+
+    // Wait for the runtime catalog to arrive so in-app VOICEVOX is offered.
+    stage.frames_until("VOICEVOX runtime catalog arrives", |stage| stage.app.tts.runtimes_mut().has("voicevox"));
+    assert!(stage.says("VOICEVOX in the app"));
+
+    // Choosing the first option below AI voice selects VOICEVOX (in the app) and lists 0.vvm voices.
+    assert!(stage.app.frame.open_setting("tts.engine"));
+    stage.frames_until("engine focused", |stage| stage.focused() == Some((Role::ComboBox, "Engine that reads Japanese".to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("core saves voicevox_core", |stage| voice(stage, "japanese_engine") == "voicevox_core");
+    stage.frames_until("in-app VOICEVOX voices listed", |stage| {
+        stage.app.tts.engine_result().is_some_and(|r| r["engine"] == "voicevox_core" && r["connected"] == true)
+    });
+    assert!(stage.says("Ready (VOICEVOX CORE 0.17.1)"));
+    assert!(!stage.node(Role::ComboBox, "Voice").is_disabled());
+
+    // Select Shikoku Metan (first voice, id "2") and verify core persistence + credit display.
+    stage.frames_until("rows free again", |stage| !stage.app.tts.is_saving());
+    stage.tab_to(Role::ComboBox, "Voice");
+    stage.key(Key::Down);
+    stage.frames_until("core saves voice", |stage| voice(stage, "engine_voice_id") == "2");
+    assert_eq!(voice(&stage, "engine_voice_speaker"), "四国めたん");
+    assert_eq!(voice(&stage, "engine_voice_style"), "ノーマル");
+    assert!(stage.says("Credit: VOICEVOX:四国めたん"));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn tts_page_reentry_rereads_runtime_state_installed_from_another_page() {
+    use astarot_core::controller::voice::{NativeVoice, VoicePlatform};
+    use astarot_voice_conversion::runtime::{Target, voicevox_runtime};
+
+    struct ShippedVoicevox(std::path::PathBuf);
+    impl VoicePlatform for ShippedVoicevox {
+        fn direct_sources(&self) -> astarot_audio_routing::Result<Vec<astarot_audio_routing::graph::Source>> { NativeVoice.direct_sources() }
+        fn default_microphone(&self) -> Option<String> { None }
+        fn speech_output(&self, device: &str, rate: u32, channels: u16) -> astarot_audio_routing::Result<Box<dyn astarot_audio_routing::router::Output>> { NativeVoice.speech_output(device, rate, channels) }
+        fn monitor_output(&self) -> astarot_audio_routing::monitor::MonitorFactory { NativeVoice.monitor_output() }
+        fn gate(&self, app_dir: &std::path::Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> { NativeVoice.gate(app_dir) }
+        fn passthrough(&self, app_dir: &std::path::Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> { NativeVoice.passthrough(app_dir, output) }
+        fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> { NativeVoice.route_devices() }
+        fn rvc_worker(&self, app_dir: &std::path::Path) -> std::path::PathBuf { NativeVoice.rvc_worker(app_dir) }
+        fn voicevox_worker(&self, _app_dir: &std::path::Path) -> Option<std::path::PathBuf> { Some(self.0.clone()) }
+        fn runtime_transport(&self) -> Arc<dyn astarot_ops::downloads::transport::Transport> { NativeVoice.runtime_transport() }
+        fn nvidia_driver(&self) -> bool { false }
+        fn runtime_target(&self) -> Option<Target> { Some(Target::Linux) }
+    }
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let worker_dir = tempfile::tempdir().expect("worker dir");
+    let worker = worker_dir.path().join("astarot-voicevox-worker");
+    std::fs::write(&worker, b"stub-worker").expect("write stub worker");
+
+    let run = Run::start_with(move |settings, services| {
+        services.voice = Arc::new(ShippedVoicevox(worker));
+        settings["VOICE_SETTINGS"] = serde_json::json!({ "japanese_engine": "voicevox_core" });
+    });
+    run.ready();
+
+    // Place 0.vvm without the VOICEVOX runtime yet.
+    let state_dir = run.link.backend().core().config().path().parent().expect("state dir").to_path_buf();
+    let catalog = run.read("model_download_catalog");
+    let pack = catalog["models"].as_array().expect("models").iter().find(|m| m["id"] == "voicevox-vvm-0").expect("0.vvm in catalog");
+    let model_dir = state_dir.join(pack["destination"].as_str().expect("destination"));
+    std::fs::create_dir_all(&model_dir).expect("mkdir model");
+    std::fs::write(model_dir.join(pack["artifacts"][0]["filename"].as_str().expect("filename")), b"vvm").expect("write 0.vvm");
+
+    let mut stage = stage_on(&run, PageId::Tts);
+    stage.frames_until("VOICEVOX runtime catalog arrives", |stage| stage.app.tts.runtimes_mut().has("voicevox"));
+    stage.frames_until("initial in-app VOICEVOX check arrives", |stage| {
+        stage.app.tts.engine_result().is_some_and(|r| r["engine"] == "voicevox_core")
+    });
+    assert!(!stage.app.tts.runtimes_mut().is_installed("voicevox"));
+    assert_eq!(stage.app.tts.engine_result().expect("result")["connected"], false);
+
+    // Leave TTS (e.g. to Advanced settings where another RuntimeSetup installs VOICEVOX).
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames(2);
+
+    // Simulate VOICEVOX runtime installation completed while away from the TTS page.
+    let runtime = voicevox_runtime(Target::Linux);
+    let rt_catalog = run.read("vc_runtime_catalog");
+    let rt_entry = rt_catalog["runtimes"].as_array().expect("runtimes").iter().find(|r| r["id"] == "voicevox").expect("voicevox runtime");
+    let rt_dir = state_dir.join("vc_runtimes").join(runtime.id);
+    let lib_dir = rt_dir.join("lib");
+    std::fs::create_dir_all(&lib_dir).expect("mkdir runtime");
+    std::fs::write(rt_dir.join("receipt.json"), serde_json::json!({ "version": rt_entry["version"] }).to_string()).expect("write receipt");
+    for lib in &runtime.libraries {
+        for (_, dst) in &lib.members {
+            std::fs::write(lib_dir.join(dst), b"stub").expect("write runtime member");
+        }
+    }
+
+    // Returning to TTS re-reads runtime state and updates in-app VOICEVOX readiness.
+    stage.app.frame.open_page(PageId::Tts);
+    stage.frames_until("re-entered TTS picks up installed runtime", |stage| stage.app.tts.runtimes_mut().is_installed("voicevox"));
+    stage.frames_until("re-entered TTS sees ready in-app VOICEVOX", |stage| {
+        stage.app.tts.engine_result().is_some_and(|r| r["engine"] == "voicevox_core" && r["connected"] == true)
+    });
+    assert!(stage.says("Ready (VOICEVOX CORE 0.17.1)"));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn tts_page_never_auto_queries_external_server_while_voice_save_is_pending_or_returning_to_bundled() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, mpsc};
+    use astarot_ui::core_link::Hooks;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let external = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback external listener");
+    let external_url = format!("http://{}", external.local_addr().expect("external addr"));
+    let external_hits = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&external_hits);
+    std::thread::spawn(move || {
+        for stream in external.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+
+    // Pause replies to the 1st (`external` -> `bundled`) and 2nd (`bundled` -> `external`) saves
+    // of `/set/data/voice_settings` so we can drive polls while the core still holds `external`.
+    let voice_replies = Arc::new(AtomicUsize::new(0));
+    let (notify1, held1) = mpsc::channel();
+    let (release1, wait1) = mpsc::channel();
+    let wait1 = Arc::new(Mutex::new(wait1));
+    let (notify2, held2) = mpsc::channel();
+    let (release2, wait2) = mpsc::channel();
+    let wait2 = Arc::new(Mutex::new(wait2));
+
+    let hooks = Hooks {
+        line: Some(Arc::new(move |line| {
+            if line.contains("/set/data/voice_settings") {
+                let n = voice_replies.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 1 {
+                    let _ = notify1.send(());
+                    let _ = wait1.lock().unwrap().recv_timeout(TIMEOUT);
+                } else if n == 2 {
+                    let _ = notify2.send(());
+                    let _ = wait2.lock().unwrap().recv_timeout(TIMEOUT);
+                }
+            }
+        })),
+        ..Hooks::default()
+    };
+
+    let run = Run::start_with_hooks(
+        move |settings, _| {
+            settings["VOICE_SETTINGS"] = serde_json::json!({
+                "multilingual_server": "external",
+                "multilingual_url": external_url,
+            });
+        },
+        hooks,
+    );
+    run.ready();
+
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+    let ready_gen1 = serde_json::json!({ "multilingual": { "state": "ready", "generation": 1, "base_url": "http://127.0.0.1:18081" } });
+
+    // Wait for initial `speech_server_state` fetch, then simulate a ready bundled server while the
+    // persisted setting is still `external`: no automatic query may reach the external URL.
+    stage.frames(3);
+    stage.app.tts_live_servers = Some(ready_gen1);
+    stage.frames(4);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(external_hits.load(Ordering::SeqCst), 0, "persisted external setting must never be auto-queried");
+    assert!(!run.received().iter().any(|ep| ep == "/get/data/tts_model_options"), "no auto-query while persisted server is external");
+
+    // Transition A: switch `external` -> `bundled`. Hold the reply in flight and poll repeatedly.
+    assert!(stage.app.frame.open_setting("tts.multilingual_server"));
+    stage.frames_until("multilingual server focused", |stage| {
+        stage.focused() == Some((Role::ComboBox, "Multilingual server".to_owned()))
+    });
+    stage.key(Key::Up);
+    assert!(stage.app.tts.is_saving());
+    held1.recv_timeout(TIMEOUT).expect("first save reached core");
+    stage.frames(4);
+    assert_eq!(external_hits.load(Ordering::SeqCst), 0, "pending external->bundled save must not auto-query external URL");
+    let _ = release1.send(());
+    stage.frames_until("bundled save settles", |stage| !stage.app.tts.is_saving() && voice(stage, "multilingual_server") == "bundled");
+    stage.frames(3);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(external_hits.load(Ordering::SeqCst), 0, "settled bundled save must not hit external URL");
+
+    // Transition B (CodeRabbit's `request.next` race): from `bundled`, switch to `external`, wait
+    // until the core has persisted `external` (reply still held), immediately switch back to
+    // `bundled` (queued in `request.next`), and poll with a new ready generation.
+    let ready_gen2 = serde_json::json!({ "multilingual": { "state": "ready", "generation": 2, "base_url": "http://127.0.0.1:18082" } });
+    stage.app.tts_live_servers = Some(ready_gen2);
+    assert!(stage.app.frame.open_setting("tts.multilingual_server"));
+    stage.frames_until("multilingual server focused again", |stage| {
+        stage.focused() == Some((Role::ComboBox, "Multilingual server".to_owned()))
+    });
+    stage.key(Key::Down);
+    held2.recv_timeout(TIMEOUT).expect("external save committed in core while reply held");
+    assert_eq!(voice(&stage, "multilingual_server"), "external", "core now holds external");
+    // User switches back to bundled before the external reply reaches the UI.
+    stage.key(Key::Up);
+    assert!(stage.app.tts.is_saving());
+    // Polling now sees patched `bundled` while the core still holds `external`!
+    stage.frames(5);
+    assert_eq!(external_hits.load(Ordering::SeqCst), 0, "returning to bundled while external save is in flight must not connect to external URL");
+    let _ = release2.send(());
+    stage.frames_until("queued bundled save settles", |stage| !stage.app.tts.is_saving() && voice(stage, "multilingual_server") == "bundled");
+    stage.frames(3);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(external_hits.load(Ordering::SeqCst), 0, "external URL must remain untouched after queued bundled save completes");
+    assert!(
+        run.received().iter().filter(|ep| ep.as_str() == "/get/data/tts_model_options").count() >= 2,
+        "bundled auto-query must still run once each bundled save settles"
+    );
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn switching_to_speechcpp_voice_dropdown_forgets_stale_typed_voice_on_leave() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| {
+        settings["VOICE_SETTINGS"] = serde_json::json!({
+            "multilingual_server": "bundled",
+            "multilingual_voice": "aiden",
+        });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+
+    // User focuses the voice text field and types a draft without committing it.
+    let field = "Multilingual voice name";
+    assert!(stage.app.frame.open_setting("tts.multilingual_voice"));
+    stage.frames_until("voice text field focused", |stage| stage.focused() == Some((Role::TextInput, field.to_owned())));
+    clear_field(&mut stage, field);
+    stage.type_text("stale_typing");
+    assert_eq!(stage.node(Role::TextInput, field).value(), Some("stale_typing"));
+
+    // Bundled server voice options arrive, switching the row from TextInput to ComboBox.
+    let ready = serde_json::json!({ "multilingual": { "state": "ready", "generation": 1, "base_url": "http://127.0.0.1:18081" } });
+    let options = serde_json::json!({
+        "role": "multilingual",
+        "server": "bundled",
+        "server_generation": 1,
+        "base_url": "http://127.0.0.1:18081",
+        "options": { "voices": [{ "name": "aiden", "language": "en" }, { "name": "ono_anna", "language": "ja" }] }
+    });
+    stage.app.tts_live_servers = Some(ready.clone());
+    stage.app.tts.set_model_options_for_test("multilingual", ready, options);
+    stage.frames(2);
+    assert!(stage.find(Role::TextInput, field).is_none());
+    assert_eq!(stage.node(Role::ComboBox, field).value(), Some("aiden · en"));
+
+    // Leave the page without picking a voice: stale typed text must not overwrite the saved voice.
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames(3);
+    stage.frames_until("no pending save", |stage| !stage.app.tts.is_saving());
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(voice(&stage, "multilingual_voice"), "aiden", "stale draft must be forgotten when dropdown takes over");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn stopping_bundled_speech_server_reverts_voice_dropdown_to_text_input_without_reentry() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| {
+        settings["VOICE_SETTINGS"] = serde_json::json!({
+            "multilingual_server": "bundled",
+            "multilingual_voice": "ryan",
+        });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Tts);
+    let field = "Multilingual voice name";
+    stage.frames(3);
+
+    // While the bundled server is ready and its voice list has loaded, the row is a ComboBox.
+    let ready = serde_json::json!({ "multilingual": { "state": "ready", "generation": 1, "base_url": "http://127.0.0.1:18081" } });
+    let options = serde_json::json!({
+        "role": "multilingual",
+        "server": "bundled",
+        "server_generation": 1,
+        "base_url": "http://127.0.0.1:18081",
+        "options": { "voices": [{ "name": "ono_anna", "language": "ja" }, { "name": "ryan", "language": "en" }] }
+    });
+    stage.app.tts_live_servers = Some(ready.clone());
+    stage.app.tts.set_model_options_for_test("multilingual", ready, options);
+    stage.frames(2);
+    assert!(stage.find(Role::TextInput, field).is_none());
+    assert_eq!(stage.node(Role::ComboBox, field).value(), Some("ryan · en"));
+
+    // The server stops while the user remains on the TTS page (no re-entry, no Reload press):
+    // normal polling reads the core's live stopped state and reverts the voice row to TextInput.
+    stage.app.tts_live_servers = None;
+    stage.frames(2);
+    assert!(stage.find(Role::ComboBox, field).is_none(), "stale voice dropdown must disappear once server stops");
+    assert_eq!(stage.node(Role::TextInput, field).value(), Some("ryan"));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn pdd_decoder_and_voice_caption_save_separately_and_escape_discards_an_edit() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start_with(|settings, _| settings["VOICE_SETTINGS"]["japanese_server"] = serde_json::json!("bundled"));
@@ -2477,8 +2943,17 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     stage.type_text("Talk AI");
     let results = stage.labels(Role::ListBoxOption);
     assert!(results.contains(&talk));
-    assert!(!results.contains(&proxy));
-    assert!(!results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()));
+    // Locked settings remain discoverable. Visiting one only focuses its prerequisite.
+    assert!(results.contains(&proxy), "{results:?}");
+    assert!(results.contains(&astarot_i18n::keys::config_page::hotkeys::talk_ai_stop::LABEL.to_string()), "{results:?}");
+    let before = features(&stage);
+    stage.type_text(proxy.strip_prefix("Talk AI").unwrap());
+    stage.frames(3);
+    stage.click(Role::ListBoxOption, &proxy);
+    stage.frames(4);
+    assert_eq!(stage.focused(), Some((Role::Switch, talk.clone())));
+    assert_eq!(features(&stage), before);
+    assert!(stage.find(Role::Switch, &proxy).is_none());
     stage.key(Key::Escape);
     stage.tab_to(Role::Switch, &talk);
     stage.key(Key::Space);

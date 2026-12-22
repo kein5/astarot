@@ -130,13 +130,13 @@ impl LocalTranslation for LocalTranslationRegistry {
         // fails. The runtime that loads drops its own old model itself.
         let runner = self.runner(&setup.weight);
         for (place, backend) in self.others.iter().enumerate() {
-            if runner != Some(place) {
-                backend.unload();
+            if runner != Some(place) && !backend.unload_confirmed() {
+                return Err(LocalError::LoadFailed);
             }
         }
         match runner {
             Some(place) => {
-                self.built_in.unload();
+                if !self.built_in.unload_confirmed() { return Err(LocalError::LoadFailed); }
                 self.others[place].load(setup)
             }
             None => self.built_in.load(setup),
@@ -182,7 +182,15 @@ impl LocalTranslation for LocalTranslationRegistry {
     }
 
     fn unload(&self) {
-        self.asked().for_each(|backend| backend.unload());
+        self.unload_confirmed();
+    }
+
+    fn unload_confirmed(&self) -> bool {
+        let mut confirmed = true;
+        for backend in self.asked() {
+            confirmed &= backend.unload_confirmed();
+        }
+        confirmed
     }
 }
 
@@ -240,12 +248,13 @@ mod tests {
         name: &'static str,
         weights: Vec<&'static str>,
         loaded: Mutex<Option<LocalSetup>>,
+        refuses_stop: std::sync::atomic::AtomicBool,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
     impl Recorder {
         fn new(name: &'static str, weights: &[&'static str], calls: &Arc<Mutex<Vec<String>>>) -> Arc<Recorder> {
-            Arc::new(Recorder { name, weights: weights.to_vec(), loaded: Mutex::new(None), calls: Arc::clone(calls) })
+            Arc::new(Recorder { refuses_stop: Default::default(), name, weights: weights.to_vec(), loaded: Mutex::new(None), calls: Arc::clone(calls) })
         }
 
         fn note(&self, call: &str) {
@@ -280,6 +289,10 @@ mod tests {
         fn refresh(&self) {
             self.note("refresh");
         }
+        fn unload_confirmed(&self) -> bool {
+            self.unload();
+            !self.refuses_stop.load(std::sync::atomic::Ordering::SeqCst)
+        }
         fn unload(&self) {
             self.note("unload");
             *self.loaded.lock().unwrap() = None;
@@ -294,6 +307,22 @@ mod tests {
 
     fn setup(weight: &str) -> LocalSetup {
         LocalSetup { weight: weight.into(), device: crate::config::ComputeDevice::cpu(), compute_type: "auto".into() }
+    }
+
+    #[test]
+    fn unconfirmed_child_prevents_success_even_when_no_model_remains() {
+        use std::sync::atomic::Ordering;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let owner = Recorder::new("server", &["llm"], &calls);
+        let built_in = Recorder::new("local", &[], &calls);
+        let registry = LocalTranslationRegistry::new(built_in, vec![owner.clone()]);
+        owner.refuses_stop.store(true, Ordering::SeqCst);
+        assert!(!registry.unload_confirmed());
+        assert!(registry.loaded().is_none());
+        assert!(registry.load(&setup("local")).is_err());
+        owner.refuses_stop.store(false, Ordering::SeqCst);
+        assert!(registry.unload_confirmed());
+        assert!(registry.load(&setup("local")).is_ok());
     }
 
     #[test]

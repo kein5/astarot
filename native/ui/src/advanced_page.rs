@@ -334,6 +334,11 @@ impl AdvancedPage {
         self.log_folder_is_pending() && (auto_save || self.writes.is_pending(rows::LOGGER))
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_folder_check_for_test(&mut self, rx: std::sync::mpsc::Receiver<Result<String, &'static str>>) {
+        self.folder_check = Some(rx);
+    }
+
     /// Once a frame while the page is shown: takes the answers and what a picker chose, and
     /// asks for the state of the GPU check while one runs. Returns how long until the next look,
     /// while one is due.
@@ -666,7 +671,9 @@ impl AdvancedPage {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if !config_path.is_empty() {
                             // i18n-exempt: a path of this PC
-                            ui.text(&config_path).mono().w_fill().text_size(theme.typography.description).truncate().tooltip(&config_path).selectable();
+                            // Keep the original string selectable. An unbroken Windows path would
+                            // otherwise set the minimum width of the entire settings page.
+                            ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
                         }
                         let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
                         let response = ui.button(tr!(text::open_config_filepath::OPEN_FOLDER)).small().outline().disabled(disabled).response();

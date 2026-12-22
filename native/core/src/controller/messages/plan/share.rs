@@ -61,22 +61,29 @@ impl Core {
 }
 
 pub(super) fn decode_preset(data: &Value, name: String, engines: &Value) -> io::Result<Project> {
-    let project = Project {
+    let tab: String = data["tab"].as_str().ok_or(InvalidData)?.into();
+    let routes = RouteSwitches::from_stored(&data["routes"]);
+    let files: [u8; 4] = serde_json::from_value(data["files"].clone())?;
+    let graph = super::free_graph::FreeGraph::canonical(&routes, &tab, files, &std::collections::HashMap::new());
+    let mut project = Project {
         id: 0,
         revision: 0,
         name,
-        tab: data["tab"].as_str().ok_or(InvalidData)?.into(),
-        routes: RouteSwitches::from_stored(&data["routes"]),
+        tab,
+        routes,
         own: YourLanguages::from_stored(&data["own"]),
         targets: TargetLanguages::from_stored(&data["targets"]),
         engines: TabEngines::from_stored(&data["engines"]),
-        files: serde_json::from_value(data["files"].clone())?,
+        files,
+        graph,
         unresolved: vec![],
+        config_summary: Box::default(),
     };
     // Reconstruct every edge. No user-defined endpoints, loops or extra fields.
     if !project.portable(engines) || project.share() != *data {
         return Err(InvalidData.into());
     }
+    project.enforce_consent(true);
     Ok(project)
 }
 

@@ -79,6 +79,14 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// Safe mode, and what its limit leaves of each memory (#1971).
     pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
+    /// Resources page: safe mode controls and budget reserve.
+    pub const RESOURCES_SAFE_MODE: &str = "resources_safe_mode";
+    /// Resources page: features currently held off by safe mode and session hold history.
+    pub const RESOURCES_HOLDS: &str = "resources_holds";
+    /// Resources page: live VRAM and RAM budget and usage graphs.
+    pub const RESOURCES_USAGE: &str = "resources_usage";
+    /// Resources page: per-feature estimated load breakdown.
+    pub const RESOURCES_MODELS: &str = "resources_models";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The models of one's own: registered under a name, and the form that registers one.
@@ -843,7 +851,17 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.
-    SettingEntry { names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"], ..entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]) },
+    SettingEntry {
+        names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
+        ..entry(
+            "tts.engine",
+            PageId::Tts,
+            sections::TTS_ENGINE,
+            voice_ui::engine::LABEL,
+            Some(voice_ui::engine::DESCRIPTION_SPEECHCPP),
+            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
+        )
+    },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
     entry("tts.multilingual_voice", PageId::Tts, sections::TTS_ENGINE, voice::MULTILINGUAL_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::MULTILINGUAL]),
     entry(
@@ -869,8 +887,15 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
     SettingEntry {
-        names: &["speech.cpp"],
-        ..entry("tts.downloads", PageId::Tts, sections::TTS_LOCAL, config_page::tts::local_section::LABEL, Some(config_page::tts::local_section::DESC), &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL])
+        names: &["speech.cpp", "VOICEVOX CORE"],
+        ..entry(
+            "tts.downloads",
+            PageId::Tts,
+            sections::TTS_LOCAL,
+            config_page::tts::local_section::LABEL,
+            Some(config_page::tts::local_section::DESC),
+            &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL, voice_ui::voicevox::TITLE, model_catalog::group::VOICEVOX],
+        )
     },
     SettingEntry { advanced: true, ..entry("tts.monitor", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR, Some(voice::MONITOR_HINT), &[voice_ui::MONITOR_HEADING]) },
     SettingEntry { advanced: true, ..entry("tts.monitor_device", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_DEVICE, None, &[voice_ui::MONITOR_HEADING, voice::MONITOR_DEFAULT]) },
@@ -987,17 +1012,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         None,
         &[config_page::hotkeys::SECTION_LABEL_STOP],
     ),
-    SettingEntry {
-        advanced: true,
-        ..entry(
-            "hotkeys.open_quick_chat",
-            PageId::Hotkeys,
-            sections::HOTKEYS_QUICK_CHAT,
-            quick_chat::LABEL,
-            Some(quick_chat::SHORTCUT_HINT),
-            &[config_page::hotkeys::SECTION_LABEL_QUICK_CHAT, quick_chat::OPEN],
-        )
-    },
+    entry(
+        "hotkeys.open_quick_chat",
+        PageId::Hotkeys,
+        sections::HOTKEYS_QUICK_CHAT,
+        quick_chat::LABEL,
+        Some(quick_chat::SHORTCUT_HINT),
+        &[config_page::hotkeys::SECTION_LABEL_QUICK_CHAT, quick_chat::OPEN],
+    ),
     SettingEntry {
         advanced: true,
         ..entry("hotkeys.talk_ai_stop", PageId::Hotkeys, sections::HOTKEYS_TALK,
@@ -1476,6 +1498,19 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::advanced_settings::resource_budget_deduction::LABEL,
         Some(config_page::advanced_settings::resource_budget_deduction::DESC),
         &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
+    ),
+    entry(
+        "resources.graph",
+        PageId::Resources,
+        sections::RESOURCES_USAGE,
+        astarot_i18n::keys::cpui::resources::SEARCH_GRAPH_LABEL,
+        Some(astarot_i18n::keys::cpui::resources::SEARCH_GRAPH_DESC),
+        &[
+            astarot_i18n::keys::cpui::resources::SECTION_VRAM,
+            astarot_i18n::keys::cpui::resources::SECTION_RAM,
+            astarot_i18n::keys::cpui::resources::SECTION_HOLDS,
+            astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE,
+        ],
     ),
     entry(
         "models.catalog",

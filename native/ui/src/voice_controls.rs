@@ -77,7 +77,7 @@ impl VoiceRefusal {
             VoiceAction::Mute => voice_ui::MUTE_ROW,
         };
         let check = tr!(voice_ui::CHECK_SETTINGS, page = page.to_string());
-        format!("{} · {check}", self.code)
+        format!("{}\n{check}", self.code)
     }
 }
 
@@ -193,6 +193,16 @@ impl VoiceState {
     /// Whether unmuting has to wait: the route has not confirmed the mute yet.
     pub fn resume_blocked(&self) -> bool {
         self.muted() && self.route_phase != Some(RoutePhase::Muted)
+    }
+
+    /// Keep the requested mute separate from confirmation by the audio route.
+    pub(crate) fn mute_notice(&self) -> Option<Key> {
+        match self.route_phase {
+            Some(RoutePhase::Faulted | RoutePhase::Unavailable) => Some(voice::GATE_ERROR),
+            Some(RoutePhase::Confirming) => Some(voice::GATE_PENDING),
+            None | Some(RoutePhase::Closed) => Some(voice::GATE_UNKNOWN),
+            Some(RoutePhase::Muted | RoutePhase::Open) => None,
+        }
     }
 
     /// What Mute silences on this route, in the shipping app's words.

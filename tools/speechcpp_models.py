@@ -6,8 +6,8 @@
 
 The download catalog offers speech.cpp's models at the revisions, sizes and SHA-256 that
 speech.cpp's own catalog pins (`speech models --json`). This tool writes them, as speech.cpp
-answers them, to native/ops/data/speechcpp_models.json, so the app holds no second, hand-typed
-copy. Run it with the speech.cpp release the app bundles
+answers them, to native/ops/data/speechcpp_models.json.
+Run the tool with the speech.cpp release the app bundles
 (tools/speechcpp_bundle.py VERSION); it refuses any other. The executable is started with an
 empty, temporary model folder, so it reads no model and fetches nothing.
 

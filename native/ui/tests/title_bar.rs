@@ -116,7 +116,10 @@ impl Stage {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         if title_bar {
-            app = app.with_custom_title_bar("ASTAROT");
+            let icon = cpui::Bitmap::from_rgba(1, 1, vec![12, 210, 34, 255]).unwrap();
+            app = app
+                .with_main_window_options(cpui::Options::default().icon(icon))
+                .with_custom_title_bar("ASTAROT");
         }
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
@@ -215,6 +218,34 @@ fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
         "the window buttons are the last three stops"
     );
     assert_ne!(backwards[3], TITLE_BAR_MINIMIZE.to_string(), "before them come the settings");
+}
+
+#[test]
+fn the_caption_and_search_share_a_backdrop_only_with_custom_chrome() {
+    for custom in [false, true] {
+        let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), custom);
+        let shot = stage.target.snapshot();
+        let search = stage.app.settings_frame().layout().search;
+        assert!(search.h > 0.0);
+        // The left gutter stays clear of text, fields and the window border.
+        let gutter = |y: u32| shot.pixels[(y * shot.width + 6) as usize];
+        let by_search = ((search.y + search.h * 0.5) * 1.25) as u32;
+        assert!((5..=by_search).all(|y| gutter(y) == gutter(5)));
+        let palette = astarot_ui::settings::theme_from_config(&stage.config, true).palette;
+        let color = if custom { palette.rail } else { palette.canvas };
+        let byte = |v: f32| (v * 255.0).round() as u32;
+        assert_eq!(gutter(5) & 0x00ff_ffff, (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b));
+    }
+}
+
+#[test]
+fn title_bar_shows_the_main_window_icon_without_announcing_it_twice() {
+    let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    // Sample the solid test icon at its center at 125% display scaling.
+    let shot = stage.target.snapshot();
+    assert_eq!(shot.pixels[(22 * shot.width + 33) as usize] & 0x00ff_ffff, 0x0cd222);
+    let tree = stage.ctx.accessibility();
+    assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::Image || node.label() != Some("ASTAROT")));
 }
 
 #[test]

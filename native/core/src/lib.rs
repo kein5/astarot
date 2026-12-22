@@ -16,6 +16,12 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
+#[cfg(test)]
+extern crate self as astarot_core;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 pub mod backend;
 pub mod config;
 pub mod controller;
@@ -26,6 +32,7 @@ pub mod languages;
 mod local_time;
 pub mod log;
 pub mod net_policy;
+pub mod plugin;
 pub mod process_usage;
 pub mod protocol;
 pub mod resources;

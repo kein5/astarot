@@ -39,6 +39,9 @@ pub(crate) fn select(graph: &[Value], name: &str, source: Source) -> Result<Endp
     if props.is_some_and(|p| graph::has_route_marker(p) || p.contains_key(LEGACY_CAPTURE_MARKER)) {
         return Err(Code::AsrCaptureFeedbackEndpoint.into());
     }
+    if source == Source::Mic && graph::select_source(graph, name).is_err() {
+        return Err(Code::AsrCaptureFeedbackEndpoint.into());
+    }
     Ok(endpoint)
 }
 
@@ -195,5 +198,55 @@ mod tests {
         let metadata = nul_default.last_mut().unwrap();
         metadata["metadata"][0]["value"] = json!({ "name": "bad\0name" });
         assert_eq!(name(default_endpoint(&nul_default, Source::Speaker)), "realtime_default_endpoint_feedback");
+    }
+
+    #[test]
+    fn virtual_and_ambiguous_microphones_are_refused() {
+        for (key, value) in [
+            ("node.virtual", json!(true)),
+            ("node.loopback", json!(true)),
+            ("node.link-group", json!("loopback-1")),
+            ("factory.name", json!("support.null-audio-sink")),
+            ("device.bus", json!("virtual")),
+        ] {
+            let mut graph = pipewire("alsa_output.headphones", None, &[]);
+            for item in graph.iter_mut() {
+                if item["info"]["props"]["node.name"] == "alsa_input.mic" {
+                    item["info"]["props"][key] = value.clone();
+                }
+            }
+            assert_eq!(select(&graph, "alsa_input.mic", Source::Mic).unwrap_err(), Code::AsrCaptureFeedbackEndpoint, "{key}");
+        }
+        let mut duplicate = pipewire("alsa_output.headphones", None, &[("alsa_input.mic", "Audio/Source")]);
+        assert_eq!(
+            select(&duplicate, "alsa_input.mic", Source::Mic).unwrap_err(),
+            CaptureError::Route(astarot_audio_routing::Code::SourceBridgeEndpointMissingOrAmbiguous.into())
+        );
+        // Speakers with duplicate node.name are equally ambiguous.
+        duplicate.push(json!({ "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "alsa_output.headphones", "media.class": "Audio/Sink", "object.serial": 99 } } }));
+        assert_eq!(
+            select(&duplicate, "alsa_output.headphones", Source::Speaker).unwrap_err(),
+            CaptureError::Route(astarot_audio_routing::Code::SourceBridgeEndpointMissingOrAmbiguous.into())
+        );
+
+        // An independent PipeWire software/loopback mic (e.g. private-graph test mic or filter-chain)
+        // is selectable unless ASTAROT's own route feeds it.
+        let mut software = pipewire("alsa_output.headphones", None, &[]);
+        software.push(json!({ "id": 80, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "astarot.managed.source", "media.class": "Audio/Source", "object.serial": 180,
+            "astarot.managed.route": "v1", "node.virtual": true, "node.link-group": "loopback-managed"
+        } } }));
+        software.push(json!({ "id": 81, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "external.mic.sink", "media.class": "Audio/Sink", "object.serial": 181,
+            "node.virtual": true, "node.link-group": "loopback-ext"
+        } } }));
+        software.push(json!({ "id": 82, "type": "PipeWire:Interface:Node", "info": { "props": {
+            "node.name": "external.mic.source", "media.class": "Audio/Source", "object.serial": 182,
+            "node.virtual": true, "node.passive": true, "node.link-group": "loopback-ext"
+        } } }));
+        assert_eq!(select(&software, "external.mic.source", Source::Mic).unwrap().serial, 182);
+        software.push(json!({ "type": "PipeWire:Interface:Link", "info": { "output-node-id": 80, "input-node-id": 81, "state": "active" } }));
+        assert_eq!(select(&software, "external.mic.source", Source::Mic).unwrap_err(), Code::AsrCaptureFeedbackEndpoint);
     }
 }

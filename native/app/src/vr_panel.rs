@@ -108,6 +108,33 @@ fn file_notices(files: &FileStatus) -> (Option<String>, Option<String>) {
     (progress, warning)
 }
 
+// An empty sample is not a stop acknowledgement. In particular, the desktop
+// may still be waiting for a reply that the VR worker cannot observe.
+fn observed_output(summary: &astarot_ui::node_graph::LiveAudienceSummary, active: [bool; 6], offline: bool) -> (usize, String) {
+    let running = summary.running_switches();
+    let count = running.iter().filter(|on| **on).count() + usize::from(summary.talk_live);
+    let starting = active.into_iter().zip(running).any(|(on, live)| on && !live);
+    let audience = if offline {
+        astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string()
+    } else if summary.any_live() {
+        summary.description()
+    } else if starting {
+        astarot_i18n::keys::cpui::realtime::PHASE_STARTING.to_string()
+    } else {
+        String::new()
+    };
+    (count, audience)
+}
+
+fn plan_heading(name: &str, count: usize, manual_chat_live: bool) -> String {
+    use astarot_i18n::keys::io_flow as words;
+    match (count, manual_chat_live) {
+        (0, true) => words::PROCESSING_CHAT.to_string(),
+        (0, false) => astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string(),
+        _ => astarot_i18n::tr!(words::RUNNING_PLAN, name = name, count = count).to_string(),
+    }
+}
+
 fn tick(
     controller: &RealtimeController,
     page: &Arc<PageHandoff>,
@@ -155,29 +182,38 @@ fn tick(
     let open = host.app().open;
     let awaiting_resize = host.size() != layout.atlas;
     let core = controller.backend().core();
+    let files = core.file_status();
+    let mut audience_changed = false;
     if host.app().state_read.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
-        let switches = core.active_features().into_iter().filter(|on| *on).count();
-        host.app_mut().active_count = Some(switches + usize::from(core.talk_ai_active()));
+        let active = core.active_features();
+        let project = core.active_project().unwrap_or_else(|| core.default_project());
+        let summary = astarot_ui::node_graph::LiveAudienceSummary::read(controller, &project, files.active);
+        // Match the output summary even if the send finishes between samples.
+        host.app_mut().manual_chat_live = summary.manual_chat_live || core.manual_chat_active();
+        let (count, audience) = observed_output(&summary, active, controller.snapshot().backend_exit_code.is_some());
+        host.app_mut().active_count = Some(count);
+        audience_changed = host.app().audience != audience;
+        host.app_mut().audience = audience;
         host.app_mut().state_read = Some(std::time::Instant::now());
     }
     let name = core.active_project_name().unwrap_or_else(|| words::PROJECT_DEFAULT.to_string());
     use astarot_i18n::keys::io_flow as words;
-    let files = core.file_status();
     let (progress, warning) = file_notices(&files);
-    let project = if let Some(notice) = stops.stop_notice() {
+    let project = if stops.stop_notice() == Some(words::STOP_FAILED) {
+        astarot_i18n::keys::node_graph::sidebar::UNCONFIRMED.to_string()
+    } else if let Some(notice) = stops.stop_notice() {
         notice.to_string()
     } else if files.active.is_some() {
         words::FILE_LIVE.to_string()
     } else if core.recording_phrase() {
         words::RECORDING_NOW.to_string()
     } else if let Some(count) = host.app().active_count {
-        if count == 0 { astarot_i18n::tr!(words::IDLE_PLAN, name = name).to_string() }
-        else { astarot_i18n::tr!(words::RUNNING_PLAN, name = name, count = count).to_string() }
+        plan_heading(&name, count, host.app().manual_chat_live)
     } else { astarot_i18n::tr!(words::ACTIVE_PROJECT, name = name).to_string() };
     host.pump_then_update(|page| {
         let changed = page.update(layout, caption, language);
         let notices_changed = page.update_notices(project, progress, warning);
-        let redraw = changed || notices_changed || page.saving != files.active;
+        let redraw = audience_changed || changed || notices_changed || page.saving != files.active;
         page.saving = files.active;
         redraw
     })?;
@@ -218,6 +254,28 @@ mod tests {
             assert!(Instant::now() < until, "{what}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn vr_observation_distinguishes_pending_starts_from_running_and_empty_samples() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut sample = astarot_ui::node_graph::LiveAudienceSummary::default();
+        let tts = [false, false, false, false, true, false];
+        assert_eq!(observed_output(&sample, [false; 6], false), (0, String::new()));
+        assert_eq!(observed_output(&sample, tts, false), (0, "Starting".into()));
+        assert_eq!(observed_output(&sample, tts, true).1, astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string());
+        sample.tts_live = true;
+        assert_eq!(observed_output(&sample, tts, false).0, 1);
+        sample.recording_phrase = true;
+        assert_eq!(observed_output(&sample, tts, false).1, sample.description());
+    }
+
+    #[test]
+    fn a_stopped_plan_does_not_imply_that_typed_chat_has_finished() {
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(plan_heading("A", 0, true), "Processing typed chat");
+        assert_eq!(plan_heading("A", 0, false), "Selected plan · A");
+        assert_eq!(plan_heading("A", 1, true), "A · 1 active");
     }
 
     #[test]

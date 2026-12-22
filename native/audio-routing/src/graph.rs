@@ -138,12 +138,12 @@ pub fn endpoint(graph: &[Value], name: &str, media_class: &str) -> Result<Endpoi
     Ok(Endpoint { cookie, serial, name: name.to_owned(), media_class: media_class.to_owned() })
 }
 
-/// The input named `name`, refusing anything that feeds the virtual microphone.
+/// The input named `name`, refusing app-owned nodes, feedback routes, null-sinks,
+/// virtual devices, and virtual nodes masquerading as hardware microphones.
 pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
     let source = endpoint(graph, name, "Audio/Source")?;
     let item = node(graph, name)?;
-    let marked = props(item).is_some_and(has_route_marker);
-    if is_virtual_name(name) || marked {
+    if is_disallowed_source(graph, name, item) {
         return Err(Error::new(Code::SourceBridgeFeedbackSource));
     }
     Ok(source)
@@ -239,15 +239,15 @@ pub fn microphone_names(sources: &[Source]) -> Vec<String> {
     sources.iter().map(|item| if sources.iter().filter(|other| other.label == item.label).count() == 1 { item.label.clone() } else { format!("{} ({})", item.label, item.id.name) }).collect()
 }
 
-/// The `default` metadata entries whose value names a node, by key.
-fn default_names(graph: &[Value], subject_zero_only: bool) -> Vec<(String, String)> {
+/// Session-wide `default` metadata entries whose value names a node, by key.
+fn default_names(graph: &[Value]) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for item in graph {
         if kind(item) != Some(METADATA) || item.get("props").and_then(|p| p.get("metadata.name")).and_then(Value::as_str) != Some("default") {
             continue;
         }
         for entry in item.get("metadata").and_then(Value::as_array).into_iter().flatten() {
-            if subject_zero_only && entry.get("subject").and_then(as_int) != Some(0) {
+            if entry.get("subject").and_then(as_int) != Some(0) {
                 continue;
             }
             let Some(key) = entry.get("key").and_then(Value::as_str) else { continue };
@@ -289,7 +289,7 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
             endpoint_id: Some(format!("{}:{}:{}", item.id.cookie, item.id.serial, item.id.name)),
             ..Device::default()
         }).collect();
-    let defaults = default_names(graph, false);
+    let defaults = default_names(graph);
     for key in ["default.audio.source", "default.configured.audio.source"] {
         let wanted = default_for(&defaults, key);
         if let Some(device) = devices.iter().find(|d| wanted.is_some() && d.node_name == wanted) {
@@ -302,14 +302,14 @@ pub fn microphone_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
 
 /// Consent needs one effective default. A configured preference may be offline.
 pub fn current_sink(graph: &[Value]) -> Option<String> {
-    let mut defaults = default_names(graph, true).into_iter().filter(|(key, _)| key == "default.audio.sink");
+    let mut defaults = default_names(graph).into_iter().filter(|(key, _)| key == "default.audio.sink");
     let (_, name) = defaults.next()?;
     (defaults.next().is_none() && !name.is_empty()).then_some(name)
 }
 
 /// The session's default sink name. For the monitor only: speech never uses a default.
 pub fn default_output(graph: &[Value]) -> Result<String> {
-    let defaults = default_names(graph, true);
+    let defaults = default_names(graph);
     for key in ["default.audio.sink", "default.configured.audio.sink"] {
         if let Some(name) = default_for(&defaults, key).filter(|n| !n.is_empty()) {
             return Ok(name);
@@ -376,7 +376,7 @@ pub fn speaker_devices(graph: &[Value]) -> (Vec<Device>, Option<Device>) {
     // A different virtual default must not send a meter to an unrelated physical sink.
     let default = default_output(graph).ok().and_then(|name| {
         let wanted = if is_own_name(&name) || node(graph, &name).is_ok_and(|item| props(item).is_some_and(has_route_marker)) {
-            default_for(&default_names(graph, true), "default.configured.audio.sink")?
+            default_for(&default_names(graph), "default.configured.audio.sink")?
         } else {
             name
         };
@@ -407,6 +407,99 @@ fn routed_or_virtual(item: &Value) -> bool {
         || prop(item, "node.loopback").is_some_and(|v| v != false)
         || prop(item, "node.link-group").is_some()
         || props(item).is_some_and(has_route_marker)
+}
+
+fn is_own_node(item: &Value) -> bool {
+    node_name(item).is_some_and(|name| is_virtual_name(name) || is_own_name(name))
+        || props(item).is_some_and(has_route_marker)
+        || prop(item, "vrct.asr.capture").is_some()
+}
+
+fn is_hardware_source_identity(name: &str, item: &Value) -> bool {
+    name.starts_with("alsa_input.")
+        || name.starts_with("bluez_input.")
+        || matches!(prop_str(item, "device.api"), Some("alsa" | "alsa:pcm" | "bluez5"))
+}
+
+/// Whether `item` shares a `node.link-group` with, or receives audio forward through
+/// `PipeWire:Interface:Link` / `node.link-group` hops from, any of the app's own nodes.
+fn reaches_from_own_node(graph: &[Value], item: &Value) -> bool {
+    let mut tainted_groups: std::collections::HashSet<&str> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| prop_str(n, "node.link-group").filter(|g| !g.is_empty()))
+        .collect();
+    let Some(target_id) = item.get("id").and_then(as_int) else {
+        return prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g));
+    };
+    let mut tainted: std::collections::HashSet<u64> = nodes(graph)
+        .filter(|n| is_own_node(n))
+        .filter_map(|n| n.get("id").and_then(as_int))
+        .collect();
+    loop {
+        let before = (tainted.len(), tainted_groups.len());
+        for n in nodes(graph) {
+            let id = n.get("id").and_then(as_int);
+            let group = prop_str(n, "node.link-group").filter(|g| !g.is_empty());
+            if let (Some(id), Some(group)) = (id, group) {
+                if tainted.contains(&id) {
+                    tainted_groups.insert(group);
+                } else if tainted_groups.contains(group) {
+                    tainted.insert(id);
+                }
+            }
+        }
+        for link in graph.iter().filter(|entry| kind(entry) == Some(LINK)) {
+            let Some(info) = link.get("info") else { continue };
+            let (Some(out_id), Some(in_id)) = (
+                info.get("output-node-id").and_then(as_int),
+                info.get("input-node-id").and_then(as_int),
+            ) else {
+                continue;
+            };
+            if tainted.contains(&out_id) {
+                tainted.insert(in_id);
+            }
+        }
+        if (tainted.len(), tainted_groups.len()) == before {
+            break;
+        }
+    }
+    tainted.contains(&target_id)
+        || prop_str(item, "node.link-group").is_some_and(|g| tainted_groups.contains(g))
+}
+
+fn is_disallowed_source(graph: &[Value], name: &str, item: &Value) -> bool {
+    if is_virtual_name(name) || is_own_name(name) || is_own_node(item) {
+        return true;
+    }
+    if prop_str(item, "factory.name") == Some("support.null-audio-sink")
+        || prop(item, "node.loopback").is_some_and(|v| v != false)
+        || prop_str(item, "device.bus") == Some("virtual")
+        || has_virtual_parent(graph, item)
+    {
+        return true;
+    }
+    if prop(item, "node.link-group").is_some_and(|v| v.as_str().is_none_or(str::is_empty)) {
+        return true;
+    }
+    // Virtual/loopback nodes may never masquerade as ALSA or BlueZ hardware microphones.
+    // Non-hardware PipeWire software sources (filter-chains, noise suppressors, private-graph
+    // test loopbacks) remain selectable unless they carry ASTAROT's own audio.
+    if is_hardware_source_identity(name, item) && routed_or_virtual(item) {
+        return true;
+    }
+    reaches_from_own_node(graph, item)
+}
+
+fn has_virtual_parent(graph: &[Value], item: &Value) -> bool {
+    let Some(id) = prop(item, "device.id").and_then(as_int) else {
+        return false;
+    };
+    graph.iter().any(|obj| {
+        obj.get("id").and_then(as_int) == Some(id)
+            && kind(obj) == Some(DEVICE)
+            && (routed_or_virtual(obj) || prop_str(obj, "device.bus") == Some("virtual"))
+    })
 }
 
 /// PipeWire puts the bus on the Device. A bus copied to a node cannot stand

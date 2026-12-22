@@ -820,6 +820,16 @@ impl Core {
             guard.publish(None, None);
             return;
         };
+        // Never silently migrate a failed PipeWire capture onto a new incarnation under the same node.name.
+        if let Some(failed) = previous.as_ref()
+            && failed.node_name.is_some()
+            && failed.node_name == target.node_name
+            && astarot_audio_routing::graph::node_endpoint(failed) != astarot_audio_routing::graph::node_endpoint(&target)
+        {
+            self.disable_after_device_loss(source);
+            guard.publish(Some(&target), None);
+            return;
+        }
         match self.reconfigure(source, Some(transcript), Some(energy), Some(Some(target)), previous) {
             Ok(Reconfigured::Running { device, previous }) => guard.publish(Some(&device), previous.as_ref()),
             Ok(Reconfigured::Unchanged) => {}
@@ -857,6 +867,14 @@ impl Core {
         }
     }
 
+    /// Whether `SELECTED_TRANSCRIPTION_ENGINE` is unset (`null`, empty, or whitespace-only).
+    pub(crate) fn transcription_engine_unselected(&self) -> bool {
+        self.config()
+            .read_json(keys::SELECTED_TRANSCRIPTION_ENGINE)
+            .as_str()
+            .is_none_or(|value| value.trim().is_empty())
+    }
+
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
@@ -886,7 +904,7 @@ impl Core {
         if self.transcription.resume_declined(source, on.settings_resume, losses) {
             return ok(self.config().read_json(key));
         }
-        if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
+        if self.transcription_engine_unselected() {
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
         }
         // Only a start that turned Mic input on counts as its start (#1999). An ON that found it on
@@ -1014,6 +1032,7 @@ impl Core {
 
     /// `setEnableCheck*Threshold`.
     fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
+        self.audio_devices().refresh();
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
         if !self.config().read(key) {

@@ -25,6 +25,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTo
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
+use crate::node_graph::catalog::{ConsentAction, PendingConsent, display_kind_name, show_consent_dialog};
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
@@ -59,6 +60,8 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Open the node graph canvas in the main window.
+    OpenRouteGraph,
     /// Choose a language preset, 0 to 2.
     SetPreset(usize),
     /// Choose your language, by its key.
@@ -111,6 +114,8 @@ pub struct PanelContext<'a> {
     pub explained: Option<Feature>,
     /// What the core refused of the last press of a switch, in words.
     pub switch_refusal: Option<&'a str>,
+    /// The settings page that resolves `switch_refusal`, when one applies.
+    pub switch_refusal_page: Option<PageId>,
     /// The message box; none where the host has no core to send through.
     pub message: Option<MessageView<'a>>,
     /// The language settings; none until the core's choices are in.
@@ -172,6 +177,7 @@ pub struct ControlPanel {
     import_path: String,
     share_path: String,
     editing: Option<Project>,
+    pending_consent: Option<PendingConsent>,
     project_source: Option<Project>,
 }
 
@@ -200,6 +206,7 @@ impl ControlPanel {
             import_path: String::new(),
             share_path: String::new(),
             editing: None,
+            pending_consent: None,
             project_source: None,
         }
     }
@@ -209,6 +216,7 @@ impl ControlPanel {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
+        let consent_open = self.pending_consent.is_some();
         let box_had_keyboard = self.message_focused;
         let confirming = ui.is_dialog_open(DISCARD);
         self.stops.begin();
@@ -217,7 +225,7 @@ impl ControlPanel {
         // with no room at all.
         let (_, height) = ui.window_size();
         let scale = theme.ui_scaling_percent as f32 / 100.0;
-        let whole = height < PINNED_MIN_HEIGHT * scale;
+        let whole = !consent_open && height < PINNED_MIN_HEIGHT * scale;
         let outer = if whole { ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter() } else { ui.column() };
         let mut top_bars_height = 0.0f32;
         let mut inner = None;
@@ -237,7 +245,8 @@ impl ControlPanel {
                     }
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());
-                        ui.text(tr!(flow_text::ACTIVE_PROJECT, name = name)).w_fill().truncate();
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, "active-project", &tr!(flow_text::ACTIVE_PROJECT, name = name).to_string(), cpui::Font::ui(ui.theme().font_size),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         let active = view.recording || view.saving.is_some() || cx.voice.stop_offered()
                             || cx.switches.iter().any(|s| s.on || s.pending)
                             || cx.talk.as_ref().is_some_and(crate::settings::talk_ai::visible);
@@ -259,6 +268,28 @@ impl ControlPanel {
             if voice_rect.h > 0.0 {
                 top_bars_height = voice_rect.y + voice_rect.h;
             }
+            // Keep Stop and Mute available, but don't let the draft change under the prompt.
+            if let Some(mut pending) = self.pending_consent.take() {
+                if !ui.take_key(Key::Escape) && actions.is_empty()
+                    && cx.flow.and_then(|v| v.projects.as_ref()).is_some_and(|p| !p.busy)
+                    && let Some(item) = &mut self.editing
+                {
+                    match show_consent_dialog(ui, theme, &mut pending) {
+                        None => self.pending_consent = Some(pending),
+                        Some(ConsentAction::Approved { node_id }) if node_id == pending.node_id => {
+                            let mut candidate = item.clone();
+                            candidate.sync_graph();
+                            if pending.approve(&mut candidate).is_ok() {
+                                *item = candidate;
+                            } else {
+                                toast(ui, ToastTone::Warning, tr!(astarot_i18n::keys::node_graph::stage2::TOAST_UPSTREAM_UNAVAILABLE));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
             // The saved phrases scroll with the switches, so that the message box and the foot
             // stay in reach however many there are.
             if whole {
@@ -278,6 +309,7 @@ impl ControlPanel {
         });
         self.picker.pump(ui, &mut self.folder, &mut self.import_path, &mut self.share_path);
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
+        if consent_open { return actions; }
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
         // Keep the question outside the scrolling editor and its tab order.
@@ -485,6 +517,14 @@ impl ControlPanel {
             }
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);
+                if let Some(page) = cx.switch_refusal_page {
+                    let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
+                    let open = ui.button(open).small().outline().response();
+                    self.stops.add(&open);
+                    if open.clicked() {
+                        actions.push(PanelAction::OpenSettingsPage(page));
+                    }
+                }
             }
             self.language_settings(ui, cx, actions);
             self.quick_settings(ui, cx, actions);
@@ -499,6 +539,7 @@ impl ControlPanel {
 
     pub(crate) fn saved_project(&mut self, project: Project) {
         self.project_source = None;
+        self.pending_consent = None;
         self.editing = Some(project);
     }
 
@@ -591,10 +632,24 @@ impl ControlPanel {
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();
         if !item.provider_matches(&view.default) || view.active.as_ref().is_some_and(|p| !p.provider_matches(&view.default)) { ui.text(tr!(words::PROVIDER_CHANGED)).w_fill(); }
         for (id, label) in routes {
-            let Some(edge) = item.routes.get_mut(id) else { continue };
+            let mut on = item.routes.get(id).on;
             let route = label.to_string();
             ui.key(("edge", id), |ui| {
-                plans::plan_switch(ui, theme, &mut self.stops, &mut edge.on, &route, &route, copy && unlocked);
+                plans::plan_switch(ui, theme, &mut self.stops, &mut on, &route, &route, copy && unlocked);
+                if on && item.needs_chatbox_consent(id) {
+                    self.pending_consent = Some(PendingConsent {
+                        plugin: None,
+                        route: Some(id),
+                        node_id: "out.chatbox".into(),
+                        node_kind: "core.chatbox".into(),
+                        node_name: display_kind_name("core.chatbox"),
+                        plan_name: name(&item),
+                        checks: [false; 3],
+                    });
+                    on = false;
+                }
+                let Some(edge) = item.routes.get_mut(id) else { return };
+                edge.on = on;
                 let text = tr!(words::TRANSLATE_EDGE, route = route).to_string();
                 plans::plan_switch(ui, theme, &mut self.stops, &mut edge.translate,
                     &words::WITH_TRANSLATION.to_string(), &text, copy && unlocked && edge.on);
@@ -704,6 +759,16 @@ impl ControlPanel {
         let small = theme.typography.description;
         let quiet = theme.palette.secondary_text;
         if let Some(projects) = &view.projects {
+            let open_graph = ui
+                .button(tr!(astarot_i18n::keys::node_graph::OPEN_ROUTE_GRAPH))
+                .small()
+                .primary()
+                .self_stretch()
+                .response();
+            self.stops.add(&open_graph);
+            if open_graph.clicked() {
+                actions.push(PanelAction::OpenRouteGraph);
+            }
             if projects.notice == Some(flow_text::SHARE_FAILED) { self.reveal_preview = false; }
             for line in projects.file_updates.iter().skip(1) {
                 status_readout(ui, theme, ReadoutTone::Info, line);
@@ -741,6 +806,14 @@ impl ControlPanel {
                 self.stops.add(&details);
                 if self.setup_open {
                     for line in &projects.setup { status_readout(ui, theme, ReadoutTone::Warning, line); }
+                    if !projects.setup.is_empty() {
+                        let open = tr!(main_page::feature_settings::OPEN_PAGE, page = PageId::Device.label().to_string()).to_string();
+                        let open = ui.button(open).small().outline().response();
+                        self.stops.add(&open);
+                        if open.clicked() {
+                            actions.push(PanelAction::OpenSettingsPage(PageId::Device));
+                        }
+                    }
                     for block in cx.switches.iter().filter_map(|switch| switch.block.as_ref()) {
                         status_readout(ui, theme, ReadoutTone::Warning, &block.words());
                     }
@@ -766,7 +839,8 @@ impl ControlPanel {
                 }
                 GpuView::Rows(rows) => {
                     for gpu in rows {
-                        ui.text(&gpu.name).w_fill().text_size(small).truncate();
+                        let (label, focusable) = segal_cpui::compact_text::identifier_label_with_focus(ui, ("gpu",&gpu.name), &gpu.name, cpui::Font::ui(small),theme.palette.text);
+                        if focusable { self.stops.add(&label); }
                         if let Some(share) = gpu.share {
                             level_meter(ui, theme, share);
                         }
@@ -907,7 +981,7 @@ impl ControlPanel {
         }
         let mut row = |ui: &mut Ui<'_>, stops: &mut TabStops, name: String, on: bool, disabled: bool, action: PanelAction| {
             ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
-                ui.text(&name).w_fill().text_size(theme.typography.body).truncate();
+                ui.text(&name).w_fill().text_size(theme.typography.body);
                 let mut shown = on;
                 let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true, ..SwitchOptions::default() });
                 if !disabled {
@@ -952,14 +1026,14 @@ impl ControlPanel {
         };
         ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
-                ui.text(&name).text_size(theme.typography.body).truncate();
+                ui.text(&name).w_fill().text_size(theme.typography.body);
                 if let Some(status) = &status {
-                    ui.text(status).text_size(theme.typography.description).text_color(theme.palette.secondary_text).truncate();
+                    ui.text(status).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+                if let Some(level) = switch.level {
+                    level_meter(ui, theme, level);
                 }
             });
-            if let Some(level) = switch.level {
-                level_meter(ui, theme, level);
-            }
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;
@@ -1147,11 +1221,11 @@ fn flow_lane(ui: &mut Ui<'_>, theme: &SegalTheme, lane: &LaneView) {
             return;
         };
         if let Some(latest) = &lane.latest {
-            ui.text(latest).w_fill().text_size(small).truncate();
+            ui.text(latest).w_fill().text_size(small);
         }
         let time = |ui: &mut Ui<'_>, label: &str, value: &str| {
             ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(label).w_fill().text_size(small).truncate();
+                ui.text(label).w_fill().text_size(small);
                 ui.text(value).text_size(small);
             });
         };

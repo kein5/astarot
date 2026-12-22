@@ -62,6 +62,7 @@ struct Inner {
     waiting: Mutex<Vec<String>>,
     /// What was opened, in order: (source, endpoint id or name).
     opened: Mutex<Vec<(Source, String)>>,
+    opened_endpoints: Mutex<Vec<(Source, Endpoint)>>,
     running: [AtomicUsize; 2],
     /// Failures to inject into the running capture of a source.
     fail: [AtomicBool; 2],
@@ -140,6 +141,10 @@ impl FakeCapture {
         self.0.opened.lock().unwrap().clone()
     }
 
+    pub fn opened_endpoints(&self) -> Vec<(Source, Endpoint)> {
+        self.0.opened_endpoints.lock().unwrap().clone()
+    }
+
     pub fn running(&self, source: Source) -> usize {
         self.0.running[index(source)].load(Ordering::SeqCst)
     }
@@ -174,6 +179,16 @@ impl FakeCapture {
         let endpoint = Endpoint { cookie: 7, serial: 100 + self.0.endpoints.lock().unwrap().len() as u64, name: name.into(), media_class: class.into() };
         self.0.endpoints.lock().unwrap().push((source, endpoint.clone(), label.into()));
         endpoint
+    }
+
+    pub fn replace_endpoint(&self, source: Source, endpoint: Endpoint, label: &str) {
+        let mut endpoints = self.0.endpoints.lock().unwrap();
+        endpoints.retain(|(s, e, _)| !(*s == source && e.name == endpoint.name));
+        endpoints.push((source, endpoint, label.into()));
+    }
+
+    pub fn clear_endpoints(&self, source: Source) {
+        self.0.endpoints.lock().unwrap().retain(|(s, _, _)| *s != source);
     }
 
     pub fn set_default(&self, source: Source, name: Option<&str>) {
@@ -244,6 +259,9 @@ impl CapturePlatform for FakeCapture {
             return Err(error.clone());
         }
         self.0.opened.lock().unwrap().push((source, name));
+        if let Target::Endpoint(endpoint) = target {
+            self.0.opened_endpoints.lock().unwrap().push((source, endpoint.clone()));
+        }
         self.0.fail[index(source)].store(false, Ordering::SeqCst);
         self.0.disconnect[index(source)].store(false, Ordering::SeqCst);
         let stop = Arc::new(AtomicBool::new(false));

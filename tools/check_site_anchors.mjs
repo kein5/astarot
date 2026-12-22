@@ -9,7 +9,7 @@
 // directly (OUTSIDE below); they must stay where they are whatever the site is built with.
 // Exits 1 and lists the links whose heading is missing.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
@@ -34,31 +34,28 @@ for (const file of walk(dist).filter((path) => path.endsWith(".html"))) {
     pages.set(page, { html, ids });
 }
 
-const pageFor = (from, path) => {
+const pageFor = (path) => {
     try {
         path = decodeURI(path);
     } catch {
         // A malformed escape can be part of a literal file name.
     }
-    let target = path.startsWith(BASE) ? path.slice(BASE.length) : posix.join(posix.dirname(from), path);
+    let target = path.slice(BASE.length);
     if (target === "" || target.endsWith("/")) target += "index";
     return target.endsWith(".html") ? target : `${target}.html`;
 };
 
 let checked = 0;
-for (const [from, { html, ids }] of pages) {
+for (const [from, { html }] of pages) {
     for (const [, href] of html.matchAll(/<a(?=\s)[^>]*\shref="([^"]*#[^"]+)"/g)) {
         const hash = href.indexOf("#");
         const fragment = href.slice(hash + 1);
         const url = href.slice(0, hash);
-        let [path] = url.split("?");
-        if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) {
-            const link = URL.parse(url, ORIGIN);
-            if (link?.origin !== ORIGIN || !link.pathname.startsWith(BASE)) continue;
-            path = link.pathname;
-        }
-        const target = path ? pageFor(from, path) : from;
-        const page = path ? pages.get(target) : { ids };
+        // Resolve dot segments as the browser does, including a final "." or ".." directory.
+        const link = URL.parse(url, ORIGIN + BASE + from);
+        if (link?.origin !== ORIGIN || !link.pathname.startsWith(BASE)) continue;
+        const target = url && !url.startsWith("?") ? pageFor(link.pathname) : from;
+        const page = pages.get(target);
         if (!page) continue; // A missing page fails the site build itself (dead link check).
         checked++;
         if (page.ids.has(fragment)) continue;
@@ -99,14 +96,16 @@ for (const locale of ["ja", "en"]) {
     // Check the rendered sidebar, since the locale-prefixed links are generated from shared data.
     const from = `${locale}/guide/first-setup.html`;
     const html = pages.get(from)?.html ?? "";
-    const supportLink = [...html.matchAll(/<a\s([^>]+)>/g)].some(([, attrs]) => {
+    const sidebar = new Set();
+    for (const [, attrs] of html.matchAll(/<a\s([^>]+)>/g)) {
         const classes = attrs.match(/(?:^|\s)class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
-        return (
-            classes.includes("rp-sidebar-item") &&
-            attrs.match(/(?:^|\s)href="([^"]+)"/)?.[1] === `${BASE}${locale}/guide/support`
-        );
-    });
-    if (!supportLink) failures.push(`${from}: sidebar does not link to the platform support page`);
+        if (classes.includes("rp-sidebar-item")) sidebar.add(attrs.match(/(?:^|\s)href="([^"]+)"/)?.[1]);
+    }
+    for (const page of pages.keys()) {
+        if (!page.startsWith(`${locale}/guide/`) && !page.startsWith(`${locale}/features/`)) continue;
+        const href = BASE + page.slice(0, -".html".length);
+        if (!sidebar.has(href)) failures.push(`${from}: sidebar does not link to ${href}`);
+    }
 }
 
 for (const failure of [...new Set(failures)]) console.error(failure);

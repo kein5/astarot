@@ -877,6 +877,10 @@ impl DevicePage {
             hosts.insert(0, (host.clone(), if host == NO_HOST || host.is_empty() { none_found.clone() } else { host.clone() }));
         }
         let pipewire = source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux;
+        let routing_source = match source {
+            Source::Mic => astarot_core::controller::audio_devices::Source::Mic,
+            Source::Speaker => astarot_core::controller::audio_devices::Source::Speaker,
+        };
         let mut devices: Vec<(String, String)> = self.devices[source.at()]
             .iter()
             .filter(|(id, _)| !pipewire || !id.is_empty())
@@ -885,14 +889,23 @@ impl DevicePage {
                 (id.clone(), shown)
             })
             .collect();
-        let listed = devices.iter().any(|(id, _)| *id == device_id);
+        let matched_id = devices
+            .iter()
+            .find(|(id, _)| astarot_core::controller::audio_devices::same_device_id(routing_source, id, &device_id))
+            .map(|(id, _)| id.clone());
+        let listed = matched_id.is_some();
         let has_choices = !devices.is_empty();
         let list_ready = !loading && !failed;
-        let disconnected = list_ready && pipewire && !auto && !listed && device_id.starts_with("speaker:PipeWire:");
+        let named_device = device_id != NO_DEVICE && device_name != NO_DEVICE && !device_name.is_empty();
+        let disconnected_speaker = list_ready
+            && pipewire
+            && !auto
+            && !listed
+            && astarot_core::controller::audio_devices::pipewire_node_name(routing_source, &device_id).is_some();
+        let disconnected_mic = list_ready && source == Source::Mic && !auto && !listed && named_device;
         if !listed {
-            let named_device = device_id != NO_DEVICE && device_name != NO_DEVICE && !device_name.is_empty();
             let name = if named_device { device_name.clone() } else { none_found.clone() };
-            let shown = if disconnected {
+            let shown = if disconnected_speaker {
                 tr!(text::speaker_device::OFFLINE, device = name).to_string()
             } else if list_ready && !pipewire && named_device {
                 format!("{} · {}", name, feedback::DISCONNECTED)
@@ -935,20 +948,22 @@ impl DevicePage {
                 // shown is the old host's: none of it is chosen.
                 let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
                 let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
-                let mut chosen = device_id.clone();
+                let selected_key = matched_id.as_deref().unwrap_or(device_id.as_str());
+                let mut chosen = selected_key.to_owned();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response();
                 if !disabled {
                     page.tab_stop(&response);
                 }
                 focused |= response.focused();
-                if chosen != device_id && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
+                if chosen != selected_key && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
                     device_chosen = Some(chosen);
                 }
 
                 let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
                 let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
                 let reason = if loading { Some(feedback::LOADING) } else if failed { Some(feedback::LIST_FAILED) }
-                    else if disconnected { Some(text::speaker_device::DISCONNECTED) }
+                    else if disconnected_speaker { Some(text::speaker_device::DISCONNECTED) }
+                    else if disconnected_mic { Some(text::mic_host_device::DISCONNECTED) }
                     else if chosen_by_core { Some(feedback::MANUAL_DEVICE) } else { None };
                 said_under(ui, theme, reason.map(|k| k.to_string()).as_deref(), refusal);
             });

@@ -76,6 +76,17 @@ impl SpeechServers {
         ProfileState { health, generation: slot.generation }
     }
 
+    /// Start an optional preview for this exact microphone server run. Its private
+    /// endpoint is never returned by `binding` and it receives no profile callbacks.
+    pub fn start_preview(&self, run: u64) -> Result<crate::server::PreviewServer, Code> {
+        let shared = self.inner.shared.lock().unwrap();
+        let slot = &shared.slots[Profile::Asr.index()];
+        if shared.closed || slot.run != Some(run) || slot.generation != run {
+            return Err(Code::SpeechServerStaleStart);
+        }
+        slot.owner.as_ref().ok_or(Code::SpeechServerNotReady)?.1.start_preview()
+    }
+
     /// The address of a ready server.
     pub fn binding(&self, profile: Profile) -> Result<String, Code> {
         let shared = self.inner.shared.lock().unwrap();
@@ -218,21 +229,43 @@ impl SpeechServers {
 
     /// Stop every server and refuse new starts. True when every child is known to be gone.
     pub fn close(&self, timeout: Duration) -> bool {
+        self.end_owners(timeout, None, || true, |_, _| {})
+    }
+
+    /// Return the first owner ID that a later start could receive.
+    pub fn next_owner(&self) -> u64 {
+        self.inner.shared.lock().unwrap().next_owner
+    }
+
+    /// Only affect children that belonged to this stop request.
+    pub fn stop_before(&self, limit: u64, timeout: Duration, current: impl FnOnce() -> bool,
+        notify: impl Fn(Profile, Option<u64>)) -> bool {
+        self.end_owners(timeout, Some(limit), current, notify)
+    }
+
+    fn end_owners(&self, timeout: Duration, limit: Option<u64>, current: impl FnOnce() -> bool,
+        notify: impl Fn(Profile, Option<u64>)) -> bool {
         let deadline = Instant::now() + timeout;
-        let owners: Vec<Arc<SpeechServer>> = {
+        let owners: Vec<_> = {
             let mut shared = self.inner.shared.lock().unwrap();
-            shared.closed = true;
-            for slot in &mut shared.slots {
+            if !current() { return false; }
+            shared.closed |= limit.is_none();
+            Profile::ALL.into_iter().filter_map(|profile| {
+                let slot = &mut shared.slots[profile.index()];
+                if let Some((id, _)) = &slot.owner && limit.is_some_and(|n| *id >= n) {
+                    return None;
+                }
                 slot.generation += 1;
-            }
-            shared.slots.iter().filter_map(|slot| slot.owner.as_ref().map(|(_, owner)| owner.clone())).collect()
+                slot.owner.as_ref().map(|(_, owner)| (profile, slot.run, owner.clone()))
+            }).collect()
         };
-        for owner in &owners {
+        for (profile, run, owner) in &owners {
             owner.stop();
+            notify(*profile, *run);
         }
         // Every owner is closed, also after one of them could not be confirmed.
         let mut confirmed = true;
-        for owner in &owners {
+        for (_, _, owner) in &owners {
             confirmed &= owner.close(deadline.saturating_duration_since(Instant::now()));
         }
         confirmed

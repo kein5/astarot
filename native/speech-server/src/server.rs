@@ -1,5 +1,15 @@
 //! One owned speech.cpp server: started once, watched until it ends.
 
+mod preview;
+pub use preview::PreviewServer;
+
+/// Only an admission refusal, never a failure of the ordinary recognizer or a later launch error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewMemoryRefusal {
+    Unavailable,
+    Insufficient,
+}
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -123,7 +133,7 @@ pub enum Binary {
     /// checked against the pinned hashes at each start. Which build runs is chosen per start
     /// ([`crate::builds`]).
     Bundled(Vec<PathBuf>),
-    /// A given executable, unchecked and never asked for its devices. For tests.
+    /// A given executable for tests. Only preview admission asks it for GPU memory.
     Fixed(PathBuf),
 }
 
@@ -142,6 +152,8 @@ pub struct Launch {
     /// ended it, as a process that is slow to end on a loaded PC (#1786). The process itself ends
     /// as any other. None in the app.
     pub slow_end: Option<Arc<AtomicBool>>,
+    /// Like slow_end, but only for the private preview while the ordinary server ends normally.
+    pub slow_preview_end: Option<Arc<AtomicBool>>,
 }
 
 impl Launch {
@@ -166,6 +178,7 @@ impl Launch {
             pins: pinned(),
             end_check_limit: END_CHECK_LIMIT,
             slow_end: None,
+            slow_preview_end: None,
         }
     }
 
@@ -245,6 +258,9 @@ impl Done {
 }
 
 struct Shared {
+    preview_refusal: Option<PreviewMemoryRefusal>,
+    preview_device: Option<String>,
+    preview: Option<Arc<SpeechServer>>,
     health: Health,
     options: StartOptions,
     /// The bundled build this start runs; None for a fixed executable or before the choice.
@@ -258,6 +274,8 @@ struct Shared {
     standby: Option<Arc<LowLatencyStandby>>,
     warm_token: Option<Arc<Cancel>>,
     cleanup_ok: bool,
+    // Only a preview whose standby closed and whose final process check failed.
+    unconfirmed_preview: Option<Ending>,
 }
 
 impl Shared {
@@ -267,6 +285,8 @@ impl Shared {
 }
 
 struct Inner {
+    // Only a dedicated preview has a required device. Never fall back to CPU here.
+    streaming: Option<String>,
     profile: Profile,
     launch: Launch,
     hooks: Hooks,
@@ -285,7 +305,14 @@ pub struct SpeechServer {
 
 impl SpeechServer {
     pub fn new(profile: Profile, options: StartOptions, launch: Launch, hooks: Hooks) -> SpeechServer {
+        Self::with_preview_device(profile, options, launch, hooks, None)
+    }
+
+    fn with_preview_device(profile: Profile, options: StartOptions, launch: Launch, hooks: Hooks, streaming: Option<String>) -> Self {
         let shared = Shared {
+            preview_refusal: None,
+            preview_device: None,
+            preview: None,
             health: Health::stopped(),
             options,
             build: None,
@@ -297,9 +324,11 @@ impl SpeechServer {
             standby: None,
             warm_token: None,
             cleanup_ok: true,
+            unconfirmed_preview: None,
         };
         SpeechServer {
             inner: Arc::new(Inner {
+                streaming,
                 profile,
                 launch,
                 hooks,
@@ -388,6 +417,9 @@ impl SpeechServer {
             let mut shared = self.inner.shared.lock().unwrap();
             self.inner.stop.store(true, Ordering::SeqCst);
             shared.health.base_url = None;
+            if let Some(child) = &shared.preview {
+                child.stop();
+            }
             if matches!(shared.health.state, State::Preparing | State::Ready) {
                 shared.health.state = State::Stopping;
             }
@@ -419,7 +451,18 @@ impl SpeechServer {
                 let _ = thread.join();
             }
         }
-        finished && self.inner.shared.lock().unwrap().cleanup_ok
+        let mut shared = self.inner.shared.lock().unwrap();
+        // A failed preview stays failed. A later close can still establish that its
+        // exact process was reaped, including when a replacement asks with zero time.
+        if finished && shared.unconfirmed_preview.as_ref().is_some_and(Ending::gone) {
+            shared.unconfirmed_preview = None;
+            shared.cleanup_ok = true;
+        }
+        let preview = shared.preview.clone();
+        let clean = finished && shared.cleanup_ok;
+        drop(shared);
+        let closed = preview.is_none_or(|child| child.close(deadline.saturating_duration_since(Instant::now())));
+        clean && closed
     }
 }
 
@@ -527,7 +570,11 @@ impl Inner {
     }
 
     fn arguments(&self, options: &StartOptions) -> Vec<String> {
-        arguments(options)
+        let mut args = arguments(options);
+        if self.streaming.is_some() {
+            args.extend(["--asr.chunk-size-ms", "160"].map(str::to_owned));
+        }
+        args
     }
 
     /// The server answered on `port`: check what it serves, then warm it up off this thread.
@@ -564,6 +611,13 @@ impl Inner {
         expected.sort_unstable();
         if tasks != expected {
             return Err(Failure::new(Code::SpeechServerModelTasks, READY, "tasks_mismatch"));
+        }
+        if let Some(device) = &self.streaming {
+            if preview::model_device(rows, true) != Some(device.as_str()) {
+                return Err(Failure::new(Code::SpeechServerReadiness, READY, "preview_defaults_or_device"));
+            }
+        } else if self.profile == Profile::Asr {
+            self.shared.lock().unwrap().preview_device = preview::model_device(rows, false).map(str::to_owned);
         }
         if !self.profile.recognizes() {
             if let (Some(hook), Some(pid)) = (&self.hooks.on_listener, self.shared.lock().unwrap().pid) {
@@ -794,6 +848,21 @@ impl Inner {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), RunFailure> {
             let deadline = Instant::now() + self.launch.start_timeout;
             let Some(binary) = self.binary()? else { return Ok(()) };
+            if let Some(device) = &self.streaming {
+                if self.stopping() { return Ok(()); }
+                if self.shared.lock().unwrap().options.device != *device {
+                    return Err(Failure::new(Code::SpeechServerDeviceFailed, LAUNCH, "preview_device_changed").into());
+                }
+                let rows = self.preview_devices(&binary).unwrap_or_default();
+                if self.stopping() { return Ok(()); }
+                preview::check_memory(&rows, device).map_err(|code| {
+                    self.shared.lock().unwrap().preview_refusal = Some(match code {
+                        Code::SpeechServerOutOfMemory => PreviewMemoryRefusal::Insufficient,
+                        _ => PreviewMemoryRefusal::Unavailable,
+                    });
+                    Failure::new(code, LAUNCH, "preview_gpu_memory")
+                })?;
+            }
             Ok(self.watch(binary, deadline, &mut warm, &mut lines)?)
         }));
         let watched = match outcome {
@@ -804,7 +873,14 @@ impl Inner {
         let cleanup = Instant::now();
 
         // End the warm-up first: it holds a request to the child that is about to go.
-        let token = self.shared.lock().unwrap().warm_token.clone();
+        let token = {
+            let mut shared = self.shared.lock().unwrap();
+            shared.preview_device = None;
+            if let Some(child) = &shared.preview {
+                child.stop();
+            }
+            shared.warm_token.clone()
+        };
         if let Some(token) = token {
             token.cancel();
         }
@@ -876,9 +952,8 @@ impl Inner {
             causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
         self.done.finish();
-        // The child goes before the causes are written, so that a thread a `close` leaves to end
-        // by itself does not keep it. Its drop kills one that could not be ended, after the lock is
-        // let go: a `close` waits for that lock.
+        // Release the run's handle outside the lock before writing diagnostics. An
+        // unconfirmed preview retains its own handle for a later close.
         let child = self.shared.lock().unwrap().child.take();
         drop(child);
         // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
@@ -896,30 +971,31 @@ impl Inner {
     fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) -> Option<Failure> {
         let inner = self.clone();
         let name = format!("astarot-speech-end-{}", self.profile.name());
+        let checking_end = ending.clone();
         let checking = std::thread::Builder::new().name(name).spawn(move || {
-            let unconfirmed = inner.settle_end(ending.gone_by(limit));
-            // The child goes before the cause is written, as at the end of a run; the thread's
-            // last step is the write, once the end was told.
-            drop(ending);
+            let unconfirmed = inner.settle_end(checking_end.gone_by(limit), checking_end);
             if let Some(failure) = unconfirmed {
                 failure.report();
             }
         });
         match checking {
             Ok(_) => None,
-            Err(_) => self.settle_end(false),
+            Err(_) => self.settle_end(false, ending),
         }
     }
 
     /// The end of a child looked for after the stop's waits: a stop that found it `gone` has
     /// stopped, and a failure stays as it said. A child still there at the limit fails the server
-    /// as an end that cannot be confirmed, until the app restarts; why is returned for the
-    /// diagnostic log.
-    fn settle_end(&self, gone: bool) -> Option<Failure> {
+    /// as an end that cannot be confirmed. Only a private preview can be checked again
+    /// by its owner after that failure.
+    fn settle_end(&self, gone: bool, ending: Ending) -> Option<Failure> {
         {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = gone;
             if !gone {
+                if self.streaming.is_some() {
+                    shared.unconfirmed_preview = Some(ending);
+                }
                 shared.health.state = State::Failed;
                 shared.health.error_code = Some(Code::SpeechServerCleanupUnconfirmed);
             } else if shared.health.state == State::Stopping {
@@ -935,6 +1011,7 @@ impl Inner {
 }
 
 /// The child of a server at the end of its run (#1786).
+#[derive(Clone)]
 struct Ending {
     child: Arc<OwnedChild>,
     /// [`Launch::slow_end`]: while it is true, the child is reported there.
@@ -1041,7 +1118,7 @@ mod tests {
         assert_eq!(engine_failure(b"speech: devices: x"), None);
         assert_eq!(engine_failure(b"note speech: device: x"), None);
         assert_eq!(engine_failure(b"speech: model: x"), None);
-        // The lines speech.cpp 0.11.2 to 0.19.0 print for a file that is not GGUF and for one cut short.
+        // The lines speech.cpp 0.11.2 to 0.20.0 print for a file that is not GGUF and for one cut short.
         assert_eq!(
             engine_failure(b"speech: model_file: cannot read /m/asr.gguf as a GGUF file; check that it is a model file and that the download is complete"),
             Some(Code::SpeechServerModelUnreadable)

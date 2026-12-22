@@ -29,7 +29,7 @@ voice-test = [
     "pillow==13.0.0",
     "tqdm==4.70.1",
     # Verifies updater signatures in the release-draft tests (tools/updater_manifest.py).
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     # The Quick Chat native GUI test reads what the app sends over OSC (tests/platform/test_native_quick_chat.py).
     "python-osc==1.10.3",
     # pyopenvr: the Rust crates' copy of its function tables is checked against it
@@ -49,7 +49,7 @@ installer-test = [
 # Legacy browser fixtures for 0.8.0, unused by CPUI.
 voice-ui-test = [
     {include-group = "voice-test"},
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "python-osc==1.10.3",
 ]
 

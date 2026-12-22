@@ -28,7 +28,7 @@ use astarot_core::config::Platform;
 use astarot_core::controller::resource_budget::Machine;
 use astarot_speech_server::server::Launch;
 use astarot_test_fakes::archive::zip;
-use astarot_voice_conversion::runtime::{Asset, Library, Runtime};
+use astarot_voice_conversion::runtime::{Asset, Library, Runtime, VERIFY_TIMEOUT};
 
 const OUTPUT: &str = "Windows WASAPI: CABLE Input (VB-Audio Virtual Cable)";
 
@@ -44,6 +44,10 @@ fn start_with(saved: Value, platform: Platform, voice: FakeVoice, audio: FakeAud
 fn start_route(saved: Value, platform: Platform, voice: FakeVoice, audio: FakeAudio, launch: bool, planned: Option<bool>) -> Run {
     let mut setup = Setup { saved: Some(saved), platform, ..Setup::default() };
     if let Some(planned) = planned { setup.services.transcription.caption_plan = planned; }
+    start_setup(setup, voice, audio, launch)
+}
+
+fn start_setup(mut setup: Setup, voice: FakeVoice, audio: FakeAudio, launch: bool) -> Run {
     setup.services.voice = voice.platform();
     setup.services.audio = audio.platform();
     if launch {
@@ -455,6 +459,29 @@ fn a_stop_cuts_the_speech_and_empties_the_queue_and_the_next_message_speaks() {
     run.ui.stop();
 }
 
+#[test]
+fn muting_local_speech_removes_the_speaker_destination_but_keeps_tts_on() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+    let answer = run.settings(json!({
+        "mode": "original", "output_device": "Windows WASAPI: Speakers", "japanese_url": server.url,
+    }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.enable()["status"], 200);
+    let routes = || run.ui.backend.core().voice_output_routes();
+    assert_eq!(routes(), (false, true));
+    run.ui.ok("/run/mute_voice", None);
+    eventually("local speech muted", || run.status()["muted"] == true);
+    assert_eq!(run.status()["tts_enabled"], true);
+    assert_eq!(routes(), (false, false));
+    // The bus goes silent before the route accepts a resume.
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the local mute", || route()["phase"] == "muted", || route().to_string());
+    run.ui.ok("/run/resume_voice", None);
+    eventually("speaker destination restored", || routes() == (false, true));
+    run.ui.stop();
+}
+
 // CT-21 (docs/spec/contracts.md): a stop leaves the mute as it was, off or on, and TTS on.
 #[test]
 fn a_stop_of_the_speech_leaves_the_mute_as_it_was() {
@@ -565,6 +592,13 @@ fn the_managed_route_follows_the_os_gate_on_linux() {
     assert_eq!(run.ui.request("/run/start_direct_voice", Some(json!({ "source": mic })))["status"], 200);
     assert_eq!(run.voice.passthrough_starts(), vec![None]);
     run.ui.ok("/run/stop_direct_voice", None);
+    // The gate answers again, and the worker applies the mute it could not confirm: at its next
+    // preparation of the route, which comes at most once in 2 s. Leaving the route waits only
+    // 3 s for a confirmed mute and is refused without one, so the route is left once it is
+    // muted (#2447).
+    let route = || run.ui.ok("/get/data/voice_route", None);
+    eventually_or("the route confirms the mute", || route()["phase"] == "muted", || route().to_string());
+    assert!(*gate.source_muted.lock().unwrap());
     // Leaving the managed route while direct voice runs needs a stop first; then it is left.
     assert_eq!(run.settings(json!({ "routing": "external" }))["status"], 200);
     assert_eq!(error_code(&run.ui.request("/run/start_direct_voice", Some(json!({ "source": mic })))), "source_bridge_managed_required");
@@ -579,20 +613,32 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
     let voice = FakeVoice::new();
     let gate = voice.gate();
     gate.retires.store(true, Ordering::SeqCst);
-    let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, voice, FakeAudio::new(), false);
+    // What `config.json` holds once the old units have stopped, while the new ones are still to
+    // be made: an end of the app from then on finds no old units at the next start.
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.json");
+    let saved_at_the_stop = Arc::new(Mutex::new(Value::Null));
+    let seen = saved_at_the_stop.clone();
+    *gate.old_units_stopped.lock().unwrap() = Some(Box::new(move || {
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        *seen.lock().unwrap() = saved["MANAGED_ROUTE_RENAME_NOTICE_PENDING"].clone();
+    }));
+    let saved = json!({ "VOICE_SETTINGS": { "routing": "managed" } });
+    let setup = Setup { saved: Some(saved), platform: Platform::Linux, dir: Some(dir.path().to_path_buf()), ..Setup::default() };
+    let run = start_setup(setup, voice, FakeAudio::new(), false);
     eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    assert_eq!(*saved_at_the_stop.lock().unwrap(), true, "the notice is kept for the next start before the new units are made");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!(route["notice"], "managed_route_renamed", "{route}");
     assert_eq!(route["requested_muted"], true);
     assert!(*gate.source_muted.lock().unwrap());
-    eventually("the notice is kept for the next start", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == true);
     assert!(run.process_log().contains("[voice] the managed route retired its legacy units"));
     // Closing it answers with the route, without the notice, and saves that.
     let closed = run.ui.ok("/set/disable/managed_route_rename_notice", None);
     assert!(closed.get("notice").is_none(), "{closed}");
     assert_eq!(closed["managed"], true);
     assert!(run.ui.ok("/get/data/voice_route", None).get("notice").is_none());
-    eventually("the closed notice is saved", || run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"] == false);
+    assert_eq!(run.ui.saved()["MANAGED_ROUTE_RENAME_NOTICE_PENDING"], false, "the closed notice is saved before the answer");
     run.ui.stop();
 }
 
@@ -738,7 +784,7 @@ fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
     let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
         "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
     assert_eq!(changed["status"], 200, "{changed}");
-    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
+    let tts = || common::readiness::request_readiness(&run.ui)["tts"].clone();
     let in_use = || {
         let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
         (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
@@ -1780,6 +1826,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     eventually("the monitor hears the converted voice", || {
         run.voice.played().iter().filter(|p| p.device == monitor).any(|p| p.bytes.as_chunks::<2>().0.iter().any(|s| *s != [0, 0]))
     });
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, true));
     for played in run.voice.played().into_iter().filter(|p| p.device == monitor || p.device == MANAGED_VC) {
         let samples: Vec<i16> = played.bytes.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s)).filter(|s| *s != 0).collect();
         assert!(samples.iter().all(|s| (s - 1) % 100 == 0), "{} got audio that was not the worker's answer", played.device);
@@ -1788,6 +1835,7 @@ fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_co
     // Muted: the gate holds the VC input, the conversion goes on into it, the monitor stops.
     run.ui.ok("/run/mute_voice", None);
     eventually("the gate is closed", || *gate.source_muted.lock().unwrap());
+    assert_eq!(run.ui.backend.core().voice_output_routes(), (true, false));
     // What the monitor had taken before the mute may still play out (at most 500 ms).
     std::thread::sleep(Duration::from_millis(700));
     let (heard, written) = (monitor_bytes(), converted());
@@ -2401,13 +2449,24 @@ fn small_runtime(voice: &FakeVoice, asset_data: &[u8]) -> Runtime {
     }
 }
 
+/// Waits for the RVC runtime's setup to end, which must be as `phase`, and returns the state. Any
+/// other end fails at once with the job. A setup that has not ended at the limit fails with the
+/// job too. The limit is the time the product gives the worker's check, plus the 5 s that
+/// [`eventually`] gives a wait (#2447).
 fn wait_phase(run: &Run, phase: &str) -> Value {
-    let mut last = Value::Null;
-    eventually(&format!("the setup reaches {phase}"), || {
-        last = run.ui.ok("/get/data/vc_runtime_state", None);
-        last["jobs"]["rvc"]["phase"] == phase
-    });
-    last
+    let limit = Duration::from_secs(5) + VERIFY_TIMEOUT;
+    let started = std::time::Instant::now();
+    loop {
+        let state = run.ui.ok("/get/data/vc_runtime_state", None);
+        let job = &state["jobs"]["rvc"];
+        if job["phase"] == phase {
+            return state;
+        }
+        let ended = ["ready", "restart_required", "failed", "cancelled"].iter().any(|end| job["phase"] == *end);
+        assert!(!ended, "the setup ended, but not as {phase}: {job}");
+        assert!(started.elapsed() < limit, "the setup did not end as {phase} within {limit:?}: {job}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -2826,6 +2885,11 @@ fn the_flow_panel_describes_where_voice_and_chat_go() {
     assert_eq!(flow["chat"]["outputs"][1], json!({ "id": "speech", "on": false, "reason": "chat_speech_off", "path": null, "content": null, "language": null }));
     assert_eq!(flow["voice"]["outputs"][1]["reason"], "mic_speech_off");
     assert_eq!(flow["voice"]["outputs"][2]["carried"], "vrchat_mic");
+    // Sending to VRChat is off on a new install, and the panel says so until the user turns it on.
+    assert_eq!(flow["chat"]["outputs"][0], json!({ "id": "chatbox", "on": false, "reason": "vrchat_off" }));
+    assert_eq!(flow["voice"]["outputs"][0], json!({ "id": "chatbox", "on": false, "reason": "vrchat_off" }));
+    assert_eq!(run.ui.ok("/set/enable/send_message_to_vrc", None), true);
+    let flow = run.ui.ok("/get/data/io_flow", None);
     assert_eq!(flow["chat"]["outputs"][0], json!({ "id": "chatbox", "on": true, "reason": null, "content": "original" }));
     let server = FakeTts::speechcpp(0.1);
     speaking(&run, &server);
@@ -3160,5 +3224,44 @@ fn the_voice_changer_does_not_prefer_a_substitute_for_a_missing_manual_mic() {
     let sources = run.ui.ok("/get/data/direct_voice_sources", None);
     assert_eq!(sources["sources"].as_array().unwrap().len(), 1);
     assert!(sources["preferred"].is_null());
+    run.ui.stop();
+}
+
+#[test]
+fn the_voice_changer_binds_pipewire_manual_mic_to_live_serial_and_refuses_missing() {
+    use astarot_audio_routing::{graph::{Source as DirectSource, SourceId}, identity::Device, snapshot::RawLists};
+
+    let solocast = "alsa_input.usb-Kingston_HyperX_SoloCast-00.analog-stereo";
+    let voice = FakeVoice::new();
+    voice.set_pipewire_sources(vec![DirectSource {
+        id: SourceId {
+            cookie: "3648287801".into(),
+            serial: "478".into(),
+            name: solocast.into(),
+            media_class: "Audio/Source".into(),
+        },
+        label: "HyperX SoloCast Analog Stereo".into(),
+    }]);
+    let mut lists = RawLists::none();
+    lists.mic_devices.push((
+        "PipeWire".into(),
+        vec![Device {
+            name: "HyperX SoloCast Analog Stereo".into(),
+            node_name: Some(solocast.into()),
+            object_serial: Some(70),
+            endpoint_id: Some(format!("3648287801:70:{solocast}")),
+            ..Device::default()
+        }],
+    ));
+    let saved = json!({
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": "PipeWire",
+        "SELECTED_MIC_DEVICE": "HyperX SoloCast Analog Stereo",
+        "SELECTED_MIC_DEVICE_ID": format!("pipewire:{solocast}"),
+    });
+    let run = start_with(saved, Platform::Linux, voice, FakeAudio::with(lists), false);
+    let sources = run.ui.ok("/get/data/direct_voice_sources", None);
+    assert_eq!(sources["preferred"]["name"], solocast, "live PipeWire source bound even when snapshot serial differs from live graph");
+    assert_eq!(sources["preferred"]["serial"], "478");
     run.ui.stop();
 }

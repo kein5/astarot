@@ -514,7 +514,8 @@ pub const SAVED_PHRASE_AUDIO_NAME_MAX_CHARS: usize = 255;
 pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 2] = ["file", "recording"];
 
 /// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
-const HOTKEY_ACTIONS: [&str; 9] = [
+const HOTKEY_ACTIONS: [&str; 10] = [
+    "stop_all",
     "open_quick_chat",
     "toggle_vrct_visibility",
     "toggle_translation",
@@ -1157,6 +1158,9 @@ pub fn keys() -> Vec<Key> {
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
+        // Sending the user's own messages to VRChat's chatbox. Off until the user turns it on:
+        // nothing leaves for VRChat from settings that say nothing about it. A saved value is
+        // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
         // The VR panel's route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
@@ -1204,12 +1208,14 @@ pub fn keys() -> Vec<Key> {
         key("VIRTUAL_MIC_NOTICE_PENDING", b()),
         // The Linux virtual microphone took its ASTAROT name and VRChat has to be pointed at it
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
-        key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
+        immediate("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
         // The first-run setup opens by itself once, on a new install, after the usage data notice
         // (#1572, decision ★6 (a)): true until then. An update keeps it off
         // (Config::migrate_first_run_setup_auto_open).
         key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
+        key("WORKFLOW_CARD_DISMISSED", b()),
+        key("WORKFLOW_SIDEBAR_COLLAPSED", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1462,7 +1468,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_VR_TOOLTIP", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
-        ("SEND_MESSAGE_TO_VRC", json!(true)),
+        ("SEND_MESSAGE_TO_VRC", json!(false)),
         ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),
@@ -1499,6 +1505,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
         ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
+        ("WORKFLOW_CARD_DISMISSED", json!(false)),
+        ("WORKFLOW_SIDEBAR_COLLAPSED", json!(false)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),

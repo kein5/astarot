@@ -73,7 +73,6 @@ struct FakeGate {
     /// What the next preparation does: retire the old route's units, then fail with a code.
     prepare_retires: Mutex<bool>,
     prepare_fails: Mutex<Option<&'static str>>,
-    retired: Mutex<bool>,
 }
 
 impl FakeGate {
@@ -96,7 +95,6 @@ impl FakeGate {
             prepare_hook: Mutex::new(None),
             prepare_retires: Mutex::new(false),
             prepare_fails: Mutex::new(None),
-            retired: Mutex::new(false),
         });
         gate.release.set();
         gate
@@ -114,20 +112,17 @@ impl FakeGate {
 }
 
 impl Gate for FakeGate {
-    fn prepare(&self) -> Result<()> {
+    fn prepare(&self, retired: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
         if let Some(hook) = lock(&self.prepare_hook).as_ref() {
             hook();
         }
         if std::mem::take(&mut *lock(&self.prepare_retires)) {
-            *lock(&self.retired) = true;
+            retired();
         }
         match lock(&self.prepare_fails).take() {
             Some(code) => Err(Error::new(Code::from_wire(code).expect("a code of the table"))),
             None => Ok(()),
         }
-    }
-    fn retired_legacy(&self) -> bool {
-        std::mem::take(&mut *lock(&self.retired))
     }
     fn inspect_pair(&self) -> Result<GatePair> {
         let source = self.inspect()?;

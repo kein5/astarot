@@ -1,9 +1,7 @@
 //! In-process realtime audio pipeline controller bridging `astarot-core::Backend`,
 //! `astarot-overlay` (`OverlayKind::Caption`), and the CPUI desktop UI (`SettingsApp`).
 //!
-//! Runs the exact same `astarot_core::Backend` state machine as `src-tauri` (microphone capture
-//! -> VAD/ASR -> translation -> TTS / VRChat OSC chatbox / caption events) without spawning a
-//! sidecar or modifying shipping Tauri behavior. Never auto-starts the microphone on launch.
+//! The backend runs in process. Starting the UI never starts microphone capture.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -224,6 +222,8 @@ pub struct RealtimeSnapshot {
     pub utterance_count: u64,
     pub mute_sync_notice: Option<String>,
     pub last_error: Option<String>,
+    pub last_error_code: Option<String>,
+    pub last_error_page: Option<crate::settings_frame::PageId>,
     pub backend_exit_code: Option<i32>,
 }
 
@@ -234,7 +234,13 @@ enum PendingMicOp {
     ManualSelect(&'static str, Value),
 }
 
+mod order;
+
 struct SharedState {
+    caption_order: order::Order,
+    stream_order: order::Order,
+    stream_text: String,
+    normal_until: Option<Instant>,
     snapshot: RealtimeSnapshot,
     latest_caption_item_id: Option<String>,
     latest_caption_epoch: Option<u64>,
@@ -262,20 +268,103 @@ struct SharedState {
     /// Key of the current VRChat mute-sync notice, resolved lazily on snapshot/draw so a notice
     /// arriving before `astarot_i18n::install` still shows in the UI language.
     mute_sync_notice_key: Option<Key>,
+    /// Last core refusal payload (`endpoint`, `status`, `result`), resolved lazily on snapshot/draw
+    /// so language changes update the error text immediately.
+    last_error_source: Option<(String, u16, Value)>,
     waker: Option<Waker>,
 }
 
 impl SharedState {
+    fn compose(&self, normal: String) -> String {
+        if self.stream_text.is_empty() {
+            normal
+        } else if normal.is_empty() || self.caption_order.preview()
+            || self.latest_caption_epoch != Some(self.session_epoch)
+            || self.normal_until.is_none_or(|end| end <= Instant::now())
+        {
+            format!("… {}", self.stream_text)
+        } else {
+            format!("{normal}\n… {}", self.stream_text)
+        }
+    }
+
+    fn panel_caption(&self) -> String {
+        self.compose(self.snapshot.latest_caption.clone())
+    }
+
+    fn desktop_caption(&self) -> String {
+        self.compose(overlay_caption(
+            &self.snapshot.latest_original,
+            &self.snapshot.latest_translation,
+            self.caption_translation_only,
+        ))
+    }
+
+    fn has_caption(&self) -> bool {
+        !self.stream_text.is_empty() || (self.latest_caption_epoch == Some(self.session_epoch)
+            && !self.snapshot.latest_caption.is_empty())
+    }
+
+    fn stop_stream(&mut self, overlay: &CaptionOverlayHandle) {
+        self.stream_order.retire();
+        if !self.stream_text.is_empty() {
+            self.stream_text.clear();
+            self.latest_caption_seq += 1;
+            overlay.queue_hide(Some(self.session_epoch), self.latest_caption_seq);
+        }
+    }
+
+    fn clear_preview(&mut self, overlay: &CaptionOverlayHandle) {
+        self.caption_order.retire();
+        self.latest_caption_item_id = None;
+        self.latest_caption_epoch = None;
+        self.snapshot.latest_original.clear();
+        self.snapshot.latest_translation.clear();
+        self.snapshot.latest_caption.clear();
+        self.latest_caption_seq += 1;
+        // Fence delayed replays while holding the same lock as the snapshot update.
+        overlay.queue_hide(Some(self.session_epoch), self.latest_caption_seq);
+    }
+
     fn snapshot(&self) -> RealtimeSnapshot {
         let mut snap = self.snapshot.clone();
         snap.mic_request_pending = self.mic_request_pending();
         if let Some(code) = self.backend_exit_error_code {
             snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
+            snap.last_error_code = Some("backend_exited".to_owned());
+            snap.last_error_page = None;
+        } else if let Some((endpoint, status, result)) = &self.last_error_source {
+            let (text, code, page) = extract_error(endpoint, *status, result);
+            snap.last_error = Some(text);
+            snap.last_error_code = code;
+            snap.last_error_page = page;
         }
         if let Some(key) = self.mute_sync_notice_key {
             snap.mute_sync_notice = Some(key.to_string());
         }
         snap
+    }
+
+    fn set_error(&mut self, endpoint: &str, status: u16, result: &Value) {
+        let (text, code, page) = extract_error(endpoint, status, result);
+        self.snapshot.last_error = Some(text);
+        self.snapshot.last_error_code = code;
+        self.snapshot.last_error_page = page;
+        self.last_error_source = Some((endpoint.to_owned(), status, result.clone()));
+    }
+
+    fn set_local_error(&mut self, text: String, page: Option<crate::settings_frame::PageId>) {
+        self.snapshot.last_error = Some(text);
+        self.snapshot.last_error_code = None;
+        self.snapshot.last_error_page = page;
+        self.last_error_source = None;
+    }
+
+    fn clear_error(&mut self) {
+        self.snapshot.last_error = None;
+        self.snapshot.last_error_code = None;
+        self.snapshot.last_error_page = None;
+        self.last_error_source = None;
     }
     /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
     /// the backend has ended: it answers nothing any more, so there is nothing left to take back,
@@ -297,7 +386,7 @@ impl SharedState {
         self.accepting_speech = false;
         if code != 0 && !shutting_down {
             self.snapshot.phase = RealtimePhase::Error;
-            self.snapshot.last_error = None;
+            self.clear_error();
             self.backend_exit_error_code = Some(code);
         } else if matches!(self.snapshot.phase, RealtimePhase::Starting | RealtimePhase::Stopping) {
             self.snapshot.phase = RealtimePhase::Stopped;
@@ -735,6 +824,10 @@ impl CaptionOverlayHandle {
     }
 
     fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), String>>> {
+        self.queue_hide(epoch, 0)
+    }
+
+    fn queue_hide(&self, epoch: Option<u64>, floor: u64) -> Option<mpsc::Receiver<Result<(), String>>> {
         let inbox = self.inbox.as_ref()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let (lock, cv) = &**inbox;
@@ -742,6 +835,7 @@ impl CaptionOverlayHandle {
         if q.shutdown {
             return None;
         }
+        q.last_shown_seq = q.last_shown_seq.max(floor);
         match epoch {
             None => {
                 // Unconditional hide (disable / shutdown) supersedes any queued Show.
@@ -877,11 +971,17 @@ impl RealtimeController {
             utterance_count: 0,
             mute_sync_notice: None,
             last_error: None,
+            last_error_code: None,
+            last_error_page: None,
             backend_exit_code: None,
         };
 
         let state = Arc::new(Mutex::new(SharedState {
             snapshot: initial,
+            caption_order: order::Order::default(),
+            stream_order: order::Order::default(),
+            stream_text: String::new(),
+            normal_until: None,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
@@ -900,6 +1000,7 @@ impl RealtimeController {
             accepting_speech: false,
             backend_exit_error_code: None,
             mute_sync_notice_key: None,
+            last_error_source: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -935,6 +1036,8 @@ impl RealtimeController {
             exit: Some(Arc::new(move |code| {
                 let waker = {
                     let mut guard = exit_state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.stop_stream(&exit_overlay);
+                    if guard.caption_order.preview() { guard.clear_preview(&exit_overlay); }
                     guard.retire_ended_backend(code, exit_shutting_down.load(Ordering::SeqCst));
                     guard.waker.clone()
                 };
@@ -1061,7 +1164,7 @@ impl RealtimeController {
     /// The VR page reads just the current caption, without cloning the device list.
     pub fn latest_caption(&self) -> String {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.snapshot.latest_caption.clone()
+        guard.panel_caption()
     }
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
@@ -1117,7 +1220,7 @@ impl RealtimeController {
         let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.phase = RealtimePhase::Starting;
-            guard.snapshot.last_error = None;
+            guard.clear_error();
             if guard.mic_op_in_flight || guard.pending_mic_op.is_some() {
                 guard.pending_start = true;
             } else {
@@ -1146,6 +1249,8 @@ impl RealtimeController {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.pending_start = false;
             guard.accepting_speech = false;
+            guard.stop_stream(&self.caption_overlay);
+            if guard.caption_order.preview() { guard.clear_preview(&self.caption_overlay); }
             guard.session_epoch += 1;
             let stop_epoch = guard.session_epoch;
             if guard.snapshot.backend_exit_code.is_some() {
@@ -1363,11 +1468,10 @@ impl RealtimeController {
                     let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.snapshot.caption_overlay_enabled
                         && guard.accepting_speech
-                        && guard.latest_caption_epoch == Some(guard.session_epoch)
-                        && !guard.snapshot.latest_caption.is_empty()
+                        && guard.has_caption()
                     {
                         Some((
-                            overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, guard.caption_translation_only),
+                            guard.desktop_caption(),
                             guard.session_epoch,
                             guard.latest_caption_seq,
                         ))
@@ -1458,11 +1562,10 @@ impl RealtimeController {
             // Also while the caption is still being shown: the worker draws it again once it is
             // on screen, with the text the new look gives, and drops it when it is not.
             (guard.accepting_speech
-                && guard.latest_caption_epoch == Some(guard.session_epoch)
-                && !guard.snapshot.latest_caption.is_empty())
+                && guard.has_caption())
             .then(|| {
                 (
-                    overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, look.translation_only),
+                    guard.desktop_caption(),
                     guard.session_epoch,
                     guard.latest_caption_seq,
                 )
@@ -1486,6 +1589,8 @@ impl RealtimeController {
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.accepting_speech = false;
+            guard.stop_stream(&self.caption_overlay);
+            if guard.caption_order.preview() { guard.clear_preview(&self.caption_overlay); }
             guard.snapshot.caption_overlay_open = false;
         }
         self.caption_overlay.shutdown_bounded();
@@ -1594,32 +1699,45 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn extract_error_text(status: u16, result: &Value) -> String {
-    if let Some(obj) = result.as_object() {
-        let code = obj.get("error_code").and_then(Value::as_str);
-        match result["details"]["reason"].as_str().or(code) {
-            Some("mic_caption_permission_required") => return text::CAPTION_PERMISSION_REQUIRED.to_string(),
-            Some("asr_capture_start_timeout") => return astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT.to_string(),
-            Some("realtime_capture_failed") => return astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED.to_string(),
-            Some("realtime_capture_stop_failed") => return text::MIC_STOP_UNCONFIRMED.to_string(),
-            Some("asr_capture_stream_create_failed") => return text::MIC_OPEN_FAILED.to_string(),
-            Some("mic_caption_worker_failed") => return text::CAPTION_WORKER_FAILED.to_string(),
-            _ => {}
-        }
-        let msg = obj.get("message").and_then(Value::as_str);
-        match (code, msg) {
-            (Some(c), Some(m)) if !m.is_empty() => return format!("{c}: {m}"),
-            (Some(c), _) => return c.to_string(),
-            (None, Some(m)) if !m.is_empty() => return m.to_string(),
-            _ => {}
-        }
+fn default_page_for_endpoint(endpoint: &str) -> Option<crate::settings_frame::PageId> {
+    use crate::settings_frame::PageId;
+    match endpoint {
+        "/set/enable/transcription_send"
+        | "/set/disable/transcription_send"
+        | "/run/transcription_recognition_error" => Some(PageId::Transcription),
+        "/set/data/selected_mic_device"
+        | "/set/data/selected_mic_device_id"
+        | "/set/enable/auto_mic_select"
+        | "/set/disable/auto_mic_select"
+        | "/run/error_device" => Some(PageId::Device),
+        "/run/enable_tts" | "/run/disable_tts" | "/run/stop_voice" => Some(PageId::Tts),
+        "/set/enable/translation"
+        | "/set/disable/translation"
+        | "/run/error_translation_mic_vram_overflow" => Some(PageId::Translation),
+        _ => None,
     }
-    if let Some(s) = result.as_str()
-        && !s.is_empty()
-    {
-        return s.to_string();
-    }
-    format!("HTTP {status}")
+}
+
+fn extract_error(endpoint: &str, status: u16, result: &Value) -> (String, Option<String>, Option<crate::settings_frame::PageId>) {
+    let code = result
+        .as_object()
+        .and_then(|obj| obj.get("error_code").or_else(|| obj.get("code")))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let reason = result
+        .get("details")
+        .and_then(|details| details.get("reason"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let fallback_code = if code.is_none() && reason.is_none() {
+        format!("HTTP {status}")
+    } else {
+        endpoint.to_owned()
+    };
+    let (text, _) = crate::notices::resolve_error_text(code, reason, result, &fallback_code);
+    let key_code = reason.or(code).map(str::to_owned);
+    let page = crate::notices::refusal_page(code, reason, default_page_for_endpoint(endpoint));
+    (text, key_code, page)
 }
 
 fn is_realtime_stale_start(result: &Value) -> bool {
@@ -1855,6 +1973,7 @@ fn handle_backend_line(
             None
         };
 
+    let mut stream_changed = false;
     let mut caption_to_push: Option<(String, u64, u64)> = None;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
@@ -1951,7 +2070,7 @@ fn handle_backend_line(
                     // Superseded by a newer user selection: proceed to the latest choice.
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
                     if !guard.snapshot.mic_active {
@@ -1969,7 +2088,7 @@ fn handle_backend_line(
                 } else if guard.pending_mic_op.is_some() {
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
                     guard.sync_mic_selection_pending();
@@ -1983,11 +2102,11 @@ fn handle_backend_line(
                     // User switched back to Auto while disabling failed: honor the latest intent.
                     advance_mic_op_queue(&mut guard, sink_dispatcher, shutting_down);
                 } else {
-                    guard.snapshot.last_error = Some(if status >= 400 {
-                        extract_error_text(status, result)
+                    if status >= 400 {
+                        guard.set_error(endpoint, status, result);
                     } else {
-                        tr!(text::AUTO_MIC_OFF_FAILED).to_string()
-                    });
+                        guard.set_local_error(tr!(text::AUTO_MIC_OFF_FAILED).to_string(), Some(crate::settings_frame::PageId::Device));
+                    }
                     guard.pending_mic_op = None;
                     guard.mic_op_in_flight = false;
                     guard.pending_start = false;
@@ -2000,7 +2119,14 @@ fn handle_backend_line(
             "/run/stop_realtime_asr" | "/get/data/realtime_asr_state" => {
                 if status == 200
                     && let Some(core_gen) = extract_core_mic_generation(result)
+                    && guard.core_mic_generation.is_none_or(|known| core_gen >= known)
                 {
+                    let preview = guard.caption_order.preview();
+                    guard.caption_order.observe(core_gen, &result["mic"]);
+                    guard.stream_order.observe(core_gen, &result["mic"]);
+                    if preview && !guard.caption_order.preview() {
+                        guard.clear_preview(caption_overlay);
+                    }
                     guard.core_mic_generation = Some(
                         guard
                             .core_mic_generation
@@ -2023,7 +2149,7 @@ fn handle_backend_line(
                     } else {
                         guard.snapshot.mic_active = true;
                         guard.snapshot.phase = RealtimePhase::Listening;
-                        guard.snapshot.last_error = None;
+                        guard.clear_error();
                         guard.accepting_speech = true;
                         guard.session_epoch += 1;
                         if let Some(core_gen) = started_core_mic_gen {
@@ -2052,11 +2178,11 @@ fn handle_backend_line(
                     if guard.pending_stop_request_id.is_none() {
                         guard.snapshot.phase = RealtimePhase::Error;
                     }
-                    guard.snapshot.last_error = Some(if status >= 400 {
-                        extract_error_text(status, result)
+                    if status >= 400 {
+                        guard.set_error(endpoint, status, result);
                     } else {
-                        tr!(text::MIC_START_FAILED).to_string()
-                    });
+                        guard.set_local_error(tr!(text::MIC_START_FAILED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                    }
                 }
             }
             "/set/disable/transcription_send" => {
@@ -2099,11 +2225,11 @@ fn handle_backend_line(
                         }
                     } else {
                         guard.snapshot.phase = RealtimePhase::Error;
-                        guard.snapshot.last_error = Some(if status >= 400 {
-                            extract_error_text(status, result)
+                        if status >= 400 {
+                            guard.set_error(endpoint, status, result);
                         } else {
-                            tr!(text::MIC_STOP_UNCONFIRMED).to_string()
-                        });
+                            guard.set_local_error(tr!(text::MIC_STOP_UNCONFIRMED).to_string(), Some(crate::settings_frame::PageId::Transcription));
+                        }
                     }
                 }
             }
@@ -2115,6 +2241,7 @@ fn handle_backend_line(
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     let trans_joined = extract_translations(result).join(" / ");
+                    guard.caption_order.retire();
                     guard.latest_caption_item_id = None;
                     guard.snapshot.latest_original = orig.to_string();
                     guard.snapshot.latest_translation = trans_joined.clone();
@@ -2145,15 +2272,41 @@ fn handle_backend_line(
                     (Some(current), Some(incoming)) => incoming < current,
                     _ => false,
                 };
-                if guard.accepting_speech && !is_non_mic_source && !stale_core_gen {
+                let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
+                if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
+                    && result["streaming"] == true
+                {
+                    if matches!(caption_state, "partial" | "discarded")
+                        && let Some(generation) = event_core_gen
+                        && result["namespace"].is_string() && result["item_id"].is_string()
+                        && result["start_order"].is_u64() && result["revision"].is_u64()
+                        && guard.stream_order.accept(result, caption_state)
+                    {
+                        guard.core_mic_generation = Some(generation);
+                        let had_preview = guard.caption_order.preview();
+                        guard.caption_order.observe(generation, result);
+                        if caption_state == "partial" {
+                            // Hide an ordinary startup preview, keeping its final eligible.
+                            if had_preview {
+                                guard.snapshot.latest_original.clear();
+                                guard.snapshot.latest_caption.clear();
+                                guard.latest_caption_epoch = None;
+                            }
+                            guard.stream_text = result["text"].as_str().unwrap_or("").trim().to_owned();
+                        }
+                        stream_changed = true;
+                    }
+                } else if guard.accepting_speech && !is_non_mic_source && !stale_core_gen
+                    && guard.caption_order.accept(result, caption_state)
+                {
                     if let Some(incoming) = event_core_gen {
+                        guard.stream_order.observe(incoming, result);
                         guard.core_mic_generation = Some(
                             guard
                                 .core_mic_generation
                                 .map_or(incoming, |cur| cur.max(incoming)),
                         );
                     }
-                    let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
                     let item_id = result
                         .get("item_id")
                         .and_then(Value::as_str)
@@ -2167,13 +2320,13 @@ fn handle_backend_line(
                         .unwrap_or("");
                     let trans_joined = extract_translations(result).join(" / ");
                     match caption_state {
+                        "discarded" if guard.latest_caption_item_id == item_id => {
+                            guard.clear_preview(caption_overlay);
+                            stream_changed = !guard.stream_text.is_empty();
+                        }
                         "partial" | "final" => {
-                            let utterance_changed = item_id.is_none()
-                                || guard.latest_caption_item_id != item_id
-                                || caption_state == "partial";
-                            if utterance_changed {
-                                guard.snapshot.latest_translation.clear();
-                            }
+                            // Even an identical item ID can belong to a new connection.
+                            guard.snapshot.latest_translation.clear();
                             if item_id.is_some() {
                                 guard.latest_caption_item_id = item_id;
                             }
@@ -2196,7 +2349,7 @@ fn handle_backend_line(
                         "translated" => {
                             // Drop late translations that belong to a superseded utterance so an old
                             // translation is never combined with the next utterance's original text.
-                            let stale_item = match (
+                            let stale_item = result.get("start_order").is_none() && match (
                                 guard.latest_caption_item_id.as_ref(),
                                 item_id.as_ref(),
                             ) {
@@ -2252,7 +2405,7 @@ fn handle_backend_line(
                             .unwrap_or(astarot_i18n::keys::voice_ui::errors::VOICE_REQUEST_FAILED)
                     });
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             "/set/enable/translation" | "/set/disable/translation" => {
@@ -2261,7 +2414,7 @@ fn handle_backend_line(
                 {
                     guard.snapshot.translation_enabled = val;
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             // The core turned translation off by itself (the GPU ran out of memory): it says so
@@ -2277,7 +2430,7 @@ fn handle_backend_line(
                 {
                     guard.snapshot.send_to_chatbox = val;
                 } else if status >= 400 {
-                    guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    guard.set_error(endpoint, status, result);
                 }
             }
             "/set/enable/overlay_desktop" | "/set/disable/overlay_desktop" => {
@@ -2299,7 +2452,7 @@ fn handle_backend_line(
                         guard.snapshot.caption_overlay_enabled = val;
                         sync_caption_overlay_enabled = Some((val, guard.caption_overlay_request_seq));
                     } else if status >= 400 {
-                        guard.snapshot.last_error = Some(extract_error_text(status, result));
+                        guard.set_error(endpoint, status, result);
                     }
                 }
             }
@@ -2349,8 +2502,7 @@ fn handle_backend_line(
             "/run/error_device"
             | "/run/message_output_error"
             | "/run/error_translation_mic_vram_overflow" => {
-                let err_text = extract_error_text(status, result);
-                guard.snapshot.last_error = Some(err_text);
+                guard.set_error(endpoint, status, result);
                 if endpoint != "/run/message_output_error" {
                     guard.snapshot.phase = RealtimePhase::Error;
                 }
@@ -2359,7 +2511,7 @@ fn handle_backend_line(
             // refused (its status is 200), and names the source: only the microphone's failure
             // is this controller's phase; the listening side's is said and nothing more.
             "/run/transcription_recognition_error" => {
-                guard.snapshot.last_error = Some(extract_error_text(status, result));
+                guard.set_error(endpoint, status, result);
                 if result.get("source").and_then(Value::as_str) != Some("speaker") {
                     guard.snapshot.phase = RealtimePhase::Error;
                 }
@@ -2367,6 +2519,31 @@ fn handle_backend_line(
             _ => {}
         }
 
+        if !guard.accepting_speech {
+            guard.stop_stream(caption_overlay);
+            if guard.caption_order.preview() {
+                guard.clear_preview(caption_overlay);
+            }
+        } else {
+            if !guard.stream_order.preview() && !guard.stream_text.is_empty() {
+                guard.stream_text.clear();
+                stream_changed = true;
+            }
+            if let Some((text, _, _)) = &mut caption_to_push {
+                let duration = caption_overlay.gate.lock().unwrap_or_else(|e| e.into_inner()).look.display;
+                guard.normal_until = Some(Instant::now() + duration);
+                *text = guard.compose(std::mem::take(text));
+            } else if stream_changed {
+                guard.latest_caption_seq += 1;
+                if guard.stream_text.is_empty() && (guard.latest_caption_epoch != Some(guard.session_epoch)
+                    || guard.normal_until.is_none_or(|end| end <= Instant::now()))
+                {
+                    caption_overlay.queue_hide(Some(guard.session_epoch), guard.latest_caption_seq);
+                } else {
+                    caption_to_push = Some((guard.desktop_caption(), guard.session_epoch, guard.latest_caption_seq));
+                }
+            }
+        }
         guard.waker.clone()
     };
 
@@ -2615,10 +2792,16 @@ mod tests {
             utterance_count: 0,
             mute_sync_notice: None,
             last_error: None,
+            last_error_code: None,
+            last_error_page: None,
             backend_exit_code: None,
         };
         let state = Arc::new(Mutex::new(SharedState {
             snapshot,
+            caption_order: order::Order::default(),
+            stream_order: order::Order::default(),
+            stream_text: String::new(),
+            normal_until: None,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
@@ -2637,6 +2820,7 @@ mod tests {
             accepting_speech: true,
             backend_exit_error_code: None,
             mute_sync_notice_key: None,
+            last_error_source: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2650,6 +2834,164 @@ mod tests {
             OVERLAY_OP_TIMEOUT,
         ));
         (state, overlay, shutting_down)
+    }
+
+    #[test]
+    fn independent_preview_never_replaces_or_reorders_the_normal_caption() {
+        let (state, overlay, shutdown) = test_state(true, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        let send = |endpoint: &str, result: Value| {
+            handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                &state, &overlay, &shutdown, &dispatcher);
+            state.lock().unwrap().panel_caption()
+        };
+        let row = |streaming: bool, order: u64, revision: u64, kind: &str, text: &str| {
+            send("/run/realtime_caption", json!({
+                "source":"mic", "generation":1, "namespace":"one", "connection_revision":0,
+                "streaming":streaming, "start_order":order, "item_id":format!("item-{order}"),
+                "revision":revision, "state":kind, "text":text
+            }))
+        };
+        assert_eq!(row(false, 0, 1, "partial", "startup"), "startup");
+        assert_eq!(row(true, 1, 1, "partial", "early"), "… early");
+        assert_eq!(row(false, 0, 2, "discarded", ""), "… early");
+        assert_eq!(row(false, 1, 1, "final", "done"), "done\n… early");
+        assert_eq!(row(true, 1, 2, "final", "wrong"), "done\n… early");
+        assert_eq!(row(true, 2, 1, "partial", "new"), "done\n… new");
+        assert_eq!(row(true, 1, 3, "discarded", ""), "done\n… new");
+        assert_eq!(row(false, 3, 1, "final", "latest"), "latest\n… new");
+        assert_eq!(row(false, 2, 1, "final", "late"), "latest\n… new");
+        assert_eq!(row(true, 2, 2, "discarded", ""), "latest");
+        assert_eq!(row(true, 3, 1, "partial", "pending"), "latest\n… pending");
+        assert_eq!(send("/set/disable/transcription_send", json!(false)), "latest");
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.latest_original, "latest");
+        assert_eq!(guard.snapshot.utterance_count, 2);
+    }
+
+    #[test]
+    fn independent_row_is_fenced_on_reconnect_failure_and_workflow_stop() {
+        for end in [
+            json!({"generation":1,"connection_revision":2,"namespace":"new","state":"ready"}),
+            json!({"generation":1,"namespace":"one","state":"failed"}),
+            json!({"generation":1,"namespace":"one","captions_active":false}),
+            json!({"generation":2,"state":"idle"}),
+        ] {
+            let (state, overlay, shutdown) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+            let dispatcher = OnceLock::new();
+            let send = |endpoint: &str, result: Value| {
+                handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                    &state, &overlay, &shutdown, &dispatcher);
+                state.lock().unwrap().panel_caption()
+            };
+            let partial = |n| json!({
+                "source":"mic","generation":1,"namespace":"one","connection_revision":0,
+                "streaming":true,"start_order":n,"item_id":"a","revision":n,"state":"partial","text":"early"
+            });
+            assert_eq!(send("/run/realtime_caption", partial(1)), "… early");
+            assert_eq!(send("/get/data/realtime_asr_state", json!({"mic":end})), "");
+            assert_eq!(send("/run/realtime_caption", partial(2)), "");
+        }
+    }
+
+    #[test]
+    fn mic_failure_or_stop_clears_only_unfinished_text() {
+        for (endpoint, result) in [
+            ("/get/data/realtime_asr_state", json!({"mic":{"generation":1,"namespace":"ns","state":"failed"}})),
+            ("/run/stop_realtime_asr", json!({"mic":{"generation":2,"state":"idle"}})),
+            ("/set/disable/transcription_send", json!(false)),
+        ] {
+            for (kind, expected) in [("partial", ""), ("final", "done")] {
+                let (state, overlay, shutdown) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+                let dispatcher = OnceLock::new();
+                let send = |endpoint: &str, result: &Value| {
+                    handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                        &state, &overlay, &shutdown, &dispatcher);
+                };
+                let row = json!({"source":"mic", "generation":1, "namespace":"ns", "item_id":"a",
+                    "start_order":1, "revision":1, "state":kind, "text":"done"});
+                send("/run/realtime_caption", &row);
+                assert_eq!(state.lock().unwrap().snapshot.latest_original, "done");
+                send(endpoint, &result);
+                send("/run/realtime_caption", &row);
+                assert_eq!(state.lock().unwrap().snapshot.latest_original, expected, "{endpoint}");
+            }
+        }
+    }
+
+    #[test]
+    fn reconnect_and_workflow_stop_retire_only_the_current_preview() {
+        let (state, overlay, shutdown) = test_state(true, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        let send = |endpoint: &str, result: Value| {
+            handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
+                &state, &overlay, &shutdown, &dispatcher);
+            state.lock().unwrap().snapshot.latest_caption.clone()
+        };
+        let caption = |ns: &str, connection: u64, revision: u64, kind: &str| {
+            send("/run/realtime_caption", json!({
+                "source":"mic", "generation":7, "item_id":"same", "namespace":ns,
+                "start_order":1, "connection_revision":connection, "revision":revision,
+                "state":kind, "text":ns
+            }))
+        };
+        let observe = |ns: &str, connection: u64, active: bool| {
+            send("/get/data/realtime_asr_state", json!({"mic":{
+                "generation":7, "namespace":ns, "connection_revision":connection,
+                "captions_active":active
+            }}))
+        };
+        assert_eq!(caption("first", 0, 1, "partial"), "first");
+        assert_eq!(observe("muted", 1, true), "");
+        assert_eq!(caption("first", 0, 2, "final"), "");
+        assert_eq!(observe("second", 2, true), "");
+        assert_eq!(caption("second", 2, 1, "partial"), "second");
+        assert_eq!(observe("muted", 1, true), "second");
+        assert_eq!(caption("first", 2, 2, "final"), "second");
+        assert_eq!(caption("first", 0, 3, "translated"), "second");
+        assert_eq!(observe("second", 2, false), "");
+        assert_eq!(caption("second", 2, 2, "final"), "");
+        let guard = state.lock().unwrap();
+        assert!(guard.accepting_speech);
+        assert!(guard.latest_caption_epoch.is_none());
+        assert!(guard.snapshot.latest_translation.is_empty());
+        assert_eq!(guard.snapshot.utterance_count, 0);
+    }
+
+    #[test]
+    fn previous_final_cannot_replace_newer_preview_and_discard_clears_it() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutdown) = test_state(true, shows.clone());
+        let dispatcher = OnceLock::new();
+        let emit = |item: &str, order: u64, revision: u64, kind: &str, text: &str| {
+            handle_backend_line(&json!({
+                "status":200, "endpoint":"/run/realtime_caption",
+                "result":{"source":"mic","generation":1,"namespace":"one","item_id":item,
+                    "start_order":order,"revision":revision,"state":kind,"text":text}
+            }).to_string(), &state, &overlay, &shutdown, &dispatcher);
+            state.lock().unwrap().snapshot.latest_original.clone()
+        };
+        let long = "あ".repeat(47);
+        let short = "あ".repeat(27);
+        assert_eq!(emit("z", 1, 1, "partial", &long), long);
+        assert_eq!(emit("z", 1, 2, "final", &short), short);
+        assert_eq!(emit("z", 1, 2, "final", "duplicate"), short);
+        assert_eq!(emit("z", 1, 3, "partial", "late"), short);
+        assert_eq!(state.lock().unwrap().snapshot.utterance_count, 1);
+        assert_eq!(emit("y", 2, 1, "partial", "older"), "older");
+        assert_eq!(emit("a", 3, 2, "partial", "new"), "new");
+        assert_eq!(emit("y", 2, 2, "final", "old"), "new");
+        assert_eq!(emit("y", 2, 3, "translated", "old"), "new");
+        assert_eq!(emit("y", 2, 4, "discarded", ""), "new");
+        assert_eq!(emit("a", 3, 1, "partial", "late"), "new");
+        let seq = state.lock().unwrap().latest_caption_seq;
+        assert_eq!(emit("a", 3, 3, "discarded", ""), "");
+        // Drain the overlay queue, then replay an already captured re-enable request.
+        overlay.wait_hide(overlay.enqueue_hide(Some(1))).unwrap().unwrap();
+        let count = shows.lock().unwrap().len();
+        push_caption_to_overlay_with_seq("new", Some(1), Some(seq), &overlay, &shutdown, true);
+        assert_eq!(shows.lock().unwrap().len(), count);
+        assert_eq!(emit("a", 3, 4, "partial", "late"), "");
     }
 
     #[test]
@@ -2837,21 +3179,29 @@ mod tests {
 
     #[test]
     fn microphone_caption_failures_tell_the_user_what_to_do() {
-        for (reason, message) in [
-            ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED),
-            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT),
-            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED),
-            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED),
-            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED),
-            ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED),
+        use crate::settings_frame::PageId;
+        let _language = astarot_i18n::testing::use_language("ja");
+        for (reason, message, expected_page) in [
+            ("mic_caption_permission_required", text::CAPTION_PERMISSION_REQUIRED, PageId::Transcription),
+            ("asr_capture_start_timeout", astarot_i18n::keys::realtime_toggle::ASR_CAPTURE_START_TIMEOUT, PageId::Device),
+            ("realtime_capture_failed", astarot_i18n::keys::realtime_toggle::REALTIME_CAPTURE_FAILED, PageId::Device),
+            ("realtime_capture_stop_failed", text::MIC_STOP_UNCONFIRMED, PageId::Device),
+            ("asr_capture_stream_create_failed", text::MIC_OPEN_FAILED, PageId::Device),
+            ("mic_caption_worker_failed", text::CAPTION_WORKER_FAILED, PageId::Transcription),
+            ("realtime_models_unavailable", astarot_i18n::keys::realtime_toggle::REALTIME_MODELS_UNAVAILABLE, PageId::Transcription),
+            ("realtime_model_required", astarot_i18n::keys::realtime_toggle::REALTIME_MODEL_REQUIRED, PageId::Transcription),
         ] {
-            let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "details":{"reason":reason}});
-            assert_eq!(extract_error_text(400, &result), message.to_string());
+            let result = json!({"error_code":"TRANSCRIPTION_SEND_NOT_READY", "message": "Realtime microphone recognition is not ready", "details":{"reason":reason}});
+            let (shown, code, page) = extract_error("/set/enable/transcription_send", 400, &result);
+            assert_eq!(shown, message.to_string());
+            assert_eq!(code.as_deref(), Some(reason));
+            assert_eq!(page, Some(expected_page), "{reason}");
         }
     }
 
     #[test]
     fn a_failure_of_speech_recognition_is_said_and_only_the_microphones_is_the_routes_error() {
+        let _language = astarot_i18n::testing::use_language("en");
         let failure = |source: &str| {
             json!({
                 "status": 200,
@@ -2873,7 +3223,8 @@ mod tests {
         hear(&state, &overlay, &shutting_down, failure("speaker"));
         {
             let guard = state.lock().unwrap();
-            assert_eq!(guard.snapshot.last_error.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST: The device went away."));
+            assert_eq!(guard.snapshot.last_error_code.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST"));
+            assert!(guard.snapshot.last_error.as_deref().is_some_and(|e| e.contains("TRANSCRIPTION_DEVICE_LOST") && !e.contains("The device went away.")));
             assert_eq!(guard.snapshot.phase, RealtimePhase::Listening, "the listening side is not the microphone's route");
         }
 
@@ -3197,6 +3548,7 @@ mod tests {
 
     #[test]
     fn rejected_stop_and_mute_sync_loss_are_surfaced_truthfully() {
+        let _language = astarot_i18n::testing::use_language("en");
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();
@@ -3251,6 +3603,7 @@ mod tests {
 
     #[test]
     fn failed_auto_mic_disable_surfaces_error_and_aborts_pending_selection_and_start() {
+        let _language = astarot_i18n::testing::use_language("en");
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();
