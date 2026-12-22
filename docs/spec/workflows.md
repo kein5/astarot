@@ -118,18 +118,31 @@ In the one-column view, the width keys, C and the zoom keys do nothing. Escape c
 
 ### Node details
 
-The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. They hold the node's switch, the reason when it cannot run, and these sections:
+The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. The heading holds the node's switch and the button that closes them. Under it come, from the top:
 
-- "Overview": the destination of the output.
-- "Route & behavior": whether the route is on. A translation node also has whether it translates and the language preset (1 to 3).
+- The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. A node stopped by safe mode also has a button to "Resources".
+- "Model", for a speech recognition or text to speech node: the models to choose from, described below.
+- "Main settings": the same rows as "Quick settings" in the card, for the kinds that have some.
+- "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
 
-"Route & behavior" and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
+The switches of the route and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
 
-The buttons at its foot duplicate or delete the node, and connect it with the keyboard as the C key does.
+The buttons at the foot duplicate or delete the node, and connect it with the keyboard as the C key does. In details 440 px high or more, at a UI size of 100%, the state and these buttons stay in place while the rest scrolls. Lower ones scroll everything under the heading.
 
-Devices, engines, models and voices are set on the settings pages. The card shows the choice in use.
+The predicted memory is that of "Resources" (`Core::resource_outlook`), read again every 5 seconds while the details are open. Without a measurement, the figure of the chosen model's card stands in, or "Not measured".
+
+#### Choosing a model
+
+The list has one row for each model, with its license, the size of the download, the memory it takes, and whether it is recommended (`ModelDownloads::choices` in `native/ui/src/model_downloads/choices.rs`). The models on this PC come first, then the recommended ones. The rest open with a press. Only the default file of a model is listed. Its other files are in the model catalog, which a button under the list opens.
+
+- A press on a row on this PC chooses that model. The arrow keys never do.
+- The model is one of the common settings, not a part of the workflow, so a choice holds in every workflow. The list says so. A recognition node that hears only the "Listening" input sets the model of "Listening", and any other sets the model of the microphone.
+- "Get" opens the [confirmation of the download](../internals/model-downloads.md) with the license and the size. Nothing is downloaded before the user agrees there.
+- While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when the settings use another engine or an external server, so that these models are not in use.
+
+Translation, chat reading, VOICEVOX and the voice changer have no list here. Their models, and devices, engines and voices without a row in "Main settings", are set on the settings pages. The card shows the choice in use.
 
 ### Drafts and saving
 
@@ -347,18 +360,31 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ### ノードの詳細
 
-詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。ノードのスイッチ、動かせない理由と、次の項目がある。
+詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。見出しにノードのスイッチと閉じるボタンがある。その下は、上から次の順に並ぶ。
 
-- 「概要」：出力先。
-- 「経路と動作」：経路を使うか。翻訳のノードでは、翻訳するかと言語プリセット（1〜3）も選ぶ。
+- 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。安全モードで止まったノードには「リソース」を開くボタンも出る。
+- 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
+- 「主な設定」：カードの「簡易設定」と同じ項目。設定のある種類にだけ出る。
+- 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
 
-「経路と動作」と「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
+経路のスイッチと「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
 
-足元のボタンで、ノードの複製と削除、キーボードでの接続（Cキーと同じ）ができる。
+足元のボタンで、ノードの複製と削除、キーボードでの接続（Cキーと同じ）ができる。UIの大きさが100%で高さが440px以上の詳細では、状態とこのボタンの位置を変えず、間だけをスクロールする。それより低い詳細では、見出しの下をすべてスクロールする。
 
-機器、エンジン、モデル、声は設定のページで決める。カードには今の選択を表示する。
+使う見込みのメモリは「リソース」と同じもので（`Core::resource_outlook`）、詳細を開いているあいだ5秒ごとに読み直す。計測がないときは、選んだモデルのカードの値か「未計測」を出す。
+
+#### モデルを選ぶ
+
+一覧は1つのモデルを1行で示し、ライセンス、ダウンロードの大きさ、使うメモリ、おすすめかどうかを添える（`native/ui/src/model_downloads/choices.rs`の`ModelDownloads::choices`）。このPCにあるモデルが先で、おすすめのモデルが次に来る。残りは押すと開く。載せるのは各モデルの既定のファイルだけである。ほかのファイルはモデルカタログにあり、一覧の下のボタンで開く。
+
+- このPCにあるモデルの行を押すと、そのモデルを選ぶ。矢印キーでは変わらない。
+- モデルは共通設定の1つで、ワークフローには含まれない。選んだモデルはすべてのワークフローに効き、一覧にもそう書く。「聞き取り」の入力だけを聞く認識のノードでは聞き取りのモデルを、ほかの認識のノードではマイクのモデルを変える。
+- 「取得」は、ライセンスと大きさを示す[ダウンロードの確認](../internals/model-downloads.md#設定画面からの既定モデル取得日本語版)を開く。そこで同意するまで何も取得しない。
+- その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定がほかのエンジンか外部サーバーを使っていて、このモデルを使っていないときも、そう書く。
+
+翻訳、チャット読み取り、VOICEVOX、ボイスチェンジャーには、この一覧がない。それらのモデルと、「主な設定」にない機器、エンジン、声は設定のページで決める。カードには今の選択を表示する。
 
 ### 下書きと保存
 

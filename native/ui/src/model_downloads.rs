@@ -27,6 +27,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+pub(crate) mod choices;
 mod recommendations;
 
 use astarot_i18n::keys::{model_catalog, model_downloads as text};
@@ -556,6 +557,8 @@ pub(crate) struct Review {
 
 /// What the list asks its host to do this frame; nothing is done by the list itself.
 const REVIEW_DIALOG: &str = "model-download-review";
+/// The question before a download is stopped.
+const CANCEL_DIALOG: &str = "cancel-model-download";
 /// A gap between two looks this long means the list was not shown in between.
 const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 
@@ -2298,7 +2301,6 @@ impl ModelDownloads {
             self.open_review_for(ui, &id, config);
         }
         use astarot_i18n::keys::cpui::safeguard;
-        const CANCEL: &str = "cancel-model-download";
         if let Some(id) = pressed.cancel
             && let Some(job) = self.cancellable_job(&id)
         {
@@ -2309,11 +2311,11 @@ impl ModelDownloads {
                 }
             } else {
                 self.cancel_target = Some((id, job.job_id.clone()));
-                ui.open_dialog(CANCEL);
+                ui.open_dialog(CANCEL_DIALOG);
             }
         }
         if let Some((id, job_id)) = self.cancel_target.take()
-            && ui.is_dialog_open(CANCEL)
+            && ui.is_dialog_open(CANCEL_DIALOG)
         {
             // A replacement job for the same model needs its own confirmation.
             if let Some(link) = link
@@ -2321,13 +2323,13 @@ impl ModelDownloads {
                 && let Some(model) = self.models.iter().find(|model| model.id == id)
             {
                 let title = tr!(safeguard::CANCEL_DOWNLOAD, name = &model.name).to_string();
-                if crate::confirm::ask(ui, theme, CANCEL, &title, Some(&safeguard::CANCEL_SCOPE.to_string()), &safeguard::STOP_DOWNLOAD.to_string()) {
+                if crate::confirm::ask(ui, theme, CANCEL_DIALOG, &title, Some(&safeguard::CANCEL_SCOPE.to_string()), &safeguard::STOP_DOWNLOAD.to_string()) {
                     self.cancel(link, &id, now);
-                } else if ui.is_dialog_open(CANCEL) {
+                } else if ui.is_dialog_open(CANCEL_DIALOG) {
                     self.cancel_target = Some((id, job_id));
                 }
             } else {
-                ui.close_dialog(CANCEL);
+                ui.close_dialog(CANCEL_DIALOG);
             }
         }
         if let (Some((id, speaker)), Some(link), Some(config)) = (pressed.apply, link, config) {

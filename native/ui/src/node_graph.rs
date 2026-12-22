@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
+pub mod node_models;
 pub mod node_settings;
 mod plugin;
 mod rail;
@@ -354,6 +355,8 @@ pub struct NodeGraphViewState {
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
     pub settings: NodeSettings,
+    /// The models and the memory of the node in the detail panel.
+    pub(crate) models: node_models::NodeModels,
     /// Currently selected node ID (independent of whether the detail drawer is open, so × / Esc
     /// close the panel while keeping selection, whereas empty-space click clears selection).
     pub selected_node: Option<String>,
@@ -401,6 +404,7 @@ impl Default for NodeGraphViewState {
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
+            models: node_models::NodeModels::default(),
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
@@ -943,7 +947,7 @@ impl NodeGraphViewState {
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
         let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open()
-            || ui.is_dialog_open(crate::confirm::STOP_ALL);
+            || ui.is_dialog_open(crate::confirm::STOP_ALL) || self.models.dialog_open;
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
         self.canvas.input_blocked = modal_open || discard_open;
@@ -1214,13 +1218,15 @@ impl NodeGraphViewState {
                                             inspector_action = show_inspector(
                                                 ui,
                                                 theme,
-                                                &project_snapshot,
-                                                meta,
-                                                rect.w,
-                                                is_editable_copy,
-                                                unlocked,
-                                                compact,
-                                                self.has_stop_receipt() && displayed_is_active,
+                                                &inspector::Inspected {
+                                                    project: &project_snapshot,
+                                                    meta,
+                                                    panel: rect,
+                                                    is_editable_copy,
+                                                    unlocked,
+                                                    compact,
+                                                    emergency_stopped: self.has_stop_receipt() && displayed_is_active,
+                                                },
                                                 &mut self.focus_inspector_next,
                                                 &mut self.plugins,
                                                 CardSettings {
@@ -1228,6 +1234,7 @@ impl NodeGraphViewState {
                                                     can_edit: is_editable_copy && unlocked,
                                                     unlocked,
                                                 },
+                                                &mut self.models,
                                             );
                                         }
                                     }
@@ -1759,6 +1766,19 @@ impl NodeGraphViewState {
         if self.canvas.reveal(node, bounds) {
             self.record_viewport_dirty();
         }
+    }
+
+    /// The lists of models that the open detail panel shows, and whether it says what its node uses.
+    pub(crate) fn models_shown(&self, projects: &Projects) -> (Vec<node_models::ListOf>, bool) {
+        let DetailDrawer::Node(id) = &self.drawer else {
+            return Default::default();
+        };
+        if self.sidebar.shows_resources() {
+            return Default::default();
+        }
+        let project = self.current_project(projects);
+        project.graph.nodes.iter().find(|node| node.id == *id)
+            .map(|node| (node_models::ListOf::node(node, &project.graph), node_models::has_usage(&node.kind))).unwrap_or_default()
     }
 
     fn close_inspector_keeping_selection(&mut self) {
@@ -2529,6 +2549,7 @@ impl NodeGraphViewState {
                     }
                 }
             }
+            InspectorAction::OpenResources => self.sidebar.show_resources(),
             InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));

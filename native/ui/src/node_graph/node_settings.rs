@@ -8,8 +8,9 @@
 //!   it. Nothing is sent to the core from here.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
 //!   field or a step takes it once; Escape drops it.
-//! - A node has a row only for what one press can change. A model to download, a permission or the
-//!   terms of a voice stay in the settings that show them.
+//! - A node has a row only for what one press can change. The models have a list of their own in the
+//!   panel ([`node_models`](super::node_models)), and a permission or the terms of a voice stay in
+//!   the settings that show them.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;

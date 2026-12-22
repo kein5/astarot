@@ -4952,3 +4952,66 @@ fn workflow_switches_are_disabled_under_a_dialog_and_work_again_after_it_closes(
     assert_eq!(host.stops, 1);
     run.shutdown();
 }
+
+#[test]
+fn the_details_of_a_recognition_list_its_models_and_a_download_asks_first() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    app.node_graph_mut().drawer = DetailDrawer::Node("asr.mic".into());
+    let named = |ctx: &Context, role: Role, name: &str| {
+        let nodes = ctx.accessibility().nodes;
+        nodes.into_iter().map(|(_, n)| n).find(|n| n.role() == role && [n.label(), n.value()].iter().flatten().any(|words| words.contains(name)))
+    };
+    let end = Instant::now() + TIMEOUT;
+    while !ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::RadioButton) {
+        assert!(Instant::now() < end, "the list of models did not come");
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "node-details-models.png");
+
+    // The state and the commands stay while the settings between them scroll.
+    let state = |ctx: &Context| named(ctx, Role::Status, &ng::stage2::STATUS_PREFIX_STOPPED.to_string()).and_then(|n| n.bounds()).expect("the state");
+    let delete = |ctx: &Context| named(ctx, Role::Button, &ng::stage2::INSPECTOR_DELETE_NODE.to_string()).and_then(|n| n.bounds()).expect("Delete");
+    let radio = |ctx: &Context| ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == Role::RadioButton).and_then(|(_, n)| n.bounds()).expect("a model");
+    let before = (state(&ctx), delete(&ctx), radio(&ctx));
+    ctx.input.pointer = Some(middle(before.2));
+    ctx.input.scroll = 120.;
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.scroll = 0.;
+    step_frames(&mut ctx, &mut target, &mut app, 30);
+    assert_eq!((state(&ctx), delete(&ctx)), (before.0, before.1));
+    assert!(radio(&ctx).y0 < before.2.y0 - 40., "the list did not scroll");
+    ctx.input.scroll = -400.;
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.scroll = 0.;
+    ctx.input.pointer = None;
+    step_frames(&mut ctx, &mut target, &mut app, 30);
+
+    // Nothing is on this PC. A press on the row does nothing, and one on its button asks first.
+    let (x, y) = middle(radio(&ctx));
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog));
+    let first = ctx.accessibility().nodes.into_iter().map(|(_, n)| n).find(|n| n.role() == Role::RadioButton);
+    let first = first.and_then(|n| n.label().map(str::to_owned)).expect("the name of the first model");
+    let get = named(&ctx, Role::Button, &astarot_i18n::tr!(astarot_i18n::keys::model_catalog::REVIEW_NAMED, name = &first).to_string());
+    let (x, y) = middle(get.and_then(|n| n.bounds()).expect("the way to get the first model"));
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog), "the review with the license and the size");
+    save_offscreen_png(&target, "node-details-review.png");
+    assert!(!app.downloads_mut().is_busy(), "a download started without consent");
+
+    // Escape leaves the review alone, and the panel only with the next press.
+    for open in [true, false] {
+        ctx.input.push_key(Key::Escape);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog));
+        assert_eq!(matches!(app.node_graph().drawer, DetailDrawer::Node(_)), open);
+    }
+    assert!(!app.downloads_mut().is_busy());
+    run.shutdown();
+}

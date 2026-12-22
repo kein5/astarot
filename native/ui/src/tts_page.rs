@@ -126,6 +126,16 @@ pub fn installed_engine(id: &str) -> Option<InstalledEngine> {
     INSTALLED_ENGINES.into_iter().find(|engine| engine.id == id)
 }
 
+/// The name of an engine that reads Japanese aloud, as the page lists it.
+pub(crate) fn engine_words(id: &str) -> String {
+    match id {
+        SPEECHCPP => voice_ui::engine::SPEECHCPP.to_string(),
+        VOICEVOX_CORE => voice_ui::engine::VOICEVOX_CORE.to_string(),
+        "voicevox" => voice_ui::engine::VOICEVOX_EXTERNAL.to_string(),
+        id => installed_engine(id).map_or(id, |engine| engine.name).to_owned(),
+    }
+}
+
 /// The fields of the voice chosen for an engine: a choice of another engine empties them.
 const VOICE_FIELDS: [&str; 3] = ["engine_voice_id", "engine_voice_speaker", "engine_voice_style"];
 

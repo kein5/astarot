@@ -1743,7 +1743,7 @@ impl App for SettingsApp {
         ui.column().fill().p(EDGE).gap(6.0).bg(backdrop).children(|ui| {
         self.talk_frame(ui, false);
         if graph_workspace {
-            self.downloads.set_catalog_visible(false);
+            self.read_node_models(ui, &projects);
             self.device.left(&self.config, self.core_link.as_deref());
             self.experimental.left(&self.config, self.core_link.as_deref());
             self.resources.left();
@@ -1756,6 +1756,21 @@ impl App for SettingsApp {
             }
             self.node_graph.settings.frame(&self.config, self.core_link.as_deref());
             graph_actions = self.node_graph.show(ui, &workspace_cx);
+            // The review of a download and its other dialogs, over the graph.
+            let mut open_transcription = false;
+            self.downloads.after_rows_with_navigation(
+                ui,
+                &theme,
+                Some(&self.config),
+                self.core_link.as_deref(),
+                self.platform.urls.as_ref(),
+                Instant::now(),
+                self.node_graph.models.take_pressed(),
+                Some(&mut || open_transcription = true),
+            );
+            if open_transcription {
+                graph_actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Transcription)));
+            }
             return;
         }
         ui.column().fill().bg(backdrop).children(|ui| {
@@ -2369,8 +2384,12 @@ impl App for SettingsApp {
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || self.graph_workspace {
+        let hidden = self.hidden_in_tray || self.closed_to_tray || self.window_minimized();
+        // The detail panel of a node lists models too.
+        if hidden || (self.graph_workspace && !self.node_graph.models.shows_list()) {
             self.downloads.set_catalog_visible(false);
+        }
+        if hidden || self.graph_workspace {
             self.device.left(&self.config, self.core_link.as_deref());
             // A name typed on the Experimental features page is saved as on leaving it: no frame
             // of the page notices that it went.
@@ -3082,6 +3101,33 @@ impl SettingsApp {
             }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
+    }
+
+    /// The models offered for download, as the advanced page and the graph list them.
+    #[doc(hidden)]
+    pub fn downloads_mut(&mut self) -> &mut ModelDownloads {
+        &mut self.downloads
+    }
+
+    /// Before a frame of the graph: reads the models and the predictions that the open detail panel
+    /// shows. Nothing is downloaded or changed from here.
+    fn read_node_models(&mut self, ui: &mut Ui<'_>, projects: &Projects) {
+        let unseen = self.hidden_in_tray || self.closed_to_tray || self.window_minimized();
+        let (lists, usage) = if unseen { Default::default() } else { self.node_graph.models_shown(projects) };
+        self.downloads.set_catalog_visible(!lists.is_empty());
+        let link = self.core_link.clone();
+        let now = Instant::now();
+        let catalog = if lists.is_empty() { None } else {
+            self.downloads.use_devices(&self.config);
+            link.as_ref().and_then(|link| self.downloads.poll_with(link, Some(&self.config), now))
+        };
+        let core = link.as_ref().filter(|link| usage && link.is_ready()).map(|link| link.backend().core());
+        let prediction = self.node_graph.models.poll_usage(core, now);
+        if let Some(wait) = [catalog, prediction].into_iter().flatten().min() {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let lists = lists.into_iter().map(|of| of.read(&self.downloads, &self.config, link.as_deref())).collect();
+        self.node_graph.models.frame(lists, self.downloads.dialog_open(ui));
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -95,6 +95,15 @@ pub(super) struct Sidebar {
 }
 
 impl Sidebar {
+    pub(super) fn shows_resources(&self) -> bool {
+        self.page == Page::Resources
+    }
+
+    /// Shows the resources in place of the graph.
+    pub(super) fn show_resources(&mut self) {
+        self.page = Page::Resources;
+    }
+
     fn stop_requested(&mut self, pressed: bool, down: bool, released: bool, clicked: bool) -> bool {
         // Suppress only the click paired with a Stop press. An unrelated release
         // can arrive in the same frame as a keyboard or accessibility click.

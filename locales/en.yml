@@ -5332,7 +5332,6 @@ node_graph:
     redo: "Redo"
     canvas_label: "Node graph canvas"
     inspector_close: "Close"
-    section_overview: "Overview"
     section_route: "Route & behavior"
     section_files: "File outputs"
     section_layout: "Layout & settings"
@@ -5443,6 +5442,34 @@ node_graph:
         wheel_zooms: "Zoom with the wheel"
         flow: "Show the flow on the wires"
         flow_still: "Show the flow on the wires (reduced motion is on)"
+    # The models a node runs with, in its detail panel. They belong to the common settings.
+    models:
+        section: "Model"
+        on_gpu: "GPU about {{memory}}"
+        on_cpu: "RAM about {{memory}}"
+        memory_unmeasured: "Memory not measured"
+        get: "Get"
+        stop: "Stop"
+        more_one: "{{count}} more"
+        more_other: "{{count}} more"
+        fewer: "Show fewer"
+        not_connected: "You can choose one once the app is ready."
+        not_used: "The settings use {{instead}} now, so these models are not in use."
+        common_mic: "The model that recognizes your microphone. It is a common setting, so it changes in every workflow."
+        common_listening: "The model that recognizes what others say. It is a common setting, so it changes in every workflow."
+        common_voice: "The model that reads aloud. It is a common setting, so it changes in every workflow."
+        # What the node uses, in the summary at the top of the panel.
+        uses: "Estimated use: {{usage}}"
+        would_use: "Estimated use while running: {{usage}}"
+        gpu_memory: "GPU memory about {{memory}}"
+        main_memory: "Main memory about {{memory}}"
+        no_model_runs: "No model runs in the app"
+        reading: "Checking"
+    # The summary of the state at the top of the detail panel.
+    band:
+        apply_to_run: "Runs once applied"
+        turn_on_to_run: "Runs once turned on and applied"
+        open_resources: "See resources"
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "Quick settings"
@@ -5669,8 +5696,8 @@ node_graph:
         inspector_duplicate_node: "Duplicate node"
         inspector_delete_node: "Delete node"
         inspector_rename_hint: "Click node name on the card to rename inline."
-        inspector_status_disconnected: "No input is connected. Drag from a matching output port to this node."
-        inspector_status_safe_mode: "Stopped by safe mode to stay within the resource budget."
+        inspector_status_disconnected: "Drag from a matching output port to this node."
+        inspector_status_safe_mode: "It would go over the memory limit, so it does not run."
         selection_count: "{{count}} selected"
         selection_align_left: "Align left"
         selection_align_top: "Align top"

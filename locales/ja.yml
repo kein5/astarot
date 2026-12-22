@@ -5317,7 +5317,6 @@ node_graph:
     redo: "やり直す"
     canvas_label: "ノードグラフのキャンバス"
     inspector_close: "閉じる"
-    section_overview: "概要"
     section_route: "経路と動作"
     section_files: "ファイル出力"
     section_layout: "配置と共通設定"
@@ -5428,6 +5427,34 @@ node_graph:
         wheel_zooms: "ホイールで拡大縮小"
         flow: "線に流れを表示"
         flow_still: "線に流れを表示（動きを減らす設定がオン）"
+    # The models a node runs with, in its detail panel. They belong to the common settings.
+    models:
+        section: "モデル"
+        on_gpu: "GPU 約{{memory}}"
+        on_cpu: "メモリ 約{{memory}}"
+        memory_unmeasured: "メモリ 未計測"
+        get: "取得"
+        stop: "中止"
+        more_one: "ほかに{{count}}件"
+        more_other: "ほかに{{count}}件"
+        fewer: "少なく表示"
+        not_connected: "アプリの準備ができると選べます。"
+        not_used: "いまは「{{instead}}」を使う設定のため、このモデルは使っていません。"
+        common_mic: "マイクの音声認識のモデルです。共通設定なので、ほかのワークフローでも変わります。"
+        common_listening: "聞き取りの音声認識のモデルです。共通設定なので、ほかのワークフローでも変わります。"
+        common_voice: "読み上げのモデルです。共通設定なので、ほかのワークフローでも変わります。"
+        # What the node uses, in the summary at the top of the panel.
+        uses: "使用量の見込み：{{usage}}"
+        would_use: "動かしたときの見込み：{{usage}}"
+        gpu_memory: "GPUメモリ 約{{memory}}"
+        main_memory: "メインメモリ 約{{memory}}"
+        no_model_runs: "アプリ内のモデルは使いません"
+        reading: "確認中"
+    # The summary of the state at the top of the detail panel.
+    band:
+        apply_to_run: "適用すると動きます"
+        turn_on_to_run: "オンにして適用すると動きます"
+        open_resources: "リソースを見る"
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "簡易設定"
@@ -5654,8 +5681,8 @@ node_graph:
         inspector_duplicate_node: "ノードを複製"
         inspector_delete_node: "ノードを削除"
         inspector_rename_hint: "カード上の名前をクリックするとその場で変更できます。"
-        inspector_status_disconnected: "入力が未接続です。型が合う出力ポートからドラッグしてつないでください。"
-        inspector_status_safe_mode: "リソース上限を守るため安全モードで停止しています。"
+        inspector_status_disconnected: "型が合う出力ポートからドラッグしてつないでください。"
+        inspector_status_safe_mode: "メモリの上限を超える見込みのため、動かしていません。"
         selection_count: "{{count}}件を選択中"
         selection_align_left: "左揃え"
         selection_align_top: "上揃え"

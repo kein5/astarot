@@ -1758,7 +1758,7 @@ fn feature_color(theme: &SegalTheme, feature: Feature) -> Color {
     }
 }
 
-fn feature_index(feature: Feature) -> usize {
+pub(crate) fn feature_index(feature: Feature) -> usize {
     Feature::ALL
         .iter()
         .position(|&f| f == feature)
