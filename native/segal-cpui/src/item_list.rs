@@ -345,6 +345,22 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
             Some((from, to)) if to < i && i <= from => i - 1,
             _ => i,
         };
+        // A row that changed places slides there from the old one, one row in the theme's motion,
+        // fading in. The placed row does not: it and its focus ring are where it was put at once,
+        // and the rows it passed show the move. Every row is asked for its place, in view or not,
+        // so that a row the move brings into view comes from its old place too.
+        let dragged = ui.drag_payload::<Drag<Id>>().and_then(|drag| (self.drag == Some(drag.1)).then_some(drag.0));
+        let slides: Vec<f32> = (0..rows.len())
+            .map(|i| {
+                let id = rows[source(i)].id;
+                let picked = moving.is_some_and(|(_, to)| to == i);
+                if picked || dragged == Some(id) || placed == Some(id) || !reordered {
+                    0.
+                } else {
+                    (ui.animate(("row-slot", id), i as f32) - i as f32) * height
+                }
+            })
+            .collect();
         // Remap only the visible indices. Escape discards the mapping without
         // touching the caller's order, and keyed controls travel with their IDs.
         let list = ui
@@ -366,14 +382,6 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 let disabled = busy || row.toggle_disabled_reason.is_some() || self.locked;
                 let explain = show_detail(source_index) || row.toggle_disabled_reason.is_some();
                 let visible = if explain { Some(row.detail) } else { busy.then_some(labels.pending) };
-                // A row that changed places slides there from the old one, one row in the theme's
-                // motion, fading in. The placed row does not: it and its focus ring are where it
-                // was put at once, and the rows it passed show the move.
-                let slide = if picked || dragging || placed == Some(id) || !reordered {
-                    0.
-                } else {
-                    (ui.animate("row-slot", i as f32) - i as f32) * height
-                };
                 let view = RowView {
                     context: self.context,
                     row,
@@ -382,7 +390,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     disabled,
                     visible,
                     busy,
-                    slide,
+                    slide: slides[i],
                 };
                 let (name, switch, menu) = view.controls(ui, theme, labels, i, rows.len());
                 if switch.changed() && !disabled {
@@ -925,10 +933,16 @@ mod tests {
     struct Movable {
         theme: SegalTheme,
         list: ItemList<usize>,
+        names: &'static [&'static str],
         order: Vec<usize>,
     }
 
     const MOVABLE: [&str; 4] = ["一番目", "二番目", "三番目", "四番目"];
+    /// More rows than the list shows at once.
+    const MANY: [&str; 20] = [
+        "行01", "行02", "行03", "行04", "行05", "行06", "行07", "行08", "行09", "行10", "行11", "行12", "行13", "行14",
+        "行15", "行16", "行17", "行18", "行19", "行20",
+    ];
 
     impl App for Movable {
         fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -936,7 +950,7 @@ mod tests {
             let rows: Vec<_> = (self.order.iter())
                 .map(|&id| ItemRow::<usize, ()> {
                     id,
-                    name: MOVABLE[id],
+                    name: self.names[id],
                     detail: "2 ノード",
                     on: false,
                     busy: false,
@@ -955,15 +969,18 @@ mod tests {
         }
     }
 
-    /// Where each row's name is drawn, in rows from the top of the list, by the row's own number.
-    /// A row the list does not have is left out.
-    fn slots(ctx: &Context) -> Vec<f64> {
+    /// Where the row with this name is drawn, in rows from the top of the list. `None` for a row
+    /// the list does not draw.
+    fn slot(ctx: &Context, name: &str) -> Option<f64> {
         let tree = ctx.accessibility();
-        let row = |name: &str| {
-            let found = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.contains(name)));
-            Some(found?.1.bounds().unwrap().y0 / f64::from(row_height(1.)))
-        };
-        MOVABLE.iter().filter_map(|name| row(name)).collect()
+        let found = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.contains(name)));
+        Some(found?.1.bounds().unwrap().y0 / f64::from(row_height(1.)))
+    }
+
+    /// The places of the four rows, by the row's own number. A row the list does not have is
+    /// left out.
+    fn slots(ctx: &Context) -> Vec<f64> {
+        MOVABLE.iter().filter_map(|name| slot(ctx, name)).collect()
     }
 
     #[test]
@@ -972,7 +989,7 @@ mod tests {
         let start = Instant::now();
         for reduced in [false, true] {
             let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
-            let mut app = Movable { theme, list: ItemList::default(), order: vec![0, 1, 2, 3] };
+            let mut app = Movable { theme, list: ItemList::default(), names: &MOVABLE, order: vec![0, 1, 2, 3] };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
@@ -1050,12 +1067,70 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_a_move_brings_into_view_slides_one_row_too() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        for reduced in [false, true] {
+            let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
+            let mut app = Movable { theme, list: ItemList::default(), names: &MANY, order: (0..MANY.len()).collect() };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
+            let mut ms = 0;
+            let mut frame = |app: &mut Movable, ctx: &mut Context, key: Option<Key>, after: u64| {
+                ms += after;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                if let Some(key) = key {
+                    ctx.input.push_key(key);
+                }
+                ctx.frame(&mut target, app).repaint
+            };
+            app.list.focus_row(0);
+            for after in [0, 10, 200, 400] {
+                frame(&mut app, &mut ctx, None, after);
+            }
+            // The list starts at its top: the last rows are outside the view.
+            assert_eq!(slot(&ctx, MANY[0]), Some(0.), "reduced {reduced}");
+            assert_eq!((slot(&ctx, MANY[18]), slot(&ctx, MANY[19])), (None, None), "reduced {reduced}");
+            for after in [10, 20, 200] {
+                frame(&mut app, &mut ctx, (after == 10).then_some(Key::Space), after);
+            }
+
+            // The first row goes to the end. The view follows it there, and the rows it passed
+            // come into view with it.
+            let mut seen = Vec::new();
+            for after in [10, 40, 40, 60, 60, 200] {
+                let more = frame(&mut app, &mut ctx, (after == 10).then_some(Key::End), after);
+                seen.push((slot(&ctx, MANY[0]).unwrap(), slot(&ctx, MANY[18]).unwrap(), slot(&ctx, MANY[19]).unwrap(), more));
+            }
+            let home = seen[5];
+            let above = |row: f64, rows: f64| (home.0 - row - rows).abs() < 1e-6;
+            assert!(above(home.2, 1.) && above(home.1, 2.), "the passed rows end above the moved row: {seen:?}");
+            assert!(!home.3, "reduced {reduced}: at rest");
+            // The moved row is in its place from the first frame.
+            assert!(seen.iter().all(|step| step.0 == home.0), "reduced {reduced}: {seen:?}");
+            if reduced {
+                assert!(seen.iter().all(|step| (step.1, step.2) == (home.1, home.2)), "{seen:?}");
+            } else {
+                // Rows that were outside the view have one row to go, like the others.
+                for row in [|step: &(f64, f64, f64, bool)| step.1, |step: &(f64, f64, f64, bool)| step.2] {
+                    let to = row(&home);
+                    assert!(row(&seen[0]) > to + 0.5 && row(&seen[0]) < to + 1., "{seen:?}");
+                    assert!(seen.windows(2).all(|pair| row(&pair[1]) <= row(&pair[0])), "{seen:?}");
+                    assert!(row(&seen[1]) > to, "still moving at 50 ms: {seen:?}");
+                    assert_eq!(row(&seen[4]), to, "home after the motion: {seen:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_dropped_row_is_placed_at_once_and_the_rows_between_slide_one_row() {
         use std::time::{Duration, Instant};
         let start = Instant::now();
         for reduced in [false, true] {
             let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
-            let mut app = Movable { theme, list: ItemList::default(), order: vec![0, 1, 2, 3] };
+            let mut app = Movable { theme, list: ItemList::default(), names: &MOVABLE, order: vec![0, 1, 2, 3] };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
