@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,9 @@ use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
+use astarot_core::controller::ocr::OcrPlatform;
+use astarot_ocr_runtime::failure::{Clock, Log, MonotonicClock};
+use astarot_ocr_runtime::pipeline::{CaptureFactory, CaptureStatus, Detector, ReaderFactory};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use serde_json::{Value, json};
 
@@ -136,6 +140,34 @@ impl AudioPlatform for TestAudio {
     }
 }
 
+/// Chat reading on a PC with neither ONNX Runtime nor VRChat. The real one looks through the
+/// windows of this PC and loads the libraries of ONNX Runtime and OpenVR, however long that takes.
+struct NoChatReading;
+
+impl OcrPlatform for NoChatReading {
+    fn engine_available(&self) -> bool {
+        false
+    }
+    fn probe_capture(&self, _: &str, _: Arc<dyn Log>) -> CaptureStatus {
+        CaptureStatus::WindowNotFound
+    }
+    fn available_sources(&self, _: Arc<dyn Log>) -> Vec<&'static str> {
+        vec!["window"]
+    }
+    fn capture_factory(&self, _: Arc<dyn Log>) -> CaptureFactory {
+        unreachable!("chat reading does not start without its engine")
+    }
+    fn readers(&self, _: &Path) -> Arc<dyn ReaderFactory> {
+        unreachable!("chat reading does not start without its engine")
+    }
+    fn detector(&self, _: &Path, _: &Arc<dyn Log>) -> Option<Box<dyn Detector>> {
+        None
+    }
+    fn clock(&self) -> Arc<dyn Clock> {
+        Arc::new(MonotonicClock::default())
+    }
+}
+
 pub fn services() -> Services {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
@@ -147,6 +179,7 @@ pub fn services() -> Services {
     services.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
     services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
     services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+    services.ocr.platform = Arc::new(NoChatReading);
     services.ops.telemetry_forced_off = Arc::new(|| true);
     // SteamVR cannot start this app, whatever stands beside the test's executable: the tests
     // that expect no such setting do not depend on where they are built.

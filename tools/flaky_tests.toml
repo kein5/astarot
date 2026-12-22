@@ -192,6 +192,15 @@ state = "fixed"
 fixed = 2026-12-17
 pull_request = 2332
 
+# The one failure waited 20 s for the two answers the page reads from the core. Between them they
+# asked the real screen, ONNX Runtime and OpenVR. #2559 gives these tests a stand-in instead. That
+# one of those calls stood still is inferred; which one, and why, is not in the log.
+[[tests]]
+test = "native/app/tests/settings_pages.rs::the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2559
+
 [[tests]]
 test = "native/core/tests/translation.rs::safe_mode_counts_the_local_model_from_its_load"
 state = "fixed"
@@ -245,6 +254,25 @@ test = "native/core/tests/voice.rs::the_managed_route_follows_the_os_gate_on_lin
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2526
+
+# Two tests waited up to 5 s for a setting to reach `config.json`, though the core saves most
+# settings 2 s after the last change. Each failed at that wait twice on Windows, from 2026-12-09 to
+# 2026-12-13. The logs do not show what held the save up; in three of the four jobs, tests that
+# wait for no save took seconds longer too. On Linux, with every fsync 3.5 s slower or the test
+# process stopped for 4.5 s, both fail the same way. With #2558 the tests save at once and read
+# the file, and no run failed at the save. A stop of 5.5 s still fails the second test, at other
+# waits of 5 s. Nothing was run on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::tts_starts_off_and_its_switch_names_each_blocking_condition"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
+
+[[tests]]
+test = "native/core/tests/voice.rs::a_conversion_runs_through_the_worker_and_never_passes_the_microphone_through"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2558
 
 # The test's server gave the client 5 seconds to end the connection and counted them from its
 # write of the response's head, before the test started its child process. In the one failure the
@@ -330,3 +358,18 @@ test = "tests/platform/test_appimage.py::test_appimage_settings_open_save_and_fi
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2551
+
+# One failure, on Windows (2026-12-08): a wait of 4 s ran out and a start passed the 3 s the test
+# gives it, while no test of the file finished for 5.68 s. The log does not say what stood still.
+# Tried on Linux: a slow child gives the log's two lines in the other order, a blocked spawn only
+# the first. A stop of the whole process group gives both in the log's order in 1 of 20 runs of
+# the test alone; run with the tests beside it, those fail too in 17 of 20 runs, and they passed
+# in CI. The cause is not found. #2552 makes a wait that runs out say how often it looked and how
+# long its longest look and sleep took, so the next failure says whether the test's thread was
+# held up. The deadline is the last day the failure is in the weekly list. If the test has not
+# failed again by then, remove this entry from 2027-01-06 on.
+[[tests]]
+test = "native/speech-server/tests/servers.rs::a_new_start_waits_until_the_last_process_is_found_gone"
+state = "open"
+deadline = 2027-01-05
+reason = "the cause is not in the log; #2552 makes the next failure say whether the test's thread was held up"
