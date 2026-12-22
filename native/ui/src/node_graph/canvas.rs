@@ -338,6 +338,9 @@ enum DragGesture {
         hit_title: bool,
         moved: bool,
     },
+    /// A press on a card's switch, which changes when the click completes. `Response::pressed`
+    /// stays true while the button is held, and a frame can build the canvas more than once.
+    Switch { id: String },
     Wire(WireDragState),
     Marquee {
         start_local: (f32, f32),
@@ -1432,7 +1435,7 @@ impl GraphCanvas {
                             }));
                         }
                         CardHitZone::Toggle if can_edit_graph => {
-                            events.push(CanvasEvent::ToggleNode { id: id.clone() });
+                            self.drag = Some(DragGesture::Switch { id: id.clone() });
                         }
                         CardHitZone::Title => {
                             self.drag = Some(DragGesture::Node {
@@ -1557,6 +1560,21 @@ impl GraphCanvas {
                         } else {
                             self.multi_selected.clear();
                             events.push(CanvasEvent::SelectNode { id, focus_inspector: false });
+                        }
+                    }
+                }
+                DragGesture::Switch { id } => {
+                    if !ui.input().down {
+                        self.drag = None;
+                        let clicked = node_resps.iter().any(|(node, resp)| *node == id && resp.clicked());
+                        let on_switch = pointer.zip(nodes_by_id.get(id.as_str())).is_some_and(|((px, py), node)| {
+                            let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
+                            let (card_x, card_y) = (gx - node.xy[0] as f32, gy - node.xy[1] as f32);
+                            let (in_ports, out_ports) = ports_for_kind(&node.kind);
+                            hit_test_at(node.card_width() as f32, card_x, card_y, in_ports.len(), out_ports.len()) == CardHitZone::Toggle
+                        });
+                        if clicked && on_switch {
+                            events.push(CanvasEvent::ToggleNode { id });
                         }
                     }
                 }
@@ -2576,6 +2594,63 @@ mod tests {
         let (lx_after, ly_after) = host.canvas.camera.graph_to_local(gx_before, gy_before);
         assert!((lx_after - local_cx).abs() < 0.5, "pinch x drifted: {lx_after} vs {local_cx}");
         assert!((ly_after - local_cy).abs() < 0.5, "pinch y drifted: {ly_after} vs {local_cy}");
+    }
+
+    #[test]
+    fn a_click_changes_a_cards_switch_once_however_long_the_button_is_held() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let project = sample_project();
+        struct Host {
+            canvas: GraphCanvas,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            settings: NodeSettings,
+            events: Vec<CanvasEvent>,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                self.events.extend(self.canvas.show(ui, &SegalTheme::dark_studio(), &self.project, &self.catalog, None, true, true, false, false, settings));
+            }
+        }
+        let catalog = super::super::search::build_node_catalog(&project);
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, settings: NodeSettings::default(), events: Vec::new() };
+        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let mic = host.project.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap();
+        let (x, y) = host.canvas.camera.graph_to_local(
+            mic.xy[0] as f32 + super::super::card_frame::TOGGLE_X + 21.0,
+            mic.xy[1] as f32 + super::super::card_frame::TOGGLE_Y + 12.0,
+        );
+        let switch = (host.canvas.viewport.x + x, host.canvas.viewport.y + y);
+        // Presses on the switch, takes the pointer along `path`, one frame each, and lets go at its end.
+        let mut press = |path: &[(f32, f32)], cancel: bool| {
+            host.events.clear();
+            ctx.input.pointer = Some(switch);
+            let _ = ctx.frame(&mut target, &mut host);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            let _ = ctx.frame(&mut target, &mut host);
+            for (dx, dy) in path {
+                ctx.input.pointer = Some((switch.0 + dx, switch.1 + dy));
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            (ctx.input.released, ctx.input.down, ctx.input.cancel) = (true, false, cancel);
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            std::mem::take(&mut host.events)
+        };
+        let once = [CanvasEvent::ToggleNode { id: "in.mic".into() }];
+        assert_eq!(press(&[], false), once);
+        assert_eq!(press(&[(0., 0.), (0., 0.)], false), once);
+        assert_eq!(press(&[(1., 0.), (2., 1.), (1., 0.)], false), once, "the pointer moves a little during a click");
+        // Letting go beside the switch, or a press the system takes away, leaves it and the card as they were.
+        assert_eq!(press(&[(0., 20.), (0., 45.)], false), []);
+        assert_eq!(press(&[(0., 0.)], true), []);
     }
 
     #[test]
