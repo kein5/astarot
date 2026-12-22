@@ -1292,7 +1292,7 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
     assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
     click_open_workflow(&mut ctx, &mut target, &mut app);
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
@@ -1945,7 +1945,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             continue;
         }
         let resources = button(&ng::sidebar::RESOURCES.to_string());
-        let settings = button(&ng::COMMON_SETTINGS.to_string());
+        let settings = button(&ng::sidebar::SETTINGS.to_string());
         // One above the other, with the list open as in the rail, and above the bottom bar.
         assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
         assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
@@ -2308,7 +2308,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         ng::ZOOM_OUT,
         ng::NOTIFICATIONS,
         ng::FIT_VIEW,
-        ng::COMMON_SETTINGS,
+        ng::sidebar::SETTINGS,
         flow_text::STOP_ALL,
     ] {
         assert!(
@@ -2356,7 +2356,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
     }
     save_offscreen_png(&target, "hover-fit-640.png");
     ctx.input.pointer = None;
-    for key in [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS] {
+    for key in [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS] {
         let name = key.to_string();
         for _ in 0..30 {
             ctx.input.push_key(Key::Tab);
@@ -2370,7 +2370,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         step_frames(&mut ctx, &mut target, &mut app, 12);
         save_offscreen_png(
             &target,
-            if key == ng::COMMON_SETTINGS {
+            if key == ng::sidebar::SETTINGS {
                 "focus-settings-640.png"
             } else {
                 "focus-resources-640.png"
@@ -2381,7 +2381,7 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         // Neither screen has a button back to the graph: the rail's list leads there from both,
         // and Escape from the resources.
         assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string())));
-        if key == ng::COMMON_SETTINGS {
+        if key == ng::sidebar::SETTINGS {
             assert_eq!(focused_label(&ctx), label);
             click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::WORKFLOWS.to_string());
             click_open_workflow(&mut ctx, &mut target, &mut app);
@@ -2444,7 +2444,7 @@ fn sidebar_tab_resize_dialog_and_composition_preserve_focus() {
         for label in [
             ng::stage2::NEW_WORKFLOW,
             ng::sidebar::RESOURCES,
-            ng::COMMON_SETTINGS,
+            ng::sidebar::SETTINGS,
             flow_text::STOP_ALL,
         ] {
             tab_to(&mut ctx, target, &mut app, &label.to_string());
@@ -3211,7 +3211,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
 #[test]
 fn running_workflow_row_asks_and_then_stops_delivery_in_the_same_frame() {
     let _lang = astarot_i18n::testing::use_language("en");
-    for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::COMMON_SETTINGS)] {
+    for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::sidebar::SETTINGS)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
@@ -3327,7 +3327,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"resource-links.png");
     let restore = ng::sidebar::SHOW_SETUP.to_string();
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
     let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
         (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
     }).unwrap();
@@ -3415,7 +3415,7 @@ fn narrow_sidebar_reaches_settings_search_and_the_engine() {
     ctx.set_window_focused(true);
     let mut target=offscreen_with_jp_fonts(640.,740.,1.);
     step_frames(&mut ctx,&mut target,&mut app,5);
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::COMMON_SETTINGS.to_string());
+    click_access_node(&mut ctx,&mut target,&mut app,&ng::sidebar::SETTINGS.to_string());
     let field=ctx.accessibility().nodes.iter().find_map(|(_,n)|{
         (n.role()==Role::TextInput && n.label()?.contains("設定を検索")).then(||n.bounds()).flatten()
     }).unwrap();
@@ -3490,7 +3490,7 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
     for name in ["字幕A", "字幕B"] {
         core.save_project(core.default_project().duplicate(name.into())).unwrap();
     }
-    let (resources, settings) = (ng::sidebar::RESOURCES, ng::COMMON_SETTINGS);
+    let (resources, settings) = (ng::sidebar::RESOURCES, ng::sidebar::SETTINGS);
     // The widths of the sidebar: 270, 230 and the rail of icons.
     for (width, height, right) in [(1280., 720., 283.), (870., 654., 243.), (640., 480., 83.)] {
         let mut app = run.build_app();
@@ -3565,8 +3565,10 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         let tree = ctx.accessibility();
         let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten());
         let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
-        let (x, y) = ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.);
-        let (w, h) = (r.width().min(48.) / 2., r.height().min(48.) / 2.);
+        // The icon of a button with its name stands in the middle of the rail.
+        let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
+        let y = (r.y0 + r.y1) / 2.;
+        let (w, h) = (r.width().min(if r.width() > 200. { 32. } else { 48. }) / 2., r.height().min(48.) / 2.);
         let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
         // The place of an icon in its button may round either edge.
         let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
@@ -3588,7 +3590,7 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
         let both = [
             (ng::stage2::NEW_WORKFLOW, IconName::Plus),
             (ng::sidebar::RESOURCES, IconName::Layers),
-            (ng::COMMON_SETTINGS, IconName::Settings),
+            (ng::sidebar::SETTINGS, IconName::Settings),
             (ng::NOTIFICATIONS, IconName::Bell),
             (voice_ui::MUTE_ROW, IconName::VolumeHigh),
             // Nothing but the square: a ground of its own would be as large as the button.
@@ -3637,9 +3639,14 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
         let tree = ctx.accessibility();
         tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten())
     };
+    // The room a workflow's row takes: its name, and its switch to the end of the row.
+    let row = |ctx: &Context| {
+        let tree = ctx.accessibility();
+        tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label()?.starts_with("1 / ")).then(|| n.bounds()).flatten()).expect("a workflow")
+    };
     for percent in [100, 150, 200] {
         run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
-        for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::COMMON_SETTINGS)] {
+        for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::sidebar::SETTINGS)] {
             let mut app = run.build_app();
             let mut ctx = Context::new(app.theme().to_cpui_theme());
             ctx.set_window_focused(true);
@@ -3652,12 +3659,20 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
                 let at = format!("{percent}%, {screen:?}, {fold}");
                 let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
-                let [resources, settings] = [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                let [resources, settings] = [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
                 assert!(settings.y0 >= resources.y1, "{at}: {resources:?} {settings:?}");
                 for page in [resources, settings] {
-                    assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
+                    if fold == ng::sidebar::COLLAPSE {
+                        // With its name beside the icon, as wide as the rows of the workflows.
+                        let row = row(&ctx);
+                        assert!(page.x0 == row.x0 && page.x1 > row.x1 + 30., "{at}: {page:?} is not a row as {row:?}");
+                        let words = drawn_size(&target, cpui::accesskit::Rect::new(toggle.x1 - 2., page.y0, page.x1 - 4., page.y1));
+                        assert!(words.0 >= 24 && words.1 >= 10, "{at}: no name beside the icon, {words:?}");
+                    } else {
+                        assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
+                    }
                 }
-                places.push([resources, settings]);
+                places.push([resources, settings].map(|page| (page.y0, page.y1)));
                 click_access_node(&mut ctx, &mut target, &mut app, &fold.to_string());
             }
             assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves neither");
@@ -3671,7 +3686,7 @@ fn the_resources_and_the_settings_stay_inside_the_smallest_window() {
     for language in ["ja", "en"] {
         let _lang = astarot_i18n::testing::use_language(language);
         let run = TestRealtime::start();
-        for screen in [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS] {
+        for screen in [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS] {
             let mut app = run.build_app();
             let mut ctx = Context::new(app.theme().to_cpui_theme());
             ctx.set_window_focused(true);
@@ -3721,7 +3736,7 @@ fn the_sidebar_keeps_its_scroll_and_the_keyboard_from_screen_to_screen() {
         let tree = ctx.accessibility();
         tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label().map(str::to_owned))
     };
-    for (key, back) in [(ng::COMMON_SETTINGS, false), (ng::sidebar::RESOURCES, true), (ng::COMMON_SETTINGS, false)] {
+    for (key, back) in [(ng::sidebar::SETTINGS, false), (ng::sidebar::RESOURCES, true), (ng::sidebar::SETTINGS, false)] {
         let name = key.to_string();
         for _ in 0..200 {
             if focused(&ctx).as_ref() == Some(&name) {
@@ -3753,7 +3768,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
-    let settings = ng::COMMON_SETTINGS.to_string();
+    let settings = ng::sidebar::SETTINGS.to_string();
     let shows_graph = |ctx: &Context| {
         let fit = ng::FIT_VIEW.to_string();
         ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&fit))
@@ -3786,7 +3801,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert!(!asks(&ctx) && described_as_open(&ctx, ng::COMMON_SETTINGS));
+    assert!(!asks(&ctx) && described_as_open(&ctx, ng::sidebar::SETTINGS));
     assert_eq!(core.running_workflow().map(|p| p.id), Some(other.id));
 
     // A new workflow starts from the settings as it does from the resources: on the graph.
@@ -4628,7 +4643,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
             }).unwrap_or_else(|| panic!("{height} {scale} {state} missing {key}"));
-            let pages = [button(ng::sidebar::RESOURCES), button(ng::COMMON_SETTINGS), button(flow_text::STOP_ALL)];
+            let pages = [button(ng::sidebar::RESOURCES), button(ng::sidebar::SETTINGS), button(flow_text::STOP_ALL)];
             let rows = tree.nodes.iter().filter_map(|(_, n)| {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();
@@ -4647,7 +4662,10 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             assert_eq!((fold.x0, fold.y0), (12. + (70. - side) / 2., 12. + inset));
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
-            assert_eq!(baseline.get_or_insert((fold, pages)), &(fold, pages));
+            // Folding takes the names of the two pages away and leaves their icons in place.
+            assert!(pages[..2].iter().all(|page| page.x0 <= fold.x0 + 1. && if rail { page.x1 == fold.x1 } else { page.x1 > fold.x1 + 100. }), "{pages:?}");
+            let kept = (fold, pages.map(|page| (page.y0, page.y1)));
+            assert_eq!(baseline.get_or_insert(kept), &kept);
         }
         run.shutdown();
     }
@@ -4776,7 +4794,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
         }
         assert!(config.read(keys::WORKFLOW_CARD_DISMISSED), "not saved at {width}, linked={linked}");
         assert!(!has_close(&ctx));
-        click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
         let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
             (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
         }).expect("settings search");

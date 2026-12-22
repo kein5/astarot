@@ -145,6 +145,9 @@ pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefu
 /// The side of every icon in the sidebar and in the bottom bar.
 const ICON_SIDE: f32 = 20.;
 
+/// The room CPUI keeps for the scrollbar of the list.
+const LIST_GUTTER: f32 = 14.;
+
 /// The room right of the button that adds a workflow, which puts the plus over the switches.
 const PLUS_INSET: f32 = 17.;
 
@@ -339,7 +342,9 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, t, column, blocked, actions);
+                // They end where the rows of the list do.
+                let end = if compact { 0. } else { LIST_GUTTER };
+                ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
             });
     }
 
@@ -463,31 +468,37 @@ impl NodeGraphViewState {
         }
     }
 
-    /// The resources and the settings, one above the other in the column of the fold button: folding
-    /// the sidebar moves neither.
+    /// The resources and the settings, one above the other in the column of the fold button. The open
+    /// sidebar names them beside their icons, and folding it leaves the icons where they are.
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         column: Column,
+        compact: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        column.show(ui, |ui| {
-            let in_settings = self.sidebar.page == Page::Settings;
-            let page = |ui: &mut Ui<'_>, icon: IconName, name: String, current: bool| {
-                let selected = if current { words::SELECTED.to_string() } else { String::new() };
+        let page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, current: bool| {
+            let name = name.to_string();
+            let selected = if current { words::SELECTED.to_string() } else { String::new() };
+            if compact {
                 icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, true)
-            };
+            } else {
+                column.named_button(ui, theme, icon, &name, &selected, current)
+            }
+        };
+        let buttons = |ui: &mut Ui<'_>| {
+            let in_settings = self.sidebar.page == Page::Settings;
             let in_resources = self.sidebar.page == Page::Resources;
-            let resources = page(ui, IconName::Layers, words::RESOURCES.to_string(), in_resources);
+            let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
             if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_resources) {
                 ui.focus(&resources);
             }
             if resources.clicked() && !blocked {
                 self.sidebar.page = Page::Resources;
             }
-            let settings = page(ui, IconName::Settings, ng::COMMON_SETTINGS.to_string(), in_settings);
+            let settings = page(ui, IconName::Settings, words::SETTINGS, in_settings);
             if !blocked && !in_settings && std::mem::take(&mut self.sidebar.return_settings) {
                 ui.focus(&settings);
             }
@@ -497,7 +508,12 @@ impl NodeGraphViewState {
                     PageId::Appearance,
                 )));
             }
-        });
+        };
+        if compact {
+            column.show(ui, buttons);
+        } else {
+            ui.column().w_fill().gap(rail::GAP).children(buttons);
+        }
     }
 
     pub(super) fn close_sidebar_page(&mut self) {

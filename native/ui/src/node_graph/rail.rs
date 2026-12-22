@@ -11,7 +11,11 @@ pub(super) const WIDTH: f32 = 70.;
 /// The rail's own padding.
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
-const GAP: f32 = 4.;
+pub(super) const GAP: f32 = 4.;
+/// The size of a screen's name beside its icon, that of a workflow's name.
+const NAME_SIZE: f32 = 14.;
+/// The room between the icon and the name, which then starts where those of the workflows do.
+const NAME_GAP: f32 = 7.;
 
 /// The column of square buttons in the sidebar. Its middle is the rail's, with the sidebar folded
 /// or open, so that folding moves none of the buttons.
@@ -76,6 +80,44 @@ impl Column {
             })
         });
         ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
+        response
+    }
+
+    /// The button of a screen in the open sidebar: a row as wide as those of the workflows, with
+    /// `icon` where the rail has it and `name` after it. `description` is as in [`Words`].
+    pub fn named_button(self, ui: &mut Ui<'_>, theme: &SegalTheme, icon: IconName, name: &str, description: &str, current: bool) -> Response {
+        let p = theme.palette;
+        let mut style = ui.theme();
+        style.control_height_sm = self.side;
+        style.radius = theme.radii.control;
+        let radius = style.radius;
+        let box_side = super::sidebar::icon_side(theme);
+        let font = cpui::Font::ui(NAME_SIZE * (theme.ui_scaling_percent as f32 / 100.).max(1.));
+        let mut cut = false;
+        let response = ui.with_theme(style, |ui| {
+            let face = |painter: &mut Painter<'_>| {
+                let (w, h) = painter.size();
+                if current {
+                    painter.rounded(Rect::new(0., 0., w, h), radius, p.selected);
+                }
+                let at = Rect::new((self.center() - box_side / 2.).round(), ((h - box_side) / 2.).round(), box_side, box_side);
+                painter.icon(icon, at, if current { p.text } else { p.secondary_text });
+                let x = at.x + at.w + NAME_GAP;
+                let shown = segal_cpui::middle_ellipsis(name, (w - x - NAME_GAP).max(0.), |v| painter.measure(font, v));
+                cut = shown != name;
+                painter.text(font, (x, ((h - font.size * 1.35) / 2.).round()), &shown, p.text);
+            };
+            // Under the pointer it looks as a workflow's row does.
+            let mut colors = *theme;
+            colors.palette.secondary_hover = p.surface;
+            drawn_button(ui, &colors, (cpui::Sizing::FILL, self.side), face, |ui| {
+                let button = ui.button("").small().ghost().w_fill().aria_label(name);
+                if description.is_empty() { button.response() } else { button.aria_description(description).response() }
+            })
+        });
+        if cut {
+            ui.tooltip_with(&response, name).side(Side::Right).align(Align::Center);
+        }
         response
     }
 }
@@ -471,7 +513,7 @@ mod tests {
             let mut shown = Shown::new((1280., 900.), scale);
             shown.0.view.guidance(Some(setup(2)), None);
             shown.frames(2);
-            let column = [words::CHECKLIST, words::RESOURCES, ng::COMMON_SETTINGS];
+            let column = [words::CHECKLIST, words::RESOURCES, words::SETTINGS];
             let folded = column.map(|key| shown.place(key));
             let fold = shown.place(words::EXPAND);
             let order = [fold, shown.place(words::WORKFLOWS), shown.place(ng::stage2::NEW_WORKFLOW), folded[0], folded[1], folded[2]];
@@ -484,7 +526,12 @@ mod tests {
             }
             shown.0.view.sidebar.collapsed = false;
             shown.frames(3);
-            assert_eq!(column.map(|key| shown.place(key)), folded, "{scale}%");
+            let open = column.map(|key| shown.place(key));
+            assert_eq!(open[0], folded[0], "{scale}%");
+            for (open, folded) in open.iter().zip(folded).skip(1) {
+                // The names join the icons, which stay where they are.
+                assert!((open.y, open.h) == (folded.y, folded.h) && open.x <= folded.x + 1. && open.w > 200., "{scale}%: {open:?} {folded:?}");
+            }
             assert_eq!(shown.place(words::COLLAPSE), fold, "{scale}%");
         }
     }

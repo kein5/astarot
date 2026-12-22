@@ -28,7 +28,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
-| Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
+| Sidebar, page buttons | Open Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
 | Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", the next step ("Apply this route", or "Speech recognition → Start" once it is applied), and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
@@ -300,7 +300,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
-| サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
+| サイドバーのページのボタン | 「リソース」と「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
 | ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |

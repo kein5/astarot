@@ -968,7 +968,7 @@ fn the_bottom_bar_says_what_the_core_refuses_and_the_bell_keeps_it() {
             .unwrap_or_else(|| panic!("no {label}"))
     };
     let bell = button(astarot_i18n::keys::node_graph::UNREAD_NOTIFICATIONS.to_string());
-    let settings = button(astarot_i18n::keys::node_graph::COMMON_SETTINGS.to_string());
+    let settings = button(astarot_i18n::keys::node_graph::sidebar::SETTINGS.to_string());
     assert!(line.y1 <= bell.y0 && line.y0 >= bell.y0 - 60., "{line:?} is not over the bar with {bell:?}");
     assert!(line.x0 >= settings.x1, "{line:?} covers the sidebar's buttons {settings:?}");
     // It goes by itself, and the bell keeps it.
