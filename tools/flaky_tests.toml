@@ -192,6 +192,15 @@ state = "fixed"
 fixed = 2026-12-17
 pull_request = 2332
 
+# The one failure waited 20 s for the two answers the page reads from the core. Between them they
+# asked the real screen, ONNX Runtime and OpenVR. #2559 gives these tests a stand-in instead. That
+# one of those calls stood still is inferred; which one, and why, is not in the log.
+[[tests]]
+test = "native/app/tests/settings_pages.rs::the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2559
+
 [[tests]]
 test = "native/core/tests/translation.rs::safe_mode_counts_the_local_model_from_its_load"
 state = "fixed"

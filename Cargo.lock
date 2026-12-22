@@ -410,6 +410,7 @@ dependencies = [
  "astarot-core",
  "astarot-error-codes",
  "astarot-i18n",
+ "astarot-ocr-runtime",
  "astarot-ops",
  "astarot-overlay",
  "astarot-platform",
