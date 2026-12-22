@@ -552,8 +552,9 @@ impl IoLog {
             entry.trace = Some(trace);
             return;
         }
-        // What others said comes whole before its times: one that is gone is not listed again.
-        if trace.text().trim().is_empty() || !trace.input().own() {
+        // Of a realtime line without captions the trace is all there is. What a recorder heard and
+        // what was read in the chat came whole before: one that is gone is not listed again.
+        if trace.text().trim().is_empty() || (recorder && !trace.input().own()) {
             return;
         }
         let entry = self.add(kind, trace.text(), at.clone());
@@ -813,6 +814,10 @@ mod tests {
     fn what_others_said_and_wrote_takes_its_times() {
         let mut log = IoLog::default();
         let whole = |id: Value, text: &str| json!({ "id": id, "original": { "message": text }, "translations": [{ "message": "やあ" }] });
+        // A realtime line whose captions the workflow does not show comes by its times alone.
+        let mut uncaptioned = trace("c1:2", "speaker", "Bye", json!({}));
+        uncaptioned.1["origin"] = json!("final");
+        uncaptioned.1["translations"] = json!(["またね"]);
         heard(&mut log, &[
             step("final", "1", json!({ "source": "speaker", "text": "Hello" })),
             trace("c1:1", "speaker", "Hello", json!({})),
@@ -823,9 +828,11 @@ mod tests {
             trace("transcription-ocr-1", "ocr", "Hi", json!({})),
             // Its line gave way to newer ones.
             trace("transcription-ocr-0", "ocr", "Earlier", json!({})),
+            uncaptioned,
         ]);
         let timed: Vec<_> = log.entries().iter().map(|entry| (entry.kind, entry.text.as_str(), entry.trace.as_ref().and_then(Trace::measured))).collect();
-        assert_eq!(timed, [(Kind::Heard, "Hello", Some(4)), (Kind::Heard, "Hey", Some(4)), (Kind::Read, "Hi", Some(4))]);
+        assert_eq!(timed, [(Kind::Heard, "Hello", Some(4)), (Kind::Heard, "Hey", Some(4)), (Kind::Read, "Hi", Some(4)), (Kind::Heard, "Bye", Some(4))]);
+        assert_eq!((log.entries()[3].translations.as_slice(), mark(&log, 3)), (["またね".to_owned()].as_slice(), None));
     }
 
     #[test]
