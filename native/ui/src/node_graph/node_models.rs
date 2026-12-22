@@ -72,6 +72,11 @@ impl ListOf {
         targets(&node.kind).iter().map(|&target| Self { target, listening }).collect()
     }
 
+    /// Whether it is for recognizing what the others say.
+    pub(super) fn is_listening(&self) -> bool {
+        self.listening
+    }
+
     /// Reads the models as they are now.
     pub(crate) fn read(self, downloads: &ModelDownloads, config: &Config, link: Option<&CoreLink>) -> ModelList {
         let external = || speech_servers::EXTERNAL.to_string();
@@ -153,7 +158,7 @@ impl std::fmt::Debug for NodeModels {
 }
 
 /// The switch whose prediction is that of a node.
-fn feature_of(kind: &str, listening: bool) -> Option<Feature> {
+pub(super) fn feature_of(kind: &str, listening: bool) -> Option<Feature> {
     Some(match kind {
         "core.translate" => Feature::Translation,
         "core.asr" if listening => Feature::Listening,

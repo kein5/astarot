@@ -338,13 +338,14 @@ impl Band {
 }
 
 /// The tile with the icon of a node's kind, in its color.
-fn kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str, scale: f32) {
+pub(super) fn kind_tile(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str, side: f32, scale: f32) {
     let (glyph, color) = super::catalog::kind_visual(kind, theme);
     let ground = segal_cpui::tint_over(color.alpha(0.16), theme.palette.surface_elevated);
-    let side = (36. * scale).round();
-    ui.canvas(side, side).paint(move |p| {
+    let zoom = scale * (side / 36.).min(1.);
+    let side = (side * scale).round();
+    ui.canvas(side, side).pointer_events_none().paint(move |p| {
         p.rounded(Rect::new(0., 0., side, side), theme.radii.control, ground);
-        super::card_frame::draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), scale, color);
+        super::card_frame::draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), zoom, color);
     });
 }
 
@@ -409,7 +410,7 @@ pub(super) fn show_inspector(
                 .children(|ui| {
                     // Large text leaves the name no room beside it.
                     if panel.w >= 300. * scale {
-                        kind_tile(ui, theme, &meta.kind, scale);
+                        kind_tile(ui, theme, &meta.kind, 36., scale);
                     }
                     ui.column().w_fill().gap(2.0).children(|ui| {
                         let heading = format!("{:02}  {}", meta.number, heading_name);

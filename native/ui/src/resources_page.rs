@@ -4,9 +4,11 @@
 //! - Live measurement (`resource_usage`) is queried only while this page is visible, every
 //!   [`POLL_EVERY`] (2 s, strictly longer than the core's 1.5 s cache cooldown). Leaving the page
 //!   cancels pending reads and schedules no further repaints.
-//! - Actual OS/GPU usage and safe-mode steady-state estimates are drawn on separate tracks over
-//!   the exact same physical capacity ruler (`0 .. size`), cut by one vertical budget line
-//!   (`size - deduction_gib`), so the two are never confused.
+//! - A memory's card reads from the top down: one large figure of what is used, the measured bar
+//!   with its ruler, then what everything would take and the hatched bar of that estimate. The two
+//!   bars share one [`Ruler`], and only the estimate is hatched, so they are never confused.
+//! - The node graph's Resources screen draws the same card ([`show_memory`]), over the nodes of a
+//!   workflow in place of the features.
 //! - Color never carries meaning alone: segments differ by shape/hatching, carry legends with
 //!   tabular values, and every feature row is keyboard-focusable to preview its impact on the
 //!   graph without hovering.
@@ -392,7 +394,7 @@ impl ResourcesPage {
     }
 
     /// Builds the current frame's snapshot from live core state (or test injection).
-    fn snapshot(&self, config: &Config, link: Option<&CoreLink>) -> ResourcesSnapshot {
+    pub(crate) fn snapshot(&self, config: &Config, link: Option<&CoreLink>) -> ResourcesSnapshot {
         if let Some(snap) = &self.test_snapshot {
             let mut fixed = snap.clone();
             fixed.apply_limits();
@@ -656,16 +658,31 @@ fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) 
     });
 }
 
-/// What ASTAROT uses out of its limit, as the page's one large figure.
-fn figure(data: &MemoryGraphData) -> String {
+/// What ASTAROT uses, as the one large figure of a card, and the limit beside it, quieter.
+fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size: f32) {
+    let p = theme.palette;
     let used = data.actual_available.then_some(data.actual_app_total);
-    match (used, data.limit) {
+    let over = used.zip(data.limit).is_some_and(|(used, limit)| used > limit);
+    ui.row().items_baseline().gap_x(theme.spacing.small).children(|ui| {
         // i18n-exempt: figures and units, written the same in every language
-        (Some(used), Some(limit)) => format!("{:.1} / {:.1} GiB", in_gib(used), in_gib(limit)),
-        (Some(used), None) => format!("{:.1} GiB", in_gib(used)),
-        (None, Some(limit)) => format!("— / {:.1} GiB", in_gib(limit)),
-        (None, None) => "—".to_owned(),
-    }
+        let (figure, rest) = match (used, data.limit) {
+            (Some(used), Some(limit)) => (format!("{:.1}", in_gib(used)), format!("/ {:.1} GiB", in_gib(limit))),
+            (Some(used), None) => (format!("{:.1}", in_gib(used)), "GiB".to_owned()),
+            (None, Some(limit)) => ("—".to_owned(), format!("/ {:.1} GiB", in_gib(limit))),
+            (None, None) => ("—".to_owned(), String::new()),
+        };
+        ui.text(figure)
+            .mono()
+            .text_size(size)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if over { p.state_warning } else { p.text });
+        ui.text(rest).mono().text_size(theme.typography.subheading).text_color(p.description_text);
+    });
+}
+
+/// The size of the figure of the memory a page is about, beside the headings around it.
+fn large(theme: &SegalTheme) -> f32 {
+    theme.typography.display * 1.4
 }
 
 fn in_gib(bytes: u64) -> f64 {
@@ -679,21 +696,9 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
     // The card's own width: a column as wide as its lines would only repeat what they took.
     let room = ui.available_width();
     ui.row().w_fill().flex_wrap().items_start().justify_between().gap(theme.spacing.small).children(|ui| {
-        ui.column().gap(2.0).children(|ui| {
+        ui.column().children(|ui| {
             if let Some(data) = &data {
-                let over = data.limit.is_some_and(|line| data.actual_available && data.actual_app_total > line);
-                ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                    ui.text(figure(data))
-                        .mono()
-                        .text_size(theme.typography.display)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if over { theme.palette.state_warning } else { theme.palette.text });
-                    if data.limit.is_some() {
-                        quiet_line(ui, theme, &text::USED_OF_LIMIT.to_string());
-                    } else {
-                        quiet_line(ui, theme, &text::USED.to_string());
-                    }
-                });
+                show_figure(ui, theme, data, large(theme));
             }
             if let Some(gpu) = &snap.usage.gpu_name {
                 let width = (280.0 * factor(theme)).min(room);
@@ -705,20 +710,28 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
         show_standing(ui, theme, snap);
     });
     let Some(data) = data else {
-        if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
-            quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
-        } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none()) && snap.usage.gpu_name.is_none() {
-            quiet_line(ui, theme, &text::NO_SEPARATE_GPU.to_string());
-        } else {
-            quiet_line(ui, theme, &text::GPU_UNKNOWN.to_string());
-        }
-        return;
+        return show_no_memory(ui, theme, snap);
     };
     show_graph_notes(ui, theme, snap, &data);
-    let bars = memory_bars(ui, theme, snap, &data, Resource::Vram);
-    page.reveal_target(ui, rows::GRAPH, &bars);
-    show_measured_legend(ui, theme, &data);
-    show_forecast_line(ui, theme, page, snap, &data, preview);
+    let ruler = Ruler::whole(&data, Resource::Vram);
+    let bar = measured_part(ui, theme, snap, &data, &ruler);
+    page.reveal_target(ui, rows::GRAPH, &bar);
+    if snap.outlook.is_some() {
+        show_forecast_line(ui, theme, page, &data, preview);
+        estimated_part(ui, theme, &data, &ruler, &forecast_words(&data, forecast_when(*preview)));
+    }
+}
+
+/// Why there is no GPU memory to draw.
+fn show_no_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
+    let words = if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
+        usage_text::state::MEASURING
+    } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none()) && snap.usage.gpu_name.is_none() {
+        text::NO_SEPARATE_GPU
+    } else {
+        text::GPU_UNKNOWN
+    };
+    quiet_line(ui, theme, &words.to_string());
 }
 
 /// The main memory: the same bars, smaller.
@@ -733,20 +746,71 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
         return;
     };
     ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-        ui.text(figure(&data)).mono().text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-        let words = if data.limit.is_some() { text::RAM_USED_OF_LIMIT } else { text::RAM_USED };
-        quiet_line(ui, theme, &words.to_string());
+        show_figure(ui, theme, &data, theme.typography.heading);
+        quiet_line(ui, theme, &text::SECTION_RAM.to_string());
         if data.reloading {
             badge(ui, theme, &text::RELOADING_BADGE.to_string(), &text::RELOADING_HINT.to_string());
         }
     });
     show_graph_notes(ui, theme, snap, &data);
-    let bars = memory_bars(ui, theme, snap, &data, Resource::Ram);
-    page.tab_stop(&bars);
-    show_measured_legend(ui, theme, &data);
+    let ruler = Ruler::whole(&data, Resource::Ram);
+    let bar = measured_part(ui, theme, snap, &data, &ruler);
+    page.tab_stop(&bar);
     if snap.outlook.is_some() {
-        quiet_line(ui, theme, &forecast_words(&data, preview));
+        let words = forecast_words(&data, forecast_when(preview));
+        quiet_line(ui, theme, &words);
+        estimated_part(ui, theme, &data, &ruler, &words);
     }
+}
+
+/// The memory's card on the node graph's Resources screen. `data` holds the nodes of a workflow in
+/// place of the features.
+pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: Option<&MemoryGraphData>, resource: Resource) {
+    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
+        if let Some(data) = data {
+            show_figure(ui, theme, data, large(theme));
+        }
+        // That there is room is what the bar shows.
+        if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
+            show_standing(ui, theme, snap);
+        }
+    });
+    let Some(data) = data else {
+        return show_no_memory(ui, theme, snap);
+    };
+    show_graph_notes(ui, theme, snap, data);
+    let ruler = Ruler::own(data, resource);
+    measured_part(ui, theme, snap, data, &ruler);
+    if snap.outlook.is_some() {
+        let words = forecast_words(data, text::FORECAST_NODES.to_string());
+        let over = data.limit.is_some_and(|line| data.forecast_total() > line);
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            let line = ui
+                .text(&words)
+                .text_size(theme.typography.readout)
+                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
+                .response();
+            ui.tooltip(&line, text::TRACK_ESTIMATE_HINT.to_string());
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
+        });
+        estimated_part(ui, theme, data, &ruler, &words);
+    }
+}
+
+/// The measured bar, and under it the parts that are too narrow to hold their own names.
+fn measured_part(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, ruler: &Ruler) -> cpui::Response {
+    let names = names_inside(ui, theme, data, ruler);
+    let bar = measured_bar(ui, theme, snap, data, ruler, &names);
+    show_measured_legend(ui, theme, data, ruler, &names);
+    bar
+}
+
+/// The bar of the estimate, and that it is one.
+fn estimated_part(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, words: &str) {
+    estimated_bar(ui, theme, data, ruler, words);
+    quiet_line(ui, theme, &text::FORECAST_NOTE.to_string());
 }
 
 /// A few words on a tint, with what they mean as their hint.
@@ -779,13 +843,17 @@ fn show_graph_notes(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapsho
     }
 }
 
-/// What the lower bar adds up to, and by how much it passes the limit.
-fn forecast_words(data: &MemoryGraphData, preview: Option<Feature>) -> String {
-    let amount = format_bytes(Some(data.forecast_total()));
-    let when = match preview {
+/// Which features the estimate is with, in words.
+fn forecast_when(preview: Option<Feature>) -> String {
+    match preview {
         Some(feature) => tr!(text::FORECAST_ONE, feature = feature.label().to_string()).to_string(),
         None => text::FORECAST_ALL.to_string(),
-    };
+    }
+}
+
+/// What the lower bar adds up to, and by how much it passes the limit.
+fn forecast_words(data: &MemoryGraphData, when: String) -> String {
+    let amount = format_bytes(Some(data.forecast_total()));
     match data.limit.filter(|line| data.forecast_total() > *line) {
         Some(line) => {
             let over = format_bytes(Some(data.forecast_total() - line));
@@ -795,28 +863,19 @@ fn forecast_words(data: &MemoryGraphData, preview: Option<Feature>) -> String {
     }
 }
 
-/// The words under the bars: what the lower one stands for, and that it is not measured.
-fn show_forecast_line(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    page: &mut PageUi<'_>,
-    snap: &ResourcesSnapshot,
-    data: &MemoryGraphData,
-    preview: &mut Option<Feature>,
-) {
-    if snap.outlook.is_none() {
-        return;
-    }
-    let height = ui.theme().control_height_sm;
-    // As high with its button as without, so that nothing below moves.
-    ui.row().w_fill().min_h(height).flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-        ui.row().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let words = forecast_words(data, *preview);
+/// The words over the lower bar: what it stands for, and the way out of a preview.
+fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, data: &MemoryGraphData, preview: &mut Option<Feature>) {
+    let height = ui.theme().control_height_sm + theme.spacing.small;
+    // As high with its button as without, so that nothing below moves. The words stand on the bar
+    // they are about.
+    ui.row().w_fill().min_h(height).items_end().children(|ui| {
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            let words = forecast_words(data, forecast_when(*preview));
             let over = data.limit.is_some_and(|line| data.forecast_total() > line);
             let line = ui
                 .text(&words)
-                .text_size(theme.typography.description)
-                .text_color(if over { theme.palette.state_failed } else { theme.palette.text })
+                .text_size(theme.typography.readout)
+                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
                 .response();
             ui.tooltip(&line, text::TRACK_ESTIMATE_HINT.to_string());
             if data.estimate_has_unmeasured {
@@ -830,10 +889,6 @@ fn show_forecast_line(
                 }
             }
         });
-        // With nothing to take, the lower bar's only hatching is the memory left to VRChat.
-        if data.forecast_total() > 0 {
-            quiet_line(ui, theme, &text::FORECAST_NOTE.to_string());
-        }
     });
 }
 
@@ -1005,6 +1060,19 @@ impl MemoryGraphData {
     fn forecast_total(&self) -> u64 {
         self.forecast_segments().iter().fold(0, |total: u64, part| total.saturating_add(part.bytes))
     }
+}
+
+/// [`build_memory_graph`] with what the nodes of a workflow would take in place of the features.
+pub(crate) fn graph_of_nodes(snap: &ResourcesSnapshot, theme: &SegalTheme, resource: Resource, nodes: Vec<BarSegment>, unmeasured: bool) -> Option<MemoryGraphData> {
+    let mut data = build_memory_graph(snap, theme, resource, None)?;
+    // What a stop left running holds memory whatever the nodes do.
+    let left = text::PART_LEFT_RUNNING.to_string();
+    data.estimate_segments.retain(|part| part.label == left);
+    data.estimate_segments.splice(0..0, nodes);
+    data.off_segments.clear();
+    data.estimate_total = data.forecast_total();
+    data.estimate_has_unmeasured = unmeasured;
+    Some(data)
 }
 
 /// Builds the dual-track bar geometry for `resource` from `snap`.
@@ -1190,11 +1258,60 @@ pub(crate) fn build_memory_graph(
     })
 }
 
+/// How much memory the whole width of a card's bars stands for, and what is marked on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ruler {
+    pub resource: Resource,
+    pub end: u64,
+    /// The limit, where it falls inside the bars.
+    pub limit: Option<u64>,
+    /// The bars reach past the limit, to the end of the memory: they show what the other apps hold
+    /// and what the limit leaves them.
+    whole: bool,
+}
+
+impl Ruler {
+    /// The whole memory, where the limit can be moved.
+    fn whole(data: &MemoryGraphData, resource: Resource) -> Self {
+        Self { resource, end: data.size, limit: data.limit, whole: true }
+    }
+
+    /// What ASTAROT may hold, so that a full bar is a full budget. The whole memory once something
+    /// passes the limit, which then has to be seen inside the bars.
+    pub(crate) fn own(data: &MemoryGraphData, resource: Resource) -> Self {
+        match data.limit {
+            Some(limit) if limit > 0 && data.actual_app_total.max(data.forecast_total()) <= limit => {
+                Self { resource, end: limit, limit: None, whole: false }
+            }
+            _ => Self::whole(data, resource),
+        }
+    }
+
+    /// The ruler of the list of features: the GPU memory's, or the main memory's without a separate GPU.
+    fn of(snap: &ResourcesSnapshot, theme: &SegalTheme) -> Option<Self> {
+        [Resource::Vram, Resource::Ram].into_iter().find_map(|resource| {
+            let data = build_memory_graph(snap, theme, resource, None)?;
+            Some(Self::whole(&data, resource))
+        })
+    }
+
+    pub(crate) fn of_load(&self, load: Load) -> u64 {
+        match self.resource {
+            Resource::Vram => load.vram,
+            Resource::Ram => load.ram,
+        }
+    }
+
+    /// How far `bytes` reach in a bar `width` wide.
+    pub(crate) fn reach(&self, bytes: u64, width: f32) -> f32 {
+        ((bytes as f64 / self.end as f64).clamp(0.0, 1.0) * f64::from(width)) as f32
+    }
+}
+
 /// The heights of a memory's bars, at the UI scaling 100%.
 struct BarHeights {
     tag: f32,
     actual: f32,
-    gap: f32,
     forecast: f32,
     ticks: f32,
 }
@@ -1202,18 +1319,18 @@ struct BarHeights {
 impl BarHeights {
     fn of(resource: Resource) -> Self {
         match resource {
-            Resource::Vram => Self { tag: 20.0, actual: 34.0, gap: 10.0, forecast: 22.0, ticks: 20.0 },
-            Resource::Ram => Self { tag: 18.0, actual: 14.0, gap: 6.0, forecast: 10.0, ticks: 18.0 },
+            Resource::Vram => Self { tag: 20.0, actual: 34.0, forecast: 22.0, ticks: 20.0 },
+            Resource::Ram => Self { tag: 18.0, actual: 14.0, forecast: 10.0, ticks: 18.0 },
         }
     }
 }
 
-/// How many GiB stand between two marks of the ruler, for a memory of `size` bytes: about four
-/// to eight marks whatever the size.
+/// How many GiB stand between two marks of the ruler, for a memory of `size` bytes: three to six
+/// steps for most sizes.
 fn tick_step(size: u64) -> u64 {
     // A card sold as 16 GiB reports a little less.
     let gib = size.div_ceil(1 << 30);
-    [1, 2, 4, 8, 16, 32].into_iter().find(|step| gib / step <= 8).unwrap_or(64)
+    [1, 2, 4, 8, 16, 32].into_iter().find(|step| gib / step <= 6).unwrap_or(64)
 }
 
 /// A figure of the ruler, from the left end of the bars.
@@ -1248,40 +1365,54 @@ fn ruler_marks(size: u64, bar_w: f32, gap: f32, measure: impl Fn(&str) -> f32) -
     }
 }
 
-/// The bars of one memory over one ruler: what is measured above, what the features are estimated
-/// to take below, and the limit across both.
-fn memory_bars(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, resource: Resource) -> cpui::Response {
-    let memory_name = match resource {
+/// The name and the amount of each measured part, where its part of the bar is wide enough to hold
+/// them.
+fn names_inside(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler) -> Vec<Option<String>> {
+    let (width, font) = (ui.available_width(), name_font(theme));
+    let high = BarHeights::of(ruler.resource).actual >= 24.0;
+    data.actual_segments
+        .iter()
+        .map(|part| {
+            let words = format!("{}  {}", part.label, format_bytes(Some(part.bytes)));
+            let room = ruler.reach(part.bytes, width) - 24.0 * factor(theme);
+            (high && ui.font_system().measure(font, &words) <= room).then_some(words)
+        })
+        .collect()
+}
+
+fn name_font(theme: &SegalTheme) -> Font {
+    Font::ui(theme.typography.description).weight(FontWeight::SEMIBOLD)
+}
+
+/// What is measured now, over the ruler that both bars share.
+fn measured_bar(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, ruler: &Ruler, names: &[Option<String>]) -> cpui::Response {
+    let memory = match ruler.resource {
         Resource::Vram => usage_text::memory::VRAM.to_string(),
         Resource::Ram => usage_text::memory::RAM.to_string(),
     };
     let said = tr!(
         text::BAR_ARIA,
-        memory = memory_name,
+        memory = memory,
         actual = format_bytes(data.actual_available.then_some(data.actual_app_total)),
         estimate = format_bytes(snap.outlook.map(|_| data.estimate_total)),
         limit = format_bytes(data.limit),
         total = format_bytes(Some(data.size))
     )
     .to_string();
-    let label_actual = text::TRACK_ACTUAL.to_string();
-    let label_forecast = text::TRACK_ESTIMATE.to_string();
     let limit_tag = tr!(text::BAR_LIMIT, limit = format_bytes(data.limit)).to_string();
-
     let p = theme.palette;
     let scale = factor(theme);
-    let heights = BarHeights::of(resource);
-    let (tag_h, actual_h) = ((heights.tag * scale).round(), (heights.actual * scale).round());
-    let (forecast_h, ticks_h) = ((heights.forecast * scale).round(), (heights.ticks * scale).round());
-    let y_actual = tag_h;
-    let y_forecast = tag_h + actual_h + (heights.gap * scale).round();
-    let label_font = Font::ui(theme.typography.description);
+    let heights = BarHeights::of(ruler.resource);
+    let top = if ruler.limit.is_some() { (heights.tag * scale).round() } else { 0.0 };
+    let (bar_h, ticks_h) = ((heights.actual * scale).round(), (heights.ticks * scale).round());
     let mark_font = Font::mono((theme.typography.description - 1.0).max(10.0));
+    let name_font = name_font(theme);
+    let radius = bar_radius(theme, bar_h);
 
     let pointer = ui.pointer();
     let mut hover_tip: Option<String> = None;
-    let bars = ui
-        .canvas(Sizing::FILL, y_forecast + forecast_h + ticks_h)
+    let bar = ui
+        .canvas(Sizing::FILL, top + bar_h + ticks_h)
         .focusable()
         .track_pointer()
         .aria_role(Role::Meter)
@@ -1289,82 +1420,118 @@ fn memory_bars(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, da
         .aria_description(text::TRACK_ACTUAL_HINT.to_string())
         .paint(|painter| {
             let (w, _) = painter.size();
-            let labels = [&label_actual, &label_forecast].map(|label| painter.measure(label_font, label));
-            let bar_x = (labels[0].max(labels[1]) + 12.0 * scale).round();
-            let bar_w = (w - bar_x - 1.0).max(40.0);
-            let size_f = data.size as f64;
-            let to_w = |bytes: u64| ((bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-            let line_h = |size: f32| size * 1.35;
-            let middle = |y: f32, h: f32, size: f32| (y + (h - line_h(size)) * 0.5).round();
-            painter.text(label_font, (0.0, middle(y_actual, actual_h, label_font.size)), &label_actual, p.text);
-            painter.text(label_font, (0.0, middle(y_forecast, forecast_h, label_font.size)), &label_forecast, p.secondary_text);
-
-            let limit_x = data.limit.map(|line| bar_x + to_w(line));
-            for (y, h) in [(y_actual, actual_h), (y_forecast, forecast_h)] {
-                painter.rounded(Rect::new(bar_x, y, bar_w, h), theme.radii.small, p.track);
-                // What the limit leaves to VRChat and the other apps.
-                if let Some(x) = limit_x.filter(|x| bar_x + bar_w - x > 1.0) {
-                    draw_hatch(painter, Rect::new(x, y, bar_x + bar_w - x, h), 8.0, p.secondary_text.alpha(0.22));
-                }
+            let limit_x = ruler.limit.map(|line| ruler.reach(line, w));
+            painter.rounded(Rect::new(0.0, top, w, bar_h), radius, p.track);
+            // What the limit leaves to VRChat and the other apps.
+            if let Some(x) = limit_x.filter(|x| w - x > 1.0) {
+                draw_hatch(painter, Rect::new(x, top, w - x, bar_h), 8.0, p.secondary_text.alpha(0.22));
             }
-
             if data.actual_available {
-                if let Some(others) = &data.actual_others {
-                    let w = to_w(others.bytes).max(2.0);
-                    draw_segment(painter, Rect::new(bar_x + bar_w - w, y_actual, w, actual_h), others.style, others.color);
+                if let Some(others) = data.actual_others.as_ref().filter(|_| ruler.whole) {
+                    let part = ruler.reach(others.bytes, w).max(2.0);
+                    painter.rounded(Rect::new(w - part, top, part, bar_h), radius, others.color);
                 }
-                draw_stacked_segments(painter, bar_x, y_actual, bar_w, actual_h, size_f, &data.actual_segments, p.surface);
+                let mut x = 0.0;
+                for (part, name) in data.actual_segments.iter().zip(names) {
+                    let end = draw_part(painter, (x, top, w, bar_h), ruler.reach(part.bytes, w), radius, part);
+                    if let Some(name) = name {
+                        let ink = if part.color == p.primary { p.on_primary } else { p.on_success };
+                        painter.text(name_font, ((x + 12.0 * scale).round(), top + ((bar_h - name_font.size * 1.35) * 0.5).round()), name, ink);
+                    }
+                    x = end;
+                }
             } else {
                 // No reading: an empty outline, never a bar of nothing.
-                let frame = Rect::new(bar_x + 1.0, y_actual + 1.0, bar_w - 2.0, actual_h - 2.0);
-                dashed_outline(painter, frame, 1.0, p.field_border.alpha(0.6));
+                dashed_outline(painter, Rect::new(1.0, top + 1.0, w - 2.0, bar_h - 2.0), 1.0, p.field_border.alpha(0.6));
+            }
+            if let Some(x) = limit_x {
+                let over = data.preview_over_limit || data.limit.is_some_and(|line| data.actual_available && data.actual_app_total > line);
+                let color = if over { p.state_warning } else { p.text };
+                painter.line((x, top - 3.0), (x, top + bar_h + 3.0), 2.0, color);
+                let tag_w = painter.measure(mark_font, &limit_tag);
+                painter.text(mark_font, ((x - tag_w * 0.5).clamp(0.0, (w - tag_w).max(0.0)).round(), 0.0), &limit_tag, color);
+            }
+            for mark in ruler_marks(ruler.end, w, 6.0 * scale, |text| painter.measure(mark_font, text)) {
+                painter.text(mark_font, (mark.x.round(), top + bar_h + 4.0), &mark.text, p.description_text);
             }
 
-            let end = draw_stacked_segments(painter, bar_x, y_forecast, bar_w, forecast_h, size_f, &data.forecast_segments(), p.surface);
-            if let Some(x) = limit_x.filter(|x| end - x > 0.5) {
+            // The part under the pointer says its name and amount.
+            if let Some(x) = under_pointer(painter, pointer, top, bar_h).filter(|_| data.actual_available) {
+                let free = data.actual_whole_used.map(|whole| data.size.saturating_sub(whole));
+                hover_tip = hit_test_segment(x, w, ruler, &data.actual_segments, data.size)
+                    .or_else(|| {
+                        let others = data.actual_others.as_ref().filter(|others| ruler.whole && x >= w - ruler.reach(others.bytes, w).max(2.0))?;
+                        Some(segment_words(&others.label, others.bytes, data.size))
+                    })
+                    .or_else(|| free.map(|free| segment_words(&text::FREE_MEMORY.to_string(), free, data.size)));
+            }
+        });
+    ui.tooltip(&bar, hover_tip.as_ref().unwrap_or(&said));
+    bar
+}
+
+/// What everything would take, on the ruler of the bar above it: hatched, as it is not measured.
+fn estimated_bar(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, words: &str) {
+    let p = theme.palette;
+    let height = (BarHeights::of(ruler.resource).forecast * factor(theme)).round();
+    let radius = bar_radius(theme, height);
+    let parts = data.forecast_segments();
+    let pointer = ui.pointer();
+    let mut hover_tip: Option<String> = None;
+    let bar = ui.canvas(Sizing::FILL, height).track_pointer().aria_role(Role::Meter).aria_label(words).paint(|painter| {
+        let (w, h) = painter.size();
+        painter.rounded(Rect::new(0.0, 0.0, w, h), radius, p.track);
+        let mut x = 0.0;
+        for part in &parts {
+            x = draw_part(painter, (x, 0.0, w, h), ruler.reach(part.bytes, w), radius, part);
+        }
+        if let Some(line) = ruler.limit.map(|line| ruler.reach(line, w)) {
+            if x - line > 0.5 {
                 // The part past the limit: what safe mode would not let start.
-                let over = Rect::new(x, y_forecast, end - x, forecast_h);
+                let over = Rect::new(line, 0.0, x - line, h);
                 painter.rect(over, p.surface);
                 painter.rect(over, p.state_failed.alpha(0.42));
                 draw_hatch(painter, over, 6.0, p.state_failed);
             }
+            painter.line((line, 0.0), (line, h), 2.0, if x - line > 0.5 { p.state_warning } else { p.text });
+        }
+        hover_tip = under_pointer(painter, pointer, 0.0, h).and_then(|x| hit_test_segment(x, w, ruler, &parts, data.size));
+    });
+    ui.tooltip(&bar, hover_tip.as_deref().unwrap_or(words));
+}
 
-            if let Some(x) = limit_x {
-                let over = data.preview_over_limit || data.limit.is_some_and(|line| data.actual_available && data.actual_app_total > line);
-                let color = if over { p.state_warning } else { p.text };
-                painter.line((x, y_actual - 3.0), (x, y_forecast + forecast_h + 3.0), 2.0, color);
-                let tag_w = painter.measure(mark_font, &limit_tag);
-                let tag_x = (x - tag_w * 0.5).clamp(bar_x, (bar_x + bar_w - tag_w).max(bar_x));
-                painter.text(mark_font, (tag_x.round(), 0.0), &limit_tag, color);
-            }
+/// Where the pointer is along a bar at `top` of its canvas, while it is over it.
+fn under_pointer(painter: &cpui::Painter<'_>, pointer: Option<(f32, f32)>, top: f32, height: f32) -> Option<f32> {
+    let (x, y) = pointer.filter(|_| painter.response().hovered())?;
+    let rect = painter.response().rect();
+    (top..=top + height).contains(&(y - rect.y)).then_some(x - rect.x)
+}
 
-            let y = y_forecast + forecast_h + 4.0;
-            for mark in ruler_marks(data.size, bar_w, 6.0 * scale, |text| painter.measure(mark_font, text)) {
-                painter.text(mark_font, ((bar_x + mark.x).round(), y), &mark.text, p.description_text);
-            }
+fn bar_radius(theme: &SegalTheme, height: f32) -> f32 {
+    (theme.radii.small * 1.5).min(height * 0.5)
+}
 
-            // The part under the pointer says its name and amount.
-            if painter.response().hovered()
-                && let Some((px, py)) = pointer
-            {
-                let rect = painter.response().rect();
-                let (x, y) = (px - rect.x - bar_x, py - rect.y);
-                let inside = |top: f32, h: f32| (0.0..=bar_w).contains(&x) && (top..=top + h).contains(&y);
-                if inside(y_actual, actual_h) && data.actual_available {
-                    let free = data.actual_whole_used.map(|whole| data.size.saturating_sub(whole));
-                    hover_tip = hit_test_segment(x, bar_w, size_f, &data.actual_segments, data.size)
-                        .or_else(|| {
-                            let others = data.actual_others.as_ref().filter(|others| x >= bar_w - to_w(others.bytes).max(2.0))?;
-                            Some(segment_words(&others.label, others.bytes, data.size))
-                        })
-                        .or_else(|| free.map(|free| segment_words(&text::FREE_MEMORY.to_string(), free, data.size)));
-                } else if inside(y_forecast, forecast_h) {
-                    hover_tip = hit_test_segment(x, bar_w, size_f, &data.forecast_segments(), data.size);
-                }
-            }
-        });
-    ui.tooltip(&bars, hover_tip.as_ref().unwrap_or(&said));
-    bars
+/// One part of a bar from `x` on, a little apart from the next. Answers where that one starts.
+fn draw_part(p: &mut cpui::Painter<'_>, (x, y, bar_w, height): (f32, f32, f32, f32), wide: f32, radius: f32, part: &BarSegment) -> f32 {
+    let room = (bar_w - x).max(0.0);
+    if room <= 0.5 || wide <= 0.0 {
+        return x;
+    }
+    // A part too small to see is still there.
+    let wide = wide.max(4.0).min(room);
+    let rect = Rect::new(x, y, (wide - 2.0).max(1.0), height);
+    match part.style {
+        SegmentStyle::Solid => p.rounded(rect, radius, part.color),
+        SegmentStyle::Estimated => {
+            p.rounded(rect, radius, part.color.alpha(0.34));
+            draw_hatch(p, rect, 7.0, part.color.alpha(0.9));
+        }
+        SegmentStyle::EstimatedOff => {
+            p.rounded(rect, radius, part.color.alpha(0.16));
+            draw_hatch(p, rect, 7.0, part.color.alpha(0.62));
+        }
+    }
+    x + wide
 }
 
 fn dashed_outline(painter: &mut cpui::Painter<'_>, frame: Rect, width: f32, color: Color) {
@@ -1375,36 +1542,6 @@ fn dashed_outline(painter: &mut cpui::Painter<'_>, frame: Rect, width: f32, colo
         .line_to(frame.x, frame.y + frame.h)
         .close();
     painter.stroke_path(&path, StrokeStyle::new(width).cap(LineCap::Butt).dash(&[4.0, 3.0], 0.0), color);
-}
-
-fn draw_stacked_segments(
-    p: &mut cpui::Painter<'_>,
-    bar_x: f32,
-    y: f32,
-    bar_w: f32,
-    track_h: f32,
-    size_f: f64,
-    segments: &[BarSegment],
-    divider_color: Color,
-) -> f32 {
-    let mut cursor = bar_x;
-    let right_edge = bar_x + bar_w;
-    for (idx, seg) in segments.iter().enumerate() {
-        let raw_w = ((seg.bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-        let remain = (right_edge - cursor).max(0.0);
-        if remain <= 0.5 || raw_w <= 0.0 {
-            break;
-        }
-        let seg_w = raw_w
-            .min(remain)
-            .max(if remain >= 2.0 { 2.0 } else { remain });
-        draw_segment(p, Rect::new(cursor, y, seg_w, track_h), seg.style, seg.color);
-        if idx > 0 {
-            p.line((cursor, y), (cursor, y + track_h), 2.0, divider_color);
-        }
-        cursor += seg_w;
-    }
-    cursor
 }
 
 fn draw_segment(p: &mut cpui::Painter<'_>, rect: Rect, style: SegmentStyle, color: Color) {
@@ -1447,31 +1584,35 @@ fn segment_words(label: &str, bytes: u64, total: u64) -> String {
     .to_string()
 }
 
-fn hit_test_segment(rel_x: f32, bar_w: f32, size_f: f64, segments: &[BarSegment], total: u64) -> Option<String> {
-    let mut cursor = 0.0f32;
-    for seg in segments {
-        let raw_w = ((seg.bytes as f64 / size_f).clamp(0.0, 1.0) * bar_w as f64) as f32;
-        let seg_w = raw_w.min((bar_w - cursor).max(0.0)).max(2.0);
-        if rel_x >= cursor && rel_x <= cursor + seg_w {
-            return Some(segment_words(&seg.label, seg.bytes, total));
+fn hit_test_segment(at: f32, bar_w: f32, ruler: &Ruler, segments: &[BarSegment], total: u64) -> Option<String> {
+    let mut x = 0.0f32;
+    for part in segments {
+        let wide = ruler.reach(part.bytes, bar_w).max(4.0).min((bar_w - x).max(0.0));
+        if (x..=x + wide).contains(&at) {
+            return Some(segment_words(&part.label, part.bytes, total));
         }
-        cursor += seg_w;
+        x += wide;
     }
     None
 }
 
-/// What the measured bar is made of, in its order: a swatch, a name and an amount each.
-fn show_measured_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData) {
+/// What the measured bar does not name itself, in its order: a swatch, a name and an amount each.
+fn show_measured_legend(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ruler: &Ruler, names: &[Option<String>]) {
     ui.row()
         .w_fill()
+        // A part that grows into its place in the bar leaves no gap here to close.
+        .min_h((theme.typography.description * 1.35).round())
         .flex_wrap()
         .items_center()
         .gap_x(theme.spacing.medium)
         .gap_y(theme.spacing.xsmall)
         .children(|ui| {
-            for seg in &data.actual_segments {
+            for (seg, _) in data.actual_segments.iter().zip(names).filter(|(_, name)| name.is_none()) {
                 let hint = (seg.label == text::PART_OTHER.to_string()).then(|| text::PART_OTHER_HINT.to_string());
                 legend_item(ui, theme, Swatch::Part(seg.color), &seg.label, seg.bytes, hint.as_deref());
+            }
+            if !ruler.whole {
+                return;
             }
             if let Some(whole) = data.actual_whole_used.filter(|_| data.actual_available) {
                 let free = data.size.saturating_sub(whole);
@@ -1514,29 +1655,6 @@ fn legend_item(ui: &mut Ui<'_>, theme: &SegalTheme, swatch: Swatch, label: &str,
     });
     if let Some(tip) = hint {
         ui.tooltip(&item, tip);
-    }
-}
-
-/// The ruler of the list's bars: the GPU memory's, or the main memory's without a separate GPU.
-struct Ruler {
-    resource: Resource,
-    size: u64,
-    limit: Option<u64>,
-}
-
-impl Ruler {
-    fn of(snap: &ResourcesSnapshot, theme: &SegalTheme) -> Option<Self> {
-        [Resource::Vram, Resource::Ram].into_iter().find_map(|resource| {
-            let data = build_memory_graph(snap, theme, resource, None)?;
-            Some(Self { resource, size: data.size, limit: data.limit })
-        })
-    }
-
-    fn of_load(&self, load: Load) -> u64 {
-        match self.resource {
-            Resource::Vram => load.vram,
-            Resource::Ram => load.ram,
-        }
     }
 }
 
@@ -1642,7 +1760,7 @@ fn feature_row(
             if let Some(ruler) = ruler {
                 ui.canvas(Sizing::FILL, (10.0 * scale).round()).paint(|painter| {
                     let (w, h) = painter.size();
-                    let at = |bytes: u64| ((bytes as f64 / ruler.size as f64).clamp(0.0, 1.0) * w as f64) as f32;
+                    let at = |bytes: u64| ruler.reach(bytes, w);
                     painter.rounded(Rect::new(0.0, 0.0, w, h), theme.radii.small, p.track);
                     let own = ruler.of_load(load);
                     if own > 0 {
@@ -1859,7 +1977,7 @@ mod tests {
         };
         // A card sold as 16 GiB reports a little less.
         let card = 16 * GIB - 300 * MIB;
-        assert_eq!(texts(card, 600.0), ["0", "2", "4", "6", "8", "10", "12", "14", "16 GiB"]);
+        assert_eq!(texts(card, 600.0), ["0", "4", "8", "12", "16 GiB"]);
         assert_eq!(texts(card, 290.0), ["0", "4", "8", "12", "16 GiB"]);
         for gib in [2, 4, 6, 8, 10, 12, 24, 32, 48, 62, 128] {
             for width in [120.0, 200.0, 290.0, 400.0, 800.0] {
@@ -2032,6 +2150,47 @@ mod tests {
             build_memory_graph(&changed, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();
         assert_eq!(graph.limit, None);
         assert!(!graph.preview_over_limit);
+    }
+
+    #[test]
+    fn a_full_bar_is_a_full_budget_until_something_passes_the_limit() {
+        let theme = SegalTheme::default();
+        let load = |vram| Prediction { load: Load { vram, ram: 0 }, measured: true, cpu: CpuLoad::Light };
+        let mut snap = ResourcesSnapshot {
+            usage: UsageReading {
+                state: UsageState::Ready,
+                vram: Some(MeasuredMemory { app: AppUsage { speech: GIB, conversion: 0, other: 0 }, size: Some(12 * GIB), used: Some(6 * GIB), line: None }),
+                ..Default::default()
+            },
+            outlook: Some(Outlook {
+                machine: Machine { gpu: Some(12 * GIB), ram: Some(32 * GIB) },
+                vram_limit: None,
+                ram_limit: None,
+                predictions: [load(GIB); 6],
+                on: [false; 6],
+                recognition_apart: true,
+                left_running: Load::default(),
+                after_stop: Load::default(),
+            }),
+            deduction_gib: 4,
+            ..Default::default()
+        };
+        let ruler = |snap: &ResourcesSnapshot, bytes| {
+            let node = BarSegment { label: "node".into(), bytes, color: theme.palette.primary, style: SegmentStyle::EstimatedOff };
+            let data = graph_of_nodes(snap, &theme, Resource::Vram, vec![node], false).unwrap();
+            assert_eq!(data.forecast_total(), bytes, "the nodes stand in for every feature");
+            let ruler = Ruler::own(&data, Resource::Vram);
+            (ruler.end / GIB, ruler.limit.map(|line| line / GIB))
+        };
+        assert_eq!(ruler(&snap, 8 * GIB), (8, None));
+        assert_eq!(ruler(&snap, 9 * GIB), (12, Some(8)), "the estimate passes the limit");
+        snap.usage.vram.as_mut().unwrap().app.speech = 9 * GIB;
+        assert_eq!(ruler(&snap, GIB), (12, Some(8)), "the use passes the limit");
+        snap.usage.vram.as_mut().unwrap().app.speech = GIB;
+        snap.deduction_gib = 64;
+        assert_eq!(ruler(&snap, GIB), (12, Some(0)), "nothing is left to fill");
+        let data = build_memory_graph(&snap, &theme, Resource::Vram, None).unwrap();
+        assert_eq!(Ruler::whole(&data, Resource::Vram).end, 12 * GIB);
     }
 
     #[test]

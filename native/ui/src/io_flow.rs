@@ -444,14 +444,6 @@ pub struct Projects {
     pub setup: Vec<String>,
 }
 
-/// One line of the memory table: what it stands for, and each memory's bytes where they are known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryLine {
-    pub label: astarot_i18n::Key,
-    pub vram: Option<u64>,
-    pub ram: Option<u64>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
     DismissNotice,
@@ -489,22 +481,6 @@ fn measured_total(usage: &Value, app: &Value) -> Option<u64> {
 fn measured(usage: &Value) -> String {
     tr!(text::MEASURED, ram = format_bytes(measured_total(usage, &usage["ram"]["app"])),
         vram = format_bytes(measured_total(usage, &usage["vram"]["memory"]["app"]))).to_string()
-}
-
-fn memory_lines(usage: &Value, outlook: Option<&Outlook>) -> Vec<MemoryLine> {
-    use astarot_i18n::keys::cpui::resources as words;
-    let mut lines = vec![MemoryLine {
-        label: words::TRACK_ACTUAL,
-        vram: measured_total(usage, &usage["vram"]["memory"]["app"]),
-        ram: measured_total(usage, &usage["ram"]["app"]),
-    }];
-    if let Some(outlook) = outlook {
-        let (on, after) = (outlook.budget().in_use(), outlook.after_stop);
-        lines.push(MemoryLine { label: words::LINE_ON, vram: Some(on.vram), ram: Some(on.ram) });
-        lines.push(MemoryLine { label: words::LINE_AFTER_STOP, vram: Some(after.vram), ram: Some(after.ram) });
-        lines.push(MemoryLine { label: words::LINE_LIMIT, vram: outlook.vram_limit, ram: outlook.ram_limit });
-    }
-    lines
 }
 
 fn forecast(outlook: Option<Outlook>) -> Vec<String> {
@@ -562,9 +538,6 @@ pub struct IoFlow {
     stop_seq: u64,
     last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
-    pub(crate) graph_memory: Option<(u64, Option<u64>)>,
-    /// What is measured, the estimates and the limits, for the table of the graph's Resources screen.
-    pub(crate) memory_lines: Vec<MemoryLine>,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
     pub stop_report: Option<StopReport>,
@@ -903,9 +876,6 @@ impl IoFlow {
             }
             let outlook = core.resource_outlook();
             let usage = core.resource_usage();
-            self.graph_memory = measured_total(&usage, &usage["vram"]["memory"]["app"])
-                .map(|used| (used, outlook.as_ref().and_then(|o| o.vram_limit)));
-            self.memory_lines = memory_lines(&usage, outlook.as_ref());
             self.estimates = forecast(outlook);
             self.estimates.insert(0, measured(&usage));
         }
@@ -1019,8 +989,6 @@ impl IoFlow {
     /// when the section closes: nothing read before is shown as new later. The times of the
     /// messages are kept. Called also when the whole panel closes.
     pub fn forget(&mut self) {
-        self.graph_memory = None;
-        self.memory_lines.clear();
         self.library = None;
         self.flow_read.cancel();
         self.gpu_read.cancel();

@@ -1703,7 +1703,7 @@ impl App for SettingsApp {
         let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
         let setup = (!dismissed).then(|| self.setup_progress());
         self.node_graph.guidance(setup, self.io_flow.stop_report);
-        self.node_graph.sidebar_memory(self.io_flow.graph_memory, &self.io_flow.memory_lines, graph_online);
+        self.node_graph.sidebar_online(graph_online);
         let workspace_cx = NodeGraphContext {
             theme: &theme,
             projects: &projects,
@@ -1746,7 +1746,7 @@ impl App for SettingsApp {
             self.read_node_models(ui, &projects);
             self.device.left(&self.config, self.core_link.as_deref());
             self.experimental.left(&self.config, self.core_link.as_deref());
-            self.resources.left();
+            self.read_graph_resources(ui, graph_online);
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
@@ -2379,8 +2379,12 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
-        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused || self.graph_workspace {
+        let unseen = self.hidden_in_tray || self.closed_to_tray || self.window_minimized() || !self.main_focused;
+        // The graph has a Resources screen of its own, which measures as the settings' page does.
+        if unseen || self.graph_workspace && !self.node_graph.shows_resources() {
             self.resources.left();
+        }
+        if unseen || self.graph_workspace {
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
@@ -3128,6 +3132,22 @@ impl SettingsApp {
         }
         let lists = lists.into_iter().map(|of| of.read(&self.downloads, &self.config, link.as_deref())).collect();
         self.node_graph.models.frame(lists, self.downloads.dialog_open(ui));
+    }
+
+    /// Before a frame of the graph: measures the memory while its Resources screen is seen.
+    fn read_graph_resources(&mut self, ui: &mut Ui<'_>, online: bool) {
+        let seen = online && self.node_graph.shows_resources() && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
+        let link = self.core_link.clone().filter(|_| seen);
+        if link.is_none() {
+            self.resources.left();
+        }
+        if self.main_focused
+            && let Some(link) = &link
+            && let Some(wait) = self.resources.poll(link, Instant::now())
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        self.node_graph.resources = if seen { self.resources.snapshot(&self.config, link.as_deref()) } else { Default::default() };
     }
 
     #[allow(clippy::too_many_arguments)]

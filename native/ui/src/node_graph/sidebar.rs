@@ -39,10 +39,7 @@ struct RowState {
 }
 
 use super::rail::{self, Column, Shown, Words};
-use card_frame::draw_kind_icon;
 use crate::drawn_button::drawn_button;
-use crate::io_flow::{MemoryLine, format_bytes};
-use segal_cpui::setting_surface::setting_group;
 use cpui::accesskit::Role;
 use ng::sidebar as words;
 
@@ -67,8 +64,6 @@ pub(super) struct Sidebar {
     pub(super) open: Option<u64>,
     pub(super) unconfirmed: bool,
     offline: bool,
-    memory: Option<(u64, Option<u64>)>,
-    memory_lines: Vec<MemoryLine>,
     rows: Rows,
     pub(super) collapsed: bool,
     pub(super) running: Option<Project>,
@@ -99,6 +94,12 @@ impl Sidebar {
         self.page == Page::Resources
     }
 
+    /// The settings open in place of the resources. A way back leads to the resources' button.
+    pub(super) fn leave_resources_for_settings(&mut self) {
+        self.page = Page::Graph;
+        self.return_resources = true;
+    }
+
     /// Shows the resources in place of the graph.
     pub(super) fn show_resources(&mut self) {
         self.page = Page::Resources;
@@ -120,21 +121,6 @@ pub(super) fn preview_notice(reason: astarot_core::controller::PreviewMemoryRefu
         PreviewMemoryRefusal::Insufficient => words::GPU_INSUFFICIENT,
     };
     tr!(words::PREVIEW_SKIPPED, reason = label.to_string()).to_string()
-}
-
-fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
-    let gib = |n: u64| n as f64 / 1073741824.0;
-    match memory {
-        None => (words::UNAVAILABLE.to_string(), false),
-        Some((used, limit)) => {
-            let over = limit.is_some_and(|max| used > max);
-            let label = match limit {
-                Some(max) => format!("{:.1} / {:.1} GiB", gib(used), gib(max)),
-                _ => format!("{:.1} GiB", gib(used)),
-            };
-            (label, over)
-        }
-    }
 }
 
 /// The side of every icon in the sidebar and in the bottom bar.
@@ -227,11 +213,7 @@ impl NodeGraphViewState {
         left
     }
 
-    pub(crate) fn sidebar_memory(&mut self, memory: Option<(u64, Option<u64>)>, lines: &[MemoryLine], online: bool) {
-        if self.sidebar.memory_lines != lines {
-            self.sidebar.memory_lines = lines.to_vec();
-        }
-        self.sidebar.memory = if online { memory } else { None };
+    pub(crate) fn sidebar_online(&mut self, online: bool) {
         self.sidebar.offline = !online;
     }
 
@@ -962,132 +944,6 @@ impl NodeGraphViewState {
         });
         true
     }
-
-    /// What the GPU memory holds now, and the way to each node of the open workflow.
-    fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
-        use astarot_i18n::keys::cpui::resources as text;
-        let theme = cx.theme;
-        let p = theme.palette;
-        let small = theme.typography.description;
-        setting_group(ui, theme, &text::SECTION_VRAM.to_string(), |ui| {
-            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                let (usage, over) = memory_label(self.sidebar.memory);
-                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                    ui.text(usage)
-                        .mono()
-                        .text_size(theme.typography.display)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if over { p.state_warning } else { p.text });
-                    if let Some((_, limit)) = self.sidebar.memory {
-                        let words = if limit.is_some() { text::USED_OF_LIMIT } else { text::USED };
-                        ui.text(words.to_string()).text_size(small).text_color(p.secondary_text);
-                    }
-                });
-                if let Some((used, Some(limit))) = self.sidebar.memory.filter(|(_, limit)| limit.is_some_and(|limit| limit > 0)) {
-                    ui.canvas(cpui::Sizing::FILL, theme.typography.body).paint(|painter| {
-                        let (w, h) = painter.size();
-                        let part = (used as f64 / limit as f64).clamp(0., 1.) as f32 * w;
-                        painter.rounded(cpui::Rect::new(0., 0., w, h), theme.radii.small, p.track);
-                        painter.rounded(cpui::Rect::new(0., 0., part, h), theme.radii.small, if over { p.state_warning } else { p.primary });
-                    });
-                }
-                if let Some(reason) = self.preview_refusal {
-                    status_readout(ui, theme, ReadoutTone::Warning, &preview_notice(reason));
-                }
-                memory_table(ui, theme, &self.sidebar.memory_lines);
-                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                    // Do not offer a dead link in builds without the resource page.
-                    if let Some(page) = PageId::from_id("resources") {
-                        let label = words::RESOURCE_SETTINGS.to_string();
-                        let open = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
-                        if open.clicked() && !blocked {
-                            self.sidebar.page = Page::Graph;
-                            self.sidebar.return_resources = true;
-                            actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
-                        }
-                    }
-                    if ui.button(words::CATALOG.to_string()).outline().small().clicked() && !blocked {
-                        actions.push(NodeGraphAction::OpenSetting("models.catalog"));
-                    }
-                });
-            });
-        });
-        let project = self.current_project(cx.projects);
-        if !project.unresolved.is_empty() {
-            return;
-        }
-        setting_group(ui, theme, &words::NODE_LINKS.to_string(), |ui| {
-            for node in search::build_node_catalog(&project) {
-                if ui.key(("resource-node", node.id.as_str()), |ui| node_link(ui, theme, &node)).clicked() && !blocked {
-                    self.sidebar.page = Page::Graph;
-                    self.apply_search_action(SearchAction::JumpToNode(node.id), &project, cx.width >= RIGHT_DRAWER_BREAKPOINT);
-                }
-            }
-        });
-    }
-}
-
-/// The measured memory, the estimates and the limits, each on a line of its own.
-fn memory_table(ui: &mut Ui<'_>, theme: &SegalTheme, lines: &[MemoryLine]) {
-    use astarot_i18n::keys::resource_usage::short;
-    if lines.is_empty() {
-        return;
-    }
-    let p = theme.palette;
-    let small = theme.typography.description;
-    let scale = theme.ui_scaling_percent as f32 / 100.;
-    // In a small window the names keep about half of the line.
-    let figure_width = (96. * scale).min(0.25 * ui.available_width()).round();
-    let line = |ui: &mut Ui<'_>, name: &str, figures: [&str; 2], color| {
-        ui.row().w_fill().min_h((26. * scale).round()).gap(theme.spacing.small).items_center().children(|ui| {
-            ui.text(name).w_fill().text_size(theme.typography.readout).text_color(color);
-            for figure in figures {
-                ui.column().w(figure_width).items_end().children(|ui| {
-                    ui.text(figure).mono().text_size(small).text_color(color);
-                });
-            }
-        });
-    };
-    ui.column().w_fill().children(|ui| {
-        line(ui, "", [&short::VRAM.to_string(), &short::RAM.to_string()], p.description_text);
-        for each in lines {
-            let (vram, ram) = (format_bytes(each.vram), format_bytes(each.ram));
-            line(ui, &each.label.to_string(), [&vram, &ram], p.text);
-        }
-    });
-    ui.text(flow_text::UNKNOWN_LOAD.to_string()).w_fill().text_size(small).text_color(p.secondary_text);
-}
-
-/// A line that leads to a node on the canvas: its number, what it is and its name.
-fn node_link(ui: &mut Ui<'_>, theme: &SegalTheme, node: &search::NodeMeta) -> cpui::Response {
-    let p = theme.palette;
-    let scale = theme.ui_scaling_percent as f32 / 100.;
-    let number = format!("{:02}", node.number);
-    let label = format!("{number}  {}", node.title);
-    let height = ui.theme().control_height;
-    let size = theme.typography.body;
-    let face = |painter: &mut cpui::Painter<'_>| {
-        let (w, h) = painter.size();
-        let line = |size: f32| ((h - size * 1.35) * 0.5).round();
-        let (mono, ui_font) = (cpui::Font::mono(theme.typography.description), cpui::Font::ui(size));
-        painter.text(mono, (8. * scale, line(theme.typography.description)), &number, p.description_text);
-        draw_kind_icon(painter, catalog::kind_visual(&node.kind, theme).0, (48. * scale, h * 0.5), p.secondary_text);
-        painter.text(ui_font, (70. * scale, line(size)), &node.title, p.text);
-        let side = 16. * scale;
-        // What the node is set to, at the row's end, where there is room for it.
-        let small = cpui::Font::ui(theme.typography.description);
-        let from = 70. * scale + painter.measure(ui_font, &node.title) + 24. * scale;
-        let to = w - side - 12. * scale;
-        if to - from > 60. * scale {
-            let words = segal_cpui::compact_text::middle_ellipsis(&node.summary, to - from, |text| painter.measure(small, text));
-            let x = to - painter.measure(small, &words);
-            painter.text(small, (x.round(), line(theme.typography.description)), &words, p.description_text);
-        }
-        painter.icon(IconName::ChevronRight, cpui::Rect::new(w - side - 4. * scale, (h - side) * 0.5, side, side), p.description_text);
-    };
-    drawn_button(ui, theme, (cpui::Sizing::FILL, height), face, |ui| {
-        ui.button(&label).ghost().w_fill().aria_label(&label).response()
-    })
 }
 
 /// The second line of a running workflow that has a microphone path. `live` is the number of
@@ -1259,11 +1115,11 @@ mod tests {
         let mut host = Host(NodeGraphView::new(), super::super::tests::sample_projects());
         let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
         let mut target = Offscreen::new(1280., 720., 1.).unwrap();
-        let unknown = memory_label(None).0;
+        let unknown = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
         for (page, refusal, missing, low) in [
             (Page::Graph, None, false, false),
             (Page::Resources, None, true, false),
-            (Page::Graph, Some(Unavailable), true, false),
+            (Page::Graph, Some(Unavailable), false, false),
             (Page::Graph, Some(Insufficient), false, true),
             (Page::Resources, Some(Insufficient), true, true),
             (Page::Graph, None, false, false),
@@ -1278,24 +1134,6 @@ mod tests {
             assert_eq!(has("6.5 GiB"), low);
             if let Some(reason) = refusal { assert!(has(&preview_notice(reason))); }
         }
-    }
-
-    #[test]
-    fn limits_and_missing_measurements_are_distinct_from_measured_zero() {
-        let gib = 1 << 30;
-        assert_ne!(
-            memory_label(None),
-            memory_label(Some((0, None)))
-        );
-        assert_eq!(
-            memory_label(Some((gib, Some(2 * gib)))),
-            ("1.0 / 2.0 GiB".into(), false)
-        );
-        assert_eq!(
-            memory_label(Some((2 * gib, Some(gib)))),
-            ("2.0 / 1.0 GiB".into(), true)
-        );
-        assert!(!memory_label(Some((gib, Some(gib)))).1);
     }
 
     #[test]
@@ -1855,10 +1693,10 @@ mod stop_results {
         let has = |ctx: &Context, key: astarot_i18n::Key| {
             ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or_else(|| n.value()) == Some(&key.to_string()))
         };
-        app.0.sidebar_memory(None, &[], false);
+        app.0.sidebar_online(false);
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, words::UNKNOWN));
-        app.0.sidebar_memory(None, &[], true);
+        app.0.sidebar_online(true);
         let _ = ctx.frame(&mut target, &mut app);
         assert!(!has(&ctx, words::UNKNOWN));
         app.0.sidebar.notifications_open = true;

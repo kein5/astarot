@@ -10,6 +10,7 @@ pub mod node_models;
 pub mod node_settings;
 mod plugin;
 mod rail;
+mod resources;
 pub mod search;
 mod sidebar;
 mod lights;
@@ -358,6 +359,8 @@ pub struct NodeGraphViewState {
     pub settings: NodeSettings,
     /// The models and the memory of the node in the detail panel.
     pub(crate) models: node_models::NodeModels,
+    /// What the Resources screen shows, while it is shown.
+    pub(crate) resources: crate::resources_page::ResourcesSnapshot,
     /// Currently selected node ID (independent of whether the detail drawer is open, so × / Esc
     /// close the panel while keeping selection, whereas empty-space click clears selection).
     pub selected_node: Option<String>,
@@ -408,6 +411,7 @@ impl Default for NodeGraphViewState {
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
             models: node_models::NodeModels::default(),
+            resources: Default::default(),
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
