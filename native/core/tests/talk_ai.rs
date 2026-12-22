@@ -1005,8 +1005,11 @@ fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::th
     let (answer, answers) = mpsc::channel::<&'static str>();
     let server = thread::spawn(move || {
         let stream = listen.accept().unwrap().0;
-        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut socket = tungstenite::accept(stream).unwrap();
+        // Not before the handshake: read with this wait, it fails when the app's request comes
+        // more than 50 ms after the server takes the connection, as it can on a busy machine.
+        socket.get_ref().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         socket
             .send(Message::text(r#"{"type":"session.created","session":{}}"#))
             .unwrap();
