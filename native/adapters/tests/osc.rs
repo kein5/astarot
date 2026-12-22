@@ -848,7 +848,9 @@ impl LoopbackPeer {
         socket.bind(&std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, mdns::MDNS_PORT)).into()).unwrap();
         socket.join_multicast_v4(&mdns::MDNS_GROUP, &Ipv4Addr::LOCALHOST).unwrap();
         let socket: UdpSocket = socket.into();
-        socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        // Not a receive timeout: on Windows, a packet that arrives as a receive times out is lost,
+        // and each announcement comes only once (#1073).
+        socket.set_nonblocking(true).unwrap();
         let (stop, heard, answers, askers) = (
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             Arc::new(Mutex::new(HashMap::<String, Heard>::new())),
@@ -861,7 +863,11 @@ impl LoopbackPeer {
             thread::spawn(move || {
                 let mut buffer = [0u8; 9000];
                 while !stop.load(Ordering::SeqCst) {
-                    let Ok((size, from)) = socket.recv_from(&mut buffer) else { continue };
+                    let Ok((size, from)) = socket.recv_from(&mut buffer) else {
+                        // Nothing yet. What comes meanwhile waits in the socket.
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
                     let Some(message) = mdns::decode(&buffer[..size]) else { continue };
                     if message.is_response() {
                         let mut heard = heard.lock().unwrap();
