@@ -1242,6 +1242,8 @@ def delete_credential(name):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+# The app's copy of a plugin's program, in a folder named by its installation.
+PLUGIN_COPY = "plugins/0123456789abcdef0123456789abcdef"
 # What the app keeps in its folder on Windows (docs/spec/data-and-persistence.md), with the files
 # set aside next to the settings and those an interrupted write leaves.
 APP_DATA = {
@@ -1267,12 +1269,28 @@ APP_DATA = {
     "downloaded_models/model/1/receipt.json": "{}",
     "vc_runtimes/rvc/receipt.json": "{}",
     "weights/whisper/base/model.bin": "weights",
+    "plugins/registry.json": "{}",
+    "plugins/consent.json": "[]",
+    "plugins/config.json.lock": "",
+    "plugins/config.json.0123456789ab.tmp": "{}",
+    f"{PLUGIN_COPY}/plugin.exe": "the app's copy",
+    f"{PLUGIN_COPY}/work/notes/output.txt": "written by the plugin",
 }
 # The user's own files in the folder, which stay: model folders put there for versions before
 # #597, and exported vocabulary files.
 USER_FILES = {
     "translation-models/my-model/model.bin": "the user's model",
     "exports/vocabulary-20260101-000000.txt": "VRChat",
+}
+# What the app wrote in the folder and the uninstaller leaves: the workflows the user made, and the
+# files docs/spec/data-and-persistence.md says it does not remove.
+LEFT_FILES = {
+    "1.astarot-graph.json": '{"id": 1}',
+    "workflow-order.json": '{"schema": 1, "ids": [1]}',
+    "workflow-reserved.json": '{"schema": 1, "ids": [1]}',
+    "graph-view-state.json": '{"schema": 1}',
+    "mic-caption-worker.json": "false",
+    "updates/run-1234-0/ASTAROT_setup.exe": "a fetched update",
 }
 
 
@@ -1300,7 +1318,7 @@ def tree_difference(actual, expected):
 
 
 def add_app_data(directory, store_id):
-    for name, value in {**APP_DATA, **USER_FILES, "secrets.json": secrets_file(store_id)}.items():
+    for name, value in {**APP_DATA, **USER_FILES, **LEFT_FILES, "secrets.json": secrets_file(store_id)}.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value, encoding="utf-8")
@@ -1343,9 +1361,9 @@ def gui_uninstall(directory, delete_app_data):
 
 
 def delete_app_data_scenario(installer, work):
-    """The uninstaller's "Delete the application data" removes everything the app keeps in its
-    folder, and this folder's API keys under both names; the user's own folders and another
-    folder's keys stay. Without it, all of that stays."""
+    """The uninstaller's "Delete the application data" removes the app data in its folder, and this
+    folder's API keys under both names; the user's own folders, LEFT_FILES, what a link in a
+    plugin's folder leads to and another folder's keys stay. Without it, all of that stays."""
     mine, other = secrets.token_hex(8), secrets.token_hex(8)
     keys = [f"{prefix}/{mine}/{entry}" for prefix in CREDENTIAL_PREFIXES
             for entry in ("AUTH_KEYS/DeepL_API", "TRANSLATION_CATALOG/0123456789abcdef")]
@@ -1371,10 +1389,18 @@ def delete_app_data_scenario(installer, work):
         directory = work / "uninstall deletes app data"
         run_install(installer, directory, "new", work / "temp-uninstall-deletes", True)
         add_app_data(directory, mine)
+        # A plugin's program can leave a junction in the folder it runs in.
+        linked = work / "a folder a plugin linked to"
+        linked.mkdir()
+        (linked / "document.txt").write_text("the user's file", encoding="utf-8")
+        link = directory / PLUGIN_COPY / "work" / "link"
+        subprocess.run(f'cmd /c mklink /J "{link}" "{linked}"', check=True)
+        assert (link / "document.txt").is_file(), "The junction does not lead to the folder"
         gui_uninstall(directory, delete_app_data=True)
+        assert (linked / "document.txt").is_file(), "The uninstall went through a link in a plugin's folder"
         kept = after_uninstall(directory)
         user = {}
-        for name, value in USER_FILES.items():
+        for name, value in {**USER_FILES, **LEFT_FILES}.items():
             user[name] = sha256(value.encode()).hexdigest()
             for parent in Path(name).parents:
                 if str(parent) != ".":

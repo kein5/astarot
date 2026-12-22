@@ -2291,6 +2291,40 @@ Function un.DeleteStoredKeys
   ${EndIf}
 FunctionEnd
 
+; Removes the file or folder on the stack with all in it, but nothing that a link in it leads to: a
+; junction or a symbolic link goes itself, and its target stays. RmDir /r takes a link to a folder
+; for a folder and deletes the files at its target.
+Function un.RemoveButNotLinkTargets
+  Exch $0
+  Push $1
+  Push $2
+  System::Call 'kernel32::GetFileAttributes(t r0) i .r1'
+  ${If} $1 <> -1 ; INVALID_FILE_ATTRIBUTES: there is none
+    IntOp $2 $1 & 0x10 ; FILE_ATTRIBUTE_DIRECTORY
+    ${If} $2 = 0
+      Delete "$0"
+    ${Else}
+      IntOp $2 $1 & 0x400 ; FILE_ATTRIBUTE_REPARSE_POINT
+      ${If} $2 = 0
+        FindFirst $1 $2 "$0\*.*"
+        ${DoUntil} $2 == ""
+          ${If} $2 != "."
+          ${AndIf} $2 != ".."
+            Push "$0\$2"
+            Call un.RemoveButNotLinkTargets
+          ${EndIf}
+          FindNext $1 $2
+        ${Loop}
+        FindClose $1
+      ${EndIf}
+      RMDir "$0"
+    ${EndIf}
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
@@ -2370,6 +2404,12 @@ Section Uninstall
     ; The copies of the saved phrases' audio the app made (#1746); the files the user chose stay
     ; where they are.
     RmDir /r "$INSTDIR\saved_phrases"
+    ; The plugins (native/core/src/plugin): their list, what the user allowed each of them
+    ; (consent.json) and the app's copies of the programs, each with the folder it runs in. The
+    ; folders the user registered them from stay where they are. What a program wrote in its
+    ; folder may include a link, so this does not go through links.
+    Push "$INSTDIR\plugins"
+    Call un.RemoveButNotLinkTargets
     ; Logs the Python backend up to 0.5 wrote next to the app.
     Delete "$INSTDIR\process.log"
     Delete "$INSTDIR\error.log"
