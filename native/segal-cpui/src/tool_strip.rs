@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn the_value_fits_its_tool_at_every_scale() {
+    fn the_value_fills_its_tool_and_stays_inside_at_every_scale() {
         for scale in [40, 75, 100, 125, 150, 175, 200] {
             let mut screen = Screen::new(scale, (200., 260.));
             let cell = screen.bounds(NAMES[1]);
@@ -214,11 +214,12 @@ mod tests {
             screen.frames();
             assert_eq!(screen.bounds(NAMES[1]), cell, "{scale}");
             let without = screen.target.snapshot().pixels.clone();
-            let mut ink = with.iter().zip(&without).enumerate()
+            let ink: Vec<_> = with.iter().zip(&without).enumerate()
                 .filter(|(_, (a, b))| a != b)
                 .map(|(at, _)| ((at % 200) as f64, (at / 200) as f64))
-                .peekable();
-            assert!(ink.peek().is_some(), "{scale}: no digits");
+                .collect();
+            let (left, right) = ink.iter().fold((f64::MAX, f64::MIN), |(l, r), (x, _)| (l.min(*x), r.max(*x)));
+            assert!(right - left > (cell.x1 - cell.x0) / 2., "{scale}: {left} to {right} is too small to read");
             for (x, y) in ink {
                 assert!(x >= cell.x0 + 1. && x < cell.x1 - 1. && y > cell.y0 && y < cell.y1, "{scale}: {x} {y} {cell:?}");
             }
