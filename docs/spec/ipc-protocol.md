@@ -2,13 +2,15 @@
 
 [日本語版](#ipcプロトコルuiと中核日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens exchange messages with the core through `native/ui/src/core_link.rs`. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
 
 The LSP specification describes the "Base Protocol" apart from each message. Following it, this document covers only the rules common to all endpoints.
 
 ## Message paths
+
+> **0.8.x only.** The current UI hands requests to the core through `native/ui/src/core_link.rs`.
 
 ```mermaid
 flowchart LR
@@ -178,24 +180,23 @@ When the Linux release build is tested with isolated `XDG_*`, also set `ASTAROT_
 The Linux release build decides the storage location before this check ([Moving the Linux storage location](data-and-persistence.md#moving-the-storage-folders-on-linux)). When it moves the 0.5.x folder, it first checks the single-instance names of other ASTAROT and VRCT-VOX instances, and does not move the folder if one is in use.
 On Linux the check depends on the D-Bus session bus, and where the bus cannot be reached, a second launch cannot be prevented.
 The single-instance name is made from the app ID. From 0.7.0 the app ID is `io.github.kein5.astarot`, so this check does not stop a launch even while a version up to 0.6.x (`io.github.kein5.vrct-vox`) is running.
-The settings location and the behavior of `config.json.lock` do not change. The check and the environment variables for test launches are verified by `tests/devtools/test_single_instance.py`.
+The settings location and the behavior of `config.json.lock` do not change. The unit tests of `native/app/src/single_instance.rs` verify the check.
 
 ```mermaid
 sequenceDiagram
   participant UI as UI (main)
   participant S as Core
   UI->>S: Start the core
-  Note over S: The receiver thread, 3 processing workers and the thread that handles watchdog feeds start first
+  Note over S: The receiver thread and 3 processing workers start first
   S-->>UI: /run/connected_network
   S-->>UI: /run/initialization_progress (1 to 4)
   S-->>UI: /run/enable_ai_models
   S-->>UI: /run/selected_translation_engines and others
   S-->>UI: /run/initialization_complete {"/get/data/…": value, …}
   Note over S: All endpoint locks are released here
-  UI->>S: /run/feed_watchdog (0.8.x Tauri only, every 20 seconds)
 ```
 
-1. The core starts the receiver thread, the processing workers and the thread that handles watchdog feeds, then runs `controller.init()`. Requests that arrive during initialization and have `"status": False` in `mapping` (turning translation or speech recognition on or off, sending messages and so on) are treated as locked.
+1. The core starts the receiver thread and the processing workers, then runs `controller.init()`. Requests that arrive during initialization and have `"status": False` in `mapping` (turning translation or speech recognition on or off, sending messages and so on) are treated as locked.
 2. At the end of initialization, the core sends `/run/initialization_complete`, which combines the results of almost every `/get/data/…` into one. It leaves out 15 of them: `available_releases`, which returns an empty list in CPUI, and `realtime_asr_models`, which also uses the network; `ocr_readiness`, which inspects the screen; `ocr_capture_status`, which shows a running state; `vrchat_osc_presence`; `telemetry_preview`; `tts_engine_voices`; `overlay_font_missing_languages`, which looks up the system fonts; `gpu_memory`, which reads GPU memory; `resource_usage`, which reads what the app uses of the PC; `resource_forecast`, which says what each switch would add to it; `voice_audition_state`; `gpu_check_state`; `steamvr_auto_launch`; and `speech_server_devices`, which starts bundled `speech.cpp` to enumerate GPUs (`INIT_EXCLUDED` in the core's `controller/lifecycle.rs`). CPUI issues neither of the following requests. The 0.8.x Tauri UI requested `realtime_asr_models` after receiving `/run/initialization_complete` and `speech_server_devices` when the Speech Servers settings section opened (the core caches non-unavailable results per process and refreshes them on `{ "refresh": true }`). An item whose value could not be read is `null`.
 3. The UI hands each item of `/run/initialization_complete` to its receiver, sets `IsBackendReady` to true and enables the main screen (until then it shows placeholders that cannot be operated; [Handling during initialization](cross-cutting.md#initialization-offline-use-and-missing-capabilities)). It first checks that each value has the shape its receiver needs: array, object, string, number or boolean. An answer the UI checks wherever it comes (`src-ui/logics/ipc/codecs/`) goes through the same check here, and a read that takes what it asks about may hold the core's refusal, which its receiver passes over. It accepts `null` where it means "not set", as for an API key or a model not yet chosen. If a required value is missing, has the wrong shape or throws an exception while being applied, the UI keeps the safe initial value for that item and moves on to the next item. The initial language values provide display slots for every tab, and language names not yet received use the existing loading display. The UI logs each failed item name and reason once to the console, without the value itself. If anything failed, the existing persistent warning notice says, in the UI language included in the same result, that some settings could not be loaded. At this point the UI fetches the voice, speech server, real-time speech recognition and model download states again itself.
 4. All endpoint locks are released only after `init()` returns.
@@ -227,20 +228,20 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 - A request that hits the lock before initialization (`"status": False`) is held at the head of the same lock and retried every 0.1 seconds. After 300 tries (about 30 seconds) it returns 423. The wait between retries does not occupy a worker either.
 - Start-up checks the translation and speech recognition engines with the keys, URLs and models saved when it began, and starts the WebSocket and OBS servers with their settings, without the locks of those requests. So every request that writes under a service's lock (`/lock/credential/<service>`: saving or deleting a key, saving a URL, choosing a model, checking LM Studio or Ollama) or under `/lock/obs_websocket_lifecycle` waits for initialization in the same way. Otherwise a value saved during start-up would be overwritten by what start-up found with the value before it. Reads keep the wait each had before: most answer during start-up, and those that already waited, such as `/get/data/deepl_auth_key` and PLaMo's key, model list and model, still wait. A read under a server's lock sent after a write that waits, such as the model list of LM Studio after a new URL, answers after that write, because requests of one lock keep their order. If the write, once it runs after start-up, holds the lock for about 20 s, for example while a slow server sends its model list, the read answers 423 without running, as any request whose lock stays busy does (above). Each request counts its own 20 s from when it is the next under the lock, so a read further back starts counting only once the one before it has run or given up, and the wait for start-up does not count. When the write saved the new URL, the read asks the new server. The write saves nothing when it answered 423 after waiting about 30 s for start-up, or when no server at the new URL listed a model. Then the read asks the old server if start-up connected to it, and answers an empty list if there is no connection; for example, start-up does not check a server that is not on this PC while no tab uses it (#457). When `/run/shutdown` stops the core during start-up, the endpoints stay closed after start-up returns, so no request marked to wait for start-up runs on the stopped core. A read that answers during start-up still runs after the stop, as a read sent after the stop does; one queued behind a write that waits, such as the model list above, runs when that write answers 423. A stop that comes while start-up opens the endpoints waits until they are open, and then stops the core as a stop after start-up does. After any stop, the WebSocket server and the OBS page do not start again. A request that turns a server on (`/set/enable/websocket_server`, `/set/enable/obs_browser_source`) and runs after the stop, for example after waiting for start-up, opens no listener: when its server is saved as off, it is refused; when it is saved as on already, it answers that value, as it always does then, without starting it. A start refused this way leaves the saved switches as they were (#2056). A request that turns a server off (`/set/disable/websocket_server`, `/set/disable/obs_browser_source`) saves it as off and answers false after the stop too.
 - The core processes requests in `IMMEDIATE_ENDPOINTS` as soon as they arrive. They skip the queue so that stop requests never wait behind other work in the queue. The [IPC endpoint list](reference/ipc-endpoints.md) marks these requests as "immediate (skips the queue)" in the Notes column.
-- `/run/feed_watchdog` also skips the queue, and a dedicated thread processes it in the order received. Even when all 3 workers are busy with heavy work, the watchdog feed is not delayed, and the watchdog does not stop a core that is running.
 - The receiver thread attaches a generation number to some requests (such as `_voice_generation` on `/run/send_message_box`), so that a request's audio does not play later if a stop happened while the request waited in the queue ([Cross-cutting behavior](cross-cutting.md#stop-and-mute)).
 - `/run/start_realtime_asr` and the main switches that use real-time speech recognition (`/set/enable/transcription_send`, `/set/enable/transcription_receive`) get the `_realtime_generation` at the time of receipt. The generation is kept while the server gets ready, and a request made stale by a stop that arrives later does not start recording. For the main switches, the existing 400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY` (`data: false`, `details.reason: realtime_stale_start`) is returned. A built-in server started by a cancelled request is released unless another start or a running speech recognition uses it.
 - `/set/enable/transcription_send` also gets `_mute_sync_losses`, the number of times VRC mic mute sync has been lost, at the time of receipt. When Mic input runs on classic transcription, a request received before mute sync was lost does not start recording and answers 200 `false`. A request still starting when sync is lost stops what it opened and answers 200 `false`, so the microphone can open for a moment. When sync is lost after the start's last check, the request can still answer 200 `true`. The core then stops the recording and sends `/set/disable/transcription_send` with `false`. The two have no fixed order, so the switch can show on ([Realtime path](realtime-path.md#ordering-assumptions), RO-26). Settings' resume of Mic input (`{"reason": "settings_resume"}`) received after mute sync was lost since Mic input last started starts nothing, with classic transcription and with realtime recognition (RO-27). With classic transcription it answers 200 `false`. On the realtime path it answers 200 with what the main switch shows: `true` while a session runs, such as one the Settings page started, or while a restart on the Device page's choice keeps the switch on, and `false` otherwise. Mic input starts with an ON that turns it on and answers `true`, and, where realtime recognition runs the switches, with a start of the microphone on the Settings page (`/run/start_realtime_asr`). An ON that failed, or that found Mic input on, does not count as a start.
 
 ### Matching language changes
 
+> **0.8.x only.** The current UI matches each change in `native/ui/src/language_settings.rs` (CT-42 in [Contracts](contracts.md)).
+
 Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds (the wait of a request in flight, `inFlightRequests.ts`), it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
-## Watchdog and shutdown
+## Shutdown
 
-- In 0.8.x Tauri, the UI sends `/run/feed_watchdog` every 20 seconds. There is one timer per session: it is cleared when the last controller detaches and restarts on reconnection. If startup completes after unmount and there is no controller, no timer is created. The core stops itself if nothing arrives for 60 seconds (`WATCHDOG_TIMEOUT`, `WATCHDOG_INTERVAL`). If stopping does not finish in 30 seconds, the core records exit code 1 with `finish(1, false)`. This does not kill the OS process. The 0.9.0 CPUI disables the watchdog (`watchdog: None`).
 - In both versions, the close button and Alt+F4 hide the main window when the tray is available. Recording can continue. Use Quit in the tray menu to exit. When the window cannot hide in the tray, the 0.8.x Tauri UI sends `/run/shutdown` once, waits 2 seconds and then destroys the window (`WindowCloseController` in `src-ui/logics/common/useWindow.ts`). Shutdown work that has not finished in 2 seconds does not run to the end, because the core's run is stopped when the app exits (`BackendHost::shutdown`).
-- Closing UI input (`Backend::close_input`) starts the same shutdown immediately unless a stop was already requested. In Tauri the watchdog also handles an unresponsive UI that leaves input open.
+- Closing UI input (`Backend::close_input`) starts the same shutdown immediately unless a stop was already requested. If stopping does not finish in 30 seconds, the core records exit code 1 with `finish(1, false)`. This does not kill the OS process.
 - When the core ends, the UI releases the waits of ordinary atoms, language changes, TTS/RVC, the speech server, real-time ASR and model downloads. Downloads and servers that were running are shown as unavailable, and operations that were waiting are not resent. No polling is sent after the stop.
 - Unless it is a planned exit through `/run/shutdown`, `/run/update_software` or `/run/update_cuda_software`, the existing persistent notice says that the engine has stopped and a restart is needed (`StartPythonController.tsx`). A planned exit also releases the waits. A planned exit is kept per session and per endpoint, and is cleared by a send failure or a response other than 200. A failed update download or verification also clears it and returns the updating screen to its earlier state. A crash after that is reported as usual. A planned exit is not carried over to the next session.
 
@@ -355,13 +356,15 @@ Turning on Talk AI reveals the separate proxy switch under Experimental. Both sw
 
 # IPCプロトコル（UIと中核）（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して中核とやり取りします。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
 
 LSPの仕様書が「Base Protocol」と各メッセージの説明を分けているのにならい、この文書は全エンドポイントに共通する規則だけを書く。
 
 ## 経路
+
+> **0.8.xの記述。** 今のUIは`native/ui/src/core_link.rs`から中核へ要求を渡す。
 
 ```mermaid
 flowchart LR
@@ -531,24 +534,23 @@ Linuxの配布版を隔離した`XDG_*`で試す場合は、`ASTAROT_CONFIG_DIR`
 Linuxの配布版は、この判定の前に保存先を決める（[Linuxの保存先の移動](data-and-persistence.md#linuxの保存先の移動)）。0.5.xのフォルダーを移すときは、ほかのASTAROTとVRCT-VOXの単一起動の名前を先に確かめ、使われていれば移さない。
 Linuxの判定はD-Busのセッションバスに依存し、バスに接続できない環境では二重起動を防げない。
 単一起動の名前はアプリIDから作る。0.7.0からアプリIDが`io.github.kein5.astarot`なので、0.6.xまでの版（`io.github.kein5.vrct-vox`）が動いていても、この判定では止まらない。
-設定の保存先と`config.json.lock`の動作は変えない。判定と試験起動時の環境変数は`tests/devtools/test_single_instance.py`で検証する。
+設定の保存先と`config.json.lock`の動作は変えない。判定は`native/app/src/single_instance.rs`の単体の試験で検証する。
 
 ```mermaid
 sequenceDiagram
   participant UI as UI（main）
   participant S as 中核
   UI->>S: 中核を起動
-  Note over S: 受信スレッド、処理ワーカー3本、監視の知らせを処理するスレッドが先に動き出す
+  Note over S: 受信スレッドと処理ワーカー3本が先に動き出す
   S-->>UI: /run/connected_network
   S-->>UI: /run/initialization_progress（1〜4）
   S-->>UI: /run/enable_ai_models
   S-->>UI: /run/selected_translation_engines ほか
   S-->>UI: /run/initialization_complete {"/get/data/…": 値, …}
   Note over S: ここで全エンドポイントのロックを外す
-  UI->>S: /run/feed_watchdog（0.8.xのTauri版のみ、20秒ごと）
 ```
 
-1. 中核は受信スレッド、処理ワーカー、監視の知らせを処理するスレッドを動かしてから`controller.init()`を実行する。初期化の間に届いた要求のうち、`mapping`で`"status": False`のもの（翻訳・音声認識のオンオフ、メッセージ送信など）はロック中として扱う。
+1. 中核は受信スレッドと処理ワーカーを動かしてから`controller.init()`を実行する。初期化の間に届いた要求のうち、`mapping`で`"status": False`のもの（翻訳・音声認識のオンオフ、メッセージ送信など）はロック中として扱う。
 2. 初期化の最後に、ほぼすべての`/get/data/…`の結果を1つにまとめた`/run/initialization_complete`を送る。CPUIで空の一覧を返す`available_releases`、ネットワークを使う`realtime_asr_models`、画面の調査をする`ocr_readiness`、実行中の状態を示す`ocr_capture_status`、`vrchat_osc_presence`、`telemetry_preview`、`tts_engine_voices`、システムの書体を調べる`overlay_font_missing_languages`、GPUのメモリーを読む`gpu_memory`、アプリが使うPCの量を読む`resource_usage`、スイッチごとに増える量を示す`resource_forecast`、`voice_audition_state`、`gpu_check_state`、`steamvr_auto_launch`、同梱の`speech.cpp`を起動してGPUを列挙する`speech_server_devices`の15個は含めない（中核の`controller/lifecycle.rs`の`INIT_EXCLUDED`）。CPUIでは次の2件を要求しない。0.8.xのTauri版では、`realtime_asr_models`はUIが`/run/initialization_complete`を受けた後に要求し、`speech_server_devices`は音声サーバーの設定画面を開いたときに要求した（中核は`unavailable`以外の結果をプロセス内でキャッシュし、`{ "refresh": true }`で再取得する）。値を取れなかった項目は`null`になる。
 3. UIは`/run/initialization_complete`の各項目を対応する受信先に配り、`IsBackendReady`を真にしてメイン画面の操作を有効にする（それまでは操作できない仮の表示。[初期化中の扱い](cross-cutting.md#初期化中オフライン能力の不足)）。各取得先が必要とする配列・オブジェクト・文字列・数値・真偽値の形を先に確かめる。UIが届くたびに形を確かめる答え（`src-ui/logics/ipc/codecs/`）は、ここでも同じ検査を通る。何を読むかを受け取る読み取りには中核の断りが入っていることがあり、その受信先は読み飛ばす。APIキーや未選択のモデルなど、未設定を表す`null`は受け付ける。必須の値が欠けている、形が違う、または反映時に例外が出た場合は、その項目の安全な初期値を残して後続の項目へ進む。言語の初期値には全タブの表示枠を用意し、取得できていない言語名は既存の読み込み中の表示にする。失敗した項目名と理由を1回ずつコンソールに記録し、値自体は記録しない。失敗があれば、同じ結果に含まれるUIの言語で、一部の設定を読み込めなかったことを既存の消えない警告通知で知らせる。音声・音声サーバー・リアルタイム音声認識・モデル取得の状態は、このときUIから改めて取りに行く。
 4. 全エンドポイントのロックが外れるのは`init()`が戻ったあとである。
@@ -580,20 +582,20 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - 初期化前のロック（`"status": False`）に当たった要求は同じロックの先頭に保持し、0.1秒ごとに再試行する。300回（約30秒）で423を返す。再試行までの待機もワーカーを専有しない。
 - 起動の処理は、始めたときに保存してあったキー、URL、モデルで翻訳と音声認識のエンジンを確かめ、WebSocketとOBSのサーバーをその設定で起動する。どれもそれらの要求のロックを取らない。そのため、サービスのロック（`/lock/credential/<service>`。キーの保存と削除、URLの保存、モデルの選択、LM StudioとOllamaの確認）か`/lock/obs_websocket_lifecycle`で書く要求は、どれも同じように初期化を待つ。待たなければ、起動中に保存した値を、その前の値で起動の処理が確かめた結果が上書きする。読み取りは、それぞれ前からの待ち方のままにする。多くは起動中にも答える。`/get/data/deepl_auth_key`や、PLaMoのキー、モデルの一覧、モデルのように前から待っていたものは、今も待つ。初期化を待つ書き込みのあとに送った、同じサーバーのロックの読み取りは、その書き込みのあとに答える。たとえば、新しいURLのあとに送ったLM Studioのモデルの一覧の読み取りである。同じロックの要求は順番を保つためである。起動のあとで書き込みがロックを約20秒持ち続けると、読み取りは処理されずに423を返す。たとえば、遅いサーバーがモデルの一覧を返し終わらないときである。上のロック待ちの期限のとおりである。20秒は、要求ごとに、そのロックで次に動く番になったときから数える。そのため、うしろの読み取りは、前の読み取りが動くかあきらめたあとで数え始める。起動を待つ間は数えない。書き込みが新しいURLを保存したときは、読み取りは新しいサーバーに尋ねる。書き込みが何も保存しないのは、起動を30秒ほど待って423で答えたときと、新しいURLのサーバーがモデルを1つも返さなかったときである。そのときは、起動の処理が古いサーバーにつないでいれば、読み取りは古いサーバーに尋ねる。接続がなければ、空の一覧を答える。たとえば、このPCにないサーバーは、どのタブも使っていなければ起動の処理が確かめないので、接続がない（#457）。起動の途中で`/run/shutdown`が中核を止めたときは、起動の処理が戻ったあともエンドポイントを開かない。そのため、起動を待つ印の付いた要求が、止まった中核で動くことはない。起動中にも答える読み取りは、停止のあとに送った読み取りと同じく、停止のあとも動く。上のモデルの一覧のように、初期化を待つ書き込みのうしろに並んだ読み取りは、その書き込みが423で答えたときに動く。起動の処理がエンドポイントを開いている途中に届いた停止は、開き終わるまで待ち、そのあとは起動のあとの停止と同じように中核を止める。どの停止のあとも、WebSocketサーバーとOBSのページはもう起動しない。サーバーをオンにする要求（`/set/enable/websocket_server`、`/set/enable/obs_browser_source`）が、起動を待ったあとなどで停止のあとに動いても、待ち受けは開かない。そのサーバーがオフと保存されていれば、要求は断られる。もうオンと保存されていれば、いつもと同じくその値を答え、サーバーは起動しない。このように断られた起動は、保存してあるスイッチを変えない（#2056）。サーバーをオフにする要求（`/set/disable/websocket_server`、`/set/disable/obs_browser_source`）は、停止のあとも、オフと保存してfalseを答える。
 - 中核は`IMMEDIATE_ENDPOINTS`にある要求をキューに入れず、受信時に処理する。停止の要求がほかの重い処理の後ろで待たないようにするためである。[IPCエンドポイント一覧](reference/ipc-endpoints.md#ipcエンドポイント一覧日本語版)の備考欄では、これらの要求に「即時（キューを通らない）」と記す。
-- `/run/feed_watchdog`もキューを通らず、専用のスレッドが受信順に処理する。3本のワーカーが重い処理で埋まっても監視への知らせが遅れず、動いている中核を監視が止めないためである。
 - 受信スレッドは一部の要求に世代番号を付ける（`/run/send_message_box`の`_voice_generation`など）。キューで待つ間に停止操作があった要求の音声を、あとから鳴らさないためである（[横断的な振る舞い](cross-cutting.md#停止とミュート)）。
 - `/run/start_realtime_asr`と、リアルタイム音声認識を使うメインスイッチ（`/set/enable/transcription_send`、`/set/enable/transcription_receive`）には、受信時の`_realtime_generation`を付ける。サーバーの準備中もその世代を保ち、後から届いた停止で古くなった要求は録音を開始しない。メインスイッチでは既存の400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY`（`data: false`、`details.reason: realtime_stale_start`）を返す。取り消された要求が起動した内蔵サーバーは、別の開始処理や動作中の音声認識が使っていなければ解放する。
 - `/set/enable/transcription_send`には、受信時までにVRCマイクミュート同期を失った回数`_mute_sync_losses`も付ける。マイク入力を従来の文字起こしで動かすときは、同期を失う前に受け取った要求は、録音を開始せずに200 `false`を返す。同期を失ったときに開始の途中だった要求は、開いたものを止めて200 `false`を返す。そのため、マイクが一瞬開くことがある。開始が最後に確かめたあとで同期を失ったときは、200 `true`を返すことがある。そのあと中核が録音を止め、`/set/disable/transcription_send`で`false`を送る。この2つの順序は決まっていないので、スイッチがオンに見えることがある（[リアルタイム経路](realtime-path.md#順序の前提)、RO-26）。マイク入力が最後に始まってから同期を失ったあとに受け取った、設定画面の再開（`{"reason": "settings_resume"}`）は、従来の文字起こしでもリアルタイム認識でも、何も始めない（RO-27）。従来の文字起こしでは200 `false`を返す。リアルタイムの経路では、メインのスイッチが示すものを200で返す。設定画面が始めたセッションなどが動いているときや、デバイスのページの選択でやり直していてスイッチがオンのままのときは`true`、それ以外は`false`である。マイク入力が始まるのは、マイク入力をオンにして`true`で答えたオンと、リアルタイム認識がスイッチを動かすときの、設定画面でのマイクの開始（`/run/start_realtime_asr`）である。失敗したオンと、マイク入力がすでにオンだったオンは、始まったことにならない。
 
 ### 言語の変更の対応づけ
 
+> **0.8.xの記述。** 今のUIでは`native/ui/src/language_settings.rs`が変更ごとに対応づける（[契約](contracts.md)のCT-42）。
+
 `selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内（処理中の要求の待ち時間、`inFlightRequests.ts`）に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 
-## 監視と終了
+## 終了
 
-- 0.8.xのTauri版ではUIが起動後20秒ごとに`/run/feed_watchdog`を送る。セッションごとのタイマーは1つで、最後のコントローラーが外れると解除し、再接続時に再開する。アンマウント後に起動が完了しても、コントローラーがなければタイマーを作らない。中核は60秒届かなければ自分を止める（`WATCHDOG_TIMEOUT`、`WATCHDOG_INTERVAL`）。止める処理が30秒で終わらなければ`finish(1, false)`で終了コード1を記録する。OSのプロセスは強制終了しない。0.9.0のCPUI版は監視を無効にする（`watchdog: None`）。
 - どちらの版もトレイが使えるときは、閉じるボタンやAlt+F4でメイン画面を隠す。録音が続くことがある。アプリを終了するにはトレイのメニューで終了を選ぶ。0.8.xのTauri版でトレイに隠せないときは、`/run/shutdown`を1回だけ送り、2秒待ってからウィンドウを破棄する（`src-ui/logics/common/useWindow.ts`の`WindowCloseController`）。2秒で終わらなかった終了処理は、アプリの終了時に中核の実行を止める（`BackendHost::shutdown`）ため、最後まで実行されない。
-- UIの入力を閉じると（`Backend::close_input`）、停止を要求済みの場合を除いて直ちに同じ終了処理に入る。Tauri版では入力が開いたままUIが応答しなくなった場合も監視で検出する。
+- UIの入力を閉じると（`Backend::close_input`）、停止を要求済みの場合を除いて直ちに同じ終了処理に入る。止める処理が30秒で終わらなければ`finish(1, false)`で終了コード1を記録する。OSのプロセスは強制終了しない。
 - 中核が終わると、UIは通常のatom、言語変更、TTS/RVC、音声サーバー、リアルタイムASR、モデル取得の待機を解除する。動作中だったダウンロードやサーバーには利用不可の状態を表示し、待機中だった操作を再送しない。停止後のポーリングは送信しない。
 - `/run/shutdown`、`/run/update_software`、`/run/update_cuda_software`による予定された終了でない限り、処理部分が停止したので再起動が要ることを既存の消えない通知で知らせる（`StartPythonController.tsx`）。予定された終了でも待機は解除する。終了予定はセッションごと、エンドポイントごとに保持し、送信失敗や200以外の応答で解除する。更新のダウンロード・検証失敗も解除の対象で、更新中の画面も戻す。その後のクラッシュは通常どおり通知する。終了予定は次のセッションへ持ち越さない。
 

@@ -271,11 +271,6 @@ impl DeviceManager {
         self.publish(identify(lists, &context));
     }
 
-    /// Invalidate slot identities after a topology event.
-    pub fn invalidate_device_incarnations(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
-    }
-
     /// The handler a backend's notification registration calls.
     pub fn topology_handler(&self) -> Arc<dyn Fn(Topology) + Send + Sync> {
         let generation = self.generation.clone();
@@ -366,21 +361,6 @@ impl DeviceManager {
         }
     }
 
-    /// Refresh now and report the microphone lists and default.
-    pub fn force_update_and_set_mic_devices(&self) {
-        self.update();
-        self.run(self.callbacks().host_list, "host_list_callback_failed");
-        self.run(self.callbacks().mic_device_list, "mic_list_callback_failed");
-        self.run_default_mic();
-    }
-
-    /// Refresh now and report the speaker list and default.
-    pub fn force_update_and_set_speaker_devices(&self) {
-        self.update();
-        self.run(self.callbacks().speaker_device_list, "speaker_list_callback_failed");
-        self.run_default_speaker();
-    }
-
     /// The body of the monitoring thread.
     pub fn monitoring(&self) {
         self.monitoring_with(&RealClock);
@@ -452,11 +432,6 @@ impl DeviceManager {
                 self.reporter.log("DeviceManager: monitoring stop timed out; restart deferred until the worker exits");
             }
         }
-    }
-
-    pub fn start_monitoring(self: &Arc<Self>) {
-        let mut lifecycle = lock(&self.lifecycle);
-        self.start_monitoring_locked(&mut lifecycle);
     }
 
     pub fn stop_monitoring(&self) {
@@ -609,14 +584,6 @@ impl DeviceManager {
     /// Simulate the tracker reporting an endpoint (for hosts that run their own).
     pub fn report_active_speaker_endpoint(&self, endpoint: TrackedEndpoint) {
         self.on_active_speaker_endpoint_changed(endpoint);
-    }
-
-    pub fn stop_event(&self) -> &Event {
-        &self.stop
-    }
-
-    pub fn notify_event(&self) -> &Event {
-        &self.notify
     }
 }
 

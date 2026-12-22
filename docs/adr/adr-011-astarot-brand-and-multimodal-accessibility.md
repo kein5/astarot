@@ -3,7 +3,7 @@ date: 2026-11-16
 status: accepted
 era: python-sidecar
 validity: current
-validity_note: 12 節は追記案（レビュー待ち）として書かれたままで、採否の記録はない。
+validity_note: 12節は採用（0.5.0で実施、2026-12-23に記録）。5節の表と9節のうち、12節と違うところは12節が優先する。
 implementation_status: partial
 implementation_checked: 2026-12-03
 implementation_note: アプリの表示名は ASTAROT に移した（distribution/product.json の productName）。識別子の移行（P2）は ADR-014 で決め、0.6.0 から順に移している（残りは ADR-014 の注記）。0.7.0 からアプリ ID は io.github.kein5.astarot、実行ファイル名は astarot になった（distribution/product.json の identifier と mainBinaryName）。
@@ -24,6 +24,8 @@ Related: `PRODUCT.md`, `DESIGN.md`, `AGENTS.md`, `docs/brand/README.md`, `docs/i
 > **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 > **Status note** (2026-12-07): The Status line above reflects the state on 2026-11-16. Display migration (P1) across the app, repository (`kein5/astarot` from 0.5.0), documents and user guide is complete, and identifier migration (P2) was decided in [ADR-014](adr-014-internal-identifier-migration.md) and rolled out across 0.6.0–0.8.0 ([Names and identifiers](../internals/project-rename.md)). Routine integration moved from `develop` to `main` under [ADR-020](adr-020-trunk-based-development.md).
+
+> **Status note** (2026-12-23): Section 12 is adopted. It was written as a proposed addition and never marked, but 0.5.0 carried it out: the display name, the documents, the site and the repository name moved together. The table in section 5 and section 9 keep their wording of 2026-11-16; where they differ from section 12, section 12 applies.
 
 ## 1. Background and purpose
 
@@ -211,6 +213,8 @@ Related: `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、`docs/brand/README.md`、`do
 > **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 > **状態の注記**（2026-12-07）：上の Status 行は 2026-11-16 時点の記録である。表示の移行（P1）はアプリ・リポジトリ（0.5.0 から `kein5/astarot`）・文書・利用者ガイドとも完了し、識別子の移行（P2）は [ADR-014](adr-014-internal-identifier-migration.md) で定めて 0.6.0〜0.8.0 で順次進めた（[名称と識別子](../internals/project-rename.md)）。また通常開発の本線は [ADR-020](adr-020-trunk-based-development.md) により `develop` から `main` へ移った。
+
+> **状態の注記**（2026-12-23）：12節は採用とする。追記案として書かれたまま採否を記していなかったが、0.5.0で表示名、文書、サイト、リポジトリ名をまとめて移し、この節のとおりに実施した。5節の表と9節は2026-11-16の文のまま残す。12節と違うところは12節が優先する。
 
 ## 1. 背景と目的
 

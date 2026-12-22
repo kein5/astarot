@@ -25,7 +25,7 @@ Follow the steps in this order.
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
 6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
-7. Updating the support matrix and the verification records (stable releases and patches)
+7. Updating the support matrix and the verification records (stable releases and patches), and the user guide (stable releases)
 8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
 ## 1. The release branch
@@ -56,7 +56,7 @@ When creating a new `release/X.Y`, push it to `origin` first; after that, bring 
   5. Open a pull request into `release/X.Y` (`gh pr create --base release/X.Y`). In its description, write the changes it includes, what you checked and what needs a decision.
   6. Merge the pull request into `release/X.Y` with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 
-For a stable release, run the full mutation testing (the list of the main Rust crates) before merging the release pull request into `release/X.Y`, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
+For a stable release, run the full mutation testing (the list in "When to run mutation testing" in `docs/development.md`, until #550 settles new targets from `native/ui` and `native/core`) before merging the release pull request into `release/X.Y`, and comment the results on the issue that keeps the record (for now, #550). The commands are in the same section. Do not run it for a beta.
 
 If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
@@ -131,6 +131,8 @@ After publishing a stable release or a hotfix version, update the user-facing su
 4. Open a pull request into `main`. The site is published from `main`, so merge it after the version is published.
 
 For a beta, do not change the tables. When you check a beta on a real PC, add it only to the real-PC records in the evidence list.
+
+The rest of the user guide (`site/`) follows a stable release too. Merge its changes after the version is published. The steps, and the site work to do for 0.10.0 (removing the beta marks, moving the steps for 0.8.0 to a page for old versions, and merging the site pull requests that waited), are in "Update the user guide after publishing" in `release-candidates.md`.
 
 ## 8. Post-release cleanup
 

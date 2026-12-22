@@ -35,7 +35,7 @@ pub const DEFAULT_LINUX_UI_FONTS: &[&str] = &[
 /// Default Japanese UI font stack on macOS.
 pub const DEFAULT_MACOS_UI_FONTS: &[&str] = &["Hiragino Sans", "YuGothic"];
 
-/// Monospace stack matching `src-ui/views/app/_index_css/variables.css`, with `Consolas`
+/// Monospace stack of 0.8.x (`src-ui/views/app/_index_css/variables.css` in v0.8.0), with `Consolas`
 /// first so Windows resolves `consola.ttf` directly without scanning the Fonts directory.
 pub const DEFAULT_MONO_FONTS: &[&str] = &[
     "Consolas",

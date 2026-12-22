@@ -1,4 +1,5 @@
-//! Ports of `tests/voice/test_audio_router.py` and `tests/voice/test_monitor_output.py`.
+//! Ported from the Python backend's `tests/voice/test_audio_router.py` and
+//! `tests/voice/test_monitor_output.py` (v0.5.2).
 
 use crate::code::Code;
 use std::sync::atomic::{AtomicBool, Ordering};

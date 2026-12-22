@@ -5,7 +5,7 @@
 This record draws on the evidence map provided on 2026-10-27 and on the primary sources below.
 The table at the top records the state at the time of the initial survey. Later, models for development were downloaded with the user's approval, and the external Seed worker was implemented. Keep these apart from permission to distribute, and see each PoC report and the additions below.
 
-On 2026-10-31, `v0.1.0-beta.1` (a prerelease) was published. The Linux release packages (tar.gz and AppImage) bundled the executable of the pinned speech.cpp 0.10.0 and its notices. The Windows build did not bundle them at that time (they were added on 2026-11-07; see below). The LGPL and GPL components in the release packages are listed in [NOTICE](../../NOTICE.md#lgpl-and-gpl-components-in-vrct-vox-builds). Each section below is a dated record, and words such as "unpublished" and "next step" describe the state at the time it was written.
+On 2026-10-31, `v0.1.0-beta.1` (a prerelease) was published. The Linux release packages (tar.gz and AppImage) bundled the executable of the pinned speech.cpp 0.10.0 and its notices. The Windows build did not bundle them at that time (they were added on 2026-11-07; see below). The LGPL and GPL components in the release packages are listed in [NOTICE](../../NOTICE.md#lgpl-and-gpl-components-in-vrct-vox-builds). Each section below is a dated record, and words such as "unpublished" and "next step" describe the state at the time it was written. The reference for the licenses of the models the app can download is the table [Downloadable models](../../NOTICE.md#downloadable-models) in NOTICE. This register keeps the reviews behind it.
 
 | Item | Evidence checked | Handling this time |
 |---|---|---|
@@ -264,11 +264,11 @@ The core's feature flag `onnx-translation` has been on by default since 2026-11-
 
 The core (`native/core`) now uses `native/ocr-runtime`, and the following external crates were added to `vrct-vox`: `caseless` (MIT), `libloading` 0.9.1 (ISC), `ort` and `ort-sys` (MIT OR Apache-2.0), and `ndarray`, `matrixmultiply`, `num-complex`, `num-integer`, `rawpointer`, `unicode-bidi` and `unicode-normalization` (either MIT or Apache-2.0). `tools/rust_licenses.py` was run on both Windows and Linux and confirmed that all of them have license texts in their published packages. `ndarray` and some of the others were already used by `astarot-rvc-worker`.
 
-`native/ocr-runtime` is VRCT-VOX code that rewrites the processing of OpenCV 4.10.0 (Apache-2.0), RapidOCR 3.9.2 (Apache-2.0) and Clipper 6.4.2, which pyclipper bundles (Boost Software License 1.0), so that the results match. No source files were copied. The notices are in [NOTICE](../../NOTICE.md#rust-crates-in-vrct-vox-builds). ONNX Runtime is not statically linked into the app; it is loaded at run time (item 13 of the decisions needed in [core-integration.md](core-integration.md)). Which ONNX Runtime to distribute, and from where, is undecided. The OpenVR client library is undecided as well (item 16 of the same section).
+`native/ocr-runtime` is VRCT-VOX code that rewrites the processing of OpenCV 4.10.0 (Apache-2.0), RapidOCR 3.9.2 (Apache-2.0) and Clipper 6.4.2, which pyclipper bundles (Boost Software License 1.0), so that the results match. No source files were copied. The notices are in [NOTICE](../../NOTICE.md#rust-crates-in-astarot-builds). ONNX Runtime is not statically linked into the app; it is loaded at run time (item 13 of the decisions needed in [core-integration.md](core-integration.md)). Which ONNX Runtime to distribute, and from where, is undecided. The OpenVR client library is undecided as well (item 16 of the same section).
 
 ## Dependencies added when speech recognition moved into the core (2026-11-16, #278)
 
-The core now uses `native/transcription` (speech recognition). It is a crate in the repository and is treated as VRCT-VOX code. The external crates it uses (`tungstenite`, `serde_json`, `libc`) and the HTTP client of `native/translation` were all versions already in `src-tauri/Cargo.lock`, so no new external crate was added to the app's lock file. Cutting out utterances by volume rewrites the processing of SpeechRecognition 3.10.4 (BSD-3-Clause), and `rms` and `ratecv` rewrite CPython's `audioop` (PSF-2.0), so that the results are the same. No source files were copied. The notices are in [NOTICE](../../NOTICE.md#rust-crates-in-vrct-vox-builds). Google speech recognition (sent with SpeechRecognition's default key) was not moved (the entry on Google web speech recognition among the decisions already made in [core-integration.md](core-integration.md)). The core does not use the Silero VAD model (item 20 of the same section).
+The core now uses `native/transcription` (speech recognition). It is a crate in the repository and is treated as VRCT-VOX code. The external crates it uses (`tungstenite`, `serde_json`, `libc`) and the HTTP client of `native/translation` were all versions already in `src-tauri/Cargo.lock`, so no new external crate was added to the app's lock file. Cutting out utterances by volume rewrites the processing of SpeechRecognition 3.10.4 (BSD-3-Clause), and `rms` and `ratecv` rewrite CPython's `audioop` (PSF-2.0), so that the results are the same. No source files were copied. The notices are in [NOTICE](../../NOTICE.md#rust-crates-in-astarot-builds). Google speech recognition (sent with SpeechRecognition's default key) was not moved (the entry on Google web speech recognition among the decisions already made in [core-integration.md](core-integration.md)). The core does not use the Silero VAD model (item 20 of the same section).
 
 The cloud traffic of speech recognition now goes through a proxy (2026-11-19, item 15 (4) in core-integration.md). To read the Windows Internet settings, `native/translation` uses `Win32_System_Registry` of `windows-sys` 0.61.2 (MIT OR Apache-2.0) on Windows only. This version was already in `src-tauri/Cargo.lock`, so no new external crate was added to the app's lock file. The Base64 for proxy authentication was written in-house.
 
@@ -355,7 +355,7 @@ From 0.5.0, there is one Linux release package (tar.gz, AppImage, deb, rpm) per 
 
 Local Whisper (faster-whisper) was removed in #288, and downloading the Whisper weights (the CTranslate2 conversions by Systran, Zoont and deepdml based on OpenAI's MIT models) stopped with it. Weights downloaded by earlier versions are not read, and users can delete them under Settings → Speech recognition (ASR). The providers stay listed in [NOTICE](../../NOTICE.md#whisper-weights-from-earlier-versions). faster-whisper was removed from the dependencies (`pyproject.toml`, `uv.lock`; PyAV went with it), and `onnxruntime`, which voice activity detection (the bundled Silero VAD) and OCR use, became a direct dependency. No dependency needs PyAV any more, but the stand-in module in `packaging/pyinstaller-stubs/av` and the rejection of PyAV and x264/x265 by the distribution policy stay as a defense (the stand-in module was removed together with the PyInstaller steps in 0.5.0). CTranslate2 and its extra CUDA dependencies stay, because local translation uses them.
 
-For CTranslate2 translation, M2M100 and its tokenizer files are MIT, and NLLB and its tokenizer files are CC-BY-NC-4.0 (non-commercial). The [list in NOTICE](../../NOTICE.md#downloadable-ctranslate2-translation-weights) is the reference. Non-commercial models are not made the default.
+For CTranslate2 translation, M2M100 and its tokenizer files are MIT, and NLLB and its tokenizer files are CC-BY-NC-4.0 (non-commercial). The [list in NOTICE](../../NOTICE.md#downloadable-models) is the reference. Non-commercial models are not made the default.
 
 Downloading a built-in model, including a selected NLLB and the tokenizer in the same set, requires explicit consent to the model and to the pinned list. Downloads at startup are limited to versions with a record of that consent. The tokenizer uses the pinned files in the CTranslate2 conversion repository, and their size and SHA-256 are verified. They are counted in the total size on the confirmation screen, and a change of download source requires consent to the manifest again. The license conditions do not change. This addition does not claim permission to distribute or that integrity verification is complete. For details of the download screen and the migration, see [model downloads](model-downloads.md#built-in-ctranslate2-and-tokenizer-files).
 
@@ -892,7 +892,7 @@ VOICEVOX CORE runs in the app's own worker, `astarot-voicevox-worker` (`native/v
 | Credit | The exact credit of the chosen character below the voice choice, the terms and credits on the consent screens, the attribution in "About ASTAROT" (`AboutVrct.tsx`), and `NOTICE.md`. Near the voice choice, a hint to put the credit in the VRChat profile or a similar place (decision ★4 (a) of 2026-11-29) |
 | Not used | VOICEVOX ENGINE and the VOICEVOX editor (LGPL v3 or a separate license): no LGPL obligation arises. The CUDA build of `voicevox_onnxruntime` and NVIDIA's libraries. `DirectML.dll` is the operating system's and is not downloaded |
 | Handling | Not in the app's release packages: `voicevox_onnxruntime` and the VVMs are proprietary, and the SignPath Foundation's conditions do not allow proprietary components in a signed package. The distribution check refuses `.vvm` files and VOICEVOX CORE's libraries (`tools/distribution_policy.py`). The Microsoft Store version leaves out in-app VOICEVOX until its handling is decided |
-| Updates | When a version changes, check the size, the SHA-256 and the diff of `TERMS.txt` and of the characters' terms, then update the catalog, `NOTICE.md` and this register together (ADR-019, Decision, item 8). The terms pages of the four characters of `0.vvm` were read on 2026-11-29, the others on 2026-12-03 (the page of 青山龍星 was under maintenance that day and was read in its copy of 2026-10-08 on the Internet Archive) |
+| Updates | When a version changes, check the size, the SHA-256 and the diff of `TERMS.txt` and of the characters' terms, then update the catalog, `NOTICE.md` and this register together (ADR-019, Decision, item 8). The terms pages of the four characters of `0.vvm` were read on 2026-11-29, the others on 2026-12-03 (the page of 青山龍星 was under maintenance that day and was read in its copy of 2026-10-08 on the Internet Archive). It was still down on 2026-12-23, so the app and `NOTICE.md` link that copy until the site is back |
 
 ## Reference data for chat reading's tests (2026-12-02)
 
@@ -980,6 +980,14 @@ PR #2220 removed the Tauri and React desktop UI, including the avatar window tha
 
 The desktop executable renders a local VRM in a child process with Bevy 0.20.0, bevy_vrm 0.5.0 and bevy_shader_mtoon 0.5.0 (MIT or Apache-2.0). It ships no model. The [license register](../../licenses/rust/supplements.json) records the upstream sources for crates whose packages omit the texts. For constgebra 0.1.4 we chose Apache-2.0 from the two licenses in its manifest. [NOTICE](../../NOTICE.md) includes the Zlib notice from the source of bevy_mikktspace 1.0.0.
 
+## Dependencies of the 0.8.x app tests removed (2026-12-22)
+
+Maintenance of 0.8.x ended, and the tests that drove its Tauri app were deleted. Three Python packages that only those tests used left `uv.lock` with them. They were development dependencies and never entered the packages, so the packages and NOTICE do not change.
+
+- The `voice-ui-test` group of `pyproject.toml`: `playwright` 1.65.3 (Apache-2.0) and its dependency `greenlet` 3.5.6 (MIT AND PSF-2.0).
+- `python-osc` 1.10.3 (Unlicense) in the `voice-test` group.
+- The list of packages that `doctor` in `tools/dev.py` checks no longer names `python-osc`.
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -987,7 +995,7 @@ The desktop executable renders a local VRM in a child process with Bevy 0.20.0, 
 2026-10-27に提供されたevidence mapと以下の一次資料を参照。
 この冒頭表は初期調査時点の記録。後日、ユーザー承認済みの開発用モデル取得とSeed外部worker実装を行った。配布許可とは区別し、各PoC報告と下記追記を参照。
 
-2026-10-31に`v0.1.0-beta.1`（プレリリース）を公開した。Linux配布物（tar.gz・AppImage）には固定speech.cpp 0.10.0の実行ファイルと通知を同梱した。Windows版にはこの時点で同梱していない（2026-11-07に同梱を追加。下記参照）。配布物のLGPL/GPL部品は[NOTICE](../../NOTICE.md#lgpl-and-gpl-components-in-vrct-vox-builds)に記載。以下の各節は日付ごとの記録で、「未公開」「次工程」などはその時点の状態を表す。
+2026-10-31に`v0.1.0-beta.1`（プレリリース）を公開した。Linux配布物（tar.gz・AppImage）には固定speech.cpp 0.10.0の実行ファイルと通知を同梱した。Windows版にはこの時点で同梱していない（2026-11-07に同梱を追加。下記参照）。配布物のLGPL/GPL部品は[NOTICE](../../NOTICE.md#lgpl-and-gpl-components-in-vrct-vox-builds)に記載。以下の各節は日付ごとの記録で、「未公開」「次工程」などはその時点の状態を表す。アプリが取得できるモデルのライセンスの正本は、NOTICEの表[Downloadable models](../../NOTICE.md#downloadable-models)である。この台帳には、そのもとになった審査を残す。
 
 | 対象 | 確認した根拠 | 今回の扱い |
 |---|---|---|
@@ -1245,11 +1253,11 @@ NOTICEに「RVC base models」の節を足して、出所を示した。
 
 中核（`native/core`）が`native/ocr-runtime`を使うようになり、`vrct-vox`に次の外部のクレートが加わった。`caseless`（MIT）、`libloading` 0.9.1（ISC）、`ort`と`ort-sys`（MIT OR Apache-2.0）、`ndarray`、`matrixmultiply`、`num-complex`、`num-integer`、`rawpointer`、`unicode-bidi`、`unicode-normalization`（MITとApache-2.0のいずれか）。`tools/rust_licenses.py`をWindowsとLinuxの両方で実行し、どれも公開パッケージにライセンス文があることを確かめた。`ndarray`などは`astarot-rvc-worker`がすでに使っていたもの。
 
-`native/ocr-runtime`はVRCT-VOXのコードで、OpenCV 4.10.0（Apache-2.0）、RapidOCR 3.9.2（Apache-2.0）、pyclipperが同梱するClipper 6.4.2（Boost Software License 1.0）の処理を、結果が一致するように書き直したもの。ソースファイルの複写はない。表示は[NOTICE](../../NOTICE.md#rust-crates-in-vrct-vox-builds)に書いた。ONNX Runtimeはアプリに静的にリンクせず、実行時に読み込む（[core-integration.md](core-integration.md)の「判断が要ること」の13）。どのONNX Runtimeをどこから配るかは未決。OpenVRのクライアントライブラリも同じく未決（同じ節の16）。
+`native/ocr-runtime`はVRCT-VOXのコードで、OpenCV 4.10.0（Apache-2.0）、RapidOCR 3.9.2（Apache-2.0）、pyclipperが同梱するClipper 6.4.2（Boost Software License 1.0）の処理を、結果が一致するように書き直したもの。ソースファイルの複写はない。表示は[NOTICE](../../NOTICE.md#rust-crates-in-astarot-builds)に書いた。ONNX Runtimeはアプリに静的にリンクせず、実行時に読み込む（[core-integration.md](core-integration.md)の「判断が要ること」の13）。どのONNX Runtimeをどこから配るかは未決。OpenVRのクライアントライブラリも同じく未決（同じ節の16）。
 
 ## 音声認識を中核に入れたときの依存（2026-11-16、#278）
 
-中核が`native/transcription`（音声認識）を使うようになった。リポジトリ内のクレートで、VRCT-VOXのコードとして扱う。使う外部のクレート（`tungstenite`、`serde_json`、`libc`）と`native/translation`のHTTPクライアントは、どれもすでに`src-tauri/Cargo.lock`にあった版で、アプリのロックファイルに新しい外部のクレートは増えていない。音量による発話の切り出しはSpeechRecognition 3.10.4（BSD-3-Clause）の処理を、`rms`と`ratecv`はCPythonの`audioop`（PSF-2.0）を、結果が同じになるように書き直したもの。ソースファイルの複写はない。表示は[NOTICE](../../NOTICE.md#rust-crates-in-vrct-vox-builds)に書いた。Googleの音声認識（SpeechRecognitionの既定のキーで送るもの）は移していない（[core-integration.md](core-integration.md)の「決まったこと」の「Google の Web 音声認識」）。Silero VADのモデルは中核では使わない（同じ節の20）。
+中核が`native/transcription`（音声認識）を使うようになった。リポジトリ内のクレートで、VRCT-VOXのコードとして扱う。使う外部のクレート（`tungstenite`、`serde_json`、`libc`）と`native/translation`のHTTPクライアントは、どれもすでに`src-tauri/Cargo.lock`にあった版で、アプリのロックファイルに新しい外部のクレートは増えていない。音量による発話の切り出しはSpeechRecognition 3.10.4（BSD-3-Clause）の処理を、`rms`と`ratecv`はCPythonの`audioop`（PSF-2.0）を、結果が同じになるように書き直したもの。ソースファイルの複写はない。表示は[NOTICE](../../NOTICE.md#rust-crates-in-astarot-builds)に書いた。Googleの音声認識（SpeechRecognitionの既定のキーで送るもの）は移していない（[core-integration.md](core-integration.md)の「決まったこと」の「Google の Web 音声認識」）。Silero VADのモデルは中核では使わない（同じ節の20）。
 
 音声認識のクラウドの通信がプロキシを使うようになった（2026-11-19、core-integration.md の 15 の (4)）。Windows のインターネットの設定を読むため、`native/translation`が Windows でだけ`windows-sys` 0.61.2（MIT OR Apache-2.0）の`Win32_System_Registry`を使う。この版はすでに`src-tauri/Cargo.lock`にあり、アプリのロックファイルに新しい外部のクレートは増えていない。プロキシの認証の Base64 は自前で書いた。
 
@@ -1336,7 +1344,7 @@ miniaudioの二重ライセンス、静的GCCランタイムのGPLv3＋Runtime L
 
 ローカルの Whisper（faster-whisper）は #288 で削除し、Whisper の重み（OpenAIのMITモデルを元にしたSystran・Zoont・deepdmlのCTranslate2変換版）の取得もやめた。以前の版が取得した重みは読まず、設定の「音声認識（ASR）」から利用者が削除できる。提供元は[NOTICE](../../NOTICE.md#whisper-weights-from-earlier-versions)に残す。faster-whisperは依存から外し（`pyproject.toml`、`uv.lock`。PyAVも一緒に外れた）、発話区間の検出（同梱のSilero VAD）とOCRが使う`onnxruntime`を直接の依存にした。PyAVを必要とする依存はなくなったが、`packaging/pyinstaller-stubs/av`の代用モジュールと配布ポリシーによるPyAV・x264/x265の拒否は、防御として残す（代用モジュールは0.5.0でPyInstallerの工程と一緒に削除した）。CTranslate2と、そのCUDA用の追加依存は、ローカルの翻訳が使うので残す。
 
-CTranslate2翻訳はM2M100とその文章分割ファイルがMIT、NLLBとその文章分割ファイルがCC-BY-NC-4.0（非商用）。[NOTICEの一覧](../../NOTICE.md#downloadable-ctranslate2-translation-weights)を正本とする。非商用モデルは既定にしない。
+CTranslate2翻訳はM2M100とその文章分割ファイルがMIT、NLLBとその文章分割ファイルがCC-BY-NC-4.0（非商用）。[NOTICEの一覧](../../NOTICE.md#downloadable-models)を正本とする。非商用モデルは既定にしない。
 
 内蔵モデルの取得は、選択済みのNLLBや同じ一式に含まれるtokenizerも含め、モデルと固定した一覧への明示的な同意を必要とする。起動時の取得は、その同意の記録がある版だけに限る。tokenizerはCTranslate2変換リポジトリ内の固定済みファイルを使い、容量・SHA-256を検証する。確認画面の合計容量に含め、取得元の変更によりmanifestの再同意が必要になる。ライセンスの条件は変えない。この追記で配布許可や完全性の検証完了を主張しない。取得画面と移行の詳細は[モデル取得](model-downloads.md#内蔵ctranslate2と文章分割ファイル)を参照する。
 
@@ -1873,7 +1881,7 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 | クレジット | 声の選択のすぐ下に選んだ人物の正確なクレジット、取得の同意の画面に規約とクレジット、「ASTAROTについて」（`AboutVrct.tsx`）に帰属の文、`NOTICE.md`。声の選択の近くに、VRChatのプロフィールなどにクレジットを書く案内（2026-11-29の判断★4 (a)） |
 | 使わないもの | VOICEVOX ENGINEとVOICEVOXのエディター（LGPL v3か別のライセンス）。LGPLの義務は生じない。`voicevox_onnxruntime`のCUDA版とNVIDIAのライブラリ。`DirectML.dll`はOSのものを使い、取得しない |
 | 扱い | アプリの配布物には入らない。`voicevox_onnxruntime`とVVMは独自の部品で、SignPath Foundationの条件は、署名するパッケージに独自の部品を入れることを認めない。配布物の検査は`.vvm`とVOICEVOX COREのライブラリを止める（`tools/distribution_policy.py`）。Microsoft Store版は、扱いが決まるまでアプリ内のVOICEVOXを外す |
-| 更新 | 版が変わったら、大きさ、SHA-256、`TERMS.txt`と人物の規約の差分を確かめ、カタログ、`NOTICE.md`、この台帳を一緒に直す（ADR-019、Decision、項目8）。`0.vvm`の4人の規約のページは2026-11-29に、ほかは2026-12-03に読んだ（青山龍星のページはその日は保守中で、Internet Archiveにある2026-10-08の写しで読んだ） |
+| 更新 | 版が変わったら、大きさ、SHA-256、`TERMS.txt`と人物の規約の差分を確かめ、カタログ、`NOTICE.md`、この台帳を一緒に直す（ADR-019、Decision、項目8）。`0.vvm`の4人の規約のページは2026-11-29に、ほかは2026-12-03に読んだ（青山龍星のページはその日は保守中で、Internet Archiveにある2026-10-08の写しで読んだ）。2026-12-23にもまだ保守中なので、サイトが戻るまで、アプリと`NOTICE.md`はその写しにリンクする |
 
 ## チャットの読み取りの試験の参照データ（2026-12-02）
 
@@ -1960,3 +1968,11 @@ PR #2220でTauriとReactのデスクトップ画面を削除しました。three
 ## CPUI版のAIの姿（2026-12-15）
 
 デスクトップアプリは子プロセスで手元のVRMを描画します。Bevy 0.20.0、bevy_vrm 0.5.0、bevy_shader_mtoon 0.5.0を使います（MITまたはApache-2.0）。モデルは同梱しません。クレートにライセンス本文がない場合は[台帳](../../licenses/rust/supplements.json)に本文の入手先を記録しました。constgebra 0.1.4はマニフェストに記載された2つのライセンスからApache-2.0を選びました。bevy_mikktspace 1.0.0のソースにあるZlibの表示は[NOTICE](../../NOTICE.md)に収録しました。
+
+## 0.8.xのアプリの試験の依存を外した（2026-12-22）
+
+0.8.xの保守が終わり、Tauri版のアプリを操作する試験を消した。その試験だけが使っていたPythonのパッケージ3つも`uv.lock`から外れた。開発の試験の依存で、配布物には入っていないので、配布物とNOTICEは変わらない。
+
+- `pyproject.toml`の`voice-ui-test`のグループ：`playwright` 1.65.3（Apache-2.0）と、その依存の`greenlet` 3.5.6（MIT AND PSF-2.0）。
+- `voice-test`のグループの`python-osc` 1.10.3（Unlicense）。
+- `tools/dev.py`の`doctor`が確かめるパッケージの一覧からも、`python-osc`を外した。

@@ -374,8 +374,8 @@ mod tests {
         assert!(!echoes_vocabulary("VRChat、VRC、インスタンス", &[]));
     }
 
-    // The option shapes speech.cpp 0.10.0 lists for Qwen3-ASR-0.6B and Haas-ja v1.0
-    // (`tests/voice/test_realtime_language.py`).
+    // The option shapes speech.cpp 0.10.0 lists for Qwen3-ASR-0.6B and Haas-ja v1.0, ported from
+    // the Python backend's `tests/voice/test_realtime_language.py` (v0.5.2).
     fn qwen_language() -> Value {
         json!({ "name": "language", "type": "string", "required": false, "steers": true, "default": "auto", "choices": ["de", "en", "ja", "zh"] })
     }

@@ -60,47 +60,12 @@
       },
       "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style). This crate is under Apache-2.0 alone (its Cargo.toml), so the MIT text is left out."
     },
-    "alloc-stdlib-0.3.0": {
-      "license": "BSD-3-Clause",
-      "files": {
-        "LICENSE": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from (.cargo_vcs_info.json)."
-    },
     "cookie-factory-0.3.3": {
       "license": "MIT",
       "files": {
         "LICENSE": "https://github.com/rust-bakery/cookie-factory/blob/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt"
       },
       "note": "The repository keeps its license under LICENSES/ (REUSE) at the commit the package was published from (.cargo_vcs_info.json); the README links it. Used by libspa on Linux."
-    },
-    "dlopen2-0.8.2": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from."
-    },
-    "dlopen2_derive-0.4.3": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from."
-    },
-    "drm-fourcc-2.2.0": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/danielzfranklin/drm-fourcc-rs/blob/bb1b81f184650e1418e1dce512e34071675206d7/LICENSE"
-      },
-      "note": "The repository had no license file at the commit the package was published from (7b9f80060ffd4b35cd236437e65a17fb517d163c); the MIT text above was added later (\"Add license text\", 2023-07-23) and names no holder. Cargo.toml names the author, Daniel Franklin. Used by smithay-client-toolkit on Linux."
-    },
-    "dwrote-0.11.5": {
-      "license": "MPL-2.0",
-      "files": {
-        "LICENSE": "https://www.mozilla.org/media/MPL/2.0/index.txt"
-      },
-      "note": "The repository has no license file at the published commit (5bbe910f7156213cdbaca4e1addfe85ea8b421ef); its source files carry the MPL-2.0 header. The text is Mozilla's canonical MPL-2.0. Source: https://crates.io/crates/dwrote/0.11.5"
     },
     "fluent-langneg-0.13.1": {
       "license": "Apache-2.0 OR MIT",
@@ -118,64 +83,12 @@
       },
       "note": "The intl_pluralrules/ folder of the repository at the commit the package was published from (.cargo_vcs_info.json); the published package leaves the files out."
     },
-    "libappindicator-sys-0.9.0": {
-      "license": "Apache-2.0 OR MIT",
-      "files": {
-        "LICENSE-APACHE": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-APACHE",
-        "LICENSE-MIT": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT"
-      },
-      "note": "Repository root at the commit the package was published from (the package names no repository; libappindicator 0.9.0 does)."
-    },
-    "pathfinder_geometry-0.5.1": {
-      "license": "MIT/Apache-2.0",
-      "files": {
-        "LICENSE-APACHE": "https://github.com/servo/pathfinder/blob/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-APACHE",
-        "LICENSE-MIT": "https://github.com/servo/pathfinder/blob/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-MIT"
-      },
-      "note": "The commit the package names (a5e98fac00f433fe2ff4b2135383d82491b8bfc5) is not in servo/pathfinder; these are the same project's files at the commit pathfinder_simd 0.5.6 was published from."
-    },
-    "pathfinder_simd-0.5.6": {
-      "license": "MIT OR Apache-2.0",
-      "files": {
-        "LICENSE-APACHE": "https://github.com/servo/pathfinder/blob/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-APACHE",
-        "LICENSE-MIT": "https://github.com/servo/pathfinder/blob/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-MIT"
-      },
-      "note": "Repository root at the commit the package was published from."
-    },
-    "selectors-0.38.0": {
-      "license": "MPL-2.0",
-      "files": {
-        "LICENSE": "https://www.mozilla.org/media/MPL/2.0/index.txt"
-      },
-      "note": "servo/stylo has no license file at the published commit (572ecba2d1600e7c3d490586692a209faf703baa); its source files carry the MPL-2.0 header. The text is Mozilla's canonical MPL-2.0. Source: https://crates.io/crates/selectors/0.38.0"
-    },
     "sudachi-0.6.11": {
       "license": "Apache-2.0",
       "files": {
         "LICENSE": "https://github.com/WorksApplications/sudachi.rs/blob/90fd6068c80c2fc3b63e0dbab0e341475bad4d8f/LICENSE"
       },
       "note": "Not on crates.io: a git dependency on the tag v0.6.11 (the commit above). The license file sits at the repository root, outside the sudachi/ package folder; the repository has no NOTICE file. The package embeds the repository's resources/ (sudachi.json, char.def, unk.def, rewrite.def) under the same license."
-    },
-    "webview2-com-0.39.1": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from."
-    },
-    "webview2-com-macros-0.8.1": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/wravery/webview2-rs/blob/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from."
-    },
-    "webview2-com-sys-0.39.1": {
-      "license": "MIT",
-      "files": {
-        "LICENSE": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
-      },
-      "note": "Repository root at the commit the package was published from."
     },
     "trimasel-conversion-0.1.0": {
       "license": "MIT",

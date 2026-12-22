@@ -4,15 +4,33 @@ Each section names what you need and the main steps. The full steps are on the l
 
 [How voice and text flow](./how-it-works) shows how voice and text move through the app, which makes the rest easier to follow.
 
+> **0.9.0** There is no main screen. The control panel, which you open from the ASTAROT menu in the system tray, has the switches, language settings and message box under the same names. Sections without a version note also apply to 0.9.0.
+>
+> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
+
 <PageToc />
 
-## Adjust the graph
+## Adjust the graph (beta)
+
+> **Beta** The graph is in 0.10.0-beta.2. It is not in 0.9.0. The buttons in the lower right corner come in a version after 0.10.0-beta.2. In 0.10.0-beta.2, use the slider in the bottom bar to zoom and the reset button to return to 100%.
 
 Right-click a workflow or focus its name and press Shift+F10 to open its actions. To zoom, use the + and − buttons in the lower right corner of the graph. The number between them is the current zoom. Press it to return to 100%. "Fit all nodes in view" below them shows the whole graph. The last two buttons choose whether the mouse wheel zooms or pans, and turn the flow animation on or off. Open the bell to search recent notifications and stop results. The app keeps up to 32 history entries in memory until you quit. Press Esc to return to the bell.
 
 Drag the right edge of a node to change its width. Press Esc to cancel. With the node focused, press Shift+Left or Shift+Right to resize it or Shift+Down to reset its width. Hover over an abbreviated name or focus it to read the full name.
 
+Press the arrow to the left of a node's name to open its main settings on the card, such as the device of the microphone, the language preset of a translation or the pitch of the voice changer. Press the arrow again to close them. Each node opens separately, and the zoom stays as it is. Where the text is too small to read, hold the pointer over a field to see its name and value. Press Enter or leave the field to set a name you typed, or press Esc to discard it.
+
+The panel that opens when you press a node has the same settings, and both places show the same value. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node, so two nodes of the same kind can hold different values. Until you change one, the node uses the value in **Common settings**, and a translation uses the language preset of the workflow. To go back to it, press **Use Common settings** or **Use workflow's preset** in the panel. A change takes effect once you save the workflow and apply it. Changing one of these in the default workflow makes a copy of the workflow and changes the copy.
+
+The microphone, typed chat, listening and chat reading each have their own translation, so you can translate your voice with one language preset and the other person's with another. Speech recognition listens for the languages of the same preset. The languages of each preset are the ones you had when you made the workflow.
+
+Of the other kinds, only one node runs at a time. If several are on, ASTAROT uses the settings of the connected node you placed first, and the others show which node that is. If you connect several translations to one input, it uses the first one you placed that leads to an output.
+
+The translation switch belongs to the workflow. To change it in the default workflow, duplicate it first.
+
 ## Send translated text to the VRChat chatbox
+
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for steps 2 and 3.
 
 <Needs>You need: VRChat's OSC, and a translation model or API</Needs>
 
@@ -24,6 +42,8 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 
 ## Send what you say as text
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3. First-run setup no longer downloads models, so do step 1 in Settings.
+
 <Needs>You need: a speech recognition (ASR) model</Needs>
 
 1. Under Settings → "Speech recognition (ASR)", download a recognition model. [First-run setup](./first-setup) can download it too.
@@ -33,6 +53,8 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
 ## See the other players' voices as captions
+
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, turn on "Listening" on the control panel. There is no conversation log, so use a caption overlay from step 3 to read the captions.
 
 <Needs>You need: a speech recognition (ASR) model, and SteamVR to see them in VR</Needs>
 
@@ -44,6 +66,8 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription) 
 
 ## Read and translate the other players' chatbox
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
+
 <Needs>You need: the chat reading (OCR) models</Needs>
 
 1. Under Settings → "Chat reading (OCR)", download the recognition models.
@@ -53,6 +77,8 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription) 
 See [Chat reading (OCR)](../features/chat-reading).
 
 ## Say your translated text aloud
+
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 4. First-run setup no longer downloads models, so do step 1 in Settings.
 
 <Needs>You need: a text to speech (TTS) model and a virtual microphone</Needs>
 
@@ -65,6 +91,8 @@ See [Text to speech (TTS)](../features/tts), [Windows audio route](./windows-aud
 
 ## Change your voice for others to hear
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
+
 <Needs>You need: the RVC runtime and a model, and a virtual microphone</Needs>
 
 1. Under Settings → "Voice changer (RVC)", download the runtime and a model, or point to files you have.
@@ -74,6 +102,8 @@ See [Text to speech (TTS)](../features/tts), [Windows audio route](./windows-aud
 See [Voice changer (RVC)](../features/voice-conversion).
 
 ## Say the translation of your words in your changed voice
+
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
 
 <Needs>You need: both text to speech (TTS) and the voice changer (RVC) set up</Needs>
 
@@ -101,11 +131,19 @@ See [Use your own models](./custom-models).
 
 ## Check where your voice and text go right now
 
+> **0.8.0** These steps show the graph on the main screen. In 0.9.0 and later, open "Inputs and outputs" on the control panel. It lists the outputs and times without a graph.
+
 Press "Inputs and outputs" in the bar at the top of the main screen. A graph shows where your voice and chat go, with how long each step took.
 
 See [Inputs and outputs](../features/io-flow).
 
 ## Stop speech or voice at once
+
+> **0.9.0** "Stop speech" and "Mute" are at the top of the control panel and the settings window. In 0.8.0, they are at the top of the main screen.
+
+### Stop from the workflow editor (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no workflow editor.
 
 In the workflow editor, "Stop all" also cancels downloads and disconnects services. External servers keep running. You can assign a hotkey to "Stop all". It has no shortcut by default.
 

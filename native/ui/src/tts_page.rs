@@ -381,20 +381,12 @@ impl TtsPage {
         }
         self.writes.poll(link);
         if self.writes.take_ended("tts.voice") || self.writes.refusal("tts.voice").is_some() {
-            self.voice_refusal = self.writes.refusal_code("tts.voice")
-                .and_then(|code| errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]))
-                .filter(|key| key.variables().is_empty()).map(|key| key.to_string())
-                .or_else(|| self.writes.refusal("tts.voice").map(str::to_owned));
+            self.voice_refusal = voice_refusal(&self.writes);
         }
         if let Some(reply) = self.devices.poll(link) {
             match reply.outcome {
                 Ok(answer) => {
-                    let listed = answer.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let pairs: Vec<(String, String)> = listed
-                        .iter()
-                        .filter_map(|device| Some((device.get("id")?.as_str()?.to_owned(), device.get("label").and_then(Value::as_str).unwrap_or_default().to_owned())))
-                        .collect();
-                    self.device_list = Some(pairs);
+                    self.device_list = Some(output_list(&answer));
                     self.device_error = answer.get("error").and_then(Value::as_str).filter(|code| !code.is_empty()).map(|code| voice_code_words(code));
                 }
                 Err(error) => {
@@ -1597,12 +1589,21 @@ pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
 }
 
 /// The engine that reads Japanese: speech.cpp when none is saved.
-fn engine_of(voice: &Value) -> String {
+pub(crate) fn engine_of(voice: &Value) -> String {
     voice.get("japanese_engine").and_then(Value::as_str).filter(|engine| !engine.is_empty()).unwrap_or(SPEECHCPP).to_owned()
 }
 
+/// The output devices of an answer of `/get/data/voice_output_devices`, as (id, label).
+pub(crate) fn output_list(answer: &Value) -> Vec<(String, String)> {
+    let listed = answer.get("devices").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    listed
+        .iter()
+        .filter_map(|device| Some((device.get("id")?.as_str()?.to_owned(), device.get("label").and_then(Value::as_str).unwrap_or_default().to_owned())))
+        .collect()
+}
+
 /// The choices of a device: none first, then the devices, and a saved one that is not listed.
-fn device_options(devices: &[(String, String)], saved: &str, none: Key) -> Vec<(String, String)> {
+pub(crate) fn device_options(devices: &[(String, String)], saved: &str, none: Key) -> Vec<(String, String)> {
     let mut options = vec![(String::new(), none.to_string())];
     options.extend(devices.iter().map(|(id, label)| (id.clone(), if label.is_empty() { id.clone() } else { label.clone() })));
     if !saved.is_empty() && !devices.iter().any(|(id, _)| id == saved) {
@@ -1621,6 +1622,14 @@ fn server_state_words(state: Option<&str>) -> Key {
         Some("failed") => speech_servers::STATE_FAILED,
         _ => speech_servers::STATE_UNKNOWN,
     }
+}
+
+/// Why the core refused the last change of the speech settings, until the next one.
+pub(crate) fn voice_refusal(writes: &Writes) -> Option<String> {
+    writes.refusal_code("tts.voice")
+        .and_then(|code| errors::error_key(code, ErrorContext::Voice, &["voice_setup_errors"]))
+        .filter(|key| key.variables().is_empty()).map(|key| key.to_string())
+        .or_else(|| writes.refusal("tts.voice").map(str::to_owned))
 }
 
 /// Why the core refused a change of the speech settings, in the words of its code: the voice's

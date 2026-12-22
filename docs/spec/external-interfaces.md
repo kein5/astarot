@@ -2,7 +2,7 @@
 
 [日本語版](#外部インターフェース日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
@@ -119,7 +119,7 @@ The limits are set by constants in `native/adapters/src/websocket.rs`. Conversat
 | Target | Limit and behavior |
 |---|---|
 | One message | 256 KiB in UTF-8 (`MAX_OUTGOING_MESSAGE_SIZE`). A larger send is refused at intake with `SendError::TooLarge` |
-| All pending sends | 128 messages (`MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`MAX_PENDING_BYTES`). This includes queued messages and the one message being delivered. `send()` and `broadcast()` share the same budget. When it is full, `SendError::QueueFull` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
+| All pending sends | 128 messages (`MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`MAX_PENDING_BYTES`). This includes queued messages and the one message being delivered. When it is full, `SendError::QueueFull` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
 | Send buffer per connection | 1 MiB (`MAX_CLIENT_BUFFER_BYTES`). A connection that would go over the limit with the next message plus a 14-byte allowance for the frame header has its transport aborted before the write, which disconnects it. Compression is off. A client that keeps reading normally receives every accepted message, in order |
 | Keepalive | A ping every 20 seconds (`PING_INTERVAL`). 20 seconds from the start of sending the ping until the pong arrives (`PING_TIMEOUT`), including the time spent waiting for the send buffer to drain; on timeout, the transport is aborted. The app does not wait for a close frame to finish sending |
 | Number of connections | Up to 32 connections that are still opening, before the TLS and WebSocket opening steps and the token check (`MAX_OPENING_CONNECTIONS`). A connection beyond that is accepted and closed at once. Up to 64 connected clients (`MAX_CLIENTS`). A client beyond that is closed with 1013 (try again later) |
@@ -230,6 +230,8 @@ The bundled ONNX Runtime (chat reading, local translation and the voice conversi
 - Tests: `tests/voice/test_onnx_runtime_telemetry.py` checks the places that create environments and the first statement of each executable's `main`.
 
 ### WebView2 network traffic
+
+> **0.8.x only.** The current app draws its own screens and has no WebView.
 
 The WebView2 Runtime, which draws the screens on Windows, communicates with Microsoft independently of the app's screens. The app's consent setting does not stop it.
 
@@ -375,6 +377,8 @@ Japanese text to speech can also use an engine that the user installed and start
 
 ### App windows
 
+> **0.8.x only.** The current main window is in [Workflows](workflows.md). `native/ui/src/settings.rs` opens the other windows of the current version.
+
 | Label | Entry point | Content |
 |---|---|---|
 | `main` | `src-ui/index.html` | The main screen. Closing it puts the app away in the tray where a tray icon is shown, and quits it elsewhere |
@@ -388,6 +392,8 @@ The settings screen has its own window since #1236. The settings button, the lin
 On Windows, WebView2 creates every window with the same launch arguments (`main` in `src-tauri/tauri.conf.json` and `BROWSER_ARGS` in `src-tauri/src/lib.rs`; a test confirms they are the same). All windows share one WebView2 environment that the app creates ([WebView2 network traffic](#webview2-network-traffic)). `msSmartScreenProtection` is removed from Tauri's default `--disable-features`, so SmartScreen works as it does by default (second security audit SEC-03). The features that stop rendering hidden windows (`CalculateNativeWinOcclusion` and stopping rendering in the background) are disabled, because the VR panel is placed off screen and captured. Traffic to Microsoft that has nothing to do with the screens is reduced with `--disable-background-networking` ([WebView2 network traffic](#webview2-network-traffic)).
 
 ### Webview Content Security Policy (CSP)
+
+> **0.8.x only.** The current app has no WebView, so it has no CSP. The rule against remote fonts is CT-41 in [Contracts](contracts.md).
 
 `app.security.csp` in `src-tauri/tauri.conf.json` applies to the distributed HTML of all five windows above. It uses the directive map format from `node_modules/@tauri-apps/cli/config.schema.json` of Tauri CLI 2.12.4 (Tauri 2.12.5 on the Rust side). It allows resources that the browser engine loads; it does not replace Rust networking (or Python networking up to 0.4) or Tauri capabilities.
 
@@ -414,6 +420,8 @@ Only `devCsp` allows the inline script for Vite's React Refresh, the styles for 
 The static checks are in `src-ui/logics/common/contentSecurityPolicy.test.ts`. They check the configuration, dangerous calls and resource loads in the source, and the CSS hashes of the dependencies. If `dist/` exists, they also confirm that the generated JS has no eval, Wasm or Worker, that the generated CSS and HTML refer only to bundled resources, and that the CSS inside the generated JS has the same hashes. Without `dist/`, only the checks of the generated output are skipped, so also run the test on its own after a Vite build. The static checks do not prove the data flow of arbitrary dynamic URLs or the behavior of the webview implementation. Run [CSP verification in a distribution build](https://github.com/kein5/astarot/blob/24c0f2a1a577655115b1660f3467e58bf420b2f9/docs/readme_build.md#checking-the-csp-in-a-release-build) separately.
 
 ### Tauri commands
+
+> **0.8.x only.** The current UI and the core run in one process, and the UI calls the core through `native/ui/src/core_link.rs`. What VR can ask for is CT-31 in [Contracts](contracts.md).
 
 | Command | Windows that can call it | What it does |
 |---|---|---|
@@ -444,6 +452,8 @@ The Quick Chat context holds `ready`, `language`, `enter_to_send`, `clear_on_sen
 `main` relays requests from the VR panel (security audit SEC-02). It relays only the operations listed in `VR_PANEL_RELAY_PATHS` (`src-ui/logics/common/vrPanelWire.ts`) as ones the VR panel actually sends, and does not relay unlisted operations, new endpoints included. The list covers the VR panel's own windows and control bar, the 4 launcher switches, the language window and the settings that the VR settings window changes (devices and thresholds; the selection of translation, speech recognition and chat reading; the choice of AI translation model; the seconds and maximum word count that split speech recognition; the VRChat chatbox switch; message conversion; VR captions; display language and font). Quitting and updating the app, opening files, downloading models or runtimes, authentication keys and tokens, endpoints (URLs, the hosts and ports of WebSocket, OBS and OSC, certificates), audio settings, and enabling telemetry and consenting to it are not listed. `main` adds `"origin": "vr_panel"` to the requests it relays, and the backend checks them against the same list (`vr_panel_endpoints` in `native/core/src/dispatch.rs`). A request that is not on the list is not interpreted, and 403 with `vr_panel_request_refused` is returned. A request without `origin` is `main`'s own, and any `origin` other than `vr_panel` is refused. A test confirms that the 3 lists are the same. Only the `main` window has permission to emit events (`src-tauri/capabilities`). The VR panel only has permission to listen to events; it passes its 5 events, such as `vr-panel-stdout`, to `vr_panel_send`, and Rust sends them to `main` ([Events between windows](#events-between-windows)). The state mirrored to the VR panel contains no authentication keys or tokens either ([State mirrored to the VR panel](#state-mirrored-to-the-vr-panel)). The token that restores window sharing (`ocr_portal_restore_token`) is also excluded from relaying and mirroring.
 
 ### Events between windows
+
+> **0.8.x only.** The windows of the current version share their state inside one process and send no events to each other.
 
 | Event | Direction | Content |
 |---|---|---|
@@ -487,7 +497,9 @@ On Wayland, Talk AI asks the ScreenCast portal for one window (`types=2`) or one
 
 The app passes the PipeWire connection to `astarot-screen-capture` on standard input. When the portal returns `pipewire-serial`, the helper takes it as a fifth argument and targets that serial. Otherwise it uses the node ID. Each share has a private directory (0700) for its own `talk-screen` file. Stopping during selection closes the pending request. When sharing ends, the app stops the helper, removes the directory and closes the session.
 
-The following describes chat reading in the former Tauri host. The CPUI chat reader still has no portal chooser.
+For chat reading, no window can be shared: a native Wayland window, such as VRChat inside gamescope, cannot be read, and "Capture target" offers no window picker. VRChat under Proton's default settings runs on XWayland and is found by name. This is a known limitation from 0.9.0, and it was decided on 2026-12-23 that 0.10.0 does not have to remove it.
+
+**0.8.x only.** The rest of this section describes chat reading in the Tauri version.
 
 For chat reading, the app receives the video of one window that the user chose ([UC-05](use-cases.md)). `screencast_start` is called only in 2 cases. One is when the user presses the button on the settings page. The other is when the user turns chat reading on, no readable window is found by name, and the desktop remembers a window shared before ("Retrying the share when turned on" in UC-05). It is not called at startup.
 
@@ -519,6 +531,8 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 
 ### Permissions
 
+> **0.8.x only.** The current app has no Tauri capabilities.
+
 `src-tauri/capabilities/` allows `main` and `settings` to operate windows, use shortcuts and open allowed sites (`vrct_capability.json`). The file, HTTP and program launch (shell) plugins are not in the app. Rust checks the window that calls the backend's commands: only `main` can call `backend_start` and `backend_kill`, and `main` and `settings` can call `backend_write` ([IPC protocol](ipc-protocol.md#startup-and-initialization)). `quick_chat` is allowed only to receive events and to set its own size, and for commands, Rust checks the name of the calling window.
 
 Only `main` and `settings` can open URLs in the browser (the settings pages' links open from the settings window since #1236), and only the URLs listed in `opener:allow-open-url` in `vrct_capability.json` (second security audit SEC-02). Permissions that apply to the same window add up, so no file contains a broad permission such as `opener:default`. The list names the destinations of the links the app shows: the user documentation, this repository, the pages of the original VRCT, the pages for creating API keys, Hugging Face model cards and license texts. A URL whose path contains `..`, a percent-encoded `.` or `\`, or one that contains `@`, is refused. Matching uses globs, and on Windows `\` and `/` count as the same character. Tests confirm that every URL written in the UI, and every source and license link the download catalog passes (`native/ops/src/downloads/catalog.rs`; up to 0.4, the Python catalog), is in the list (`src-ui/logics/common/openerScope.test.ts`, `src-tauri/src/opener_scope_tests.rs`). When you add a new link, add it to the list too.
@@ -538,7 +552,7 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 
 # 外部インターフェース（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
 
@@ -655,7 +669,7 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 | 対象 | 上限・動作 |
 |---|---|
 | 1メッセージ | UTF-8で256 KiB（`MAX_OUTGOING_MESSAGE_SIZE`）。超える送信は受付時に`SendError::TooLarge`で拒否する |
-| 送信受付全体 | 128件（`MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`MAX_PENDING_BYTES`）。送信キュー内のメッセージ、配信中の1件を含む。`send()`と`broadcast()`は同じ枠を使う。満杯なら待たずに`SendError::QueueFull`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
+| 送信受付全体 | 128件（`MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`MAX_PENDING_BYTES`）。送信キュー内のメッセージ、配信中の1件を含む。満杯なら待たずに`SendError::QueueFull`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
 | 接続ごとの送信バッファ | 1 MiB（`MAX_CLIENT_BUFFER_BYTES`）。次のメッセージとフレームヘッダーの余裕14バイトを加えて上限を超える接続は、書き込む前にtransportをabortして切断する。圧縮は無効。正常に読み続けるクライアントには、受け付けたメッセージを順番にすべて送る |
 | 生存確認 | 20秒ごとにping（`PING_INTERVAL`）。ping送信開始からpong受信まで20秒（`PING_TIMEOUT`）。送信バッファが空くのを待つ時間も含め、時間切れならtransportをabortする。closeフレームの送信完了は待たない |
 | 接続の数 | 開いている途中（TLSとWebSocketの開始の手順、トークンの確認の前）の接続は32まで（`MAX_OPENING_CONNECTIONS`）。超えた接続は受け付けてすぐ閉じる。接続済みのクライアントは64まで（`MAX_CLIENTS`）。超えたクライアントは1013（try again later）で閉じる |
@@ -766,6 +780,8 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 - 試験：`tests/voice/test_onnx_runtime_telemetry.py`が、環境を作る箇所と各実行ファイルの`main`の最初の文を確かめる。
 
 ### WebView2の通信
+
+> **0.8.xの記述。** 今のアプリは画面を自分で描き、WebViewを使わない。
 
 Windowsの画面を描くWebView2 Runtimeは、アプリの画面とは別にMicrosoftへ通信する。アプリの同意の設定では止まらない。
 
@@ -911,6 +927,8 @@ TTSのスイッチをオフにしたときは、そのスイッチが起動し�
 
 ### ウィンドウ
 
+> **0.8.xの記述。** 今のメインウィンドウは[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)にある。今の版のほかのウィンドウは`native/ui/src/settings.rs`が開く。
+
 | ラベル | 入口 | 内容 |
 |---|---|---|
 | `main` | `src-ui/index.html` | メイン画面。閉じると、トレイのアイコンが出ているときはトレイにしまい、そうでなければアプリが終わる |
@@ -924,6 +942,8 @@ TTSのスイッチをオフにしたときは、そのスイッチが起動し�
 WindowsのWebView2は、全ウィンドウを同じ起動引数で作る（`src-tauri/tauri.conf.json`の`main`と、`src-tauri/src/lib.rs`の`BROWSER_ARGS`。同じであることはテストで確かめる）。全ウィンドウはアプリが作った1つのWebView2の環境を共有する（[WebView2の通信](#webview2の通信)）。Tauri既定の`--disable-features`から`msSmartScreenProtection`を外し、SmartScreenを既定どおり動かす（第2回セキュリティ監査 SEC-03）。隠れたウィンドウの描画を止める機能（`CalculateNativeWinOcclusion`と、背景での描画の停止）は無効にする。VRパネルを画面の外に置いて撮影するためである。画面と関係なくMicrosoftへ出る通信は`--disable-background-networking`で減らす（[WebView2の通信](#webview2の通信)）。
 
 ### WebviewのContent Security Policy（CSP）
+
+> **0.8.xの記述。** 今のアプリはWebViewを使わないので、CSPもない。リモートのフォントを使わない決まりは[契約](contracts.md)のCT-41である。
 
 `src-tauri/tauri.conf.json`の`app.security.csp`を、上記5ウィンドウの配布用HTMLに共通で適用する。Tauri CLI 2.12.4の`node_modules/@tauri-apps/cli/config.schema.json`にあるdirective map形式を使う（Rust側はTauri 2.12.5）。ブラウザーから読み込む資源の許可であり、Rustの通信（0.4まではPythonの通信も）やTauri capabilityの代わりではない。
 
@@ -950,6 +970,8 @@ WindowsのWebView2は、全ウィンドウを同じ起動引数で作る（`src-
 静的検査は`src-ui/logics/common/contentSecurityPolicy.test.ts`にある。設定、ソースの危険な呼び出しと資源の読み込み、依存のCSSハッシュを検査する。`dist/`があれば、生成JSにeval/Wasm/Workerがないこと、生成CSS/HTMLが同梱資源だけを参照すること、生成JS内のCSSも同じハッシュになることを追加で確かめる。`dist/`がない場合は生成物の検査だけをスキップするため、Viteビルド後にも単独で実行する。静的検査は任意の動的URLのデータフローやWebview実装の挙動までは証明しない。[配布ビルドでのCSP検証](https://github.com/kein5/astarot/blob/24c0f2a1a577655115b1660f3467e58bf420b2f9/docs/readme_build.md#配布ビルドでのcsp検証)を別途実行する。
 
 ### Tauriのコマンド
+
+> **0.8.xの記述。** 今のUIは中核と同じプロセスで動き、`native/ui/src/core_link.rs`から中核を呼ぶ。VRから要求できる範囲は[契約](contracts.md)のCT-31である。
 
 | コマンド | 呼べるウィンドウ | 働き |
 |---|---|---|
@@ -980,6 +1002,8 @@ Quick Chatのコンテキストは、`ready`、`language`、`enter_to_send`、`c
 VRパネルの要求は`main`が中継する（セキュリティ監査 SEC-02）。中継するのは、VRパネルが実際に送る操作として`VR_PANEL_RELAY_PATHS`（`src-ui/logics/common/vrPanelWire.ts`）に載せたものだけで、載っていない操作は新しいエンドポイントも含めて中継しない。載せているのは、VRパネル自身の窓と操作バー、ランチャーの4つのスイッチ、言語の窓、VRの設定の窓が変える設定（デバイスとしきい値、翻訳・音声認識・チャット読み取りの選択、AI翻訳のモデルの選択、音声認識の区切りの秒数と最大語数、VRChatのチャットボックスのスイッチ、メッセージの変換、VRの字幕、表示言語とフォント）である。アプリの終了と更新、ファイルを開く操作、モデルや実行環境の取得、認証キーとトークン、接続先（URL、WebSocket・OBS・OSCのホストとポート、証明書）、音声の設定、テレメトリの有効化と同意は載せない。`main`は中継する要求に`"origin": "vr_panel"`を付け、バックエンドも同じ一覧（`native/core/src/dispatch.rs`の`vr_panel_endpoints`）で確かめる。一覧にない要求は解釈せず、403と`vr_panel_request_refused`を返す。`origin`のない要求は`main`自身のもので、`vr_panel`以外の`origin`は拒否する。3つの一覧が同じことは試験で確かめる。イベントを送る権限を持つのは`main`のウィンドウだけである（`src-tauri/capabilities`）。VRパネルが持つのはイベントを聞く権限だけで、`vr-panel-stdout`などの5つのイベントは`vr_panel_send`に渡し、Rustが`main`へ送る（[ウィンドウ間の連携](#ウィンドウ間の連携)）。VRパネルへ写す状態にも、認証キーとトークンは入れない（[VRパネルへ写す状態](#vrパネルへ写す状態)）。ウィンドウの共有を戻すトークン（`ocr_portal_restore_token`）も、中継と写しの対象から外す。
 
 ### ウィンドウ間の連携
+
+> **0.8.xの記述。** 今の版のウィンドウは1つのプロセスの中で状態を共有し、互いにイベントを送らない。
 
 | イベント | 向き | 内容 |
 |---|---|---|
@@ -1023,7 +1047,9 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 
 アプリは補助プロセス`astarot-screen-capture`の標準入力にPipeWireの接続を渡す。ポータルが`pipewire-serial`を返した場合は第5引数にその値を渡し、補助プロセスはその番号で接続先を指定する。値がなければノードIDを使う。共有ごとに専用ディレクトリ（0700）を作り、画像を`talk-screen`に書く。選択中に停止すると、応答待ちの要求を取り消す。共有が終わると、アプリは補助プロセスを止めてディレクトリを削除し、セッションを閉じる。
 
-以下は旧Tauri版のチャット読み取りの説明である。CPUI版ではチャット読み取り用のウィンドウをポータルで選ぶ機能は未実装である。
+チャット読み取りでは、ウィンドウを共有できない。gamescopeの中のVRChatなど、ネイティブのWaylandのウィンドウは読み取れず、「キャプチャ対象」にウィンドウの選択画面は出ない。Protonの既定の設定で動くVRChatはXWaylandで動き、名前で見つかる。これは0.9.0からの既知の制限で、0.10.0でなくすことは必須ではないと2026-12-23に決めた。
+
+**0.8.xの記述。** この節の残りは、Tauri版のチャット読み取りの説明である。
 
 チャット読み取りのために、利用者が選んだウィンドウ1つの映像を受け取る（[UC-05](use-cases.md)）。`screencast_start`を呼ぶのは、次の2つのときだけである。利用者が設定ページのボタンを押したとき。利用者がチャット読み取りをオンにし、読み取れるウィンドウが名前で見つからず、前に共有したウィンドウをデスクトップが覚えているとき（UC-05の「オンにしたときの共有のやり直し」）。起動時には呼ばない。
 
@@ -1054,6 +1080,8 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 - デスクトップの字幕の文字の大きさを変えるキー（Ctrlと`=`、Ctrl+Shiftと`=`、Ctrlとテンキーの`+`、Ctrlと`-`、Ctrlとテンキーの`-`）は、Ctrlキーを押したまま字幕のウィンドウの上にマウスがあるか、ドラッグしている間だけ、Rustがグローバルショートカットとして登録する。それ以外のときはほかのアプリに届く。利用者がホットキーに割り当て済みのキーは登録しない。
 
 ### 権限
+
+> **0.8.xの記述。** 今のアプリにTauriの権限の設定はない。
 
 `src-tauri/capabilities/`で、`main`と`settings`にウィンドウ操作、ショートカット、許可したサイトを開くことを許す（`vrct_capability.json`）。ファイル、HTTP、プログラムの起動（shell）のプラグインはアプリに入っていない。バックエンドのコマンドを呼ぶウィンドウはRust側で確かめる。`backend_start`と`backend_kill`を呼べるのは`main`だけで、`backend_write`は`main`と`settings`が呼べる（[IPCプロトコル](ipc-protocol.md#起動と初期化)）。`quick_chat`にはイベントの受信と自分の大きさの変更だけを許し、コマンドは呼び出し元のウィンドウ名をRust側で確かめる。
 

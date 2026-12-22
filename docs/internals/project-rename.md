@@ -61,7 +61,7 @@ Internal crates whose boundaries of responsibility are clear get code names take
 | Hael | `native/translation` | Requests to online translation services (DeepL and others), readings (furigana) and requests to TranslateGemma |
 | Forau | `native/tts` | TTS requests, the order of TTS playback and passing the audio along |
 | Humots | `native/ocr-runtime` | Reading the chat box and capturing the VRChat screen |
-| Nebiros | `native/ops` | Supervising the running state. Watching the backend (watchdog) and usage reporting. Model downloads also live here |
+| Nebiros | `native/ops` | Supervising the running state. Child processes and usage reporting. Model downloads also live here |
 | Nuberus | `native/vr-overlay` | SteamVR overlays (the caption log, the VR panel and the launcher) |
 | Segal | [kein5/segal](https://github.com/kein5/segal) | The native UI kit. Cargo.toml pins the revision of `segal-cpui`. |
 | SERGULATH | [kein5/sergulath](https://github.com/kein5/sergulath) | **External repository**, not an ASTAROT crate. A set of tools that runs and checks apps using SteamVR overlays on a real headset (Steam Frame first). It is not part of the app or the release files. Its recursive acronym is Sergulath's Emulation, Recording, Gauging & Unattended-Launch Automation Testing Harness |
@@ -145,7 +145,7 @@ WindowsのNSISテンプレートは上記のレジストリキーから前回の
 | Hael | `native/translation` | オンラインの翻訳先（DeepLなど）への要求、読みがな、TranslateGemmaへの要求 |
 | Forau | `native/tts` | 読み上げの要求、読み上げの順番、音声の受け渡し |
 | Humots | `native/ocr-runtime` | チャット欄の読み取りと、VRChatの画面の取得 |
-| Nebiros | `native/ops` | 実行状態の監督。バックエンドの見張り（watchdog）と利用状況の通知。モデルの取得もここにある |
+| Nebiros | `native/ops` | 実行状態の監督。子プロセスの管理と利用状況の通知。モデルの取得もここにある |
 | Nuberus | `native/vr-overlay` | SteamVRのオーバーレイ（字幕のログ、VRパネル、ランチャー） |
 | Segal | [kein5/segal](https://github.com/kein5/segal) | ネイティブ画面の部品です。Cargo.toml で `segal-cpui` のコミットを固定しています。 |
 | SERGULATH | [kein5/sergulath](https://github.com/kein5/sergulath) | **外部リポジトリ**で、ASTAROTのクレートではない。SteamVRのオーバーレイを使うアプリを、実機のヘッドセット（まずSteam Frame）で動かして確かめる道具一式。アプリと配布物には入らない。再帰的頭字語はSergulath's Emulation, Recording, Gauging & Unattended-Launch Automation Testing Harness |

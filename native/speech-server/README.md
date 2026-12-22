@@ -1,6 +1,6 @@
 # astarot-speech-server
 
-同梱の speech.cpp サーバ（TTS用2つ、ASR用1つ、聞き取り専用モデルがあればASR用にもう1つ）のプロセスを所有する Rust クレートです。起動、停止、再起動、死活監視を受け持ちます。Issue #276 の範囲で、`src-python/models/speech_server/` の置き換え先です。
+同梱の speech.cpp サーバ（TTS用2つ、ASR用1つ、聞き取り専用モデルがあればASR用にもう1つ）のプロセスを所有する Rust クレートです。起動、停止、再起動、死活監視を受け持ちます。由来は Python のバックエンドの `src-python/models/speech_server/` で、Issue #276 で移しました。
 
 speech.cpp の実行ファイルは従来どおり別プロセスです。このクレートが持つのは管理層だけで、推論はしません。
 
@@ -67,13 +67,29 @@ python tools/dev.py check --scope rust
 
 停止の待ちのあとにもプロセスが残る停止（#1786）は、負荷をかけて作りません。`Launch::slow_end` で、試験が解くまで、代わりのサーバーのプロセスが後始末のあとも残っていることにします。それで、あとでなくなったのを見つける経路と、上限（`Launch::end_check_limit`）を過ぎても確かめられない経路を確かめます。
 
-実物の speech.cpp とモデルで確かめるときは、環境変数を指定します。指定がなければ、この試験は何もせずに通ります。
+実物の speech.cpp とモデルで確かめる試験は `tests/real.rs` にあります。通常の実行では流さず、ignored と表示します。流すときは、環境変数を指定して、`--ignored` と試験の名前を渡します。必要な環境変数がなければ失敗します。
 
 ```sh
 ASTAROT_SPEECHCPP_BUNDLE=<build/speechcpp のフォルダ> \
 ASTAROT_SPEECH_MODEL=<TTS モデルの .gguf> \
 ASTAROT_SPEECH_DEVICE=cpu \
-cargo test --manifest-path native/speech-server/Cargo.toml --test real --test devices -- --nocapture
+cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --ignored --nocapture the_real_server_starts
 ```
 
-`ASTAROT_SPEECHCPP_BUNDLE` だけを指定しても、モデルの要らない確かめは動きます。#2006 の確かめはその1つで、speech.cpp が断るファイル（後の版が読むファイル、動かさない種類のモデル、途中で切れたファイル）の GGUF のヘッダーを試験の中で作り、アプリがそれぞれを別のコードで伝えることを確かめます。アプリは断りの種類を speech.cpp の行の言い回しから読むので、speech.cpp の版を上げたらこの確かめを流してください。言い回しが変わっていれば、ここで落ちます。
+GPU で停止を確かめる試験（#1342）に要る環境変数は、`tests/real.rs` の冒頭にあります。
+
+#2006 の確かめに要るのは `ASTAROT_SPEECHCPP_BUNDLE` だけです。
+
+```sh
+ASTAROT_SPEECHCPP_BUNDLE=<build/speechcpp のフォルダ> \
+cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --ignored the_real_server_tells
+```
+
+この確かめでは、speech.cpp が断るファイル（後の版が読むファイル、動かさない種類のモデル、途中で切れたファイル）の GGUF のヘッダーを試験の中で作り、アプリがそれぞれを別のコードで伝えることを確かめます。アプリは断りの種類を speech.cpp の行の言い回しから読むので、speech.cpp の版を上げたらこの確かめを流してください。言い回しが変わっていれば、ここで落ちます。
+
+`tests/devices.rs` の `the_real_bundle_is_admitted_and_lists_devices` も、実物の speech.cpp で確かめる ignored の試験です。同梱のフォルダが固定した版として受け入れられることと、この PC の機器を一覧にできることを確かめます。要るのは `ASTAROT_SPEECHCPP_BUNDLE` だけです。
+
+```sh
+ASTAROT_SPEECHCPP_BUNDLE=<build/speechcpp のフォルダ> \
+cargo test --manifest-path native/speech-server/Cargo.toml --test devices -- --ignored
+```

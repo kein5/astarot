@@ -1,10 +1,15 @@
-//! The real bundled speech.cpp with a real model, for a PC that has both. Skipped unless
+//! The real bundled speech.cpp with a real model, for a PC that has both. Every test here is
+//! ignored, so a run without them lists it as ignored. `--ignored` with a test's name runs it, and
+//! it fails when a variable it needs is missing:
+//!
+//!     cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --ignored --nocapture the_real_server_starts
+//!
 //! ASTAROT_SPEECHCPP_BUNDLE names a `build/speechcpp` folder and ASTAROT_SPEECH_MODEL a speech
 //! (synthesis) model file. ASTAROT_SPEECH_DEVICE picks the device, "cpu" unless given. The check of
 //! the files speech.cpp refuses (#2006) needs the bundle alone.
 //!
-//! The stop checks of #1342 also need ASTAROT_SPEECH_STANDBY_MODEL, an Irodori-TTS model, and a
-//! GPU in ASTAROT_SPEECH_DEVICE ("gpu" or a name such as "Vulkan1"). ASTAROT_SPEECH_STOPS sets how
+//! The stop checks of #1342 need the bundle, ASTAROT_SPEECH_STANDBY_MODEL, an Irodori-TTS model, and
+//! a GPU in ASTAROT_SPEECH_DEVICE ("gpu" or a name such as "Vulkan1"). ASTAROT_SPEECH_STOPS sets how
 //! many times the standby check stops the server (20 unless given). Run them one at a time
 //! (`--test-threads=1`) with `--nocapture` to see each stop's time.
 
@@ -16,13 +21,15 @@ use astarot_speech_server::settings::{start_options, Profile};
 use astarot_speech_server::Code;
 use serde_json::json;
 
+fn bundle() -> std::ffi::OsString {
+    std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE").expect("set ASTAROT_SPEECHCPP_BUNDLE")
+}
+
 #[test]
+#[ignore = "requires ASTAROT_SPEECHCPP_BUNDLE and ASTAROT_SPEECH_MODEL"]
 fn the_real_server_starts_answers_and_stops() {
-    let (Some(bundle), Some(model)) =
-        (std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE"), std::env::var("ASTAROT_SPEECH_MODEL").ok())
-    else {
-        return;
-    };
+    let bundle = bundle();
+    let model = std::env::var("ASTAROT_SPEECH_MODEL").expect("set ASTAROT_SPEECH_MODEL");
     let device = std::env::var("ASTAROT_SPEECH_DEVICE").unwrap_or_else(|_| "cpu".into());
     let settings = json!({"profiles": {"multilingual": {"model": model, "device": device}}});
     let options = start_options(&settings, Profile::Multilingual).unwrap();
@@ -47,10 +54,9 @@ fn the_real_server_starts_answers_and_stops() {
 /// that words them otherwise shows here as `speech_server_model_unreadable`. Needs only
 /// ASTAROT_SPEECHCPP_BUNDLE.
 #[test]
+#[ignore = "requires ASTAROT_SPEECHCPP_BUNDLE"]
 fn the_real_server_tells_a_file_for_another_speech_cpp_from_an_unreadable_one() {
-    let Some(bundle) = std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE") else {
-        return;
-    };
+    let bundle = bundle();
     let folder = std::env::temp_dir().join(format!("astarot-model-files-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let newer = [text("general.architecture", "irodori-tts"), number("speech.layout", 99), text("speech.requires", "9.9.9")];
@@ -117,12 +123,12 @@ fn number(name: &str, value: u32) -> Vec<u8> {
     key
 }
 
-/// The bundle, the Irodori-TTS model and the GPU device of the stop checks; None skips them.
-fn standby_setup() -> Option<(std::ffi::OsString, String, String)> {
-    let bundle = std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE")?;
-    let model = std::env::var("ASTAROT_SPEECH_STANDBY_MODEL").ok()?;
-    let device = std::env::var("ASTAROT_SPEECH_DEVICE").ok().filter(|device| device != "cpu" && device != "auto")?;
-    Some((bundle, model, device))
+/// The bundle, the Irodori-TTS model and the GPU device of the stop checks.
+fn standby_setup() -> (std::ffi::OsString, String, String) {
+    let bundle = bundle();
+    let model = std::env::var("ASTAROT_SPEECH_STANDBY_MODEL").expect("set ASTAROT_SPEECH_STANDBY_MODEL");
+    let device = std::env::var("ASTAROT_SPEECH_DEVICE").ok().filter(|device| device != "cpu" && device != "auto");
+    (bundle, model, device.expect("set ASTAROT_SPEECH_DEVICE to a GPU"))
 }
 
 fn japanese(bundle: &std::ffi::OsString, model: &str, device: &str, low_latency: bool, hooks: Hooks) -> SpeechServer {
@@ -137,10 +143,9 @@ fn japanese(bundle: &std::ffi::OsString, model: &str, device: &str, low_latency:
 /// A process still there after the stop's waits is looked for later (#1786): such a stop ends
 /// as Stopped once it is found gone, and the test says how long that took.
 #[test]
+#[ignore = "requires ASTAROT_SPEECHCPP_BUNDLE, ASTAROT_SPEECH_STANDBY_MODEL and a GPU in ASTAROT_SPEECH_DEVICE"]
 fn the_real_standby_server_stops_cleanly_each_time() {
-    let Some((bundle, model, device)) = standby_setup() else {
-        return;
-    };
+    let (bundle, model, device) = standby_setup();
     let stops: u32 = std::env::var("ASTAROT_SPEECH_STOPS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
     let mut times = Vec::new();
     let mut cycles = Vec::new();
@@ -230,10 +235,9 @@ fn the_real_standby_server_stops_cleanly_each_time() {
 /// warm-up's request at once. An empty shader cache makes it a first start, with the longest
 /// warm-up (`__GL_SHADER_DISK_CACHE_PATH` on NVIDIA); it is not needed.
 #[test]
+#[ignore = "requires ASTAROT_SPEECHCPP_BUNDLE, ASTAROT_SPEECH_STANDBY_MODEL and a GPU in ASTAROT_SPEECH_DEVICE"]
 fn the_real_server_stops_during_its_warm_up() {
-    let Some((bundle, model, device)) = standby_setup() else {
-        return;
-    };
+    let (bundle, model, device) = standby_setup();
     let (listening, heard) = mpsc::channel();
     let listening = std::sync::Mutex::new(listening);
     let hooks = Hooks {

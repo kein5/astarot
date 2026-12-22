@@ -39,12 +39,12 @@ Do not write about a feature that is not implemented as if it were. When only th
 
 ## 3. Put the notes together
 
-The structure follows the authoritative format. Only the main points are listed here.
+The structure follows the authoritative format, for a beta's body as well (decision of 2026-12-23; "The body of a beta" in the format lists what differs). Only the main points are listed here.
 
 - Write the notes in English only, under the title `# ASTAROT <version>`. Do not add a Japanese version, a link to one or a divider (`---`) for one. A beta's notes are in English only too (decision of 2026-11-29, which replaces the bilingual beta notes of the decision of 2026-11-25).
 - Write the opening paragraph without a heading, in 2 to 4 sentences, about the biggest change in the version. If there is a privacy or security fix, mention it in the opening paragraph too.
 - For each change that matters to users, make a heading of "one emoji + a short title" and write the body in paragraphs. Use a list only when you list three or more things.
-- Do not add a `## Breaking Changes` heading (unlike `CHANGELOG.md` and the initial draft skeleton). Describe user-visible changes under their item headings, put what is no longer compatible and what users must do when updating from the previous stable release under `## ⚠️ When you update`, and put limitations and what could not be checked before publishing (on real machines, with headsets and so on) under `## 🐞 Known issues`. Place both after the other items and before the internal changes, and leave out either section when there is nothing to write.
+- Do not add a `## Breaking Changes` heading (unlike `CHANGELOG.md` and the initial draft skeleton). Describe user-visible changes under their item headings, put what is no longer compatible and what users must do when updating from the previous stable release under `## ⚠️ When you update`, and put limitations and what could not be checked before publishing (on real machines, with headsets and so on) under `## 🐞 Known issues`. Use these two headings in a beta too, not "Known limitations". Place both after the other items and before the internal changes, and leave out either section when there is nothing to write.
 - Under `## 🔧 Internal changes`, make each item one short line and end it with the pull request numbers. Write the numbers as `(#1, #2)`, and combine consecutive numbers as in `#1121〜#1123`.
 - At the end of the section, a stable release puts a link to this version's section of `CHANGELOG.md`. A beta puts a note that it is not in `CHANGELOG.md` and a link to the page that compares it with the previous version's tag. Both then end with the Code signing policy line that the format gives.
 

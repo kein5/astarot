@@ -29,6 +29,8 @@ This ADR applies to the `kein5/astarot` repository. The premises at the time of 
 
 > **Decision note** (2026-12-22): The maintainers changed how changes reach `release/X.Y` in D2 (section 2, item 2). Before each beta and before the stable release `X.Y.0`, all of `main` is merged into `release/X.Y`, instead of cherry-picking only fixes and freezing the branch to everything else. The releases of 0.9.0 and the second beta of 0.10.0 were already made this way (PRs #2161, #2187, #2199 and #2535). `git cherry-pick -x` stays for patches to a published version, and for a version that must leave out part of `main`. The rest of D2 does not change: `main` stays open, and betas, stable releases and patches ship from `release/X.Y`. The current rule and the conditions for its exceptions are in [release candidates and drafts](../internals/release-candidates.md#bring-main-into-the-release-branch). In section 4, the paragraph on cherry-picking fixes for an active beta describes the earlier rule.
 
+> **Decision note** (2026-12-23): The exception to D5 above also covered the stable 0.9.0. It shipped on 2026-12-13 as the CPUI app only, before that app could do everything the Tauri app did. The decision was not written down at the time, and this note records it. What 0.9.0 lacked is in the notes at the top of [ADR-021](adr-021-native-ui-on-cpui.md). D5 itself does not change.
+
 ## 1. Context
 
 Up to 0.8.0, ASTAROT used a two-branch Git Flow model: `develop` was the default branch where daily pull requests merged and where beta pre-releases were built, while `main` held only published stable releases. Each stable release cut a `release/X.Y.Z` branch, merged it into `main` through a pull request, and then opened a back-merge pull request from `main` back into `develop`.
@@ -110,6 +112,8 @@ Status: 採用（2026-12-03、Issue #1792に記録）。2026-12-05の0.8.0公開
 > **決定の注記**（2026-12-11、PR #2155。候補とリリースのビルドをADR-021のCPUIのアプリに切り替える）：保守担当者は、0.9.0のベータをCPUIのアプリだけで出すと決めました。CPUIのアプリの移行（ADR-021）は終わっていないので、このベータは、未完成の作業を利用者の見る画面につなぎます。保守担当者は、これを0.9.0のベータだけのD5（2節の4）の例外として認めました。ベータは、正式版で出す前にCPUIのアプリを実機で確かめるためのものです。D5そのものは変えません。D5はCPUIのアプリにも当てはまります（この注記を足したPR #2157で決定）。0.9.0-beta.1の時点でつながっているものを除き、未完成のCPUIの作業は、配布する画面から切り離して`main`へ入れます。例外の範囲と、0.9.0の正式版でCPUIのアプリを出すかを何で決めるかは、[ADR-021](adr-021-native-ui-on-cpui.md#adr-021-デスクトップと-vr-の-ui-を-webview-の-react-から-cpui-による-rust-ネイティブへ移す日本語版)の冒頭の決定の注記にあります。以下の本文は、書いた時点の記録として残します。
 
 > **決定の注記**（2026-12-22）：保守担当者は、D2（2節の2）のうち、変更を`release/X.Y`へ入れる方法を変えました。修正だけをcherry-pickしてほかの変更を凍結する代わりに、ベータ版と正式版`X.Y.0`を出す前には毎回、`main`の全体を`release/X.Y`へマージします。0.9.0の各リリースと0.10.0の2つ目のベータ版は、すでにこの方法で出しています（PR #2161、#2187、#2199、#2535）。`git cherry-pick -x`は、公開済みの版へのパッチと、`main`の一部を外して出す版で使い続けます。D2のほかの点は変わりません。`main`の開発は止めず、ベータ版、正式版、パッチ版は`release/X.Y`から出します。いまの決まりと例外の条件は[配布候補とリリース下書き](../internals/release-candidates.md#mainをリリースブランチへ取り込む)にあります。4節のうち、ベータ期間中の修正をcherry-pickするという段落は、前の決まりの説明です。
+
+> **決定の注記**（2026-12-23）：上のD5の例外は、0.9.0の正式版にも当てはまりました。正式版は2026-12-13にCPUIのアプリだけで公開し、その時点のCPUIのアプリは、Tauriのアプリでできたことをすべてはできませんでした。この決定は当時書き残していなかったので、この注記で記録します。0.9.0に欠けていたものは、[ADR-021](adr-021-native-ui-on-cpui.md)の冒頭の注記にあります。D5そのものは変えません。
 
 ## 1. Context（背景）
 

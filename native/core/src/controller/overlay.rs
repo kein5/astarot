@@ -6,10 +6,10 @@
 //! with the model, and runs while a subtitle log or the VR panel is on. Its thread waits for
 //! SteamVR: turning an overlay on without SteamVR answers on and connects once SteamVR runs.
 //!
-//! The message pipeline shows messages through [`Core::show_overlay_message`] and the realtime
-//! captions through [`Core::show_overlay_caption`] and [`Core::discard_overlay_captions`]. A
-//! realtime caption is drawn on a thread of its own ([`CaptionWorker`], #861), never on the loop
-//! that reads the recognition's updates.
+//! The message pipeline shows a message on each log through [`Core::show_overlay_log`], and the
+//! realtime captions go through [`Core::show_overlay_caption`] and
+//! [`Core::discard_overlay_captions`]. A realtime caption is drawn on a thread of its own
+//! ([`CaptionWorker`], #861), never on the loop that reads the recognition's updates.
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
@@ -648,15 +648,6 @@ impl Core {
             result == Ok(Some(true))
         }).map_err(|_| ())?;
         result.map(|_| ())
-    }
-
-    /// Shows a sent, received or read message on the logs that are on (the message pipeline's
-    /// `small_overlay` and `large_overlay` sinks). `current` says whether the message is still
-    /// wanted (it turns false when the pipeline was cancelled). Returns when it was shown or
-    /// dropped; a large log not shown keeps the message out of its history.
-    #[allow(dead_code)]
-    pub(crate) fn show_overlay_message(&self, message: &OverlayMessage, current: &dyn Fn() -> bool) {
-        let _ = self.show_overlay_logs(message, true, true, current);
     }
 
     /// One log's sink of the message pipeline (`small_overlay` or `large_overlay` in

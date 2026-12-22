@@ -1,10 +1,10 @@
 # astarot-core
 
-Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py)、[`controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)、[`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py)）を置き換える Rust クレートです。Issue #285 の範囲です。UI の要求を受けて答え、設定を読み書きし、起動と終了を受け持ちます。各機能の処理は `native/` のほかのクレートが担い、このクレートがそれらをエンドポイントにつなぎます。
+Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py)、[`controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)、[`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py)）から Issue #285 で移した Rust クレートです。UI の要求を受けて答え、設定を読み書きし、起動と終了を受け持ちます。各機能の処理は `native/` のほかのクレートが担い、このクレートがそれらをエンドポイントにつなぎます。
 
 ## 現在の状態
 
-- 要求の受け口（形式、ロック、初期化前の待機、即時に処理する要求、watchdog の知らせ）、エラーコード、設定（読み込み、Python 時代の設定からの移行、保存）、起動と終了ができています。試験も通ります。
+- 要求の受け口（形式、ロック、初期化前の待機、即時に処理する要求）、エラーコード、設定（読み込み、Python 時代の設定からの移行、保存）、起動と終了ができています。試験も通ります。
 - 仕様のエンドポイントはすべて実装しました（設定、翻訳とメッセージの送信、音声認識、TTS と声質変換、音声デバイス、OCR、VR のオーバーレイ、speech.cpp サーバ、モデル取得、テレメトリ、OSC、WebSocket と OBS、更新）。引退させたものと、決まっていないことは [docs/internals/core-integration.md](../../docs/internals/core-integration.md) にあります。
 - 0.5.0 から、アプリは `native/app/src/lib.rs` からこのクレートを同じプロセスの中で動かします。これがただ一つのバックエンドで、Python のサイドカーは配布物に入りません。
 
@@ -38,7 +38,7 @@ Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.c
 ## 変わらないこと
 
 - 要求と応答の形式。1行の JSON で、`data` は Base64 にした JSON です。状態コード（200、400、404、409、423、500、403）とエラーの本体の形も同じです。
-- ロックの規則。同じロックの要求は受信順に1つずつ処理し、ロックの待ちが約 20 秒を超えたら 423、初期化前の待ちが約 30 秒を超えたら 423 を返します。停止の要求と watchdog の知らせはキューを通りません。VR パネルからの中継は、許した一覧のエンドポイントだけを通します。
+- ロックの規則。同じロックの要求は受信順に1つずつ処理し、ロックの待ちが約 20 秒を超えたら 423、初期化前の待ちが約 30 秒を超えたら 423 を返します。停止の要求はキューを通りません。VR パネルからの中継は、許した一覧のエンドポイントだけを通します。
 - `config.json` の場所、キー、既定値、並び、検査。Python が書いたファイルを読み、Python と同じ値を書き戻します。読めないファイルの退避、保存の遅延（2 秒）、すぐ保存するキー、`config.json.lock` のロック、保存失敗の通知と 30 秒ごとの再試行も同じです。
 - API キーは `config.json` に書かず、OS の資格情報ストア（Windows は資格情報マネージャー、Linux は Secret Service）に置きます（`src/config/secrets.rs` と `src/config/secrets/`、ADR-013）。0.5 の `secrets.json`（Windows は DPAPI、Linux は 0600）と古い `config.json` にあるキーは起動時に 1 件ずつ移し、読み戻せたものだけを元の場所から除きます。保存先は `Services::secret_store` で差し替えられ、試験はメモリーの保存先を OS のストアの代わりに使います。本物の OS のストアを使う試験は `#[ignore]` で、`cargo test -- --ignored` で明示して実行します（CI では Linux は GNOME Keyring、Windows は資格情報マネージャー）。
 - 起動時の通知の順序と、`/run/initialization_complete` に入れるもの、入れないもの。
@@ -78,7 +78,7 @@ cargo nextest run --locked --manifest-path native/core/Cargo.toml
 - `tests/config_reference.rs`: Python が書いた設定ファイル 50 通りを、Windows と Linux の規則で読み、Python と同じ内容を書き戻すことを確かめます。基準は `tests/data/python_config_reference.json` で、0.6.0 より前に `native/core/reference/dump_reference.py` が Python のバックエンドを実際に動かして作りました（[v0.5.2 のタグ](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py)。Python のバックエンドがないので、いまは作り直せません）。
 - `tests/error_codes.rs`: エラーコードが仕様書（`docs/spec/reference/error-codes.md`）と一致すること。中核のソースが使う大文字のコードが、すべて仕様書にあること。
 - `tests/dispatch.rs`: ロック、初期化前の待機、423、404、500、即時処理、VR パネルの制限。
-- `tests/lifecycle.rs`: 起動の通知の順序、初期化の完了、終了、watchdog、入力が閉じたときの終了、設定の移行と通知、保存の失敗と回復。
+- `tests/lifecycle.rs`: 起動の通知の順序、初期化の完了、終了、入力が閉じたときの終了、設定の移行と通知、保存の失敗と回復。
 - `tests/speech_servers.rs`: speech.cpp サーバの設定、起動、停止、自然終了、終了時の後始末、デバイスの一覧。Linux の2つのビルド（CPU 版と Vulkan 版）のどちらで動かすか、Vulkan 版が起動しないときの CPU 版への切り替えと知らせ、Windows の1つのビルドでの CPU の選択も、代わりの実行ファイルの写しを同梱のフォルダに置いて確かめます。speech.cpp の代わりに小さな実行ファイル（`tests/fixture/fake_speech.rs`）を起動します。モデルも GPU も使わず、アプリのビルドにも含まれません。
 - `tests/downloads.rs`: モデル取得の同意とカタログの版の確認、状態の取得、取り消し、設定への適用とその拒否、ハードウェアの確認、終了時の停止。通信は試験用の偽の経路で、ネットワークに出ません。
 - `tests/telemetry.rs`: 通知に答えるまで何も送らないこと、答えの検査、`ASTAROT_TELEMETRY=off`（旧名の `VRCT_TELEMETRY` も）、送る内容の表示、エラーコードの送信、終了後に送らないこと。送り先はこの PC のループバックに立てた受け側です。
@@ -93,6 +93,6 @@ cargo nextest run --locked --manifest-path native/core/Cargo.toml
 - `tests/vr_overlay.rs`: VR のオーバーレイ。代わりの SteamVR で、字幕と VR パネルのオンとオフ、設定、失敗の通知、送ったメッセージが大きいログに描かれること。
 - `tests/updates.rs`: 更新のエンドポイント。偽の更新の仕組みで、リリースの一覧、起動時の確認（`CHECK_SOFTWARE_UPDATES` がオフなら尋ねずに「更新なし」）、更新の成功と失敗（ダウンロード、署名の検証）、版の指定。ホストが仕組みを渡さないときの、Python と同じく止めてある答え。
 - `tests/voice.rs`: TTS のスイッチと内蔵サーバ、音声の設定、チャットとマイクの確定文の読み上げ（偽の認識サーバからリアルタイムの確定文を流し、訳を読み上げるまで）、声を流しているケーブルを認識に使わせないこと、停止とミュート、直接の音声と声質変換、実行環境の準備、フローパネル、終了。出力とマイクは `tests/common/fake_voice.rs`、speech.cpp とエンジンは `tests/common/fake_tts.rs` と `fake-speech-core`、RVC の worker は小さな実行ファイル（`native/test-fakes/tests/fixture/fake_rvc_worker.rs`）です。出力とマイクの一部、ダウンロード、アーカイブ、RVC と VOICEVOX の worker の代わりは、`native/voice-conversion` の試験と共有する `native/test-fakes` にあります。どれもアプリのビルドには含まれません。
-- `tests/spoken_route_live.rs`: Linux の管理された経路の読み上げを、私用の PipeWire の上で端から端まで確かめます。本物の音声の土台（`NativeVoice`）と `astarot-voice-gate` を使い、管理された経路のマイク（`astarot.managed.source`）を録ります。確かめることは、チャットが 1 回だけ聞こえること、停止、ミュート、スイッチの off、サーバーの失敗で 500 ms 以内に無音になること、作り直したサーバーが古い音を流さないこと、中核の終了でマイクがミュートに戻ることです。0.6.0 までは `tests/platform/test_native_voice.py` がアプリの窓から確かめていました。`pipewire` の機能と `--ignored` で動き、Linux の CI の `headless` のジョブで流します（`voice_managed_live.rs` も同じ）。
+- `tests/spoken_route_live.rs`: Linux の管理された経路の読み上げを、私用の PipeWire の上で端から端まで確かめます。本物の音声の土台（`NativeVoice`）と `astarot-voice-gate` を使い、管理された経路のマイク（`astarot.managed.source`）を録ります。確かめることは、チャットが 1 回だけ聞こえること、停止、ミュート、スイッチの off、サーバーの失敗で 500 ms 以内に無音になること、作り直したサーバーが古い音を流さないこと、中核の終了でマイクがミュートに戻ることです。0.6.0 までは、[v0.5.2 のタグ](https://github.com/kein5/astarot/blob/v0.5.2/tests/platform/test_native_voice.py)にある `test_native_voice.py` がアプリの窓から確かめていました。`pipewire` の機能と `--ignored` で動き、Linux の CI の `headless` のジョブで流します（`voice_managed_live.rs` も同じ）。
 
 利用者の文章、音声、API キーは、ログにも試験の出力にも入れません。

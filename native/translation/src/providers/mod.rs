@@ -416,14 +416,6 @@ impl Error {
         matches!(self, Error::Http(HttpError::Unreachable))
     }
 
-    /// Worth one more try by the OpenAI SDK's statuses (`max_retries=1`): a connection that
-    /// failed or timed out, and 408, 409, 429 and 5xx. The answer's headers can say otherwise
-    /// ([`retry::openai`]); the providers whose Python client used another SDK have their own
-    /// rule in [`Api::backoff`].
-    pub fn retryable(self) -> bool {
-        self.retryable_with(|status| matches!(status, 408 | 409 | 429) || status >= 500)
-    }
-
     /// Worth one more try: a connection that failed or timed out, or a status `statuses` takes.
     pub fn retryable_with(self, statuses: impl Fn(u16) -> bool) -> bool {
         match self {

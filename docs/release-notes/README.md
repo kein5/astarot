@@ -2,7 +2,7 @@
 
 [日本語版](#リリースノートの書式日本語版)
 
-The notes that become the body of a GitHub release go in `docs/release-notes/<version>.md`, one file per version. Notes are written in this format from 0.5.0. Notes up to 0.4.0 are not reworked into this format. From 0.7.0 the notes are in English only, with no Japanese version, because the Japanese version made them too long (decision of 2026-11-29). The notes up to 0.6.0 keep the Japanese version after their English version as it is, and it is not updated. The notes of a beta, which are not kept in this folder, are in English only too.
+The notes that become the body of a GitHub release go in `docs/release-notes/<version>.md`, one file per version. Notes are written in this format from 0.5.0. Notes up to 0.4.0 are not reworked into this format. From 0.7.0 the notes are in English only, with no Japanese version, because the Japanese version made them too long (decision of 2026-11-29). The notes up to 0.6.0 keep the Japanese version after their English version as it is, and it is not updated. The body of a beta's prerelease, which is not kept in this folder, is written in the same format and in English only too (decision of 2026-12-23). [The body of a beta](#the-body-of-a-beta) lists what differs.
 
 `CHANGELOG.md` is the record that lists every change from the commits (`tools/changelog.py`), and it is in English only, with no Japanese version. The release notes are text for deciding whether to update, and they are written by hand. When the two disagree, fix `CHANGELOG.md` first, then the notes.
 
@@ -59,6 +59,18 @@ Collect replaced implementations, dependency updates, development infrastructure
 - At the end of the section, put a link to this version's section of `CHANGELOG.md`.
 - End the notes, of a beta too, with the line `Which release files are submitted for code signing, and who approves each signing, is in the [Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).`
 
+## The body of a beta
+
+A beta's body has the same parts, headings and order as the notes of a stable release. Use `## ⚠️ When you update` and `## 🐞 Known issues` for the two sections they name. Do not give them other headings such as "Known limitations" or "Not in this version yet". Only these points differ:
+
+- The notes cover the changes since the previous release tag: the previous beta, or the previous stable release for the first beta.
+- A paragraph after the opening paragraph says that bugs may remain, how to get the beta and where to report bugs.
+- `## ⚠️ When you update` covers updating from the previous beta and from the stable release.
+- "🔧 Internal changes" has no link to `CHANGELOG.md`, which lists stable releases only. Say so there, and link to the page that compares the beta with the previous release tag.
+- The scaffold is not made for a beta, and the text is not committed to this folder.
+
+The bodies of the betas up to 0.10.0-beta.2 were published before this rule and stay as they are.
+
 ## Starting from the scaffold
 
 Running `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`) creates a scaffold of the release notes for the version in `package.json` at `docs/release-notes/<version>.md`. Pass a different version with `--version`. The scaffold is in English only and has the sections in the order of this format; the opening paragraph and the changes that matter to users are left blank. "⚠️ When you update" and "🐞 Known issues" have empty placeholders. If there is nothing to write, delete the whole section.
@@ -83,7 +95,7 @@ The body of the draft that "Release: verified draft" creates is the skeleton fro
 
 # リリースノートの書式（日本語版）
 
-GitHub のリリースの本文にするノートを、バージョンごとに `docs/release-notes/<バージョン>.md` に置きます。0.5.0 からこの書式で書きます。0.4.0 までのノートは、この書式に組み替えません。0.7.0 からのノートは英語だけで書き、日本語版を載せません。日本語版を載せるとノートが長くなりすぎるためです（2026-11-29 の決定）。0.6.0 までのノートは、英語版のあとの日本語版をそのまま残し、更新しません。このフォルダーに置かないベータ版のノートも、英語だけで書きます。
+GitHub のリリースの本文にするノートを、バージョンごとに `docs/release-notes/<バージョン>.md` に置きます。0.5.0 からこの書式で書きます。0.4.0 までのノートは、この書式に組み替えません。0.7.0 からのノートは英語だけで書き、日本語版を載せません。日本語版を載せるとノートが長くなりすぎるためです（2026-11-29 の決定）。0.6.0 までのノートは、英語版のあとの日本語版をそのまま残し、更新しません。このフォルダーに置かないベータ版のプレリリースの本文も、同じ書式で、英語だけで書きます（2026-12-23の決定）。違うところは[ベータ版の本文](#ベータ版の本文)にまとめています。
 
 `CHANGELOG.md` は、コミットからすべての変更を並べる記録です（`tools/changelog.py`）。これも英語だけで、日本語版はありません。リリースノートは、更新するかどうかを決めるための文章で、手で書きます。両方が食い違ったときは、`CHANGELOG.md` を先に直してから、ノートを直します。
 
@@ -139,6 +151,18 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 - 各項目の末尾に PR の番号を付けます（例：`(#341)`）。Issue の番号ではなく、変更を入れた PR の番号です。
 - 節の最後に、`CHANGELOG.md` のこの版の節へのリンクを置きます。
 - ノートの最後は、ベータ版も含めて、`Which release files are submitted for code signing, and who approves each signing, is in the [Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).` の1行で終えます。
+
+## ベータ版の本文
+
+ベータ版の本文も、節、見出し、並べる順は正式版のノートと同じです。更新するときのことと既知の問題には、見出し `## ⚠️ When you update` と `## 🐞 Known issues` を使います。"Known limitations" や "Not in this version yet" のような別の見出しにはしません。違うのは次の点だけです。
+
+- 対象は、前のリリースのタグからあとの変更です。前のベータ版があればそのタグ、最初のベータ版なら前の正式版のタグから数えます。
+- 序文の次の段落に、不具合が残っている可能性があること、入手のしかた、不具合の報告先を書きます。
+- `## ⚠️ When you update` には、前のベータ版からの更新と、正式版からの更新の両方を書きます。
+- `CHANGELOG.md` は正式版だけを載せるので、「🔧 Internal changes」にはこの版の節へのリンクを置きません。載っていないことを書き、前のリリースのタグと比べるページへリンクします。
+- ベータ版の雛形はなく、本文はこのフォルダーにコミットしません。
+
+0.10.0-beta.2までのベータ版の本文は、この決まりの前に公開したものなので、そのまま残します。
 
 ## 雛形から書き始める
 

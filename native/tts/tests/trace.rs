@@ -1,5 +1,5 @@
-//! A diagnostic failure must never become a speech failure
-//! (tests/voice/test_voice_trace.py). The environment is process-wide, so the
+//! A diagnostic failure must never become a speech failure. Ported from the Python backend's
+//! tests/voice/test_voice_trace.py (v0.5.2). The environment is process-wide, so the
 //! cases run one at a time.
 
 mod common;

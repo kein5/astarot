@@ -1,5 +1,5 @@
 name: GPU report / GPUの動作の報告
-description: The result of Settings → Advanced settings → GPU report. / 設定の「詳細設定」→「GPUの動作の報告」の結果。
+description: The result of Settings → Advanced → GPU report. / 「設定」→「高度な設定」→「GPUの動作の報告」の結果。
 title: "GPU report: "
 labels: ["gpu-report"]
 body:
