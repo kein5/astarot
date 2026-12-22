@@ -115,8 +115,6 @@ Why a virtual microphone is needed is in [How voice and text flow](../guide/how-
 
 While nothing is being spoken, it keeps running short calculations on the GPU so that speech can start right away. That uses more power and can compete with the game for the GPU. The sound from these calculations is thrown away and never reaches the output.
 
-> **0.8.0** This setting is on the 0.8.0 screens. 0.9.0 has no switch for it.
-
 1. Turn off "Text to speech (TTS)" on the main screen. The setting can be changed only while the Japanese server is stopped.
 2. Under "Models and servers", set "Inference device" to the GPU and turn on "Low-latency standby (Irodori-TTS on GPU)".
 3. Turn on "Text to speech (TTS)", and wait until the server shows "Low-latency standby active".
