@@ -335,7 +335,7 @@ Release notes are in English only from 0.7.0 (decision of 2026-11-29), so this d
 
 ### User guide (site/ja)
 
-The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the rules of this section.
+The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the rules of this section. Which version a page describes, and how to mark a beta, are in section 5 of the [docs skill](../../skills/docs/SKILL.md).
 
 ## Agent reports
 
@@ -709,7 +709,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ### 利用者向けのガイド（site/ja）
 
-組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章にはこの章の決まりを当てはめます。
+組み方は`DESIGN.md`の「The user guide (site/)」に従います。文章にはこの章の決まりを当てはめます。どの版を説明するかとベータの印の付け方は、[docsスキル](../../skills/docs/SKILL.md)の5章に従います。
 
 ## エージェントの報告文
 

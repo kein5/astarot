@@ -89,7 +89,7 @@ Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choos
 
   You can also use the VR UI and paste into X11/XWayland windows in Voice Typing Mode.
 
-RVC also needs its runtime, HuBERT and RMVPE. See [model downloads](/docs/internals/model-downloads.md), [voice features on Windows](/docs/internals/local-setup-windows.md) and [the Linux setup notes](/docs/internals/local-setup-linux.md).
+RVC also needs its runtime, HuBERT and RMVPE. The [voice changer guide](https://kein5.github.io/astarot/en/features/voice-conversion) explains how to set them up. To send the audio to VRChat, see the audio route for [Windows](https://kein5.github.io/astarot/en/guide/windows-audio) or [Linux](https://kein5.github.io/astarot/en/guide/linux-audio).
 
 </details>
 
@@ -143,10 +143,10 @@ ASTAROT sends information to other networked systems only when you ask it to, wi
 ## Documentation
 
 - [日本語のREADME](docs/readmes/README.ja.md)
-- [TTS quick start: reading Japanese text aloud](/docs/internals/tts-quickstart-ja.md)
-- [Troubleshooting](/docs/internals/troubleshooting.md)
+- [Text to speech (TTS)](https://kein5.github.io/astarot/en/features/tts)
+- [Troubleshooting](https://kein5.github.io/astarot/en/guide/troubleshooting)
 - [Accessibility: help with hearing, speaking and reading, and known limits](/ACCESSIBILITY.md)
-- [Model downloads and GPU/VRAM guidance](/docs/internals/model-downloads.md)
+- [Model downloads and GPU/VRAM guidance](https://kein5.github.io/astarot/en/guide/models)
 - [Original VRCT documentation](https://misyaguziya.github.io/VRCT-Docs/). It covers the upstream app, not the ASTAROT voice features.
 
 ## Performance
