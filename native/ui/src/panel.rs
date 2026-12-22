@@ -61,6 +61,7 @@ pub enum PanelAction {
     Files(FileAction),
     SaveProject(Box<Project>),
     ApplyProject(Box<Project>),
+    /// Stop everything, once the host has asked.
     StopAll,
     /// Stop speech. Sent only while a press would do something.
     StopSpeech,
@@ -229,7 +230,7 @@ impl ControlPanel {
         let mut actions = Vec::new();
         let consent_open = self.pending_consent.is_some();
         let box_had_keyboard = self.message_focused;
-        let confirming = ui.is_dialog_open(DISCARD);
+        let confirming = ui.is_dialog_open(DISCARD) || ui.is_dialog_open(crate::confirm::STOP_ALL);
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left

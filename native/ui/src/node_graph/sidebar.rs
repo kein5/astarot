@@ -567,7 +567,7 @@ impl NodeGraphViewState {
                     let pressed = input.pressed && input.pointer.is_some_and(|(x, y)| stop.rect().contains(x, y));
                     let available = !pending && !self.sidebar.offline;
                     if self.sidebar.stop_requested(pressed && available, input.down, input.released, stop.clicked()) && available {
-                        self.request_stop(cx, actions);
+                        actions.push(NodeGraphAction::StopAll);
                     }
                 });
         });
@@ -2015,6 +2015,7 @@ mod stop_results {
                     self.view.status_bar(ui, &cx, false, false, &mut actions);
                 }
                 self.stops += actions.iter().filter(|a| matches!(a, NodeGraphAction::StopAll)).count();
+                self.projects.stopping = self.stops > 0;
             }
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

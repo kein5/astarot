@@ -728,6 +728,10 @@ impl IoFlow {
         Ok(result)
     }
 
+    pub(crate) fn stopping_all(&self) -> bool {
+        self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll))
+    }
+
     pub fn switch(&mut self, controller: &RealtimeController, action: ProjectAction) {
         if let ProjectAction::Apply(project) = action {
             match self.start_workflow(controller, *project, None) {
@@ -740,7 +744,7 @@ impl IoFlow {
             }
         } else {
             self.prompt = None;
-            if !self.switching.as_ref().is_some_and(|s| matches!(s.action, ProjectAction::StopAll)) {
+            if !self.stopping_all() {
                 self.begin_switch(controller, action);
             }
         }

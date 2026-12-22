@@ -201,6 +201,38 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     click_at(ctx, target, app, cx, cy);
 }
 
+/// What Stop all asks before it stops anything, while it asks.
+fn stop_question(ctx: &Context) -> Option<String> {
+    let question = flow_text::STOP_QUESTION.to_string();
+    let tree = ctx.accessibility();
+    let (_, dialog) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question))?;
+    let (mut inside, mut words) = (dialog.children().to_vec(), Vec::new());
+    while let Some(id) = inside.pop() {
+        let (_, node) = tree.nodes.iter().find(|(n, _)| *n == id)?;
+        inside.extend(node.children());
+        words.extend(node.value().map(str::to_owned));
+    }
+    Some(words.join("\n"))
+}
+
+/// Confirms the question of Stop all.
+fn confirm_stop_all(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    step_frames(ctx, target, app, 2);
+    assert!(stop_question(ctx).is_some(), "Stop all has to ask first");
+    let name = flow_text::STOP_ALL.to_string();
+    // The dialog is drawn last, over the button that opened it.
+    let confirm = ctx.accessibility().nodes.iter().rev().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten()
+    });
+    let (x, y) = middle(confirm.expect("the button that confirms"));
+    click_at(ctx, target, app, x, y);
+}
+
+fn stop_all(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    click_access_node(ctx, target, app, &flow_text::STOP_ALL.to_string());
+    confirm_stop_all(ctx, target, app);
+}
+
 /// The name of the open workflow's row in the sidebar, the way from the resources and the settings
 /// back to the graph.
 fn open_workflow_row(ctx: &Context) -> String {
@@ -687,8 +719,8 @@ fn idle_emergency_stop_hides_restore_preserves_snapshot_and_avoids_fabricated_sa
     let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 4);
 
-    // Trigger Emergency Stop via the always-visible top-bar button (no confirmation dialog).
-    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    // Stop everything with the button that is always on the bar.
+    stop_all(&mut ctx, &mut target, &mut app);
     assert!(app.node_graph().has_stop_receipt());
     assert!(app.node_graph().has_pre_stop_snapshot());
     let captured_ids = app
@@ -825,7 +857,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     config.write(keys::SAFE_MODE, false).unwrap();
     config.write(keys::ENABLE_TRANSLATION, true).unwrap();
     step_frames(&mut ctx, &mut target, &mut app, 6);
-    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    stop_all(&mut ctx, &mut target, &mut app);
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
     assert!(!config.read(keys::ENABLE_TRANSLATION));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
@@ -871,7 +903,7 @@ fn emergency_stop_restore_checks_real_switch_replies_budget_retry_and_panel_stop
     let windows = [cpui::Window::MAIN, panel];
     ctx.set_windows(panel, &windows);
     step_frames(&mut ctx, &mut target, &mut app, 6);
-    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    stop_all(&mut ctx, &mut target, &mut app);
     ctx.set_windows(cpui::Window::MAIN, &windows);
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
     assert!(!config.read(keys::ENABLE_TRANSLATION));
@@ -895,7 +927,7 @@ fn emergency_stop_restore_keeps_the_external_mic_route_off_and_explains_why() {
     config.write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
     config.write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    stop_all(&mut ctx, &mut target, &mut app);
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::RESTORE_PREVIOUS.to_string());
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_CONSENT);
@@ -1002,7 +1034,10 @@ impl App for LargeGraphHost {
         for action in self.view.show(ui, &cx) {
             match action {
                 NodeGraphAction::ToggleMute => self.mute_requests += 1,
-                NodeGraphAction::StopAll => self.stops += 1,
+                NodeGraphAction::StopAll => {
+                    self.stops += 1;
+                    self.projects.stopping = true;
+                }
                 _ => {}
             }
         }
@@ -1394,7 +1429,7 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     assert_eq!(app.node_graph().selected_node_id(), None, "empty-space click must clear selection");
 
     // 5. Stop confirmation stays in the status bar. Open details on the moved card.
-    click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+    stop_all(&mut ctx, &mut target, &mut app);
     assert!(app.node_graph().has_stop_receipt());
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
@@ -1776,6 +1811,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         host.audience = two_routes.clone();
         host.stops = 0;
         host.mute_requests = 0;
+        host.projects.stopping = false;
         host.view = NodeGraphView::new();
         if h <= 320. || shot == "search-scale200" {
             host.view.restore_view_state(
@@ -1893,6 +1929,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             click_graph_control(&mut ctx, &mut target, &mut host, stop);
             assert_eq!(host.stops, 1, "a second click while stopping must not send another request");
             host.projects.last_stop = Some((2, false));
+            host.projects.stopping = false;
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut host);
             }
@@ -2787,11 +2824,18 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     let mut target = offscreen_with_jp_fonts(860.0, 600.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 3);
     let epoch = core.delivery_epoch();
-    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    // Each press brings the one question to the front and stops nothing by itself.
+    for _ in 0..2 {
+        let effect = app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+        assert_eq!(effect, astarot_ui::settings::CommandEffect::FocusMainWindow);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert!(stop_question(&ctx).is_some());
+        assert_eq!(core.delivery_epoch(), epoch);
+        assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+    }
+    confirm_stop_all(&mut ctx, &mut target, &mut app);
     assert_ne!(epoch, core.delivery_epoch());
-    let stopping = core.delivery_epoch();
-    app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
-    assert_eq!(core.delivery_epoch(), stopping);
+    assert!(stop_question(&ctx).is_none());
     step_frames(&mut ctx, &mut target, &mut app, 4);
     assert!(core.running_workflow().is_none());
     assert_eq!(core.active_project(), Some(saved));
@@ -2799,32 +2843,80 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     run.shutdown();
 }
 
-/// Nothing else in the app ends a file recording, so Stop all has to close the files itself.
-#[test]
-fn stop_all_ends_a_file_recording_and_leaves_finished_files() {
+/// Starts a file recording of a running workflow with translation on, and returns the workflow.
+fn record_files(core: &Arc<astarot_core::controller::Core>, folder: &std::path::Path) -> Project {
     use astarot_core::controller::messages::{CHAT, plan::files::TXT};
+    let mut project = core.default_project().duplicate("Local".into());
+    project.files = [TXT; 4];
+    let saved = core.save_project(project).unwrap();
+    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    core.start_files(&saved, folder, core.delivery_epoch()).unwrap();
+    core.process_message(&CHAT, "kept", None, None, None, None);
+    // After the message, which then asks no translation service.
+    core.config().write(astarot_core::config::keys::ENABLE_TRANSLATION, true).unwrap();
+    saved
+}
+
+/// Nothing else in the app ends a file recording, so Stop all has to close the files itself, and
+/// asks before it does. Each way to press it asks the same.
+#[test]
+fn every_way_to_stop_all_asks_before_it_ends_a_file_recording() {
     use astarot_platform::{AppCommand, HotkeyId};
-    for by_hotkey in [false, true] {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Way {
+        Bar,
+        Row,
+        Panel,
+        Hotkey,
+    }
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let panel = astarot_ui::settings::control_panel_window();
+    for way in [Way::Bar, Way::Row, Way::Panel, Way::Hotkey] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core().clone();
-        let mut project = core.default_project().duplicate("Local".into());
-        project.files = [TXT; 4];
-        let saved = core.save_project(project).unwrap();
-        assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+        let folder = tempfile::tempdir().unwrap();
+        let saved = record_files(&core, folder.path());
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
-        let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
-        step_frames(&mut ctx, &mut target, &mut app, 3);
-        let folder = tempfile::tempdir().unwrap();
-        core.start_files(&saved, folder.path(), core.delivery_epoch()).unwrap();
-        core.process_message(&CHAT, "kept", None, None, None, None);
-        wait_for_graph(&mut ctx, &mut target, &mut app, ng::LIVE_AUDIENCE_RECORDING);
-        if by_hotkey {
-            app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
-        } else {
-            click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+        ctx.set_window_focused(true);
+        if way == Way::Panel {
+            ctx.set_windows(panel, &[cpui::Window::MAIN, panel]);
         }
-        assert!(!core.saving_files(), "by hotkey: {by_hotkey}");
+        let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+        step_frames(&mut ctx, &mut target, &mut app, 6);
+        let press = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| match way {
+            Way::Bar | Way::Panel => click_access_node(ctx, target, app, &flow_text::STOP_ALL.to_string()),
+            Way::Row => {
+                let switch = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+                    (n.role() != Role::Button && n.label() == Some(&saved.name)).then(|| n.bounds()).flatten()
+                });
+                let (x, y) = middle(switch.expect("the switch of the running workflow"));
+                click_at(ctx, target, app, x, y);
+            }
+            Way::Hotkey => {
+                app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+            }
+        };
+        let epoch = core.delivery_epoch();
+        // The keyboard starts on the button that takes the question back.
+        for back in [Key::Escape, Key::Enter] {
+            press(&mut ctx, &mut target, &mut app);
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            let detail = stop_question(&ctx).unwrap_or_else(|| panic!("{way:?} stops without asking"));
+            for named in [astarot_i18n::keys::main_page::TRANSLATION, flow_text::STOP_FILES, flow_text::STOP_FILES_END] {
+                assert!(detail.contains(&named.to_string()), "{way:?}: {detail}");
+            }
+            ctx.input.push_key(back);
+            assert!(!ctx.frame(&mut target, &mut app).close_window, "{way:?}: Escape is the dialog's");
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            assert_eq!(stop_question(&ctx), None, "{way:?} {back:?}");
+            assert!(core.saving_files() && core.active_features()[0], "{way:?} {back:?}");
+            assert_eq!((core.delivery_epoch(), core.running_workflow().as_ref()), (epoch, Some(&saved)), "{way:?} {back:?}");
+            assert!(!app.node_graph().stop_pending && !app.node_graph().has_pre_stop_snapshot(), "{way:?} {back:?}");
+        }
+        press(&mut ctx, &mut target, &mut app);
+        confirm_stop_all(&mut ctx, &mut target, &mut app);
+        assert!(!core.saving_files(), "{way:?}");
         let end = Instant::now() + TIMEOUT;
         while !core.file_status().finalizing.is_empty() || core.running_workflow().is_some() {
             assert!(Instant::now() < end, "files still open: {:?}", core.file_status().finalizing);
@@ -2836,6 +2928,66 @@ fn stop_all_ends_a_file_recording_and_leaves_finished_files() {
         assert!(files.iter().any(|f| std::fs::read_to_string(f).unwrap() == "kept\n"), "{files:?}");
         run.shutdown();
     }
+}
+
+#[test]
+fn one_window_at_a_time_asks_before_stop_all() {
+    use astarot_platform::{AppCommand, HotkeyId};
+    use astarot_ui::settings::CommandEffect;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let folder = tempfile::tempdir().unwrap();
+    let saved = record_files(&core, folder.path());
+    let mut app = run.build_app();
+    let panel = astarot_ui::settings::control_panel_window();
+    // Each window has a context of its own, as in the app.
+    let [mut main, mut side] = [cpui::Window::MAIN, panel].map(|window| {
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        ctx.set_windows(window, &[cpui::Window::MAIN, panel]);
+        ctx
+    });
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    let mut asked_in = |app: &mut SettingsApp, main: &mut Context, side: &mut Context, press: Option<cpui::Window>| {
+        for (ctx, window) in [(&mut *side, panel), (&mut *main, cpui::Window::MAIN)] {
+            step_frames(ctx, &mut target, app, 4);
+            if press == Some(window) {
+                click_access_node(ctx, &mut target, app, &flow_text::STOP_ALL.to_string());
+            }
+        }
+        for ctx in [&mut *side, &mut *main] {
+            step_frames(ctx, &mut target, app, 2);
+        }
+        [main, side].map(|ctx| stop_question(ctx).is_some())
+    };
+    let hotkey = || AppCommand::Hotkey(HotkeyId("stop_all".into()));
+    let epoch = core.delivery_epoch();
+
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, Some(panel)), [false, true]);
+    // The hotkey brings the question to the front where it is.
+    assert_eq!(app.apply_command(hotkey()), CommandEffect::OpenControlPanel);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, true]);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, Some(cpui::Window::MAIN)), [true, false]);
+    assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
+
+    // A window takes its question with it.
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, Some(panel)), [false, true]);
+    assert!(app.close_requested(panel));
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
+    assert_eq!(app.apply_command(hotkey()), CommandEffect::FocusMainWindow);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [true, false]);
+
+    // The question before quitting takes its place: quitting stops everything too.
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::FocusMainWindow);
+    assert_eq!(asked_in(&mut app, &mut main, &mut side, None), [false, false]);
+    let quit = astarot_i18n::keys::cpui::safeguard::QUIT.to_string();
+    assert!(main.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&quit)));
+    assert!(core.saving_files());
+    assert_eq!((core.delivery_epoch(), core.running_workflow()), (epoch, Some(saved)));
+    run.shutdown();
 }
 
 #[test]
@@ -2853,6 +3005,7 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     config.write(keys::ENABLE_TRANSLATION, true).unwrap();
     step_frames(&mut ctx, &mut target, &mut app, 6);
     app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    confirm_stop_all(&mut ctx, &mut target, &mut app);
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::RESTORE_PREVIOUS);
     assert!(app.node_graph().has_stop_receipt());
     assert!(app.node_graph().has_pre_stop_snapshot());
@@ -2991,7 +3144,15 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
 
     // Invalidate the acknowledgement before the app can consume it.
     app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
-    core.revoke_delivery();
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(stop_question(&ctx).is_some());
+    ctx.input.push_key(Key::Tab);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(Key::Enter);
+    let mut confirm = Start { app, epoch: core.delivery_epoch(), invalidate: true };
+    let _ = ctx.frame(&mut target, &mut confirm);
+    assert!(!confirm.invalidate, "Enter confirms the stop");
+    app = confirm.app;
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::sidebar::UNCONFIRMED);
     let has = |ctx: &Context, key: astarot_i18n::Key| {
         ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&key.to_string()))
@@ -3057,7 +3218,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
 }
 
 #[test]
-fn running_workflow_row_stops_delivery_in_the_same_frame() {
+fn running_workflow_row_asks_and_then_stops_delivery_in_the_same_frame() {
     let _lang = astarot_i18n::testing::use_language("en");
     for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::COMMON_SETTINGS)] {
         let run = TestRealtime::start();
@@ -3085,6 +3246,12 @@ fn running_workflow_row_stops_delivery_in_the_same_frame() {
         assert_eq!(core.running_workflow().as_ref(), Some(&saved));
         let epoch = core.delivery_epoch();
         ctx.input.push_key(Key::Space);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        assert!(stop_question(&ctx).is_some(), "{screen:?}");
+        assert_eq!((core.delivery_epoch(), core.running_workflow().as_ref()), (epoch, Some(&saved)));
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.push_key(Key::Enter);
         let _ = ctx.frame(&mut target, &mut app);
         assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
         assert_eq!(core.active_project(), Some(saved));
@@ -3217,7 +3384,7 @@ fn stop_report_lists_all_five_results() {
     ctx.set_window_focused(true);
     let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
     step_frames(&mut ctx,&mut target,&mut app,4);
-    click_access_node(&mut ctx,&mut target,&mut app,&flow_text::STOP_ALL.to_string());
+    stop_all(&mut ctx, &mut target, &mut app);
     wait_for_graph(&mut ctx,&mut target,&mut app,ng::UNREAD_NOTIFICATIONS);
     save_offscreen_png(&target,"unread100.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::UNREAD_NOTIFICATIONS.to_string());

@@ -164,6 +164,7 @@ pub enum NodeGraphAction {
     OpenCommonSettings(Option<PageId>),
     SaveProject { draft_id: u64, project: Box<Project> },
     ApplyProject(Box<Project>),
+    /// Stop everything, once the host has asked.
     StopAll,
     RestorePrevious,
     ToggleMute,
@@ -891,7 +892,8 @@ impl NodeGraphViewState {
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
-        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open();
+        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open()
+            || ui.is_dialog_open(crate::confirm::STOP_ALL);
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
         self.canvas.input_blocked = modal_open || discard_open;
@@ -1356,11 +1358,6 @@ impl NodeGraphViewState {
                 });
             }
         }
-    }
-
-    fn request_stop(&mut self, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
-        self.begin_stop(cx.projects, cx.audience);
-        actions.push(NodeGraphAction::StopAll);
     }
 
     fn render_canvas_toolbar(
@@ -3404,7 +3401,12 @@ pub(crate) mod tests {
                     width: 1200.0,
                     height: 700.0,
                 };
-                self.last_actions.extend(self.view.show(ui, &cx));
+                let actions = self.view.show(ui, &cx);
+                // As the app does once the question before the stop is confirmed.
+                if actions.contains(&NodeGraphAction::StopAll) {
+                    self.view.begin_stop(&self.projects, &self.audience);
+                }
+                self.last_actions.extend(actions);
             }
         }
         let mut host = Host { view: NodeGraphView::new(), projects, theme, voice, audience, last_actions: Vec::new() };
@@ -4334,7 +4336,12 @@ pub(crate) mod tests {
                     width: 1200.0,
                     height: 700.0,
                 };
-                self.last_actions.extend(self.view.show(ui, &cx));
+                let actions = self.view.show(ui, &cx);
+                // As the app does once the question before the stop is confirmed.
+                if actions.contains(&NodeGraphAction::StopAll) {
+                    self.view.begin_stop(&self.projects, &self.audience);
+                }
+                self.last_actions.extend(actions);
             }
         }
         let mut host = Host {

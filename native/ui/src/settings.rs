@@ -11,6 +11,7 @@ mod presses;
 mod quick_chat_window;
 mod recovery;
 mod saving;
+mod stop_question;
 pub(crate) mod talk_ai;
 
 use std::path::{Path, PathBuf};
@@ -43,6 +44,7 @@ use segal_cpui::{
 };
 use serde_json::{Value, json};
 
+use self::stop_question::AskedIn;
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
@@ -325,6 +327,7 @@ pub struct SettingsApp {
     /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
     setup_monitor: SetupMonitor,
     ask_quit: bool,
+    stop_question: Option<stop_question::StopQuestion>,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     /// The models of one's own, under the model list.
@@ -677,6 +680,7 @@ impl SettingsApp {
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
             ask_quit: false,
+            stop_question: None,
             downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
@@ -1118,7 +1122,9 @@ impl SettingsApp {
     fn confirm_quit(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         use astarot_i18n::keys::cpui::safeguard;
         const QUIT: &str = "quit-busy";
-        if std::mem::take(&mut self.ask_quit) && !ui.is_dialog_open(QUIT) {
+        if std::mem::take(&mut self.ask_quit) {
+            // One question at a time: quitting stops everything too.
+            self.stop_question = None;
             ui.open_dialog(QUIT);
         }
         if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
@@ -1955,9 +1961,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::StopAll => {
-                    self.stop_from_desktop();
-                    ui.waker().wake();
-                    ui.request_repaint();
+                    self.ask_stop(AskedIn::Main);
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
@@ -2226,6 +2230,7 @@ impl App for SettingsApp {
         }
 
         self.confirm_quit(ui, &theme);
+        self.confirm_stop(ui, &theme, AskedIn::Main);
 
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
@@ -2260,6 +2265,7 @@ impl App for SettingsApp {
             self.panel_theme = None;
             self.panel_drawn = None;
             self.panel_on_top = None;
+            self.drop_stop_question(AskedIn::Panel);
             self.io_flow.forget();
             if let Some(link) = self.core_link.clone() {
                 self.message.left(&link);
@@ -2270,6 +2276,7 @@ impl App for SettingsApp {
             self.ask_quit = true;
             return false;
         }
+        self.drop_stop_question(AskedIn::Main);
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
@@ -2793,13 +2800,12 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                PanelAction::ApplyProject(_) | PanelAction::StopAll => {
+                PanelAction::StopAll => {
+                    self.ask_stop(AskedIn::Panel);
+                }
+                PanelAction::ApplyProject(project) => {
                     if let Some(controller) = &self.realtime {
-                        if let PanelAction::ApplyProject(project) = action {
-                            self.io_flow.switch(controller, ProjectAction::Apply(project));
-                        } else {
-                            self.stop_from_desktop();
-                        }
+                        self.io_flow.switch(controller, ProjectAction::Apply(project));
                         // Start background polling even if this was the panel's last frame.
                         ui.waker().wake();
                     }
@@ -2909,6 +2915,7 @@ impl SettingsApp {
                     self.panel_theme = None;
                     self.panel_drawn = None;
                     self.panel_on_top = None;
+                    self.drop_stop_question(AskedIn::Panel);
                     self.io_flow.forget();
                     if let Some(link) = &link {
                         self.message.left(link);
@@ -2920,6 +2927,7 @@ impl SettingsApp {
         if let Some(controller) = &self.realtime {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
+        self.confirm_stop(ui, &theme, AskedIn::Panel);
     }
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.

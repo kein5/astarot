@@ -1174,6 +1174,31 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     ctx.input.pressed = true;
     ctx.input.down = true;
     let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    // The question stands over the template dialog, and Escape closes the question alone.
+    let asked = |ctx: &cpui::Context| {
+        let question = astarot_i18n::keys::io_flow::STOP_QUESTION.to_string();
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(question.as_str()))
+    };
+    assert!(asked(&ctx));
+    ctx.input.push_key(cpui::Key::Escape);
+    for _ in 0..3 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(!asked(&ctx) && app.node_graph().template_dialog.open);
+    assert!(fake_capture.connected.load(Ordering::SeqCst) && realtime.snapshot().mic_active);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    (ctx.input.pressed, ctx.input.down, ctx.input.released) = (false, false, true);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.released = false;
+    assert!(asked(&ctx));
+    for key in [cpui::Key::Tab, cpui::Key::Enter] {
+        ctx.input.push_key(key);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
     wait_until(Duration::from_secs(5), "modal stop disconnects capture", || {
         let _ = ctx.frame(&mut target, &mut app);
         !fake_capture.connected.load(Ordering::SeqCst) && !realtime.snapshot().mic_active && !app.node_graph().stop_pending
