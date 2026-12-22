@@ -25,7 +25,7 @@ Follow the steps in this order.
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
 6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
-7. Updating the support matrix and the verification records (stable releases and patches)
+7. Updating the support matrix and the verification records (stable releases and patches), and the user guide (stable releases)
 8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
 ## 1. The release branch
@@ -129,6 +129,8 @@ After publishing a stable release or a hotfix version, update the user-facing su
 4. Open a pull request into `main`. The site is published from `main`, so merge it after the version is published.
 
 For a beta, do not change the tables. When you check a beta on a real PC, add it only to the real-PC records in the evidence list.
+
+The rest of the user guide (`site/`) follows a stable release too. Merge its changes after the version is published. The steps, and the site work to do for 0.10.0 (removing the beta marks, moving the steps for 0.8.0 to a page for old versions, and merging the site pull requests that waited), are in "Update the user guide after publishing" in `release-candidates.md`.
 
 ## 8. Post-release cleanup
 
