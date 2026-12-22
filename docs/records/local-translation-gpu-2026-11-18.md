@@ -2,7 +2,7 @@
 
 [日本語版](#ローカル翻訳の-gpu-とモデルの公開の準備2026-11-18277日本語版)
 
-This is the record of the third piece of work for #277. It covers the fixes for running local translation (`native/translate-onnx`) on the GPU, the tools for publishing models and listing them in the catalog, and a review of how to handle NLLB. Points that need a decision are numbered in "Decisions needed" (判断が要ること) in [core-integration.md](../internals/core-integration.md). The license check of the models is in "Candidate models for local translation and how to handle NLLB" (ローカル翻訳のモデルの候補と NLLB の扱い) in [licensing.md](../internals/licensing.md).
+This is the record of the third piece of work for #277. It covers the fixes for running local translation (`native/translate-onnx`) on the GPU, the tools for publishing models and listing them in the catalog, and a review of how to handle NLLB. Points that need a decision are numbered in "Decisions needed" (判断が要ること) in [core-integration.md](core-integration.md). The license check of the models is in "Candidate models for local translation and how to handle NLLB" (ローカル翻訳のモデルの候補と NLLB の扱い) in [licensing.md](../internals/licensing.md).
 
 ## Summary
 
@@ -113,7 +113,7 @@ What has to be decided: which models and formats to publish (at least the int8 o
 
 In the 2026-11-15 comparison, the int8 of NLLB 3.3B scored 1.12 to 1.90 BLEU lower than CTranslate2 in the four directions into English, so it could not be said that there was no regression (`tools/translation_onnx/README.md`). It was not checked this time, because that needs a download of the original model (more than 17 GB) and an export (more than 50 GB of memory). To check it, raise the number of sentences in each direction to 200 with `compare.py --directions de-en,ja-en,ru-en,zh-en`, or compare against folders made with a different quantization method (per-channel quantization, for example).
 
-Addendum of 2026-11-20: the two directions between English and Japanese were checked on all sentences of WMT20. The BLEU difference between the ONNX and CTranslate2 versions was −0.06 for English to Japanese and −0.09 for Japanese to English, and in both the 95% interval spanned 0. German to English, Russian to English and Chinese to English were not checked. This closed decision 77 (77 in [core-integration.md](../internals/core-integration.md)). The results are in "Checking English and Japanese (2026-11-20)" (英語と日本語の確認（2026-11-20）) in `tools/translation_onnx/README.md`.
+Addendum of 2026-11-20: the two directions between English and Japanese were checked on all sentences of WMT20. The BLEU difference between the ONNX and CTranslate2 versions was −0.06 for English to Japanese and −0.09 for Japanese to English, and in both the 95% interval spanned 0. German to English, Russian to English and Chinese to English were not checked. This closed decision 77 (77 in [core-integration.md](core-integration.md)). The results are in "Checking English and Japanese (2026-11-20)" (英語と日本語の確認（2026-11-20）) in `tools/translation_onnx/README.md`.
 
 ### Considering replacements
 
@@ -130,7 +130,7 @@ The option that changes the least is to keep NLLB as it is: not the default, wit
 
 # ローカル翻訳の GPU とモデルの公開の準備（2026-11-18、#277）（日本語版）
 
-#277 の 3 本目の作業の記録です。ローカル翻訳（`native/translate-onnx`）を GPU で動かすための修正と、モデルを公開してカタログに載せるための道具、NLLB の扱いの検討をまとめます。判断が要ることは [core-integration.md](../internals/core-integration.md) の「判断が要ること」に番号で載せています。モデルのライセンスの確認は [licensing.md](../internals/licensing.md) の「ローカル翻訳のモデルの候補と NLLB の扱い」にあります。
+#277 の 3 本目の作業の記録です。ローカル翻訳（`native/translate-onnx`）を GPU で動かすための修正と、モデルを公開してカタログに載せるための道具、NLLB の扱いの検討をまとめます。判断が要ることは [core-integration.md](core-integration.md) の「判断が要ること」に番号で載せています。モデルのライセンスの確認は [licensing.md](../internals/licensing.md) の「ローカル翻訳のモデルの候補と NLLB の扱い」にあります。
 
 ## 要点
 
@@ -241,7 +241,7 @@ CPU で動いたのは形の計算だけで、量子化の演算（`MatMulIntege
 
 2026-11-15 の比較では、NLLB 3.3B の int8 は英語へ訳す 4 方向で CTranslate2 より BLEU が 1.12〜1.90 低く、回帰がないとまでは言えませんでした（`tools/translation_onnx/README.md`）。今回は確かめていません。元のモデルの取得（17 GB を超える）と書き出し（50 GB を超えるメモリー）が要るためです。確かめるときは、`compare.py --directions de-en,ja-en,ru-en,zh-en` で文の数を各方向 200 に増やすか、量子化の方式（チャネルごとの量子化など）を変えたフォルダと比べます。
 
-2026-11-20 の追記: 英語と日本語の間の 2 方向を、WMT20 の全文で確かめました。ONNX 版と CTranslate2 版の BLEU の差は、英→日が −0.06、日→英が −0.09 で、どちらも 95% 区間が 0 をまたぎました。独→英、露→英、中→英は確かめていません。判断 77 はこれで閉じました（[core-integration.md](../internals/core-integration.md) の 77）。結果は `tools/translation_onnx/README.md` の「英語と日本語の確認（2026-11-20）」にあります。
+2026-11-20 の追記: 英語と日本語の間の 2 方向を、WMT20 の全文で確かめました。ONNX 版と CTranslate2 版の BLEU の差は、英→日が −0.06、日→英が −0.09 で、どちらも 95% 区間が 0 をまたぎました。独→英、露→英、中→英は確かめていません。判断 77 はこれで閉じました（[core-integration.md](core-integration.md) の 77）。結果は `tools/translation_onnx/README.md` の「英語と日本語の確認（2026-11-20）」にあります。
 
 ### 差し替えの検討
 

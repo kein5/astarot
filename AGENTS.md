@@ -1,6 +1,6 @@
 # ASTAROT guide for development agents
 
-ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. From 0.9.0 the desktop and VR UI ship in the Rust CPUI app (`native/app`). The backend is the Rust core (`native/core`), which runs inside the app's process. From 0.5.0 the packages contain no Python. The Python backend (`src-python/`) was removed in 0.6.0. The record of the port is in `docs/internals/core-integration.md`. The app's display name is ASTAROT (ADR-011). The repository was renamed to `kein5/astarot` at the stable release of 0.5.0. The executable names, the app ID and the storage locations for each OS are in `docs/internals/project-rename.md`. The project is derived from [VRCT](https://github.com/misyaguziya/VRCT), and tracking upstream or staying compatible with it is not a goal.
+ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. From 0.9.0 the desktop and VR UI ship in the Rust CPUI app (`native/app`). The backend is the Rust core (`native/core`), which runs inside the app's process. From 0.5.0 the packages contain no Python. The Python backend (`src-python/`) was removed in 0.6.0. The record of the port is in `docs/records/core-integration.md`. The app's display name is ASTAROT (ADR-011). The repository was renamed to `kein5/astarot` at the stable release of 0.5.0. The executable names, the app ID and the storage locations for each OS are in `docs/internals/project-rename.md`. The project is derived from [VRCT](https://github.com/misyaguziya/VRCT), and tracking upstream or staying compatible with it is not a goal.
 
 This document is the starting point for work. For details, read the authoritative documents in the table below.
 
@@ -11,7 +11,7 @@ This document is the starting point for work. For details, read the authoritativ
 - Before you start, check the branch, HEAD and uncommitted changes. Do not delete or revert changes you did not make.
 - When a repository's documentation and its existing code disagree, follow the conventions used in the existing code, and in your final reply point out each inconsistency you found between the documentation and the code.
 - Treat a policy differently from a convention. When the implementation seems to break a policy (for example one under "Important existing boundaries" or in an ADR), do not decide mechanically which of the two is right. Find out whether the description is only out of date or the implementation breaks the policy. If you cannot decide, report it as unresolved.
-- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) refer to the state at the time of writing. Read these documents as distinct from the policies that have been adopted.
+- `docs/records/` holds the dated verification records. `docs/design/` holds designs and proposals, most of them records too. The index [`docs/README.md`](docs/README.md) says which documents there are current. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) refer to the state at the time of writing. Read these documents as distinct from the policies that have been adopted.
 - On your own pull request, read every CodeRabbit review comment. Fix what it points out, or reply on the thread with why not, before the pull request is merged. The details, with SonarCloud and Bencher, are in "CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`.
 
 ## What to read for each kind of change
@@ -29,7 +29,7 @@ Reading only what is relevant is enough. You do not need to read everything ever
 | Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Branches, pull requests, dependencies, models offered for download, text the app shows | `CONTRIBUTING.md` |
 | Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/internals/licensing.md` |
-| The Rust backend core, and the record of the port from Python | `docs/internals/core-integration.md` |
+| The Rust backend core | `docs/internals/core.md` (the record of the port from Python, with the numbered decisions, is `docs/records/core-integration.md`) |
 | Names, identifiers, storage locations, the relationship to upstream VRCT | `docs/internals/project-rename.md`, `docs/internals/publication-and-upstream.md`; for the rename to ASTAROT, `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
 | The model download screens and consent | `docs/internals/model-downloads.md` |
 | Linux builds, AppImage, GUI tests on a real machine | `docs/internals/linux-build-pipeline.md`, `docs/internals/appimage.md` |
@@ -37,7 +37,7 @@ Reading only what is relevant is enough. You do not need to read everything ever
 
 ## English and Japanese
 
-For every document in this repository that people read, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md` and `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included). Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
+For every document in this repository that people read, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included) and the `README.md` files of the crates in `native/` and of the tools in `tools/` (decision of 2026-12-23). Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
 
 - The documents that only agents read are in English only and have no Japanese version (decisions of 2026-12-09). These are this file, the skills in `skills/` and the list of the tools agents use (`docs/agent-tools.md`). The one exception is the `jp-writing` skill: its title and its body are in Japanese, because a skill for writing Japanese reads more naturally in Japanese. Its description is in English, as every skill's is.
 - Make a change in the English version first. The Japanese version follows in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.

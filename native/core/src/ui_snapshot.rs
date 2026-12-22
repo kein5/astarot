@@ -17,9 +17,6 @@
 //! ([`Options::first_generation`](crate::Options::first_generation)). A window that read a
 //! snapshot at a generation skips the changes up to it and takes the ones after it, which may
 //! repeat what it read but never go back.
-//!
-//! Before the core runs, the shell reads the same typed slices from the saved file
-//! ([`Slices::saved`], through [`BootstrapConfig`](crate::config::bootstrap::BootstrapConfig)).
 
 use crate::config::Config;
 use crate::config::bootstrap::{SavedWindow, Theme, WindowGeometry};
@@ -64,15 +61,6 @@ pub struct Windows {
     /// `SETTINGS_WINDOW_GEOMETRY` (#1236).
     #[serde(skip)]
     pub settings: Option<WindowGeometry>,
-}
-
-impl Windows {
-    pub fn of(&self, window: SavedWindow) -> Option<WindowGeometry> {
-        match window {
-            SavedWindow::Main => self.main,
-            SavedWindow::Settings => self.settings,
-        }
-    }
 }
 
 /// Whether the core is ready.
@@ -264,7 +252,7 @@ impl Slices {
             .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
         let ui_scaling = get("UI_SCALING").and_then(|value| value.as_i64()).filter(|size| UI_SCALING_RANGE.contains(size)).unwrap_or(DEFAULT_UI_SCALING);
         let font_family = text("FONT_FAMILY").filter(|font| !font.trim().is_empty() && plain_text(font, MAX_FONT)).unwrap_or_else(|| DEFAULT_FONT.into());
-        let theme = get("THEME").and_then(|value| serde_json::from_value::<Theme>(value).ok()).filter(Theme::is_valid);
+        let theme = get("THEME").as_ref().and_then(Theme::saved);
         let edge = text("TRAY_COMPANION_EDGE").filter(|edge| EDGES.contains(&edge.as_str())).unwrap_or_else(|| DEFAULT_EDGE.into());
         let monitor = text("TRAY_COMPANION_MONITOR").filter(|name| plain_text(name, MAX_MONITOR)).unwrap_or_default();
         let position = text("TRAY_COMPANION_POSITION").filter(|place| POSITIONS.contains(&place.as_str())).unwrap_or_else(|| DEFAULT_POSITION.into());
@@ -314,12 +302,6 @@ impl Slices {
                 settings: get(SavedWindow::Settings.key()).as_ref().and_then(crate::config::bootstrap::geometry),
             },
         }
-    }
-
-    /// The slices of the settings saved in a file's text, before the core runs: not ready. Text
-    /// that is not a JSON object gives every default.
-    pub fn saved(saved: &Map<String, Value>) -> Self {
-        Self::read(false, |name| saved.get(name).cloned())
     }
 
     /// Which slices differ between `self` and `other`.
@@ -425,9 +407,13 @@ mod tests {
         pairs.as_object().unwrap().clone()
     }
 
+    fn slices_of(settings: &Map<String, Value>) -> Slices {
+        Slices::read(false, |name| settings.get(name).cloned())
+    }
+
     #[test]
     fn a_saved_file_reads_as_the_core_reads_its_settings() {
-        let slices = Slices::saved(&values(json!({
+        let slices = slices_of(&values(json!({
             "UI_LANGUAGE": "ja", "UI_SCALING": 125, "FONT_FAMILY": "Noto Sans JP",
             "THEME": { "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
             "TRAY_COMPANION_HEXAGRAM": true, "TRAY_COMPANION_EDGE": "left", "TRAY_COMPANION_MONITOR": "\\\\.\\DISPLAY2",
@@ -448,8 +434,8 @@ mod tests {
 
     #[test]
     fn a_value_of_another_shape_gives_the_default() {
-        assert_eq!(Slices::saved(&Map::new()), Slices::default());
-        let odd = Slices::saved(&values(json!({
+        assert_eq!(slices_of(&Map::new()), Slices::default());
+        let odd = slices_of(&values(json!({
             "UI_LANGUAGE": "en\"; alert(1)", "UI_SCALING": 999, "FONT_FAMILY": "a\nb",
             "THEME": { "preset": "bad preset", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
             "TRAY_COMPANION_HEXAGRAM": "yes", "TRAY_COMPANION_EDGE": "middle", "TRAY_COMPANION_MONITOR": "a\nb",
@@ -465,9 +451,9 @@ mod tests {
             "saved_phrase_1": { "text": "こんにちは" }, "saved_phrase_2": { "text": "  " },
             "saved_phrase_3": { "text": format!("a  b\tc {}", "x".repeat(100)) },
         });
-        let off = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": false } })));
+        let off = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": false } })));
         assert!(off.companion.saved_phrases.is_empty());
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         let labels: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.clone())).collect();
         assert!(on.companion.saved_phrases.iter().all(|phrase| !phrase.audio));
         assert_eq!(labels[0], ("saved_phrase_1", "こんにちは".to_string()));
@@ -490,7 +476,7 @@ mod tests {
             "saved_phrase_3": { "text": "", "audio": audio("saved_phrase_4", "x.wav") },
             "saved_phrase_5": { "text": "またね", "audio": { "file": "../../etc/passwd" } },
         });
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         let shown: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.as_str(), phrase.audio)).collect();
         assert_eq!(shown, vec![
             ("saved_phrase_1", "こんにちは", true),
@@ -500,7 +486,7 @@ mod tests {
         // A recording whose words were cleared from the phrase afterwards: shown by them.
         let recorded = json!({ "saved_phrase_6": { "text": "", "audio": {
             "file": "saved_phrase_6-0123456789abcdef.wav", "source": "recording", "text": "おつかれさま", "converted": true, "ms": 900 } } });
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": recorded, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": recorded, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         assert_eq!(on.companion.saved_phrases.iter().map(|phrase| (phrase.label.as_str(), phrase.audio)).collect::<Vec<_>>(), vec![("おつかれさま", true)]);
     }
 

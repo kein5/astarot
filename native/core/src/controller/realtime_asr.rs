@@ -52,7 +52,7 @@ const ASR_START_FAILURES: [SpeechCode; 8] = [SpeechCode::SpeechServerOutOfMemory
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
-/// `docs/internals/core-integration.md`).
+/// `docs/records/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RealtimeLimits {
     /// Each step of the model list request (`GET /v1/models`): connecting, writing and each

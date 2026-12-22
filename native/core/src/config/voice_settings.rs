@@ -7,7 +7,7 @@
 //! [`asr_vocabulary.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/asr_vocabulary.py
 //! [`models/voice_conversion/settings.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/settings.py
 
-use crate::config::SettingValue;
+use super::typed::SettingValue;
 use astarot_audio_routing::graph::Endpoint;
 pub use astarot_tts::settings::valid_voice_caption;
 use serde_json::{Map, Number, Value, json};

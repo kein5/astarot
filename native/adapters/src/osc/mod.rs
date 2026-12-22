@@ -36,6 +36,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use socket2::SockRef;
 
 pub use packet::{decode_packet, pattern_matches, OscArg, OscMessage};
 
@@ -58,7 +59,13 @@ pub const CHATBOX_INPUT: &str = "/chatbox/input";
 /// The name the receiver is advertised under, before `:<nanoseconds>`. Up to 0.5.x it was `VRCT`;
 /// nothing keeps it, so it changed without a migration (ADR-014, 2.2).
 pub const OSC_QUERY_SERVICE_NAME: &str = "ASTAROT";
-const RECEIVE_POLL: Duration = Duration::from_millis(100);
+/// How long the receive thread sleeps when nothing has come. What comes meanwhile waits in the
+/// socket, and what does not fit there is lost, so the sleep is short: VRChat can send hundreds of
+/// parameters at once.
+const RECEIVE_PAUSE: Duration = Duration::from_millis(1);
+/// The receive buffer to ask for. Linux's default holds about 220 short packets. Linux gives at
+/// most twice `net.core.rmem_max`, which by default is twice as much as it gives unasked.
+const RECEIVE_BUFFER: usize = 1024 * 1024;
 /// socketserver's UDP packet size.
 const MAX_PACKET: usize = 8192;
 
@@ -139,14 +146,21 @@ struct Receiver {
 impl Receiver {
     fn start(targets: Vec<(String, Target)>) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-        socket.set_read_timeout(Some(RECEIVE_POLL))?;
+        // Not a receive timeout: on Windows, a packet that arrives as a receive times out is lost
+        // (#2589). A mute lost so leaves the microphone recognized until VRChat's next word on it.
+        socket.set_nonblocking(true)?;
+        // Receiving works with the default buffer too.
+        let _ = SockRef::from(&socket).set_recv_buffer_size(RECEIVE_BUFFER);
         let port = socket.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = thread::Builder::new().name("osc_receive".into()).spawn(move || {
             let mut buffer = vec![0u8; MAX_PACKET];
             while !stopping.load(Ordering::SeqCst) {
-                let Ok((size, _)) = socket.recv_from(&mut buffer) else { continue };
+                let Ok((size, _)) = socket.recv_from(&mut buffer) else {
+                    thread::sleep(RECEIVE_PAUSE);
+                    continue;
+                };
                 // A malformed packet is dropped whole.
                 let Ok(messages) = decode_packet(&buffer[..size]) else { continue };
                 for message in messages {

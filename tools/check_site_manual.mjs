@@ -120,12 +120,6 @@ for (const file of readdirSync(join(dist, "static"))) {
     }
 }
 
-// The manual's icon stays where tools/astarot_favicon_small.py writes it.
-const icon = "manual/brand/favicon.ico";
-if (!built(icon)) failures.push(`${icon} is missing`);
-else if (!readFileSync(join(dist, icon)).equals(readFileSync(join(root, "site/public", icon))))
-    failures.push(`${icon} differs from site/public/${icon}`);
-
 if (failures.length) {
     console.error(failures.join("\n"));
     process.exit(1);

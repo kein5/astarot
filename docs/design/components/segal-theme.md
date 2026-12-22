@@ -2,9 +2,9 @@
 
 [日本語版](#cpui-版-segal-のテーマ日本語版)
 
-> The workspace builds the [Segal source and tests](../../../native/segal-cpui/) from [0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f) with its own CPUI dependency. Local React paths refer to the archived 0.8.x design.
+> The kit that ASTAROT builds is the crate [`native/segal-cpui`](../../../native/segal-cpui/) in this repository. Where this document and that source differ, the source is right. Local React paths refer to the archived 0.8.x design.
 
-This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md). The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
+This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md), which is now a record. The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
 
 - Checked against: `main` at `f3522f1c8` (2026-12-11), with `cpui` pinned to `=0.2.0`, and the change that added this document
 - Code: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs) (the scales, the roles and the projection), `themes.rs` (the scales of the presets and of the user's own colors), `widgets.rs` (themes scoped to one widget), `rules.rs` (the tests of the ten rules)
@@ -158,9 +158,9 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 # CPUI 版 Segal のテーマ（日本語版）
 
-> [Segalの部品と試験](../../../native/segal-cpui/)は[0ad916d](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f)から取り込みました。CPUIの版はワークスペースで指定します。Reactのパスは0.8.xの設計記録です。
+> ASTAROT がビルドするキットは、このリポジトリのクレート [`native/segal-cpui`](../../../native/segal-cpui/) です。この文書とソースが食い違うときは、ソースが正しいものとします。React のパスは 0.8.x の設計記録です。
 
-この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
+この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)で、いまは記録です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
 
 - 照合した版: `main` の `f3522f1c8`（2026-12-11）、`cpui` は `=0.2.0` に固定。この文書を足した変更を含む
 - コード: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs)（階調、役割、投影）、`themes.rs`（プリセットと利用者の色の階調）、`widgets.rs`（1つの部品に絞ったテーマ）、`rules.rs`（10の決まりの試験）

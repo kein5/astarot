@@ -16,7 +16,7 @@ The screen is `NodeGraphView` in `native/ui/src/node_graph.rs` and the files in 
 | Wire | A connection from an output port to an input port of the same type |
 | Open | The workflow is on the canvas. Opening one changes nothing that runs |
 | Applied | The workflow decides the routes. One workflow is applied at a time |
-| Running | At least one input or output of the applied workflow is working |
+| Running | The workflow was applied and has not been stopped since, or one of its inputs or outputs is working. The row's switch is on |
 | Draft | An edited workflow that is not saved |
 
 The code and some labels also call a workflow a "plan" or a "project".
@@ -35,9 +35,9 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
-Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Data formats and storage](data-and-persistence.md).
+Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
-In a window narrower than 680 px or lower than 380 px, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
 
 ## The list of workflows
 
@@ -46,8 +46,8 @@ The default workflow is always first. The saved workflows follow in the order th
 - **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The mark tells apart off, on with nothing running, running, needing attention and unknown. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A draft that was never saved cannot be deleted from the list.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
-- **Delete.** The workflow that is open or applied, one with unsaved edits and one that cannot be read are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
-- **Unreadable file.** A workflow whose file cannot be read stays in the list with its number. ASTAROT does not write over the file.
+- **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
+- **Unreadable file.** A workflow whose file cannot be read has no row. A warning under the list gives its number, and ASTAROT does not write over the file.
 - **Unsupported nodes.** A workflow with a node this version does not know opens read-only, and its file stays as it is.
 
 While a dialog is open, the switches of the rows are disabled.
@@ -85,31 +85,33 @@ Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and w
 
 Zoom goes from 22% to 180% (`ZOOM_MIN` and `ZOOM_MAX`).
 
-In a window 620 px wide or narrower, the nodes stand in one column in the order of the flow. There a new node goes to the end, and the view commands are not shown.
+In a window 620 px wide or narrower, the nodes stand in one column in three groups: outgoing, incoming and file outputs. In each group, the built-in nodes of the default workflow and its copies follow the flow, and nodes from a template and added nodes come after them in the order of their IDs (`FreeGraph::logical_order`). The view commands are not shown.
 
 ### With the keyboard
 
 | Key | Result |
 |---|---|
-| Arrow keys | Move the focus between nodes, in the order of the flow |
+| Arrow keys | Move the focus between nodes, in the order of `FreeGraph::logical_order` |
 | Enter, Space | Open the details of the node |
 | Shift+Left, Shift+Right | Change the width of the card. Shift+Down returns it to the default |
 | C | Starts wiring from the node. The arrow keys or Tab choose the port, Enter or Space connects, and Escape cancels |
-| Delete, Backspace | Remove the selected node or wire |
+| Delete, Backspace | Remove the node that has the focus, the selected wire, or the nodes selected together |
 | / | Opens the search |
 | +, -, 0, . | Zoom in, zoom out, fit all nodes, center the selected node |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 
-Escape closes one thing at a time: the dialog, then placing, renaming or wiring, then the details. The selection stays.
+In the one-column view, the width keys, C and the zoom keys do nothing. Escape closes one thing at a time: the dialog, then placing, renaming or wiring, then the details. The selection stays.
 
 ### Node details
 
 The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. They hold the node's switch, the reason when it cannot run, and these sections:
 
 - "Overview": the destination of the output.
-- "Route & behavior": whether the route is on, whether it translates, and the language preset (1 to 3).
+- "Route & behavior": whether the route is on. A translation node also has whether it translates and the language preset (1 to 3).
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
+
+"Route & behavior" and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
 
 The buttons at its foot duplicate or delete the node, and connect it with the keyboard as the C key does.
 
@@ -134,13 +136,13 @@ Saving does not apply a workflow. When the same workflow has been saved somewher
 - An input port takes one wire. A second one replaces the first.
 - What ASTAROT hears from others (listening and chat reading) does not reach an output that others in VRChat receive (the chatbox and the virtual microphone).
 - No wire goes around the confirmation before sending and the word filter. The core applies both whatever the graph looks like.
-- A file output receives only from its own source.
+- A file output of the default workflow, or of a copy of it, receives only from its own source. A file node from a template or added by the user takes any source.
 
 Removing a node also removes its wires and does not join the nodes on its two sides.
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off.
+Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission.
 
 The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC, apart from the workflow. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
@@ -148,7 +150,7 @@ The consent for Talk AI and the chatbox is saved in the workflow. A copy, an imp
 
 The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 
-1. When the workflow has unsaved edits, the user chooses "Save and start", "Start saved version" or "Cancel". When another workflow runs, the question names both.
+1. With unsaved edits, "Apply this route" is not shown, and the row's switch asks for "Save and start", "Start saved version" (only when there is one) or "Cancel". When another workflow runs, the question names both. While something is live, the button reads "Stop and switch".
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
@@ -179,10 +181,10 @@ The result has one line for each of the five parts: routes, downloads, speech se
 After a confirmed stop, "Restore before stop" turns the features that were on back on:
 
 - It does nothing if the routes or the settings have changed since.
-- Talk AI and nodes that need consent stay off.
+- Talk AI stays off, and so does every feature whose output reaches a node that needs consent. The microphone stays off when it sends to the chatbox.
 - Typed messages are not sent again.
 - To record to files again, the user confirms the folder again.
-- A feature that has not started within 10 seconds is reported as failed.
+- The whole restore has 10 seconds. Features that have not started by then are reported as failed.
 
 "Stop speech" and "Mute ASTAROT's audio output" are narrower. They are in [Stop and mute](cross-cutting.md#stop-and-mute).
 
@@ -199,7 +201,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 
 | What | Where | Shared by export |
 |---|---|---|
-| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Only the routes, the language preset with its languages and engines, and the file outputs |
+| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Only the routes, the chosen language preset, the languages and engines of all three presets, and the file outputs |
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
@@ -229,7 +231,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 線 | 出力ポートから同じ型の入力ポートへの接続 |
 | 開いている | キャンバスに表示している。開いても、動いているものは変わらない |
 | 適用中 | 経路を決めているワークフロー。同時に1つだけである |
-| 動作中 | 適用中のワークフローの入力か出力が1つ以上動いている |
+| 動作中 | 適用したあと、まだ停止していない。または入力か出力が1つ以上動いている。行のスイッチはオンになる |
 | 下書き | 編集したあと保存していないワークフロー |
 
 コードと一部の表示では、ワークフローを「計画」や`project`とも呼ぶ。
@@ -248,9 +250,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
-「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[データ形式と保存](data-and-persistence.md)にある。
+「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
-ウィンドウの幅が680px未満か高さが380px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
 
 ## ワークフローの一覧
 
@@ -259,8 +261,8 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。印は、オフ、オンだが何も動いていない、動作中、確認が要る、状態不明を区別する。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していない下書きは一覧から削除できない。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
-- **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
-- **読めないファイル。** ファイルを読めないワークフローも、番号を付けて一覧に残す。ファイルは上書きしない。
+- **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
+- **読めないファイル。** ファイルを読めないワークフローの行は出ない。一覧の下の警告に番号を出し、ファイルは上書きしない。
 - **未対応のノード。** この版が知らないノードを含むワークフローは読み取り専用で開き、ファイルを変えない。
 
 ダイアログを開いている間、行のスイッチは押せない。
@@ -298,31 +300,33 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 倍率は22%から180%まで（`ZOOM_MIN`と`ZOOM_MAX`）。
 
-ウィンドウの幅が620px以下のとき、ノードは流れの順に縦1列に並ぶ。新しいノードは最後に入り、右下のコマンドは出ない。
+ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。右下のコマンドは出ない。
 
 ### キーボードでの操作
 
 | キー | 結果 |
 |---|---|
-| 矢印キー | 流れの順にノードのフォーカスを移す |
+| 矢印キー | `FreeGraph::logical_order`の順にノードのフォーカスを移す |
 | Enter、Space | ノードの詳細を開く |
 | Shift+左、Shift+右 | カードの幅を変える。Shift+下で既定の幅に戻す |
 | C | そのノードから線をつなぎ始める。矢印キーかTabでポートを選び、EnterかSpaceでつなぎ、Escでやめる |
-| Delete、Backspace | 選んだノードか線を消す |
+| Delete、Backspace | フォーカスのあるノード、選んだ線、まとめて選んだノードを消す |
 | / | 検索を開く |
 | +、-、0、. | 拡大、縮小、すべてのノードを表示、選んだノードを中央に表示 |
 | Ctrl+Z、Ctrl+Shift+Z | 元に戻す、やり直す |
 
-Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の途中の操作、最後に詳細の順である。選択は残る。
+縦1列の表示では、幅を変えるキー、C、表示を変えるキーは働かない。Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の途中の操作、最後に詳細の順である。選択は残る。
 
 ### ノードの詳細
 
 詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。ノードのスイッチ、動かせない理由と、次の項目がある。
 
 - 「概要」：出力先。
-- 「経路と動作」：経路を使うか、翻訳するか、言語プリセット（1〜3）。
+- 「経路と動作」：経路を使うか。翻訳のノードでは、翻訳するかと言語プリセット（1〜3）も選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
+
+「経路と動作」と「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
 
 足元のボタンで、ノードの複製と削除、キーボードでの接続（Cキーと同じ）ができる。
 
@@ -347,13 +351,13 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 - 1つの入力ポートに入る線は1本である。2本目をつなぐと、前の線と入れ替わる。
 - 相手から受け取ったもの（聞き取りとチャット読み取り）は、VRChatのほかの人に届く出力（チャットボックスと仮想マイク）へ流れない。
 - 送信前の確認とワードフィルターを避ける線はつなげない。グラフの形にかかわらず、中核が両方を適用する。
-- ファイル出力は、決まった入力からだけ受け取る。
+- 既定のワークフローとその複製にあるファイル出力は、決まった入力からだけ受け取る。テンプレートのファイルのノードと利用者が追加したものは、どの入力からも受け取る。
 
 ノードを消すと、その線も消える。前後のノードを自動でつなぐことはない。
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。
+おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。
 
 おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可はワークフローとは別にそのPCに保存する。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
@@ -361,7 +365,7 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 
 行のスイッチと「この経路を適用」の動作は同じである（`Core::start_workflow`）。
 
-1. 未保存の変更があれば、「保存して開始する」「保存済みの版で開始する」「やめる」から選んでもらう。別のワークフローが動作中なら、両方の名前を挙げて確かめる。
+1. 未保存の変更があるとき「この経路を適用」は出ず、行のスイッチが「保存して開始する」「保存済みの版で開始する」（保存済みの版があるときだけ）「やめる」から選んでもらう。別のワークフローが動作中なら、両方の名前を挙げて確かめる。何かが動いている間、ボタンの名前は「停止して切り替える」になる。
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
@@ -392,10 +396,10 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 停止を確認したあとの「止める前に戻す」は、使っていた機能をオンに戻す。
 
 - そのあと経路か設定が変わっていれば、何もしない。
-- おしゃべりAIと、同意が要るノードはオフのままにする。
+- おしゃべりAIと、同意が要るノードへ出力が流れる機能はオフのままにする。チャットボックスへ送るマイクもオフのままになる。
 - 手入力のメッセージは再送しない。
 - ファイルへの記録を再開するには、保存先をもう一度確かめてもらう。
-- 10秒以内に起動しない機能は、失敗と知らせる。
+- 戻す動作は全体で10秒までである。それまでに始まらない機能があれば、失敗と知らせる。
 
 「読み上げを停止」と「ASTAROTの音声出力をミュート」は、止める範囲がもっと狭い。[停止とミュート](cross-cutting.md#停止とミュート)に書いてある。
 
@@ -412,7 +416,7 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 
 | 内容 | 場所 | 書き出しに含めるか |
 |---|---|---|
-| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 経路、言語プリセットとその言語とエンジン、ファイル出力だけ |
+| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 経路、選んだ言語プリセット、3つのプリセットの言語とエンジン、ファイル出力だけ |
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示 | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |

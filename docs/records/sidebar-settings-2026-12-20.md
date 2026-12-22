@@ -2,6 +2,8 @@
 
 [日本語版](#検索できる設定項目の配置案2026-12-20日本語版)
 
+> **Status.** This proposal was not carried out: no editor moved to the node details because of this table. On 2026-12-22 another approach was decided. Common settings keep their editors, and a node can hold its own value for some main settings, such as its device or its pitch ([#2556](https://github.com/kein5/astarot/pull/2556)). The table stays as a classification of the settings at that date.
+
 The sidebar review covered 161 settings. We propose keeping 80 in Settings and moving 81 to node details. We found no candidates for removal. **Every row has the same status.** We classified the item and kept its current editor and search destination.
 
 ## How we classified the entries
@@ -187,6 +189,8 @@ We still need to check navigation for all entries under different visibility con
 ---
 
 # 検索できる設定項目の配置案（2026-12-20）（日本語版）
+
+> **状態。** この案は実施していません。この表をもとにノード詳細へ移した設定はありません。2026-12-22に、別の進め方に決まりました。「共通設定」の編集欄は残し、デバイスやピッチなどの主な設定は、ノードが自分の値を持てるようにします（[#2556](https://github.com/kein5/astarot/pull/2556)）。表は、この日付での設定の分類として残します。
 
 サイドバーの見直しに合わせて161件を分類しました。設定に残す案は80件、ノード詳細へ移す案は81件です。削除候補はありません。
 
