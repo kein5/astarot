@@ -8,7 +8,7 @@ The exchanges in typical scenes. This is not every scene: the ones chosen show s
 
 ## Startup
 
-This diagram shows 0.8.x Tauri. The 0.9.0 CPUI starts the core directly through `native/ui/src/core_link.rs` with the watchdog disabled. It skips the 20-second loop and has no 60-second watchdog timeout.
+This diagram shows 0.8.x Tauri. The 0.9.0 CPUI starts the core directly through `native/ui/src/core_link.rs`. The core no longer has the watchdog or `/run/feed_watchdog`, so the 20-second loop at the end does not apply to 0.9.0.
 
 ```mermaid
 sequenceDiagram
@@ -250,7 +250,7 @@ Starting and stopping classic transcription and the volume meter, Auto selection
 
 ## 起動
 
-この図は0.8.xのTauri版を示す。0.9.0のCPUI版は監視を無効にして`native/ui/src/core_link.rs`から中核を直接起動する。20秒ごとの通知は送らず、60秒間通知がなくても中核は停止しない。
+この図は0.8.xのTauri版を示す。0.9.0のCPUI版は`native/ui/src/core_link.rs`から中核を直接起動する。中核に監視と`/run/feed_watchdog`はもうないので、図の最後の20秒ごとの繰り返しは0.9.0には当てはまらない。
 
 ```mermaid
 sequenceDiagram

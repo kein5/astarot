@@ -1317,11 +1317,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/run/feed_watchdog",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/speech_server_settings",
       "wait_for_init": false,
       "immediate": false
@@ -4298,16 +4293,6 @@
       "key": "MAX_SPEAKER_THRESHOLD",
       "kind": "readonly",
       "default": 2000
-    },
-    {
-      "key": "WATCHDOG_TIMEOUT",
-      "kind": "readonly",
-      "default": 60
-    },
-    {
-      "key": "WATCHDOG_INTERVAL",
-      "kind": "readonly",
-      "default": 20
     },
     {
       "key": "SELECTABLE_TAB_NO_LIST",
