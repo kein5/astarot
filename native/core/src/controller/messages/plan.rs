@@ -631,17 +631,6 @@ impl Project {
         }
     }
 
-    pub fn changed_presets(&self, other: &Self) -> Vec<&'static str> {
-        TABS.into_iter()
-            .filter(|tab| {
-                self.own.tab(tab) != other.own.tab(tab)
-                    || self.targets.tab(tab) != other.targets.tab(tab)
-                    || self.engines.engine(tab) != other.engines.engine(tab)
-                    || (self.tab == *tab) != (other.tab == *tab)
-            })
-            .collect()
-    }
-
     pub fn provider_matches(&self, default: &Self) -> bool {
         self.engines.engine(&self.tab) == default.engines.engine(&self.tab)
     }
@@ -1308,7 +1297,7 @@ mod tests {
             let mut targets = original.targets.clone();
             *targets.tab_mut("3").unwrap().get_mut("1").unwrap() = crate::config::LanguageChoice::new("French", "France", true);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
-            assert_eq!(original.changed_presets(&core.default_project()), ["3"]);
+            assert_ne!(core.default_project().targets, original.targets);
             assert_eq!(saved.targets, original.targets);
             core.config().write(crate::config::keys::SELECTED_TARGET_LANGUAGES, original.targets.clone()).unwrap();
             let mut changed = saved.clone();

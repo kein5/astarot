@@ -3724,13 +3724,6 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                PanelAction::SaveProject(project) => {
-                    if let Some(controller) = &self.realtime && let Some(saved) = self.io_flow.save(controller, *project) {
-                        self.node_graph.on_external_project_saved(saved.clone());
-                        self.panel.saved_project(saved);
-                    }
-                    ui.request_repaint();
-                }
                 PanelAction::ApplyProject(_) | PanelAction::StopAll => {
                     if let Some(controller) = &self.realtime {
                         if let PanelAction::ApplyProject(project) = action {

@@ -25,7 +25,6 @@ use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTo
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
-use crate::node_graph::catalog::{ConsentAction, PendingConsent, display_kind_name, show_consent_dialog};
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
@@ -48,7 +47,6 @@ const NARROW_MESSAGE_WIDTH: f32 = 300.0;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelAction {
     Files(FileAction),
-    SaveProject(Box<Project>),
     ApplyProject(Box<Project>),
     StopAll,
     /// Stop speech. Sent only while a press would do something.
@@ -176,9 +174,8 @@ pub struct ControlPanel {
     folder: String,
     import_path: String,
     share_path: String,
-    editing: Option<Project>,
-    pending_consent: Option<PendingConsent>,
-    project_source: Option<Project>,
+    /// The plan shown, by its ID (`0` = the default). Plans are changed in the route graph.
+    chosen_plan: u64,
 }
 
 impl Default for ControlPanel {
@@ -186,8 +183,6 @@ impl Default for ControlPanel {
         Self::new()
     }
 }
-
-const DISCARD: &str = "discard-plan";
 
 impl ControlPanel {
     pub fn new() -> Self {
@@ -205,9 +200,7 @@ impl ControlPanel {
             folder: String::new(),
             import_path: String::new(),
             share_path: String::new(),
-            editing: None,
-            pending_consent: None,
-            project_source: None,
+            chosen_plan: 0,
         }
     }
 
@@ -216,16 +209,14 @@ impl ControlPanel {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
-        let consent_open = self.pending_consent.is_some();
         let box_had_keyboard = self.message_focused;
-        let confirming = ui.is_dialog_open(DISCARD);
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
         // with no room at all.
         let (_, height) = ui.window_size();
         let scale = theme.ui_scaling_percent as f32 / 100.0;
-        let whole = !consent_open && height < PINNED_MIN_HEIGHT * scale;
+        let whole = height < PINNED_MIN_HEIGHT * scale;
         let outer = if whole { ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter() } else { ui.column() };
         let mut top_bars_height = 0.0f32;
         let mut inner = None;
@@ -268,28 +259,6 @@ impl ControlPanel {
             if voice_rect.h > 0.0 {
                 top_bars_height = voice_rect.y + voice_rect.h;
             }
-            // Keep Stop and Mute available, but don't let the draft change under the prompt.
-            if let Some(mut pending) = self.pending_consent.take() {
-                if !ui.take_key(Key::Escape) && actions.is_empty()
-                    && cx.flow.and_then(|v| v.projects.as_ref()).is_some_and(|p| !p.busy)
-                    && let Some(item) = &mut self.editing
-                {
-                    match show_consent_dialog(ui, theme, &mut pending) {
-                        None => self.pending_consent = Some(pending),
-                        Some(ConsentAction::Approved { node_id }) if node_id == pending.node_id => {
-                            let mut candidate = item.clone();
-                            candidate.sync_graph();
-                            if pending.approve(&mut candidate).is_ok() {
-                                *item = candidate;
-                            } else {
-                                toast(ui, ToastTone::Warning, tr!(astarot_i18n::keys::node_graph::stage2::TOAST_UPSTREAM_UNAVAILABLE));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                return;
-            }
             // The saved phrases scroll with the switches, so that the message box and the foot
             // stay in reach however many there are.
             if whole {
@@ -309,27 +278,12 @@ impl ControlPanel {
         });
         self.picker.pump(ui, &mut self.folder, &mut self.import_path, &mut self.share_path);
         place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
-        if consent_open { return actions; }
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
-        // Keep the question outside the scrolling editor and its tab order.
-        if ui.is_dialog_open(DISCARD) {
-            if let Some(projects) = cx.flow.and_then(|view| view.projects.as_ref())
-                && let Some(item) = &self.editing
-                && !projects.busy && !projects.saved.contains(item) && item != &projects.default
-            {
-                if crate::confirm::ask(ui, theme, DISCARD, &astarot_i18n::keys::cpui::safeguard::DISCARD.to_string(), None, &flow_text::DISCARD.to_string()) {
-                    self.editing = projects.saved.iter().find(|p| p.id == item.id).cloned();
-                    self.project_source = None;
-                }
-            } else {
-                ui.close_dialog(DISCARD);
-            }
-        }
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
-        if !confirming && ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
+        if ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
             actions.push(PanelAction::Close);
         }
         actions
@@ -537,13 +491,14 @@ impl ControlPanel {
         self.flow_open
     }
 
+    /// Shows a plan just saved in the graph or imported.
     pub(crate) fn saved_project(&mut self, project: Project) {
-        self.project_source = None;
-        self.pending_consent = None;
-        self.editing = Some(project);
+        self.chosen_plan = project.id;
     }
 
-    fn project_editor(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, view: &Projects, actions: &mut Vec<PanelAction>) {
+    /// The plans, and what the one shown does: applied, recorded and shared from here, and changed
+    /// in the route graph only.
+    fn plans(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, view: &Projects, actions: &mut Vec<PanelAction>) {
         use flow_text as words;
         let default = words::PROJECT_DEFAULT.to_string();
         let name = |p: &Project| {
@@ -553,10 +508,7 @@ impl ControlPanel {
                 format!("{} · {}", p.name, p.id)
             } else { p.name.clone() }
         };
-        let routes = plans::ROUTES;
-        let mut copy = self.editing.is_some();
-        let mut item = self.editing.clone().unwrap_or_else(|| view.default.clone());
-        let saved = |p: &Project| p == &view.default || view.saved.contains(p);
+        let mut item = view.saved.iter().find(|p| p.id == self.chosen_plan).unwrap_or(&view.default);
         let button = |ui: &mut Ui<'_>, stops: &mut TabStops, label: String, enabled: bool| {
             let response = ui.button(&label).small().outline().self_stretch().disabled(!enabled).response();
             if enabled { stops.add(&response); }
@@ -577,170 +529,82 @@ impl ControlPanel {
             None
         };
         let unlocked = !view.busy;
-        if saved(&item) || !item.unresolved.is_empty() {
-            for p in std::iter::once(&view.default).chain(&view.saved) {
-                let mut chosen = *p == item;
-                let field = ui.key(("plan", p.id), |ui| ui.toggle(&mut chosen, name(p)).small().outline().self_stretch().disabled(!unlocked).response());
-                if unlocked { self.stops.add(&field); }
-                if field.changed() && chosen {
-                    copy = p.id != 0;
-                    item = p.clone();
-                    self.project_source = None;
-                }
+        for p in std::iter::once(&view.default).chain(&view.saved) {
+            let mut chosen = p.id == item.id;
+            let field = ui.key(("plan", p.id), |ui| ui.toggle(&mut chosen, name(p)).small().outline().self_stretch().disabled(!unlocked).response());
+            if unlocked { self.stops.add(&field); }
+            if field.changed() && chosen {
+                self.chosen_plan = p.id;
+                item = p;
             }
         }
-        ui.text(tr!(words::EDIT_PROJECT, name = name(&item))).w_fill();
+        ui.text(tr!(words::SHOWN_PLAN, name = name(item))).w_fill();
         if !item.unresolved.is_empty() {
             for kind in &item.unresolved { ui.text(tr!(words::UNRESOLVED, name = kind)).w_fill(); }
-            self.editing = Some(item);
             return;
         }
-        if !copy { ui.text(words::DUPLICATE_HINT).w_fill(); }
-        if saved(&item) && button(ui, &mut self.stops, words::DUPLICATE.to_string(), unlocked) {
-            self.project_source = (item.id == 0).then(|| item.clone());
-            copy = true;
-            item = item.duplicate(tr!(words::COPY_NAME, name = name(&item)).to_string());
-        }
-        if copy {
-            ui.text(words::PLAN_NAME).w_fill();
-            let field = ui.text_input(&mut item.name).w_fill().aria_label(tr!(words::PLAN_NAME))
-                .placeholder(tr!(words::PLAN_NAME)).disabled(!unlocked).response();
-            if unlocked { self.stops.add(&field); }
-            if let Some(source) = self.project_source.as_ref().filter(|p| **p != view.default) {
-                ui.text(tr!(words::SOURCE_CHANGED)).w_fill();
-                for tab in source.changed_presets(&view.default) {
-                    ui.text(tr!(preset_text::PRESET_NUMBER, n = tab)).w_fill();
-                }
-                for (id, label) in routes {
-                    if source.routes.get(id) != view.default.routes.get(id) {
-                        ui.text(label.to_string()).w_fill();
-                    }
-                }
-            }
-            ui.text(words::LANGUAGE_PRESET).w_fill();
-            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                for tab in astarot_core::config::TABS {
-                    let mut current = item.tab == tab;
-                    let field = ui.toggle(&mut current, tab).small().outline()
-                        .aria_label(tr!(preset_text::PRESET_NUMBER, n = tab)).disabled(!unlocked).response();
-                    if unlocked { self.stops.add(&field); }
-                    if field.changed() && current { item.tab = tab.into(); }
-                }
-            });
-        }
+        ui.text(words::EDIT_IN_GRAPH).w_fill();
         ui.text(item.languages()).w_fill();
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();
         if !item.provider_matches(&view.default) || view.active.as_ref().is_some_and(|p| !p.provider_matches(&view.default)) { ui.text(tr!(words::PROVIDER_CHANGED)).w_fill(); }
-        for (id, label) in routes {
-            let mut on = item.routes.get(id).on;
-            let route = label.to_string();
-            ui.key(("edge", id), |ui| {
-                plans::plan_switch(ui, theme, &mut self.stops, &mut on, &route, &route, copy && unlocked);
-                if on && item.needs_chatbox_consent(id) {
-                    self.pending_consent = Some(PendingConsent {
-                        plugin: None,
-                        route: Some(id),
-                        node_id: "out.chatbox".into(),
-                        node_kind: "core.chatbox".into(),
-                        node_name: display_kind_name("core.chatbox"),
-                        plan_name: name(&item),
-                        checks: [false; 3],
-                    });
-                    on = false;
-                }
-                let Some(edge) = item.routes.get_mut(id) else { return };
-                edge.on = on;
-                let text = tr!(words::TRANSLATE_EDGE, route = route).to_string();
-                plans::plan_switch(ui, theme, &mut self.stops, &mut edge.translate,
-                    &words::WITH_TRANSLATION.to_string(), &text, copy && unlocked && edge.on);
-            });
-        }
-        if copy {
-            ui.text(words::FILE_OPTIONS).w_fill();
-            for (index, source) in plans::SOURCES.into_iter().enumerate() {
-                ui.text(source).w_fill().text_color(theme.palette.secondary_text);
-                for (flag, label) in plans::FORMATS {
-                    if index >= 2 && flag == astarot_core::controller::messages::plan::files::WAV { continue; }
-                    let mut on = item.files[index] & flag != 0;
-                    let accessible = tr!(words::FILE_LABEL, source = source.to_string(), format = label.to_string()).to_string();
-                    ui.key(("file", index, flag), |ui| {
-                        plans::plan_switch(ui, theme, &mut self.stops, &mut on, &label.to_string(), &accessible, unlocked);
-                    });
-                    if on { item.files[index] |= flag; } else { item.files[index] &= !flag; }
-                }
-                if source == words::FILE_CHAT {
-                    ui.text(words::FILE_CHAT_SCOPE).w_fill();
-                }
-            }
-        }
-        if copy && !saved(&item) {
-            ui.text(tr!(words::UNSAVED)).w_fill();
-            if button(ui, &mut self.stops, words::SAVE_PLAN.to_string(), unlocked && !item.name.trim().is_empty() && ui.input().preedit.is_empty()) {
-                actions.push(PanelAction::SaveProject(Box::new(item.clone())));
-            }
-            if button(ui, &mut self.stops, words::DISCARD.to_string(), unlocked) {
-                ui.open_dialog(DISCARD);
-            }
-        } else {
-            if item.has_files() && view.active.as_ref() == Some(&item) && view.saving.is_none() {
-                let field = ui
-                    .text_input(&mut self.folder)
-                    .w_fill()
-                    .aria_label(tr!(words::FILE_FOLDER))
-                    .placeholder(tr!(words::FILE_FOLDER))
-                    .response();
-                self.stops.add(&field);
-                self.picker.button(ui, &mut self.stops, PickKind::Folder, unlocked);
-                let ready = unlocked && !self.folder.trim().is_empty() && ui.input().preedit.is_empty();
-                let start = FileAction::Start(Box::new(item.clone()), self.folder.clone(), view.epoch);
-                if let Some(action) = destination(ui, &mut self.stops, start, words::FILE_START.to_string(), ready) {
-                    actions.push(PanelAction::Files(action));
-                }
-                if button(ui, &mut self.stops, words::FILE_RECOVER.to_string(), ready) {
-                    actions.push(PanelAction::Files(FileAction::Recover(self.folder.clone())));
-                }
-            }
-            ui.text(words::SHARE_PLAN).w_fill();
+        plans::outputs(ui, theme, item);
+        if item.has_files() && view.active.as_ref() == Some(item) && view.saving.is_none() {
             let field = ui
-                .text_input(&mut self.import_path)
+                .text_input(&mut self.folder)
                 .w_fill()
-                .aria_label(tr!(words::SHARE_PATH))
-                .placeholder(tr!(words::SHARE_PATH))
+                .aria_label(tr!(words::FILE_FOLDER))
+                .placeholder(tr!(words::FILE_FOLDER))
                 .response();
             self.stops.add(&field);
-            self.picker.button(ui, &mut self.stops, PickKind::File, unlocked);
-            let ready = unlocked && !self.import_path.trim().is_empty() && ui.input().preedit.is_empty();
-            if button(ui, &mut self.stops, words::SHARE_IMPORT.to_string(), ready) {
-                actions.push(PanelAction::Files(FileAction::Import(self.import_path.clone())));
+            self.picker.button(ui, &mut self.stops, PickKind::Folder, unlocked);
+            let ready = unlocked && !self.folder.trim().is_empty() && ui.input().preedit.is_empty();
+            let start = FileAction::Start(Box::new(item.clone()), self.folder.clone(), view.epoch);
+            if let Some(action) = destination(ui, &mut self.stops, start, words::FILE_START.to_string(), ready) {
+                actions.push(PanelAction::Files(action));
             }
-            if button(ui, &mut self.stops, words::SHARE_PREVIEW.to_string(), unlocked) {
-                self.reveal_preview = true;
-                actions.push(PanelAction::Files(FileAction::Preview(Box::new(item.clone()))));
-            }
-            if view.preview.as_ref().is_some_and(|(p, _)| p == &item) {
-                plans::preview(ui, theme, &item, std::mem::take(&mut self.reveal_preview));
-                ui.text(words::SHARE_EXPORT).w_fill();
-                let field = ui.text_input(&mut self.share_path).w_fill()
-                    .aria_label(tr!(words::SHARE_EXPORT)).placeholder(tr!(words::SHARE_PATH)).response();
-                self.stops.add(&field);
-                self.picker.button(ui, &mut self.stops, PickKind::Save, unlocked);
-                let ready = unlocked && !self.share_path.trim().is_empty() && ui.input().preedit.is_empty();
-                let export = FileAction::Export(self.share_path.clone());
-                if let Some(action) = destination(ui, &mut self.stops, export, words::SHARE_EXPORT.to_string(), ready) {
-                    actions.push(PanelAction::Files(action));
-                }
-            }
-            for line in &view.forecast { ui.text(line).w_fill(); }
-            if button(ui, &mut self.stops, words::APPLY_PLAN.to_string(), unlocked && item.provider_matches(&view.default) && view.active.as_ref().unwrap_or(&view.default) != &item) {
-                actions.push(PanelAction::ApplyProject(Box::new(item.clone())));
+            if button(ui, &mut self.stops, words::FILE_RECOVER.to_string(), ready) {
+                actions.push(PanelAction::Files(FileAction::Recover(self.folder.clone())));
             }
         }
-        self.editing = copy.then_some(item);
+        ui.text(words::SHARE_PLAN).w_fill();
+        let field = ui
+            .text_input(&mut self.import_path)
+            .w_fill()
+            .aria_label(tr!(words::SHARE_PATH))
+            .placeholder(tr!(words::SHARE_PATH))
+            .response();
+        self.stops.add(&field);
+        self.picker.button(ui, &mut self.stops, PickKind::File, unlocked);
+        let ready = unlocked && !self.import_path.trim().is_empty() && ui.input().preedit.is_empty();
+        if button(ui, &mut self.stops, words::SHARE_IMPORT.to_string(), ready) {
+            actions.push(PanelAction::Files(FileAction::Import(self.import_path.clone())));
+        }
+        if button(ui, &mut self.stops, words::SHARE_PREVIEW.to_string(), unlocked) {
+            self.reveal_preview = true;
+            actions.push(PanelAction::Files(FileAction::Preview(Box::new(item.clone()))));
+        }
+        if view.preview.as_ref().is_some_and(|(p, _)| p == item) {
+            plans::preview(ui, theme, item, std::mem::take(&mut self.reveal_preview));
+            ui.text(words::SHARE_EXPORT).w_fill();
+            let field = ui.text_input(&mut self.share_path).w_fill()
+                .aria_label(tr!(words::SHARE_EXPORT)).placeholder(tr!(words::SHARE_PATH)).response();
+            self.stops.add(&field);
+            self.picker.button(ui, &mut self.stops, PickKind::Save, unlocked);
+            let ready = unlocked && !self.share_path.trim().is_empty() && ui.input().preedit.is_empty();
+            let export = FileAction::Export(self.share_path.clone());
+            if let Some(action) = destination(ui, &mut self.stops, export, words::SHARE_EXPORT.to_string(), ready) {
+                actions.push(PanelAction::Files(action));
+            }
+        }
+        for line in &view.forecast { ui.text(line).w_fill(); }
+        if button(ui, &mut self.stops, words::APPLY_PLAN.to_string(), unlocked && item.provider_matches(&view.default) && view.active.as_ref().unwrap_or(&view.default) != item) {
+            actions.push(PanelAction::ApplyProject(Box::new(item.clone())));
+        }
     }
 
     /// The inputs and outputs, under a button that opens them: for each of the voice and the
     /// chat, the outputs in use and what they carry, the outputs not in use and why, and the
-    /// times of the latest message; then the GPUs' memory. The editor uses the same routes.
+    /// times of the latest message; then the GPUs' memory. The plans list the same routes.
     fn io_flow(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let Some(view) = cx.flow else { return };
         let theme = cx.theme;
@@ -819,7 +683,7 @@ impl ControlPanel {
                     }
                 }
             }
-            self.project_editor(ui, theme, projects, actions);
+            self.plans(ui, theme, projects, actions);
         }
         ui.text(tr!(flow_text::HINT)).w_fill().text_size(small).text_color(quiet);
         if view.lanes.is_empty() {

@@ -150,39 +150,3 @@ fn closing_the_app_drops_an_edit_without_a_question() {
     assert_eq!(desk.saved("Talk"), talk);
     desk.end();
 }
-
-#[test]
-fn the_panel_saves_over_a_plan_the_graph_has_open() {
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
-    let talk = desk.saved("Talk");
-    desk.press("Talk");
-    let rename = |stage: &mut Stage<SettingsApp>, from: &str, to: &str| {
-        if stage.find(Role::Button, from).is_none() { stage.click(Role::Button, &flow_text::OPEN.to_string()); }
-        stage.tab_to(Role::Button, from);
-        stage.key(Key::Space);
-        stage.tab_to(Role::TextInput, &flow_text::PLAN_NAME.to_string());
-        stage.key(Key::SelectAll);
-        stage.type_text(to);
-        stage.tab_to(Role::Button, &flow_text::SAVE_PLAN.to_string());
-        stage.key(Key::Space);
-    };
-    // A graph without edits follows the plan the panel saved.
-    desk.in_panel(|stage| rename(stage, "Talk", "Panel"));
-    assert_eq!((desk.saved("Panel").id, desk.saved("Panel").revision), (talk.id, 2));
-    assert!(desk.stage.labels(Role::Button).iter().any(|l| l.contains("Panel")));
-    // An edit that was undone goes to a copy of its own when the plan is saved over.
-    desk.edit();
-    desk.press(&ng::UNDO.to_string());
-    desk.in_panel(|stage| rename(stage, "Panel", "Again"));
-    let recovered = astarot_i18n::tr!(flow_text::RECOVERED_DRAFT, source = "Panel").to_string();
-    assert!(desk.stage.says(&recovered), "{:?}", desk.stage.labels(Role::Button));
-    // An edit in progress stays, and its save is refused: the plan it began from is gone.
-    desk.edit();
-    desk.in_panel(|stage| rename(stage, "Again", "Third"));
-    assert!(!desk.shows_changer());
-    desk.press(&flow_text::SAVE_PLAN.to_string());
-    assert!(desk.stage.says(&ng::sidebar::SAVE_FAILED.to_string()));
-    assert_eq!(desk.saved("Third").revision, 4);
-    desk.end();
-}
