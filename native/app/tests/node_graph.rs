@@ -1904,8 +1904,10 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         let settings = button(&ng::COMMON_SETTINGS.to_string());
-        assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
-        assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
+        // One above the other, with the list open as in the rail, and above the bottom bar.
+        assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
+        assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
+        assert!(settings.y1 <= f64::from(h) - 52., "{shot} {settings:?}");
         assert!(settings.width() >= 32. && settings.height() >= 32.);
         assert!(resources.width() >= 32. && resources.height() >= 32.);
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
@@ -3320,6 +3322,44 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
 }
 
 #[test]
+fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let button = |ctx: &Context, key: astarot_i18n::Key| {
+        let name = key.to_string();
+        let tree = ctx.accessibility();
+        tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten())
+    };
+    for percent in [100, 150, 200] {
+        run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
+        for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::COMMON_SETTINGS)] {
+            let mut app = run.build_app();
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = offscreen_with_jp_fonts(1280., 900., 1.);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            if let Some(screen) = screen {
+                click_access_node(&mut ctx, &mut target, &mut app, &screen.to_string());
+            }
+            let mut places = Vec::new();
+            for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
+                let at = format!("{percent}%, {screen:?}, {fold}");
+                let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
+                let [resources, settings] = [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                assert!(settings.y0 >= resources.y1, "{at}: {resources:?} {settings:?}");
+                for page in [resources, settings] {
+                    assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
+                }
+                places.push([resources, settings]);
+                click_access_node(&mut ctx, &mut target, &mut app, &fold.to_string());
+            }
+            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves neither");
+        }
+    }
+    run.shutdown();
+}
+
+#[test]
 fn the_resources_and_the_settings_stay_inside_the_smallest_window() {
     for language in ["ja", "en"] {
         let _lang = astarot_i18n::testing::use_language(language);
@@ -4156,7 +4196,7 @@ fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
 }
 
 #[test]
-fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
+fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::isolated(false, |_| {});
@@ -4178,7 +4218,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
         "transcription_send":{"ready":false,"reason":"asr_models"}
     })), None);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    save_offscreen_png(&target, "setup-four-rows.png");
+    save_offscreen_png(&target, "setup-rows-at-double-scale.png");
     let tree = ctx.accessibility();
     let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
         (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
@@ -4189,7 +4229,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
         (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
     ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 4, "{rows:?} {setup:?}");
+    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 3, "{rows:?} {setup:?}");
     run.shutdown();
 }
 
@@ -4197,7 +4237,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 9), (720., 200, 5), (480., 100, 5), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 9), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();

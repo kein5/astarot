@@ -37,6 +37,8 @@ use ng::sidebar as words;
 pub(super) const BAR_HEIGHT: f32 = 52.;
 /// How wide the sidebar is as a rail of icons.
 const FOLDED_WIDTH: f32 = 70.;
+/// The padding of that rail, which has room for two 32 px controls and a 4 px gap.
+const FOLDED_PADDING: f32 = 1.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -116,6 +118,11 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
     }
 }
 
+/// The side of the button that folds the sidebar, in both widths.
+fn fold_size(theme: &cpui::Theme) -> f32 {
+    theme.control_height_sm.clamp(32., 48.)
+}
+
 /// Marks the button of the screen that is open.
 fn current_page<'u, 'a>(button: cpui::Element<'u, 'a, cpui::Button>) -> cpui::Element<'u, 'a, cpui::Button> {
     button.variant(cpui::ButtonVariant::Secondary).aria_description(words::SELECTED.to_string())
@@ -187,9 +194,12 @@ impl NodeGraphViewState {
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
+        // The second page button is under the first: 32 px and a 4 px gap.
+        let stacked = 36.;
         // Leave space for a complete row, including its controls.
         let reserved = 192.
             + setup
+            + stacked
             + if cx.audience.recording_files.is_some() {
                 44.
             } else {
@@ -208,8 +218,7 @@ impl NodeGraphViewState {
             .w(width)
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
-            // Two 32 px controls and a 4 px gap fit in the 70 px rail.
-            .px(if compact { 1. } else { inset })
+            .px(if compact { FOLDED_PADDING } else { inset })
             .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
@@ -217,10 +226,10 @@ impl NodeGraphViewState {
                 if !short && cx.width >= COMPACT_BREAKPOINT {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let mut controls = ui.theme();
-                    controls.control_height_sm = controls.control_height_sm.clamp(32., 48.);
+                    controls.control_height_sm = fold_size(&controls);
                     controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { inset - 1. } else { 0. }).children(|ui| {
+                        ui.row().w_fill().px(if compact { inset - FOLDED_PADDING } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
                                 .aria_label(&label).tooltip(&label).response();
                             if fold.clicked() && !blocked {
@@ -573,11 +582,14 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) {
         let mut controls = ui.theme();
+        let fold = fold_size(&controls);
         controls.control_height_sm = 32.;
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
-            // Align both buttons with the 70 px rail even when the list is open.
-            ui.row().w_fill().ml(if compact { 0. } else { 1. - inset }).gap(4.).items_center().children(|ui| {
+            // One above the other under the fold button, with the list open as in the rail, so
+            // that folding the sidebar moves neither.
+            let left = if compact { inset - FOLDED_PADDING } else { 0. };
+            ui.column().w(fold).ml(left).gap(4.).items_center().children(|ui| {
                 let in_settings = self.sidebar.page == Page::Settings;
                 let resources = ui.button("")
                     .small()
