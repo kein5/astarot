@@ -25,7 +25,7 @@ Follow the steps in this order.
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
 6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
-7. Updating the support matrix and the verification records (stable releases and patches)
+7. Updating the support matrix, the verification records and the README (stable releases and patches)
 8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
 ## 1. The release branch
@@ -129,6 +129,8 @@ After publishing a stable release or a hotfix version, update the user-facing su
 4. Open a pull request into `main`. The site is published from `main`, so merge it after the version is published.
 
 For a beta, do not change the tables. When you check a beta on a real PC, add it only to the real-PC records in the evidence list.
+
+Update the README (`README.md` and `docs/readmes/README.ja.md`) after a stable release too, in this pull request or in one of its own. It describes the latest stable version only (decision of 2026-12-22), so merge the update after the version is published, and leave the README alone for a beta. The steps, and the changes to make for 0.10.0, are in "Update the README after publishing" in `release-candidates.md`.
 
 ## 8. Post-release cleanup
 
