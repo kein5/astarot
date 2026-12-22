@@ -2202,7 +2202,16 @@ voice_ui:
     discard_leave: "Discard and leave"
     input_conflict: "Another direct input engine is running. Stop it on its settings page before switching."
     check_settings: "Check the \"{{page}}\" settings."
-    speech_expired: "A message was skipped and not read aloud because it waited more than 5 seconds for its turn."
+    speech_expired: "A message was skipped and not read aloud because it could not start within 5 seconds."
+    # Why a message was not read aloud (#2607), for failures that errors below has no words for.
+    # Some come after part of it was heard, so "in full".
+    unread:
+        connection: "A message was not read aloud in full because the connection to the TTS server failed. Check the server in Settings → Text to speech (TTS)."
+        too_slow: "A message was not read aloud in full because it took too long. Close other apps that use the GPU, or send shorter messages."
+        no_text: "A message was not read aloud because it had no text that can be read, or there is no server for its language. Check what is read and each language's server in Settings → Text to speech (TTS)."
+        output: "A message was not read aloud in full because of a problem with the audio output. Check the output device and Settings → Text to speech (TTS)."
+        other: "A message was not read aloud in full ({{code}}). Check Settings → Text to speech (TTS)."
+        unknown: "A message was not read aloud in full. Send it again if it is still needed."
     errors:
         backend_unavailable: "Cannot reach the ASTAROT engine."
         voice_request_unconfirmed: "The request wasn't confirmed. Wait a moment, then check the status."

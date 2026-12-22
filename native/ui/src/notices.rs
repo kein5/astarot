@@ -27,6 +27,7 @@ use astarot_i18n::keys::cpui::realtime as realtime_text;
 use astarot_i18n::keys::cpui::settings::updater as updater_text;
 use astarot_i18n::keys::realtime::mic_wait;
 use astarot_i18n::keys::{common_error, common_warning, realtime_toggle};
+use astarot_i18n::keys::voice_ui::{self, unread};
 use astarot_i18n::{Key, tr};
 use serde_json::Value;
 
@@ -288,6 +289,25 @@ pub fn startup_failure_reason(exit_code: i32) -> String {
     }
 }
 
+/// The notice that a message was not read aloud, by the core's code for why (`last_error` of
+/// `/get/data/voice_status`), or none when the core no longer has it.
+pub(crate) fn unread_notice(code: Option<&str>) -> Notice {
+    if code == Some("speech_expired") {
+        let text = voice_ui::SPEECH_EXPIRED.to_string();
+        return Notice { tone: NoticeTone::Warning, text, key: "speech_expired".to_owned(), sticky: false, replaces: None };
+    }
+    let key = match code.unwrap_or_default() {
+        "" => Some(unread::UNKNOWN),
+        "transport_error" | "server_unavailable" => Some(unread::CONNECTION),
+        "first_audio_timeout" | "request_timeout" => Some(unread::TOO_SLOW),
+        "language_or_text_unavailable" => Some(unread::NO_TEXT),
+        code if code == "audio_output_error" || code.starts_with("output_") => Some(unread::OUTPUT),
+        code => errors::error_key(code, ErrorContext::Voice, &[]).filter(|key| key.variables().is_empty()),
+    };
+    let text = key.map_or_else(|| tr!(unread::OTHER, code = code.unwrap_or_default()).to_string(), |key| key.to_string());
+    failed(text, "speech_failed".to_owned(), false)
+}
+
 /// The notices over a [`CoreLink`].
 #[derive(Debug, Default)]
 pub struct Notices {
@@ -416,6 +436,31 @@ mod tests {
         assert!(bare.text.contains("MADE_UP") && bare.sticky, "{bare:?}");
         let nameless = notice_of(&push(400, "/run/x", json!(null))).unwrap();
         assert!(nameless.text.contains("/run/x"), "{nameless:?}");
+    }
+
+    #[test]
+    fn a_message_not_read_aloud_says_why_or_gives_the_code_to_look_up() {
+        for language in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let skipped = unread_notice(Some("speech_expired"));
+            assert_eq!((skipped.tone, skipped.text), (NoticeTone::Warning, voice_ui::SPEECH_EXPIRED.to_string()));
+            for (code, words) in [
+                (None, unread::UNKNOWN),
+                (Some("transport_error"), unread::CONNECTION),
+                (Some("server_unavailable"), unread::CONNECTION),
+                (Some("first_audio_timeout"), unread::TOO_SLOW),
+                (Some("request_timeout"), unread::TOO_SLOW),
+                (Some("language_or_text_unavailable"), unread::NO_TEXT),
+                (Some("audio_output_error"), unread::OUTPUT),
+                (Some("output_disconnected"), unread::OUTPUT),
+                (Some("tts_text_refused"), voice_ui::errors::TTS_TEXT_REFUSED),
+            ] {
+                assert_eq!(unread_notice(code).text, words.to_string(), "{language} {code:?}");
+            }
+            let other = unread_notice(Some("http_404"));
+            assert_eq!(other.tone, NoticeTone::Failed);
+            assert!(other.text.contains("http_404"), "{language}: {other:?}");
+        }
     }
 
     #[test]

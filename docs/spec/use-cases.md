@@ -101,7 +101,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 - Trigger: The user turns on "Text to speech (TTS)".
 - Main flow: The server that matches the source of the speech (input box, microphone, original or translation) and the language generates the voice, and the app plays it to the selected output device (a virtual microphone or the like). If the settings use the bundled server, the app waits for it to start.
 - Volume: The speech plays at the volume of `TTS_OUTPUT_VOLUME`: 50, 100 or 200 percent, which can change while it speaks ([Output volume of speech and the converted voice](data-and-persistence.md#output-volume-of-speech-and-the-converted-voice)).
-- When it goes wrong: If no source is selected, translation is unavailable, no server supports the language or there is no output, text to speech does not turn on, and the reason is shown.
+- When it goes wrong: If no source is selected, translation is unavailable, no server supports the language or there is no output, text to speech does not turn on, and the reason is shown. While it is on, a notice says when a message could not start within 5 seconds or failed, and why (#2607).
 - Related: `/run/enable_tts`, `/get/data/voice_status`, `/set/data/tts_output_volume`.
 
 ## UC-07 Convert your own voice and send it to VRChat
@@ -395,7 +395,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 - きっかけ: 「テキスト読み上げ（TTS）」をオンにする。
 - 主な流れ: 読み上げの元（入力欄、マイク、原文か訳か）と言語に合うサーバーで声を作り、選んだ出力デバイス（仮想マイクなど）へ流す。同梱サーバーを使う設定なら起動を待つ。
 - 音量: 読み上げは`TTS_OUTPUT_VOLUME`の音量（50、100、200%）で流す。話している最中にも変えられる（[読み上げと変換した声の出力の音量](data-and-persistence.md#読み上げと変換した声の出力の音量)）。
-- うまくいかないとき: 読み上げの元が選ばれていない、翻訳が使えない、言語に対応するサーバーがない、出力先がない、のどれかなら理由を示してオンにしない。
+- うまくいかないとき: 読み上げの元が選ばれていない、翻訳が使えない、言語に対応するサーバーがない、出力先がない、のどれかなら理由を示してオンにしない。オンの間に、5秒以内に読み上げを始められなかったメッセージと、読み上げに失敗したメッセージは、理由を付けて通知で知らせる（#2607）。
 - 関係: `/run/enable_tts`、`/get/data/voice_status`、`/set/data/tts_output_volume`。
 
 ## UC-07 自分の声を変換してVRChatに流す
