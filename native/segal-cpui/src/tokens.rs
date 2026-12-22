@@ -102,7 +102,7 @@ pub struct SegalPalette {
     pub neutral: SegalScale,
     /// Main workspace background (neutral 700, `--vox_canvas`, Dark Plum).
     pub canvas: Color,
-    /// Navigation rail and tooltip background (neutral 800, `--vox_rail`).
+    /// Navigation rail background (neutral 800, `--vox_rail`).
     pub rail: Color,
     /// Raised surfaces: fields, groups, menus (neutral 600, `--vox_surface`).
     pub surface: Color,
@@ -540,7 +540,9 @@ impl SegalTheme {
             ring: p.focus.alpha(FOCUS_RING_ALPHA),
             shadow: p.shadow,
             scrim: p.scrim,
-            tooltip: p.rail,
+            // A step lighter than what the panes stand on, so that a hint between two of them shows
+            // its edge. On a panel of this very color it takes one more (`widgets::on_raised`).
+            tooltip: p.surface_elevated,
             tooltip_foreground: p.text,
             selection: p.selection,
             font_size: self.typography.body,

@@ -579,7 +579,7 @@ impl AddNodeDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
                             &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
                         if close.clicked() {
@@ -644,7 +644,7 @@ impl AddNodeDialog {
                                 });
                             });
                         }
-                    });
+                    }));
             });
 
         action
@@ -935,7 +935,7 @@ impl TemplateDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
                             &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
                         if close.clicked() {
@@ -1041,7 +1041,7 @@ impl TemplateDialog {
                                 });
                             }
                         });
-                    });
+                    }));
             });
 
         action

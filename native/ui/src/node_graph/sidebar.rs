@@ -516,7 +516,7 @@ impl NodeGraphViewState {
                         let rect = cpui::Rect::new((r.x + r.w - w).max(4.), (r.y - h - 8.).max(0.), w, h);
                         self.sidebar.notice_rect = Some(rect);
                         ui.overlay(cpui::Place::At(rect.x, rect.y))
-                            .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(|ui| {
+                            .w(w).h(h).bg(t.palette.surface_elevated).rounded(t.radii.control).children(segal_cpui::on_raised(t, |ui| {
                             ui.column().fill().p(pane_inset(t)).gap(gap).children(|ui| {
                                 let query = self.sidebar.notice_query.trim().to_lowercase();
                                 let matches = |text: &str| text.to_lowercase().contains(&query);
@@ -575,7 +575,7 @@ impl NodeGraphViewState {
                                     });
                                 });
                             });
-                        });
+                        }));
                     }
                     if graph {
                         Self::output_mute(ui, cx, blocked, actions);

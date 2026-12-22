@@ -402,7 +402,7 @@ impl SearchPanel {
             .py(gap)
             .gap(gap)
             .bg(theme.palette.surface_elevated)
-            .children(|ui| {
+            .children(segal_cpui::on_raised(theme, |ui| {
                 let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
                         .text_size(theme.typography.subheading)
@@ -700,7 +700,7 @@ impl SearchPanel {
                         }
                     }
                 }
-            });
+            }));
 
         action
     }

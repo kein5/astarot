@@ -266,7 +266,7 @@ pub(super) fn show_inspector(
         .p(theme.spacing.small)
         .gap(theme.spacing.small)
         .bg(theme.palette.surface_elevated)
-        .children(|ui| {
+        .children(segal_cpui::on_raised(theme, |ui| {
             // 1. Heading row: title + kind/description subtitle + toggle + Close button (flush right).
             ui.row()
                 .w_fill()
@@ -658,7 +658,7 @@ pub(super) fn show_inspector(
                             });
                     });
             });
-        });
+        }));
 
     action
 }
