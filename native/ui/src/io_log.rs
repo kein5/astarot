@@ -282,6 +282,12 @@ impl Entry {
         Some(key.to_string())
     }
 
+    /// Whether the explanation says why the speech was not heard. If it does not, it is about the
+    /// chatbox or the whole line.
+    pub fn explains_speech(&self) -> bool {
+        self.speech() == Some("failed") && self.chatbox() != Some("failed")
+    }
+
     /// Who spoke, where the voices were told apart.
     pub fn speaker_words(&self) -> Option<String> {
         (!self.speakers.is_empty())

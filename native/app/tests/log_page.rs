@@ -15,7 +15,7 @@ use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
-use cpui::{Key, Offscreen};
+use cpui::{Color, Key, Offscreen};
 use ng::log as words;
 use segal_cpui::{FontConfig, FontStrategy};
 use serde_json::{Value, json};
@@ -97,9 +97,12 @@ fn heard(core: &Core, text: &str) {
 }
 
 fn typed(core: &Core, id: &str, text: &str, outputs: Value) {
+    traced(core, id, text, json!({ "deliver": 12 }), outputs);
+}
+
+fn traced(core: &Core, id: &str, text: &str, stages: Value, outputs: Value) {
     core.run(200, "/run/io_trace", json!({
-        "id": id, "input": "chat", "text": text, "translation": "", "origin": "send",
-        "stages": { "deliver": 12 }, "outputs": outputs,
+        "id": id, "input": "chat", "text": text, "translation": "", "origin": "send", "stages": stages, "outputs": outputs,
     }));
 }
 
@@ -131,8 +134,8 @@ fn line(core: &Core, source: &str, item: usize, text: &str, translation: &str, o
 
 /// An evening in VRChat, with every kind of entry and every kind of result.
 fn evening(core: &Core) {
-    let sent = json!({ "chatbox": { "state": "sent", "at_ms": 201 } });
-    let spoken = json!({ "chatbox": { "state": "sent", "at_ms": 214 }, "speech": { "state": "playing", "at_ms": 640, "synthesis_ms": 388 } });
+    let sent = json!({ "chatbox": { "state": "sent", "at_ms": 194 } });
+    let spoken = json!({ "chatbox": { "state": "sent", "at_ms": 193 }, "speech": { "state": "playing", "at_ms": 640, "synthesis_ms": 388 } });
     let ok = || ("delivered", Value::Null);
     line(core, "speaker", 1, "Hey, is this your first time in this world?", "ねえ、このワールドは初めて？", Value::Null, ok());
     line(core, "mic", 2, "はい、初めてです", "Yes, it's my first time", spoken.clone(), ok());
@@ -142,7 +145,7 @@ fn evening(core: &Core) {
     core.run(200, "/run/transcription_ocr_message", json!({
         "original": { "message": "gonna grab a drink, brb" }, "translations": [{ "message": "飲み物を取ってくる、すぐ戻るね" }], "source": "ocr",
     }));
-    typed(core, "m-1", "いってらっしゃい", sent.clone());
+    typed(core, "m-1", "いってらっしゃい", json!({ "chatbox": { "state": "sent", "at_ms": 11 } }));
     line(core, "mic", 6, "そのアバター、どこで見つけたんですか？ すごく似合っていますね。色も好きです。今度同じお店を見に行ってみようと思います", "Where did you find that avatar? It really suits you. I like the colors too. I'm thinking of checking out the same shop sometime", sent.clone(), ok());
     core.run(200, "/run/audio_device_switched", json!({ "source": "mic", "old_device": { "name": "USB マイク" }, "new_device": { "name": "ヘッドセット" } }));
     line(core, "mic", 7, "聞こえますか", "", json!({ "chatbox": { "state": "superseded", "at_ms": null } }), ("not_delivered", json!("superseded")));
@@ -209,7 +212,7 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     // The page is closed while these come.
     said(run.core(), "おはよう", "Good morning");
     heard(run.core(), "Hello there");
-    typed(run.core(), "m-1", "よろしく", json!({ "chatbox": { "state": "sent", "at_ms": 30 } }));
+    typed(run.core(), "m-1", "よろしく", json!({ "chatbox": { "state": "sent", "at_ms": 11 } }));
     run.core().notify_error(
         "/run/message_output_error",
         ErrorReply::new(UiErrorCode::MessageOutputFailed, json!({ "id": null, "source": "mic", "output": "websocket" })),
@@ -220,7 +223,7 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     assert_eq!(listed.len(), 4, "{listed:?}");
     assert_eq!(listed[0], "マイク  おはよう  Good morning");
     assert_eq!(listed[1], "聞き取り  Hello there  ");
-    assert_eq!(listed[2], "手入力  よろしく    送信済み");
+    assert_eq!(listed[2], "手入力  よろしく    送信済み  12 ms");
     assert!(listed[3].starts_with("通知  "));
     assert!(stage.says("4件"));
     shot(&stage, "log-few.png");
@@ -278,9 +281,92 @@ fn a_row_opens_and_closes_without_the_pointer_and_escape_goes_back_one_step_at_a
     let long = row(&stage, "そのアバター");
     stage.click(Role::Button, &long);
     assert!(stage.says("I'm thinking of checking out the same shop sometime"));
-    assert!(stage.says("201 ms"), "when it was sent");
-    assert_eq!(stage.node(Role::Button, &words::TIME_HINT.to_string()).description().unwrap().lines().last(), Some("出力へ渡す 9 ms"));
     shot(&stage, "log-details.png");
+}
+
+#[test]
+fn the_reason_for_one_output_leaves_the_other_its_own() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    let failed = json!({ "state": "failed", "at_ms": null });
+    typed(run.core(), "m-1", "ひとつめ", json!({ "chatbox": failed, "speech": { "state": "not_spoken" } }));
+    typed(run.core(), "m-2", "ふたつめ", json!({ "chatbox": { "state": "sent", "at_ms": 11 }, "speech": failed }));
+    stage.frames(4);
+    stage.click(Role::Button, &row(&stage, "ひとつめ"));
+    assert!(stage.says(&words::SEND_FAILED.to_string()));
+    assert_eq!(stage.labels(Role::Image), ["出力へ渡す 12 ms、読み上げ 読み上げなし"]);
+    stage.click(Role::Button, &row(&stage, "ふたつめ"));
+    assert!(stage.says(&words::SENT_NOT_SPOKEN.to_string()));
+    assert_eq!(stage.labels(Role::Image), ["出力へ渡す 12 ms、チャットボックス 到達 11 ms"]);
+}
+
+/// From where to where `color` is seen in `area` of the screen, from its left edge.
+fn drawn(stage: &Stage<SettingsApp>, area: cpui::accesskit::Rect, color: Color) -> Option<(f64, f64)> {
+    let snap = stage.target.snapshot();
+    let channel = |part: f32| (part * 255.).round() as u32;
+    let color = channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b);
+    let seen: Vec<u32> = (area.x0 as u32..area.x1 as u32)
+        .filter(|x| (area.y0 as u32..area.y1 as u32).any(|y| snap.pixels[(y * snap.width + x) as usize] & 0xff_ffff == color))
+        .collect();
+    Some((f64::from(*seen.first()?) - area.x0, f64::from(seen.last()? + 1) - area.x0))
+}
+
+#[test]
+fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts_later() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    let palette = segal_cpui::SegalTheme::default().palette;
+    open(&mut stage);
+    heard(run.core(), "Hello there");
+    let stages = json!({ "wait": 100, "translate": 400, "deliver": 20 });
+    let sent = json!({ "state": "sent", "at_ms": 515 });
+    traced(run.core(), "m-1", "おまたせしました", stages.clone(), json!({ "chatbox": sent, "speech": { "state": "queued" } }));
+    traced(run.core(), "m-2", "すぐ行きます", json!({ "translate": 200 }), json!({ "chatbox": { "state": "off" } }));
+    stage.frames(4);
+
+    // The rows share an axis, so that the longer of two messages has the longer bar.
+    let bar = |stage: &Stage<SettingsApp>, words: &str| {
+        let row = stage.node(Role::Button, &row(stage, words)).bounds().unwrap();
+        drawn(stage, row, palette.speaker_c).map(|(from, to)| to - from)
+    };
+    let (long, short) = (bar(&stage, "おまたせ").unwrap(), bar(&stage, "すぐ行きます").unwrap());
+    assert!((long / short - 2.).abs() < 0.2, "{long} and {short} for 400 and 200 ms");
+    assert_eq!(bar(&stage, "Hello there"), None);
+    assert!(row(&stage, "おまたせ").ends_with("  520 ms"));
+
+    stage.click(Role::Button, &row(&stage, "おまたせ"));
+    assert!(bar(&stage, "おまたせ").is_none(), "an open row has the whole chart in place of the small one");
+    let chart = |stage: &Stage<SettingsApp>| stage.node(Role::Image, &stage.labels(Role::Image).pop().expect("the chart")).bounds().unwrap();
+    assert_eq!(stage.labels(Role::Image), ["待ち 100 ms、翻訳 400 ms（開始 100 ms）、出力へ渡す 20 ms（開始 500 ms）、チャットボックス 到達 515 ms、読み上げ 読み上げ待ち"]);
+    let (from, to) = drawn(&stage, chart(&stage), palette.speaker_c).unwrap();
+    let per_ms = (to - from) / 400.;
+    shot(&stage, "log-times-queued.png");
+
+    // The speech starts, through the voice changer.
+    let speech = json!({ "state": "playing", "at_ms": 900, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
+    traced(run.core(), "m-1", "おまたせしました", stages, json!({ "chatbox": sent, "speech": speech }));
+    stage.frames(4);
+    assert!(row(&stage, "おまたせ").ends_with("  900 ms"), "the guide is no part of it");
+    assert_eq!(
+        stage.labels(Role::Image),
+        [
+            "待ち 100 ms、翻訳 400 ms（開始 100 ms）、出力へ渡す 20 ms（開始 500 ms）、チャットボックス 到達 515 ms、\
+             読み上げ待ち 80 ms（開始 520 ms）、音声合成 300 ms（開始 600 ms）、読み上げ 到達 900 ms、ボイスチェンジャー（目安） 100 ms（開始 900 ms）"
+        ]
+    );
+    let (translation, synthesis) = (drawn(&stage, chart(&stage), palette.speaker_c).unwrap(), drawn(&stage, chart(&stage), palette.primary).unwrap());
+    let now_per_ms = (translation.1 - translation.0) / 400.;
+    assert!(now_per_ms < per_ms, "the axis holds what came later");
+    assert!((translation.0 - from).abs() < 100. * per_ms, "the names stay where they are");
+    assert!(((synthesis.0 - translation.0) / now_per_ms - 500.).abs() < 6., "it began 500 ms after the translation: {translation:?}, {synthesis:?}");
+    assert!(((synthesis.1 - synthesis.0) / now_per_ms - 300.).abs() < 6.);
+    let hint = stage.node(Role::Button, &words::TIME_HINT.to_string());
+    let hint: Vec<_> = hint.description().unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(hint, [io_flow::origin::SEND, words::TIME_READ, words::TIME_GUIDE].map(|key| key.to_string()));
+    shot(&stage, "log-times.png");
 }
 
 #[test]

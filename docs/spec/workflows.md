@@ -28,7 +28,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
-| Sidebar, page buttons | Switch between the graph, the list as a page, Resources, and "Who can hear you now?", and open the settings |
+| Sidebar, page buttons | Switch between the graph, the list as a page, the log (UC-27 in [Use cases](use-cases.md)), Resources, and "Who can hear you now?", and open the settings |
 | Commands above the canvas | Search, add a node, wire with the keyboard, undo and redo, the wheel's behavior, the flow animation |
 | Commands over the canvas, lower right | Zoom in and out, fit all nodes, return to 100% |
 | Bottom bar | The state of the open workflow with "Save" and "Apply this route", what others can hear, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
@@ -236,7 +236,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
-| サイドバーのページのボタン | グラフ、一覧のページ、「リソース」、「今、誰に聞こえるか」を切り替える。設定も開く |
+| サイドバーのページのボタン | グラフ、一覧のページ、「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「今、誰に聞こえるか」を切り替える。設定も開く |
 | キャンバスの上のコマンド | 検索、ノードの追加、キーボードでの接続、元に戻すとやり直す、ホイールの働き、流れの表示 |
 | キャンバスの右下のコマンド | 拡大、縮小、すべてのノードを表示、100%に戻す |
 | ボトムバー | 開いているワークフローの状態と「保存」「この経路を適用」、相手に聞こえるもの、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |

@@ -1,10 +1,13 @@
 //! The log page: what went in and out, oldest first, in one list that can be narrowed by kind.
 //!
-//! A row is one entry on one line: when, of what kind, the text beside its translation, and what
-//! became of it. Its height never changes, so that a result that comes later moves nothing. A press
-//! opens the whole text and the times below it. The list follows new entries while its end is in
-//! view, unless an entry is open or the keyboard is on a row: what the user is at stays put.
+//! A row is one entry on one line: when, of what kind, the text beside its translation, what became
+//! of it and how long that took. Its height never changes, so that a result that comes later moves
+//! nothing. A press opens the whole text and the times below it. The list follows new entries while
+//! its end is in view, unless an entry is open or the keyboard is on a row: what the user is at
+//! stays put.
+use super::log_times::{chart, shared_span, strip};
 use super::*;
+use crate::io_flow::{Part, Trace, format_ms};
 use crate::io_log::{Entry, IoLog, KEEP, Kind, Tone};
 use astarot_core::local_time::{self, LocalTime};
 use cpui::accesskit::Role;
@@ -24,8 +27,12 @@ const TOOL_GAP: f32 = 2.;
 const PAGE: usize = 10;
 /// How often a line that waits for its outcome is looked at again.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
-/// The narrowest a row's text may be beside its translation, at 100% scaling.
+/// The narrowest a row's text may be beside its translation, at 100% scaling, and with the times
+/// after both.
 const TEXT_BESIDE: f32 = 150.;
+const TEXT_BESIDE_TIMES: f32 = 200.;
+/// The width of a row's small chart of its times, at 100% scaling.
+const STRIP: f32 = 72.;
 
 #[derive(Debug, Default)]
 pub(super) struct LogPage {
@@ -61,15 +68,44 @@ struct Columns {
     height: f32,
     time: f32,
     mark: f32,
-    /// Whether the times leave the texts no room. They are then in the open rows only.
+    /// Whether the time of day leaves the texts no room. It is then in the open rows only.
     cramped: bool,
+    /// How long the messages took, where there is room for it, and what an open row, which has no
+    /// text beside it, says of it anyway.
+    took: Option<Took>,
+    number: Took,
     /// The body and the smaller text.
     text: Font,
     small: Font,
 }
 
+/// The column that says how long a message took: a number and, where there is room for it, a small
+/// chart on an axis that all the rows share.
+#[derive(Clone, Copy)]
+struct Took {
+    number: f32,
+    strip: Option<f32>,
+    span: u64,
+}
+
+impl Took {
+    fn new(ui: &mut Ui<'_>, theme: &SegalTheme, span: u64) -> Self {
+        let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+        let small = Font::ui(theme.typography.description).tabular_nums();
+        Self { number: ui.font_system().measure(small, &format_ms(Some(10_000))).ceil(), strip: Some((STRIP * scale).round()), span }
+    }
+
+    fn number_only(self) -> Self {
+        Self { strip: None, ..self }
+    }
+
+    fn width(&self) -> f32 {
+        BESIDE + self.number + GAP + self.strip.map_or(0., |strip| strip + GAP)
+    }
+}
+
 impl Columns {
-    fn new(ui: &mut Ui<'_>, theme: &SegalTheme, time: &str) -> Self {
+    fn new(ui: &mut Ui<'_>, theme: &SegalTheme, time: &str, took: Took) -> Self {
         let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
         let small = Font::ui(theme.typography.description).tabular_nums();
         // Every result has the same room, so that none moves the text when it comes.
@@ -86,11 +122,19 @@ impl Columns {
         let fonts = ui.font_system();
         let mark = widest.iter().map(|key| fonts.measure(small, &key.to_string())).fold(0., f32::max);
         let time = fonts.measure(small, time).ceil();
-        let mut columns = Self { scale, height, time, mark: mark.ceil(), cramped: false, text: Font::ui(theme.typography.body), small };
+        let mut columns = Self { scale, height, time, mark: mark.ceil(), cramped: false, took: None, number: took, text: Font::ui(theme.typography.body), small };
         // Beside them are the sign, the chevron and the list's scrollbar.
         let room = ui.available_width() - columns.indent() - INSET - 2. * (columns.icon() + GAP) - 12.;
         columns.cramped = room < 5. * columns.text.size;
+        let texts = room - columns.results() - BESIDE;
+        columns.took = [took, took.number_only()].into_iter().find(|took| texts - took.width() >= 2. * TEXT_BESIDE_TIMES * scale);
+        columns.number = took.number_only();
         columns
+    }
+
+    /// The room of a result and its sign.
+    fn results(&self) -> f32 {
+        self.mark + 4. * self.scale + self.icon() + GAP
     }
 
     fn icon(&self) -> f32 {
@@ -132,7 +176,9 @@ impl LogPage {
             ui.request_repaint_after(LOOK_AGAIN);
         }
         ui.column().fill().p(inset).bg(theme.palette.canvas).rounded(10.).items_center().children(|ui| {
-            ui.column().fill().max_w(setting_content_max_width(theme)).gap(theme.spacing.small).children(|ui| {
+            // The times stand beside what the other pages have in this width.
+            let widest = setting_content_max_width(theme) + Took::new(ui, theme, 0).width();
+            ui.column().fill().max_w(widest).gap(theme.spacing.small).children(|ui| {
                 self.header(ui, theme, blocked);
                 let shown: Vec<usize> =
                     self.log.entries().iter().enumerate().filter(|(_, entry)| self.lists(entry)).map(|(i, _)| i).collect();
@@ -255,7 +301,8 @@ impl LogPage {
         self.open = self.open.filter(|&id| row_of(id).is_some());
         // The oldest is the first that may be of another day, which takes more room to say.
         let times = local_time::log_time(&entries[shown[0]].at, &today);
-        let columns = Columns::new(ui, theme, &times.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>());
+        let took = Took::new(ui, theme, shared_span(shown.iter().filter_map(|&i| entries[i].trace.as_ref())));
+        let columns = Columns::new(ui, theme, &times.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>(), took);
         // The keys are read before the rows, so that the row they move to takes the keyboard while
         // they are still there to say so: only then does CPUI show its focus ring.
         let mut pressed = None;
@@ -384,6 +431,11 @@ fn show_row(
         name.push_str("  ");
         name.push_str(&mark.text);
     }
+    let total = entry.trace.as_ref().and_then(Trace::measured);
+    if let Some(total) = total {
+        name.push_str("  ");
+        name.push_str(&format_ms(Some(total)));
+    }
     let hint = if open { words::CLOSE_DETAILS } else { words::OPEN_DETAILS }.to_string();
     let mut row = ui
         .canvas(Sizing::FILL, columns.height)
@@ -434,7 +486,29 @@ fn show_row(
         // A narrow window keeps the text. What became of the line is then a sign: a check where it
         // went out, and what needs the user's eye.
         let text_needs = if open { 4. * columns.text.size } else { TEXT_BESIDE * columns.scale };
-        let results = columns.mark + 4. * columns.scale + icon + GAP;
+        let results = columns.results();
+        let took = columns.took.or_else(|| (open && end - x - results - columns.number.width() >= text_needs).then_some(columns.number));
+        let taken = took.map_or(0., |took| took.width());
+        // The texts of the lines with a result start and end alike.
+        let half = (end - taken - results - x - BESIDE) / 2.;
+        if let (Some(took), Some(total), Some(trace)) = (took, total, &entry.trace) {
+            let mut end = end;
+            if let Some(width) = took.strip {
+                end -= width;
+                // The open row has the whole chart below.
+                if !open {
+                    strip(p, theme, Rect::new(end, square(icon), width, icon), &trace.steps(), took.span);
+                }
+                end -= GAP;
+            }
+            let total = format_ms(Some(total));
+            let width = p.measure(columns.small, &total);
+            p.text(columns.small, (end - width, line(columns.small)), &total, palette.secondary_text);
+        }
+        // What needs the user's eye stays in its column. A line without a result has the room.
+        if mark.is_some() || entry.tone != Tone::Plain || total.is_some() {
+            end -= taken;
+        }
         let roomy = end - x - results >= text_needs;
         let tone = mark.as_ref().map_or(entry.tone, |mark| mark.tone);
         let sign = match tone {
@@ -444,8 +518,6 @@ fn show_row(
             Tone::Plain => None,
         };
         let color = tone_color(palette, tone, palette.secondary_text);
-        // The texts of the lines with a result start and end alike.
-        let half = (end - results - x - BESIDE) / 2.;
         if let Some(mark) = mark.as_ref().filter(|_| roomy) {
             let width = p.measure(columns.small, &mark.text);
             p.text(columns.small, (end - width, line(columns.small)), &mark.text, color);
@@ -481,17 +553,17 @@ fn tone_color(palette: &segal_cpui::SegalPalette, tone: Tone, plain: Color) -> C
 }
 
 /// The height of a line of text for its size.
-const LINE: f32 = 1.4;
+pub(super) const LINE: f32 = 1.4;
 
 /// As much of `text` as fits on one line.
-fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, color: Color) {
+pub(super) fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, color: Color) {
     let line = text.replace(['\r', '\n'], " ");
     let shown = sentence_prefix(&line, room, |part| p.measure(font, part));
     p.text(font, at, shown, color);
 }
 
-/// All there is of an entry: the whole text and its translations, why it went no further, and when
-/// it reached each output. What took that time is in the hint of the mark after it.
+/// All there is of an entry: the whole text and its translations, why it went no further, and the
+/// times of its way to the outputs.
 fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &Entry, now: Instant) {
     let palette = &theme.palette;
     let small = theme.typography.description;
@@ -509,48 +581,28 @@ fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &
             ui.text(why).w_fill().text_size(small).text_color(tone_color(palette, tone, palette.text));
         }
         let mut facts: Vec<(String, String)> = entry.speaker_words().map(|speakers| (words::VOICE.to_string(), speakers)).into_iter().collect();
-        let mut hint = Vec::new();
-        if let Some(trace) = &entry.trace {
-            let arrivals = trace.arrivals();
-            if !arrivals.is_empty() {
-                hint.extend(trace.origin_words());
-                hint.extend(trace.parts().into_iter().map(|row| format!("{} {}", row.label, row.value)));
-            }
-            // The sentence above says it already.
-            let not_reached = if why.is_none() { trace.not_reached() } else { Vec::new() };
-            facts.extend(arrivals.into_iter().chain(not_reached).map(|row| (row.label, row.value)));
+        let mut steps = entry.trace.as_ref().map(Trace::steps).unwrap_or_default();
+        if why.is_some() {
+            // The sentence above says one of them already.
+            let said = if entry.explains_speech() { Part::Speech } else { Part::Chatbox };
+            steps.retain(|step| step.timing.end().is_some() || step.part != said);
         }
-        if facts.is_empty() {
-            return;
+        let timed = steps.iter().any(|step| step.timing.end().is_some());
+        if !timed {
+            facts.extend(steps.iter().map(|step| (step.part.label(), step.value())));
         }
-        ui.flow().w_fill().gap(theme.spacing.medium).gap_y(theme.spacing.xsmall).items_center().children(|ui| {
-            for (label, value) in &facts {
-                ui.row().gap(6.).items_center().children(|ui| {
-                    ui.text(label).text_size(small).text_color(palette.secondary_text);
-                    ui.text(value).text_size(small).tabular_nums(true);
-                });
-            }
-            if !hint.is_empty() {
-                time_hint(ui, theme, columns.icon(), &hint.join("\n"));
-            }
-        });
+        if !facts.is_empty() {
+            ui.flow().w_fill().gap(theme.spacing.medium).gap_y(theme.spacing.xsmall).items_center().children(|ui| {
+                for (label, value) in &facts {
+                    ui.row().gap(6.).items_center().children(|ui| {
+                        ui.text(label).text_size(small).text_color(palette.secondary_text);
+                        ui.text(value).text_size(small).tabular_nums(true);
+                    });
+                }
+            });
+        }
+        if timed {
+            chart(ui, theme, &steps, entry.trace.as_ref().and_then(Trace::origin_words));
+        }
     });
-}
-
-/// An info mark as a heading has: its hint opens under the pointer and with the keyboard on it.
-fn time_hint(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, hint: &str) {
-    let color = theme.palette.description_text;
-    let mark = ui
-        .canvas(side, side)
-        .rounded(side / 2.)
-        .focusable()
-        .aria_role(Role::Button)
-        .aria_label(words::TIME_HINT.to_string())
-        .aria_description(hint)
-        .paint(|p| {
-            let lit = p.response().focused() || p.response().hovered();
-            let color = if lit { p.theme().foreground } else { color };
-            p.icon(IconName::Info, Rect::new(0., 0., side, side), color);
-        });
-    ui.tooltip(&mark, hint);
 }
