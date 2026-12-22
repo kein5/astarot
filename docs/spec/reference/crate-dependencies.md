@@ -174,17 +174,19 @@ flowchart LR
   accDescr: The C helper programs, and the packages of the workspace that start them.
   astarot_audio_routing["<b>astarot-audio-routing</b><br/>native/audio-routing"]
   astarot_ocr_runtime["<b>astarot-ocr-runtime</b><br/>native/ocr-runtime"]
+  astarot_platform["<b>astarot-platform</b><br/>native/platform"]
   screen_capture["<b>native/screen-capture</b><br/>C helper program"]
   source_bridge["<b>native/source-bridge</b><br/>C helper program"]
   voice_gate["<b>native/voice-gate</b><br/>C helper program"]
   astarot_audio_routing -->|"starts"| source_bridge
   astarot_audio_routing -->|"starts"| voice_gate
-  astarot_ocr_runtime -->|"starts"| screen_capture
+  astarot_ocr_runtime -->|"reads its frames"| screen_capture
+  astarot_platform -->|"starts"| screen_capture
 ```
 
 | Part | Kind | Role | Used by |
 |---|---|---|---|
-| `native/screen-capture` | C helper program | Copies the newest frame of the window shared through the ScreenCast portal into a file, for chat reading (Linux) | `astarot-ocr-runtime` (starts) |
+| `native/screen-capture` | C helper program | Copies the newest frame of the window or monitor shared through the ScreenCast portal into a file, for screen sharing in Talk AI on Wayland (Linux) | `astarot-ocr-runtime` (reads its frames), `astarot-platform` (starts) |
 | `native/source-bridge` | C helper program | Runs the pw-loopback of the managed source and ends it with the thread that made it (Linux) | `astarot-audio-routing` (starts) |
 | `native/voice-gate` | C helper program | Mutes and unmutes the managed source on PipeWire, bound to its identity (Linux) | `astarot-audio-routing` (starts) |
 
@@ -366,17 +368,19 @@ flowchart LR
   accDescr: Cの補助プログラムと、それを起動するワークスペースのパッケージ。
   astarot_audio_routing["<b>astarot-audio-routing</b><br/>native/audio-routing"]
   astarot_ocr_runtime["<b>astarot-ocr-runtime</b><br/>native/ocr-runtime"]
+  astarot_platform["<b>astarot-platform</b><br/>native/platform"]
   screen_capture["<b>native/screen-capture</b><br/>C helper program"]
   source_bridge["<b>native/source-bridge</b><br/>C helper program"]
   voice_gate["<b>native/voice-gate</b><br/>C helper program"]
   astarot_audio_routing -->|"starts"| source_bridge
   astarot_audio_routing -->|"starts"| voice_gate
-  astarot_ocr_runtime -->|"starts"| screen_capture
+  astarot_ocr_runtime -->|"reads its frames"| screen_capture
+  astarot_platform -->|"starts"| screen_capture
 ```
 
 | 部品 | 種類 | 役割 | 使うパッケージ |
 |---|---|---|---|
-| `native/screen-capture` | Cの補助プログラム | ScreenCastのポータルで共有したウィンドウの最新のフレームを、チャットの読み取りのためにファイルへ写す（Linux） | `astarot-ocr-runtime`（起動する） |
+| `native/screen-capture` | Cの補助プログラム | ScreenCastのポータルで共有したウィンドウかモニターの最新のフレームを、WaylandでおしゃべりAIが画面を共有するためにファイルへ写す（Linux） | `astarot-ocr-runtime`（フレームを読む）、`astarot-platform`（起動する） |
 | `native/source-bridge` | Cの補助プログラム | 管理対象の音源のpw-loopbackを動かし、作ったスレッドが終わると一緒に終わる（Linux） | `astarot-audio-routing`（起動する） |
 | `native/voice-gate` | Cの補助プログラム | PipeWireの管理対象の音源を、その識別子に限ってミュートし、解除する（Linux） | `astarot-audio-routing`（起動する） |
 

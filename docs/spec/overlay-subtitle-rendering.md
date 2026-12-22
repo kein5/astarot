@@ -2,7 +2,7 @@
 
 [日本語版](#steamvrの字幕の画像日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates) and `native/ui` (panel and settings). Core contracts still apply.
+> **Python names.** This page was written against the Python backend, which drew the subtitles up to 0.4. The limits, colors and order below hold for the current core (`native/vr-overlay`). The `regex` module and its fallback, Pillow, FreeType and the `unicodedata` names belong to the Python backend: the core splits graphemes with `unicode-segmentation` and draws glyphs with `ab_glyph`.
 
 Since 0.5.0 the Rust core builds both subtitle textures (`native/vr-overlay`,
 mainly `src/subtitle.rs`, `src/layout.rs` and `src/fonts.rs`). This contract was
@@ -130,7 +130,7 @@ listed above. A separate test simulates `regex` failing to import at module load
 
 # SteamVRの字幕の画像（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`にあります。中核の契約は引き続き有効です。
+> **Pythonの名前。** このページは、0.4まで字幕を描いていたPythonのバックエンドを対象に書いた。以下の上限、色、順序は今の中核（`native/vr-overlay`）にも当てはまる。`regex`モジュールとその代替、Pillow、FreeType、`unicodedata`の名前はPythonのバックエンドのものである。今の中核は、`unicode-segmentation`で書記素に分け、`ab_glyph`で文字を描く。
 
 0.5.0からは、Rustの中核が2つの字幕のテクスチャを作る（`native/vr-overlay`。主に`src/subtitle.rs`、`src/layout.rs`、`src/fonts.rs`）。この契約は、0.4までテクスチャを作っていたPythonのバックエンドの[`src-python/models/overlay/overlay_image.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/overlay_image.py)を対象に書いた。以下のPythonの名前はその実装を指す。この契約が扱うのは字幕のピクセルだけである。メッセージの配送、OSCの文、保持する会話の文は変わらない。
 

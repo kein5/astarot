@@ -2,7 +2,7 @@
 
 [日本語版](#ipcプロトコルuiと中核日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates) and `native/ui` (panel and settings). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens exchange messages with the core through `native/ui/src/core_link.rs`. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
 
@@ -10,11 +10,14 @@ The LSP specification describes the "Base Protocol" apart from each message. Fol
 
 ## Message paths
 
+> **0.8.x only.** The current UI hands requests to the core through `native/ui/src/core_link.rs`.
+
 ```mermaid
 flowchart LR
   subgraph Tauri["Tauri (Rust)"]
     main["main window (React)"]
     settings["settings window (React)"]
+    vr["vr_panel window"]
     qc["quick_chat window"]
   end
   side["Core (Rust, native/core, inside the app process)"]
@@ -22,14 +25,15 @@ flowchart LR
   side -- "Channel: responses and notifications (one line of JSON)" --> main
   settings -- "backend_write: request, origin settings" --> side
   side -- "settings_view_open: the snapshot, then the lines that change what it shows and its own answers, numbered" --> settings
+  vr -- "Tauri command vr_panel_send (vr-panel-stdout)" --> main
   qc -- "Tauri command quick_chat_submit" --> main
 ```
 
-- The `main` window starts, feeds and stops the core. Quick Chat goes through `main` ([External interfaces](external-interfaces.md#events-between-windows)).
+- The `main` window starts, feeds and stops the core. The VR UI and Quick Chat go through `main` ([External interfaces](external-interfaces.md#events-between-windows)).
 - The `settings` window (#1236) shows what the core holds; it does not handle the run (#1325). When its page opens it calls `settings_view_open` with a channel. The shell answers the session of the run `main` started and the core's snapshot (`Backend::ui_snapshot`): the same map of the `/get/data/…` reads as `/run/initialization_complete`, read now, at a generation, and only once the core is ready. From then on the shell sends the channel, numbered with the same generations, each line of the run with status 200 (an answer or a notification, whoever asked) and each line that answers the settings window's own requests (`origin` `settings`), as `{kind: "line", generation, line}`. It sends no other line: the refusals of `main`'s requests and the core's notices of another status are `main`'s. It also sends `{kind: "run", session}` when a new run has started and can be written to, and `{kind: "ready", generation, ready}` when the core is ready or the run has ended. The settings window takes the snapshot as the main window takes the start-up's, passes over the lines up to its generation, and takes the ones after it.
 - The settings window writes requests with `backend_write`, which sets their `origin` to `settings` whatever the page wrote, to the session it was told last. It does not start, feed or stop a run, and it asks nothing again that a line calls for, polls nothing and does not share the chat-reading window again: `main` does that for every line, the settings window's answers too. When the run ends, the settings window stays: its page is out of reach under a readout that says the engine is disconnected (decided on 2026-11-26). `main` says why the run ended and starts it again; the new run's `/run/initialization_complete` reaches the settings window as any line of 200 does, and its page comes back.
 - The backend is started with `backend_start` (`src-tauri/src/backend_host.rs`), and the UI handles it through `backendCommand.ts` in the same shape as the `Command.sidecar` of 0.4 and earlier (`src-ui/views/app/_app_controllers/StartPythonController.tsx`). Requests go through `backend_write` and shutdown through `backend_kill`, and responses and notifications arrive on a channel that keeps their order. The line format and rules are the same as up to 0.4 ([Core integration](../internals/core-integration.md)). Below, "stdin" and "stdout" mean these two directions, requests and responses.
-- The shell reads what it draws itself straight from the core, without lines: the tray, the control panel, Quick Chat and the theme of each window's first paint (#1352). It starts each run with an observer (`Options::ui_observer`). Each line the core sends, and the end of the start-up and of the run, is a change numbered with a generation that only grows, across runs too, and the observer hears the changes in that order (`native/core/src/ui_snapshot.rs`). The shell keeps the typed slices of the last change (`src-tauri/src/ui_state.rs`; before the first run, those of the saved settings) and can read the whole state at a generation with `Backend::ui_snapshot`. The lines between the core and the windows do not change.
+- The shell reads what it draws itself straight from the core, without lines: the tray, the control panel, the hexagram, Quick Chat and the theme of each window's first paint (#1352). It starts each run with an observer (`Options::ui_observer`). Each line the core sends, and the end of the start-up and of the run, is a change numbered with a generation that only grows, across runs too, and the observer hears the changes in that order (`native/core/src/ui_snapshot.rs`). The shell keeps the typed slices of the last change (`src-tauri/src/ui_state.rs`; before the first run, those of the saved settings) and can read the whole state at a generation with `Backend::ui_snapshot`. The lines between the core and the windows do not change.
 
 ## Message format
 
@@ -230,6 +234,8 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 
 ### Matching language changes
 
+> **0.8.x only.** The current UI matches each change in `native/ui/src/language_settings.rs` (CT-42 in [Contracts](contracts.md)).
+
 Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds (the wait of a request in flight, `inFlightRequests.ts`), it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
 ## Shutdown
@@ -350,7 +356,7 @@ Turning on Talk AI reveals the separate proxy switch under Experimental. Both sw
 
 # IPCプロトコル（UIと中核）（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して中核とやり取りします。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
 
@@ -358,11 +364,14 @@ LSPの仕様書が「Base Protocol」と各メッセージの説明を分けて�
 
 ## 経路
 
+> **0.8.xの記述。** 今のUIは`native/ui/src/core_link.rs`から中核へ要求を渡す。
+
 ```mermaid
 flowchart LR
   subgraph Tauri["Tauri（Rust）"]
     main["main ウィンドウ（React）"]
     settings["settings ウィンドウ（React）"]
+    vr["vr_panel ウィンドウ"]
     qc["quick_chat ウィンドウ"]
   end
   side["中核（Rust, native/core。アプリのプロセスの中）"]
@@ -370,14 +379,15 @@ flowchart LR
   side -- "Channel: 応答と通知（1行のJSON）" --> main
   settings -- "backend_write: 要求（origin は settings）" --> side
   side -- "settings_view_open: スナップショットと、表示を変える行と自分への応答（番号付き）" --> settings
+  vr -- "Tauriコマンド vr_panel_send（vr-panel-stdout）" --> main
   qc -- "Tauriコマンド quick_chat_submit" --> main
 ```
 
-- 中核を起動し、ウォッチドッグに餌をやり、止めるのは`main`ウィンドウである。Quick Chatは`main`を経由する（[外部インターフェース](external-interfaces.md#ウィンドウ間の連携)）。
+- 中核を起動し、ウォッチドッグに餌をやり、止めるのは`main`ウィンドウである。VRパネルとQuick Chatは`main`を経由する（[外部インターフェース](external-interfaces.md#ウィンドウ間の連携)）。
 - `settings`ウィンドウ（#1236）は中核が持つものを表示するだけで、実行は扱わない（#1325）。ページが開くと、チャネルを渡して`settings_view_open`を呼ぶ。シェルは、`main`が起動した実行のセッションと、中核のスナップショット（`Backend::ui_snapshot`）を返す。スナップショットは`/run/initialization_complete`と同じ`/get/data/…`の読み取りの表をその時点で読んだもので、世代番号が付き、中核の準備ができてからだけ含まれる。それ以降、シェルはそのチャネルに、同じ世代番号を付けて、実行の状態200の行（誰の要求への応答でも、通知でも）と、設定ウィンドウ自身の要求への応答の行（`origin`が`settings`）を`{kind: "line", generation, line}`として送る。ほかの行は送らない。`main`の要求への拒否と、状態200でない中核の通知は`main`のものである。新しい実行が始まって書き込めるようになると`{kind: "run", session}`を、中核の準備ができたときと実行が終わったときに`{kind: "ready", generation, ready}`を送る。設定ウィンドウは、スナップショットをメインウィンドウが起動時のものを受け取るのと同じように受け取り、その世代番号までの行は読み飛ばし、それより後の行を受け取る。
 - 設定ウィンドウは要求を`backend_write`で、最後に知らされたセッションに書く。シェルはページが何を書いても`origin`を`settings`にする。実行の起動、餌やり、停止はせず、行が求める読み直し、定期問い合わせ、チャット読み取りのウィンドウの共有のやり直しもしない。これらは`main`が、設定ウィンドウへの応答を含むすべての行について行う。実行が終わっても設定ウィンドウは残り、ページは操作できなくなり、その上にエンジンとの接続が切れたことを示す表示が出る（2026-11-26 の決定）。理由を伝えて実行をやり直すのは`main`である。新しい実行の`/run/initialization_complete`は状態200の行として設定ウィンドウにも届き、ページが戻る。
 - 起動は`backend_start`（`src-tauri/src/backend_host.rs`）で、UIは`backendCommand.ts`を通して0.4までの`Command.sidecar`と同じ形で扱う（`src-ui/views/app/_app_controllers/StartPythonController.tsx`）。要求は`backend_write`、終了は`backend_kill`で、応答と通知は順序を保つチャネルで届く。行の形式と規則は0.4までと変わらない（[中核の統合](../internals/core-integration.md)）。下で「stdin」「stdout」と書くのは、この要求と応答の向きのことである。
-- シェルが自分で描くものは、行を介さずに中核から直接読む。トレイ、コントロールパネル、Quick Chat、各ウィンドウの最初の描画のテーマである（#1352）。シェルは各実行を観測者（`Options::ui_observer`）付きで起動する。中核が送る行の1つ1つと、起動の終わりと実行の終わりは、増える一方の世代番号の付いた変更で、番号は実行をまたいでも増え続ける。観測者はその順に変更を聞く（`native/core/src/ui_snapshot.rs`）。シェルは最後の変更の型付きスライスを持ち（`src-tauri/src/ui_state.rs`。最初の実行の前は保存済みの設定のもの）、ある世代での状態の全体を`Backend::ui_snapshot`で読める。中核とウィンドウの間の行は変わらない。
+- シェルが自分で描くものは、行を介さずに中核から直接読む。トレイ、コントロールパネル、六芒星、Quick Chat、各ウィンドウの最初の描画のテーマである（#1352）。シェルは各実行を観測者（`Options::ui_observer`）付きで起動する。中核が送る行の1つ1つと、起動の終わりと実行の終わりは、増える一方の世代番号の付いた変更で、番号は実行をまたいでも増え続ける。観測者はその順に変更を聞く（`native/core/src/ui_snapshot.rs`）。シェルは最後の変更の型付きスライスを持ち（`src-tauri/src/ui_state.rs`。最初の実行の前は保存済みの設定のもの）、ある世代での状態の全体を`Backend::ui_snapshot`で読める。中核とウィンドウの間の行は変わらない。
 
 ## メッセージの形
 
@@ -577,6 +587,8 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - `/set/enable/transcription_send`には、受信時までにVRCマイクミュート同期を失った回数`_mute_sync_losses`も付ける。マイク入力を従来の文字起こしで動かすときは、同期を失う前に受け取った要求は、録音を開始せずに200 `false`を返す。同期を失ったときに開始の途中だった要求は、開いたものを止めて200 `false`を返す。そのため、マイクが一瞬開くことがある。開始が最後に確かめたあとで同期を失ったときは、200 `true`を返すことがある。そのあと中核が録音を止め、`/set/disable/transcription_send`で`false`を送る。この2つの順序は決まっていないので、スイッチがオンに見えることがある（[リアルタイム経路](realtime-path.md#順序の前提)、RO-26）。マイク入力が最後に始まってから同期を失ったあとに受け取った、設定画面の再開（`{"reason": "settings_resume"}`）は、従来の文字起こしでもリアルタイム認識でも、何も始めない（RO-27）。従来の文字起こしでは200 `false`を返す。リアルタイムの経路では、メインのスイッチが示すものを200で返す。設定画面が始めたセッションなどが動いているときや、デバイスのページの選択でやり直していてスイッチがオンのままのときは`true`、それ以外は`false`である。マイク入力が始まるのは、マイク入力をオンにして`true`で答えたオンと、リアルタイム認識がスイッチを動かすときの、設定画面でのマイクの開始（`/run/start_realtime_asr`）である。失敗したオンと、マイク入力がすでにオンだったオンは、始まったことにならない。
 
 ### 言語の変更の対応づけ
+
+> **0.8.xの記述。** 今のUIでは`native/ui/src/language_settings.rs`が変更ごとに対応づける（[契約](contracts.md)のCT-42）。
 
 `selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内（処理中の要求の待ち時間、`inFlightRequests.ts`）に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 

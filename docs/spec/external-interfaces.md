@@ -2,7 +2,7 @@
 
 [日本語版](#外部インターフェース日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates) and `native/ui` (panel and settings). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
@@ -231,6 +231,8 @@ The bundled ONNX Runtime (chat reading, local translation and the voice conversi
 
 ### WebView2 network traffic
 
+> **0.8.x only.** The current app draws its own screens and has no WebView.
+
 The WebView2 Runtime, which draws the screens on Windows, communicates with Microsoft independently of the app's screens. The app's consent setting does not stop it.
 
 According to Microsoft's documentation ([Data and privacy in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)), it is handled as follows.
@@ -375,20 +377,25 @@ Japanese text to speech can also use an engine that the user installed and start
 
 ### App windows
 
+> **0.8.x only.** The current main window is in [Workflows](workflows.md). `native/ui/src/settings.rs` opens the other windows of the current version.
+
 | Label | Entry point | Content |
 |---|---|---|
 | `main` | `src-ui/index.html` | The main screen. Closing it puts the app away in the tray where a tray icon is shown, and quits it elsewhere |
 | `settings` | `src-ui/settings.html` | The settings screen (#1236). At most one: opening it again brings it to the front, at the page asked for. It remembers its own place and size (`SETTINGS_WINDOW_GEOMETRY`). Closing it closes only it |
 | `quick_chat` | `src-ui/quick-chat.html` | The small chat input window. A hotkey or a button opens it; closing it only hides it, and the draft remains |
+| `vr_panel` | `src-ui/vr.html` | The VR UI. Drawn off screen at (-10000, -10000), and the overlay captures it. Created only while the VR UI is on |
 | `caption_overlay` | `src-ui/caption-overlay.html` | The desktop captions. Placed topmost, passes clicks through and takes no focus. Receives the mouse only while Ctrl is held ([desktop captions](use-cases.md)). Created only while the captions or the inputs and outputs display is on |
 
-The settings screen has its own window since #1236. The settings button, the links to a settings page and the tray (its menu and its control panel) open it or bring it to the front; a link to a page or a setting opens it there. Nothing pauses while it is open (decided on 2026-11-26): `main` works as usual beside it, its features keep running, and Quick Chat opens. The hotkeys wait only while the settings window shows the Hotkeys page, where the keys pressed are being recorded: the page asks `main` to pause them and to resume them when it goes (`settings_window_hand_over`), and `main` resumes them when the window closes. The Hotkeys page's "Open input window" asks `main` to open Quick Chat, and the settings window stays open. The settings window has no "Go back"; its close button closes it. What the settings started ends when it closes: `main` stops the volume checks and reads the window shared with chat reading again. In a browser (development and the integration tests) there is no second window, and the settings stay a page of `main`.
+The settings screen has its own window since #1236. The settings button, the links to a settings page and the tray (its menu, its control panel and the hexagram's menu) open it or bring it to the front; a link to a page or a setting opens it there. Nothing pauses while it is open (decided on 2026-11-26): `main` works as usual beside it, its features keep running, and Quick Chat opens. The hotkeys wait only while the settings window shows the Hotkeys page, where the keys pressed are being recorded: the page asks `main` to pause them and to resume them when it goes (`settings_window_hand_over`), and `main` resumes them when the window closes. The Hotkeys page's "Open input window" asks `main` to open Quick Chat, and the settings window stays open. The VR panel's settings open and close with the settings window (IsOpenedSettingsWindow), and its requests are not held back. The settings window has no "Go back"; its close button closes it. What the settings started ends when it closes: `main` stops the volume checks and reads the window shared with chat reading again. In a browser (development and the integration tests) there is no second window, and the settings stay a page of `main`.
 
 On Windows, WebView2 creates every window with the same launch arguments (`main` in `src-tauri/tauri.conf.json` and `BROWSER_ARGS` in `src-tauri/src/lib.rs`; a test confirms they are the same). All windows share one WebView2 environment that the app creates ([WebView2 network traffic](#webview2-network-traffic)). `msSmartScreenProtection` is removed from Tauri's default `--disable-features`, so SmartScreen works as it does by default (second security audit SEC-03). The features that stop rendering hidden windows (`CalculateNativeWinOcclusion` and stopping rendering in the background) are disabled, because the VR panel is placed off screen and captured. Traffic to Microsoft that has nothing to do with the screens is reduced with `--disable-background-networking` ([WebView2 network traffic](#webview2-network-traffic)).
 
 ### Webview Content Security Policy (CSP)
 
-`app.security.csp` in `src-tauri/tauri.conf.json` applies to the distributed HTML of every window above. It uses the directive map format from `node_modules/@tauri-apps/cli/config.schema.json` of Tauri CLI 2.12.4 (Tauri 2.12.5 on the Rust side). It allows resources that the browser engine loads; it does not replace Rust networking (or Python networking up to 0.4) or Tauri capabilities.
+> **0.8.x only.** The current app has no WebView, so it has no CSP. The rule against remote fonts is CT-41 in [Contracts](contracts.md).
+
+`app.security.csp` in `src-tauri/tauri.conf.json` applies to the distributed HTML of all five windows above. It uses the directive map format from `node_modules/@tauri-apps/cli/config.schema.json` of Tauri CLI 2.12.4 (Tauri 2.12.5 on the Rust side). It allows resources that the browser engine loads; it does not replace Rust networking (or Python networking up to 0.4) or Tauri capabilities.
 
 | Directive | Allowed sources | Reason |
 |---|---|---|
@@ -414,10 +421,13 @@ The static checks are in `src-ui/logics/common/contentSecurityPolicy.test.ts`. T
 
 ### Tauri commands
 
+> **0.8.x only.** The current UI and the core run in one process, and the UI calls the core through `native/ui/src/core_link.rs`. The current core refuses every request that names an origin it does not know (CT-31 in [Contracts](contracts.md)).
+
 | Command | Windows that can call it | What it does |
 |---|---|---|
 | `get_font_list` | `main` | The list of system font names |
 | `pick_folder`, `pick_file` | `main`, `settings` | Opens the system's folder or file picker for a settings path (#1096, #1231) and returns the picked path, or `null` when the user cancels. `initialPath` sets the folder it opens in: the field's folder, or the folder that holds the field's file. `title` is the picker's title. `pick_file` also takes `filters`, the kinds of file the field takes (up to 4, each a name and up to 8 extensions of letters and digits), and shows only those; with none, it shows every file. Filters out of these bounds give `file_picker_invalid`; a picker that cannot open gives `folder_picker_unavailable` or `file_picker_unavailable`, and another window gives `main_window_forbidden`. Linux uses the desktop's FileChooser portal (GTK's native chooser), Windows `IFileOpenDialog` |
+| `vr_panel_send` | `vr_panel` | Sends notices from the VR panel to `main` (`vr-panel-ready`, `vr-panel-config-page`, `vr-panel-stdout`, `vr-panel-voice`, `vr-panel-route`). It checks that the caller is `vr_panel`, that the event name is one of these 5 and the shape of the payload (`null`, a boolean, an object whose `path` is a string, `"toggle_tts"` or `"stop"`, or a press of the route window: `{route, part, value}` with a route the window has, `"on"` or `"translate"` and a boolean, `{preset}` with one of its presets, `{stop_all: true}`, or `{volume, value}` with `"tts"` or `"rvc"` and 50, 100 or 200, and no other field), and returns `vr_panel_state_forbidden` or `vr_panel_event_invalid` if they do not match. The VR panel has no permission to emit events, so it cannot pose as events that Rust or another window sends. On Linux, the window that is created is not shown; the page inside it is moved to a place that does not appear on the desktop and handed to the backend ([Handing over the VR screen](use-cases.md)) |
 | `main_window_restore` | `main` | Restores the minimized main screen and brings it to the front. On Wayland the app cannot know the minimized state, and a portal hotkey has no right to bring a window to the front, so the UI remembers that it minimized the window and asks KWin when restoring it |
 | `main_window_in_sight` | `main` | Whether the main window is in sight now: shown and not minimized (`src-tauri/src/main_window_sight.rs`). The main window's page asks when it starts, and follows `main-window-sight` after that; the resource readout and the switches' forecast are read every 2 s only while it is in sight ([cross-cutting behavior](cross-cutting.md)). A state the window cannot give counts as in sight. On native Wayland a window is never told that it is minimized |
 | `quick_chat_show`, `quick_chat_take`, `quick_chat_finish` | `main` | Opens the small window, takes send requests, returns results |
@@ -435,13 +445,15 @@ The static checks are in `src-ui/logics/common/contentSecurityPolicy.test.ts`. T
 | `caption_overlay_set`, `caption_overlay_update` | `main` | Opens and closes the caption window, passes what to draw. `caption_overlay_set` takes `{open, position, placement}`. `placement` is the saved top-left position (physical pixels, `{x, y}`, each within ±100000) or `null`. If part of the window at that position (at least 64 pixels in width and in height) stays within the work area of some monitor, the window appears there; otherwise it appears in the band given by `position` |
 | `caption_overlay_snapshot` | `caption_overlay` | Reads what to draw. While the user adjusts the captions with Ctrl, `adjusting: true` is added. An `adjusting` passed by `main` is discarded |
 
-A command that fails answers with a code of the app's own table (`src-tauri/src/code.rs`, [error convention](error-convention.md)), never with an error's text (#1796). When a call into Tauri or the system fails (a window that could not be made, shown or moved, a monitor that could not be read, a desktop portal or a file picker that failed), the command answers with the general code of its window: `backend_start_failed`, `caption_overlay_unavailable`, `companion_unavailable`, `main_window_unavailable`, `quick_chat_unavailable` or `settings_window_unavailable`, or with the code of the portal, the picker or the window sharing (`portal_unavailable`, `file_picker_unavailable`, `screencast_helper_failed` and the like). Why it failed goes to `startup.log` as fixed names and an I/O error's or an HRESULT's number.
+A command that fails answers with a code of the app's own table (`src-tauri/src/code.rs`, [error convention](error-convention.md)), never with an error's text (#1796). When a call into Tauri or the system fails (a window that could not be made, shown or moved, a monitor that could not be read, a desktop portal or a file picker that failed), the command answers with the general code of its window: `backend_start_failed`, `caption_overlay_unavailable`, `companion_unavailable`, `main_window_unavailable`, `quick_chat_unavailable`, `settings_window_unavailable` or `vr_panel_unavailable`, or with the code of the portal, the picker or the window sharing (`portal_unavailable`, `file_picker_unavailable`, `screencast_helper_failed` and the like). Why it failed goes to `startup.log` as fixed names and an I/O error's or an HRESULT's number.
 
 The Quick Chat context holds `ready`, `language`, `enter_to_send`, `clear_on_send`, `ui_scaling` (an integer, 40 to 200%), `font_family` (a local font name of up to 256 characters that is not only whitespace and contains no control characters) and `theme`. Rust reads them from the core's settings, where every window reads them (`src-tauri/src/ui_state.rs`, #1352): the saved settings before the core runs, and the core's own while a run goes. `ready` is whether the core is ready. A value of another shape gives its default (English, 100%, `Yu Gothic UI`, no theme), and a language the small window has no words in gives English. The main window does not report the context. The small window treats the font name as a CSS string and keeps the existing fallback to Noto and system fonts. The settings file keys and the IPC format do not change.
 
-The core checks the origin of each request (`origin`, security audit SEC-02). A request without `origin` is the app's own, and `settings` marks one of the settings window. A request that names any other origin is not interpreted, and 403 with `request_origin_refused` is returned, whatever the endpoint (`native/core/src/dispatch.rs`). In 0.8.x, only the `main` window has permission to emit events (`src-tauri/capabilities`).
+`main` relays requests from the VR panel (security audit SEC-02). It relays only the operations listed in `VR_PANEL_RELAY_PATHS` (`src-ui/logics/common/vrPanelWire.ts`) as ones the VR panel actually sends, and does not relay unlisted operations, new endpoints included. The list covers the VR panel's own windows and control bar, the 4 launcher switches, the language window and the settings that the VR settings window changes (devices and thresholds; the selection of translation, speech recognition and chat reading; the choice of AI translation model; the seconds and maximum word count that split speech recognition; the VRChat chatbox switch; message conversion; VR captions; display language and font). Quitting and updating the app, opening files, downloading models or runtimes, authentication keys and tokens, endpoints (URLs, the hosts and ports of WebSocket, OBS and OSC, certificates), audio settings, and enabling telemetry and consenting to it are not listed. `main` adds `"origin": "vr_panel"` to the requests it relays, and the backend checks them against the same list (`vr_panel_endpoints` in `native/core/src/dispatch.rs`). A request that is not on the list is not interpreted, and 403 with `vr_panel_request_refused` is returned. A request without `origin` is `main`'s own, and any `origin` other than `vr_panel` is refused. A test confirms that the 3 lists are the same. Only the `main` window has permission to emit events (`src-tauri/capabilities`). The VR panel only has permission to listen to events; it passes its 5 events, such as `vr-panel-stdout`, to `vr_panel_send`, and Rust sends them to `main` ([Events between windows](#events-between-windows)). The state mirrored to the VR panel contains no authentication keys or tokens either ([State mirrored to the VR panel](#state-mirrored-to-the-vr-panel)). The token that restores window sharing (`ocr_portal_restore_token`) is also excluded from relaying and mirroring.
 
 ### Events between windows
+
+> **0.8.x only.** The windows of the current version share their state inside one process and send no events to each other.
 
 | Event | Direction | Content |
 |---|---|---|
@@ -454,9 +466,30 @@ The core checks the origin of each request (`origin`, security audit SEC-02). A 
 | `portal-shortcuts-lost` | Rust → `main` | On Wayland, the portal session holding the hotkeys ended without the app asking for it (the portal stopped or restarted). No payload. `main` shows a notice and registers again once, 3 seconds later. If the session drops again within 1 minute, it does not register again and suggests opening and closing Settings |
 | `portal-shortcuts-not-restored` | Rust → `main` | On Wayland, registering with the portal failed, and the keys registered before could not be registered again either. No hotkey works. No payload. After the notice about the failed registration, `main` adds that the previous keys could not be restored either, and suggests opening and closing Settings. It is not sent when a newer registration has started. If it arrives while hotkeys are suspended (such as while Settings is open), no notice is shown (#561) |
 | `app-update-restarting` | Rust → `main` | During an update, the installer could not be started after the core was stopped ahead of it (#561). No payload. `main` closes the notice that the core stopped and shows "Could not install the update. ASTAROT is restarting with the current version." The app restarts on the current version 5 seconds later. The user did not ask for this restart, so it is announced first |
+| `vr-panel-ready` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The VR panel is ready. `main` sends the state again |
+| `vr-panel-stdout` | `vr_panel` → Rust (`vr_panel_send`) → `main` | A request from the VR panel. `main` passes only the allowed ones to the core. A request of another shape is not sent (`vrPanelRequest` in `src-ui/logics/ipc/codecs/vrPanel.ts`, #1334): a language write has to carry the VR UI's own request (`requestId` and `endpoint` as strings, `source` `"vr"`) |
+| `vr-panel-config-page` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The settings in VR were opened or closed |
+| `vr-panel-voice` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The launcher's text-to-speech switch or stop was pressed (`"toggle_tts"` or `"stop"`). `main` presses its own switch or stop, as a hotkey does; nothing goes to the core (#1314) |
+| `vr-panel-route` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The route window was pressed (#1077): a route's switch or its translation (`{route, part: "on" \| "translate", value}`), a preset (`{preset}`), "Stop all" (`{stop_all: true}`), or an output volume (`{volume: "tts" \| "rvc", value: 50 \| 100 \| 200}`, #1837). `main` makes the change with its own switches and settings (`src-ui/logics/routes/`), with their checks and notices, as the launcher's presses do; a volume is sent at once as `main`'s own `/set/data/tts_output_volume` or `/set/data/rvc_output_volume`, so the relay list does not change. While the settings page pauses the main features, only "Stop all" and a volume are taken, and the panel is sent its state again. While the app updates itself, a volume is not taken either: the panel is not sent the volume in use then |
+| `vr-panel-pointer` | `main` → all | The pointer position in VR: `{x, y}` in numbers, or `null`. The VR UI passes over a position of another shape, and the pointer stays where it was (`vrPanelPointer`, #1334) |
 | `caption-overlay-changed` | Rust → `caption_overlay` | What to draw, or the adjusting state, changed. The payload is not used; the content is read again with `caption_overlay_snapshot` |
 | `caption-overlay-moved` | Rust → `main` | A drag with Ctrl held has ended. `{x, y}` is the window's top-left corner (physical pixels). `main` saves it with `/set/data/overlay_desktop_placement` |
 | `caption-overlay-font-step` | Rust → `main` | Ctrl and "+" or "-" were pressed over the captions. `1` or `-1`. `main` changes the text size in steps of 2 px within 16 to 72 px and saves it with `/set/data/overlay_desktop_settings` |
+
+#### State mirrored to the VR panel
+
+The screen state is sent over a channel the VR panel opened, not through events (security audit SEC-03, `src-tauri/src/vr_panel_state.rs`). The state includes the conversation log. Events also reach other windows that have permission to listen (the caption overlay and Quick Chat), and even an event with a target reaches listeners that listen without restricting the target. Channel messages reach only the webview that opened the channel.
+
+- At startup, the VR panel passes a channel to `vr_panel_state_subscribe`, and sends `vr-panel-ready` once the channel is accepted. Only calls from the `vr_panel` window are accepted, and the channel of a reopened panel replaces the previous one.
+- `main` sends the state with `vr_panel_state_push`. Only calls from `main` are accepted. If no panel is subscribed, it returns `false`, and the next conversation log is sent in full. Closing the panel window discards the channel.
+- Only the state that the VR panel's screens read is sent (`vrPanelStateNames` in `src-ui/logics/common/vrPanelWire.ts`). Settings are those of the categories the VR panel reads as a whole (display, devices, translation, speech recognition, chat reading, VR, other). Beyond those, only atoms named in the list are sent, such as the conversation log, the state of the launcher and the language window (including switches whose prerequisites are missing and the identifiers of their reasons), the meters, and the inputs and outputs display. Advanced settings (WebSocket, OBS, OSC, telemetry), updates and hotkeys are not sent. Authentication keys and tokens are not sent even when they are in one of those categories. When VR panel code starts reading a new atom, a test that reads the source (`src-ui/logics/test/vrPanelStateScan.ts`) fails until the atom is added to the list.
+- For local translation models the user added, pairs of weight ID and display name are sent. Catalog entries and API URLs stay on the main screen.
+- Only the conversation log is sent as a diff against the log sent before. If the sequence numbers do not match, the VR panel asks for everything again with `vr-panel-ready`.
+- The VR UI takes each value only in its shape (`mirroredState` in `src-ui/logics/ipc/codecs/vrPanel.ts`, #1334). Every value is an atom's state (`{state, data}`), and the data of the atoms its windows take apart as they draw (the layout, the conversation log's rows, the language settings, the inputs and outputs, the translators and the language write under way, the text-to-speech switch and the stop, the route switches (#1077), and the names of the user's models) has to have the shape the windows read. The VR UI has no error screen, so a value of another shape is not taken: the atom keeps what it had, and the console says only the atom and where the shape differs. A diff of the log whose numbers are not counts, or a log whose rows the log window could not draw, is treated like a diff that does not follow: the VR UI asks for everything again.
+
+While the conversation log is closed on the VR panel, the panel keeps receiving the state and updating the log. The closed area is not drawn and accepts no input. The subscription to the log body is dropped, and reopening restores the saved scroll position and whether the log was following its end. If the user had scrolled up to read, that position is kept; otherwise the log follows the latest end. If old lines go over the retention limit while the position is saved, the position is corrected the same way as for a normal log update.
+
+The laser position keeps the last `vr-panel-pointer`, and the hover target is looked up again on scrolling inside the panel, content replacement and layout changes. This lookup is batched to once per frame, and `data-vr-hover` is not rewritten if the target has not changed. When the pointer goes away, the hover display is cleared.
 
 ### Window sharing (Linux)
 
@@ -464,7 +497,9 @@ On Wayland, Talk AI asks the ScreenCast portal for one window (`types=2`) or one
 
 The app passes the PipeWire connection to `astarot-screen-capture` on standard input. When the portal returns `pipewire-serial`, the helper takes it as a fifth argument and targets that serial. Otherwise it uses the node ID. Each share has a private directory (0700) for its own `talk-screen` file. Stopping during selection closes the pending request. When sharing ends, the app stops the helper, removes the directory and closes the session.
 
-The following describes chat reading in the former Tauri host. The CPUI chat reader still has no portal chooser.
+For chat reading, no window can be shared: a native Wayland window, such as VRChat inside gamescope, cannot be read, and "Capture target" offers no window picker. VRChat under Proton's default settings runs on XWayland and is found by name. This is a known limitation from 0.9.0, and it was decided on 2026-12-23 that 0.10.0 does not have to remove it.
+
+**0.8.x only.** The rest of this section describes chat reading in the Tauri version.
 
 For chat reading, the app receives the video of one window that the user chose ([UC-05](use-cases.md)). `screencast_start` is called only in 2 cases. One is when the user presses the button on the settings page. The other is when the user turns chat reading on, no readable window is found by name, and the desktop remembers a window shared before ("Retrying the share when turned on" in UC-05). It is not called at startup.
 
@@ -496,6 +531,8 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 
 ### Permissions
 
+> **0.8.x only.** The current app has no Tauri capabilities.
+
 `src-tauri/capabilities/` allows `main` and `settings` to operate windows, use shortcuts and open allowed sites (`vrct_capability.json`). The file, HTTP and program launch (shell) plugins are not in the app. Rust checks the window that calls the backend's commands: only `main` can call `backend_start` and `backend_kill`, and `main` and `settings` can call `backend_write` ([IPC protocol](ipc-protocol.md#startup-and-initialization)). `quick_chat` is allowed only to receive events and to set its own size, and for commands, Rust checks the name of the calling window.
 
 Only `main` and `settings` can open URLs in the browser (the settings pages' links open from the settings window since #1236), and only the URLs listed in `opener:allow-open-url` in `vrct_capability.json` (second security audit SEC-02). Permissions that apply to the same window add up, so no file contains a broad permission such as `opener:default`. The list names the destinations of the links the app shows: the user documentation, this repository, the pages of the original VRCT, the pages for creating API keys, Hugging Face model cards and license texts. A URL whose path contains `..`, a percent-encoded `.` or `\`, or one that contains `@`, is refused. Matching uses globs, and on Windows `\` and `/` count as the same character. Tests confirm that every URL written in the UI, and every source and license link the download catalog passes (`native/ops/src/downloads/catalog.rs`; up to 0.4, the Python catalog), is in the list (`src-ui/logics/common/openerScope.test.ts`, `src-tauri/src/opener_scope_tests.rs`). When you add a new link, add it to the list too.
@@ -515,7 +552,7 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 
 # 外部インターフェース（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
 
@@ -744,6 +781,8 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 
 ### WebView2の通信
 
+> **0.8.xの記述。** 今のアプリは画面を自分で描き、WebViewを使わない。
+
 Windowsの画面を描くWebView2 Runtimeは、アプリの画面とは別にMicrosoftへ通信する。アプリの同意の設定では止まらない。
 
 Microsoftの文書（[Data and privacy in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)）による扱いは次のとおり。
@@ -888,20 +927,25 @@ TTSのスイッチをオフにしたときは、そのスイッチが起動し�
 
 ### ウィンドウ
 
+> **0.8.xの記述。** 今のメインウィンドウは[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)にある。今の版のほかのウィンドウは`native/ui/src/settings.rs`が開く。
+
 | ラベル | 入口 | 内容 |
 |---|---|---|
 | `main` | `src-ui/index.html` | メイン画面。閉じると、トレイのアイコンが出ているときはトレイにしまい、そうでなければアプリが終わる |
 | `settings` | `src-ui/settings.html` | 設定画面（#1236）。最大で1つで、もう一度開くと求められたページで手前に出る。自分の位置と大きさを覚える（`SETTINGS_WINDOW_GEOMETRY`）。閉じても閉じるのはこのウィンドウだけである |
 | `quick_chat` | `src-ui/quick-chat.html` | チャット入力の小窓。ホットキーかボタンで開き、閉じても隠すだけで下書きは残る |
+| `vr_panel` | `src-ui/vr.html` | VR UI。画面の外（-10000, -10000）に置いて描画し、オーバーレイが取り込む。VR UIがオンの間だけ作る |
 | `caption_overlay` | `src-ui/caption-overlay.html` | デスクトップの字幕。最前面に置き、クリックを通し、フォーカスを取らない。Ctrlキーを押している間だけマウスを受け取る（[デスクトップの字幕](use-cases.md)）。字幕か入力と出力の表示がオンの間だけ作る |
 
-設定画面は#1236から専用のウィンドウである。設定ボタン、設定ページへのリンク、トレイ（メニューとコントロールパネル）が開くか手前に出し、ページや設定へのリンクはその場所で開く。開いている間も何も止めない（2026-11-26 の決定）。`main`はその横でいつもどおり動き、機能は動いたままで、Quick Chatも開く。ホットキーが待つのは、設定ウィンドウがホットキーのページを出している間だけである。そこで押すキーは記録するためのものだからである。ページは`main`に、止めることと、ページが離れたら戻すことを求め（`settings_window_hand_over`）、ウィンドウが閉じたときも`main`が戻す。ホットキーのページの「入力の小窓を開く」は`main`にQuick Chatを開くよう求め、設定ウィンドウは開いたままである。設定ウィンドウに「戻る」はなく、閉じるボタンで閉じる。設定が始めたものは、閉じたときに終わる。`main`が音量の確認を止め、チャット読み取りと共有したウィンドウを読み直す。ブラウザー（開発と結合テスト）では2つ目のウィンドウはなく、設定は`main`のページのままである。
+設定画面は#1236から専用のウィンドウである。設定ボタン、設定ページへのリンク、トレイ（メニュー、コントロールパネル、六芒星のメニュー）が開くか手前に出し、ページや設定へのリンクはその場所で開く。開いている間も何も止めない（2026-11-26 の決定）。`main`はその横でいつもどおり動き、機能は動いたままで、Quick Chatも開く。ホットキーが待つのは、設定ウィンドウがホットキーのページを出している間だけである。そこで押すキーは記録するためのものだからである。ページは`main`に、止めることと、ページが離れたら戻すことを求め（`settings_window_hand_over`）、ウィンドウが閉じたときも`main`が戻す。ホットキーのページの「入力の小窓を開く」は`main`にQuick Chatを開くよう求め、設定ウィンドウは開いたままである。VR UIの設定は設定ウィンドウと一緒に開いて閉じ（IsOpenedSettingsWindow）、VR UIからの要求は止めない。設定ウィンドウに「戻る」はなく、閉じるボタンで閉じる。設定が始めたものは、閉じたときに終わる。`main`が音量の確認を止め、チャット読み取りと共有したウィンドウを読み直す。ブラウザー（開発と結合テスト）では2つ目のウィンドウはなく、設定は`main`のページのままである。
 
 WindowsのWebView2は、全ウィンドウを同じ起動引数で作る（`src-tauri/tauri.conf.json`の`main`と、`src-tauri/src/lib.rs`の`BROWSER_ARGS`。同じであることはテストで確かめる）。全ウィンドウはアプリが作った1つのWebView2の環境を共有する（[WebView2の通信](#webview2の通信)）。Tauri既定の`--disable-features`から`msSmartScreenProtection`を外し、SmartScreenを既定どおり動かす（第2回セキュリティ監査 SEC-03）。隠れたウィンドウの描画を止める機能（`CalculateNativeWinOcclusion`と、背景での描画の停止）は無効にする。VRパネルを画面の外に置いて撮影するためである。画面と関係なくMicrosoftへ出る通信は`--disable-background-networking`で減らす（[WebView2の通信](#webview2の通信)）。
 
 ### WebviewのContent Security Policy（CSP）
 
-`src-tauri/tauri.conf.json`の`app.security.csp`を、上記のすべてのウィンドウの配布用HTMLに共通で適用する。Tauri CLI 2.12.4の`node_modules/@tauri-apps/cli/config.schema.json`にあるdirective map形式を使う（Rust側はTauri 2.12.5）。ブラウザーから読み込む資源の許可であり、Rustの通信（0.4まではPythonの通信も）やTauri capabilityの代わりではない。
+> **0.8.xの記述。** 今のアプリはWebViewを使わないので、CSPもない。リモートのフォントを使わない決まりは[契約](contracts.md)のCT-41である。
+
+`src-tauri/tauri.conf.json`の`app.security.csp`を、上記5ウィンドウの配布用HTMLに共通で適用する。Tauri CLI 2.12.4の`node_modules/@tauri-apps/cli/config.schema.json`にあるdirective map形式を使う（Rust側はTauri 2.12.5）。ブラウザーから読み込む資源の許可であり、Rustの通信（0.4まではPythonの通信も）やTauri capabilityの代わりではない。
 
 | Directive | 許可するsource | 根拠 |
 |---|---|---|
@@ -927,10 +971,13 @@ WindowsのWebView2は、全ウィンドウを同じ起動引数で作る（`src-
 
 ### Tauriのコマンド
 
+> **0.8.xの記述。** 今のUIは中核と同じプロセスで動き、`native/ui/src/core_link.rs`から中核を呼ぶ。今の中核は知らない出どころ（`origin`）を名乗る要求をすべて断る（[契約](contracts.md)のCT-31）。
+
 | コマンド | 呼べるウィンドウ | 働き |
 |---|---|---|
 | `get_font_list` | `main` | システムのフォント名の一覧 |
 | `pick_folder`、`pick_file` | `main`、`settings` | 設定のパスのために、システムのフォルダー選択かファイル選択を開き（#1096、#1231）、選んだパスを返す。利用者がやめたときは `null`。`initialPath` は開く場所で、欄のフォルダーか、欄のファイルがあるフォルダーで開く。`title` は選択画面の題。`pick_file` は `filters` も受け取る。欄が受け付けるファイルの種類で（4 つまで、それぞれ名前と、英字と数字だけの拡張子 8 つまで）、その種類だけを出す。ないときはすべてのファイルを出す。範囲を外れた `filters` は `file_picker_invalid`、開けないときは `folder_picker_unavailable` か `file_picker_unavailable`、ほかのウィンドウからは `main_window_forbidden` を返す。Linux はデスクトップの FileChooser ポータル（GTK のネイティブの選択画面）、Windows は `IFileOpenDialog` を使う |
+| `vr_panel_send` | `vr_panel` | VRパネルから`main`への知らせ（`vr-panel-ready`、`vr-panel-config-page`、`vr-panel-stdout`、`vr-panel-voice`、`vr-panel-route`）を`main`へ送る。呼び出し元が`vr_panel`であること、イベント名がこの5つであること、ペイロードの形（`null`、真偽値、`path`が文字列のオブジェクト、`"toggle_tts"`か`"stop"`、経路のウィンドウの操作（出力の音量の`{volume, value}`は、`"tts"`か`"rvc"`と50・100・200のどれか））を確かめ、合わなければ`vr_panel_state_forbidden`か`vr_panel_event_invalid`を返す。VRパネルはイベントを送る権限を持たないので、Rustや別のウィンドウが送るイベントを装えない。Linuxでは、作ったウィンドウを表示せず、中のページをデスクトップに出ない場所へ移してバックエンドへ渡す（[VR画面の受け渡し](use-cases.md)） |
 | `main_window_restore` | `main` | 最小化したメイン画面を戻して前面に出す。Waylandでは最小化の状態をアプリが知れず、ポータルのホットキーには前面に出す権利もないため、UIが最小化したことを覚えておき、戻すときはKWinに頼む |
 | `main_window_in_sight` | `main` | メイン画面がいま見えているか（表示されていて最小化されていない）を返す（`src-tauri/src/main_window_sight.rs`）。メイン画面のページが起動したときに尋ね、その後は`main-window-sight`で追う。使用量の表示とスイッチの見込みは、見えている間だけ2秒ごとに読む（[横断的な振る舞い](cross-cutting.md)）。ウィンドウが状態を返せないときは見えているとみなす。ネイティブのWaylandでは、最小化がウィンドウに伝わらない |
 | `quick_chat_show`、`quick_chat_take`、`quick_chat_finish` | `main` | 小窓を開く、送信要求を受け取る、結果を返す |
@@ -948,13 +995,15 @@ WindowsのWebView2は、全ウィンドウを同じ起動引数で作る（`src-
 | `caption_overlay_set`、`caption_overlay_update` | `main` | 字幕のウィンドウを開く・閉じる、描く内容を渡す。`caption_overlay_set`は`{open, position, placement}`を取る。`placement`は保存した左上の位置（物理ピクセル、`{x, y}`、各±100000以内）か`null`で、その位置の一部（縦横64ピクセル以上）がどれかのモニターの作業領域に残っていればそこに出し、残っていなければ`position`の帯に出す |
 | `caption_overlay_snapshot` | `caption_overlay` | 描く内容を読む。Ctrlキーで調整している間は`adjusting: true`が付く。`main`が渡した`adjusting`は捨てる |
 
-失敗したコマンドは、アプリ自身の表（`src-tauri/src/code.rs`、[エラーの規約](error-convention.md)）のコードで答え、エラーの文では答えない（#1796）。Tauriやシステムの呼び出しが失敗したとき（ウィンドウを作れない、表示できない、動かせない、モニターを読めない、デスクトップのポータルやファイルの選択が失敗した）は、そのウィンドウの一般のコードで答える。`backend_start_failed`、`caption_overlay_unavailable`、`companion_unavailable`、`main_window_unavailable`、`quick_chat_unavailable`、`settings_window_unavailable`のどれかである。ポータル、ファイルの選択、ウィンドウの共有は、それぞれのコード（`portal_unavailable`、`file_picker_unavailable`、`screencast_helper_failed`など）で答える。失敗した理由は、決まった名前と、I/OのエラーかHRESULTの番号で`startup.log`に書く。
+失敗したコマンドは、アプリ自身の表（`src-tauri/src/code.rs`、[エラーの規約](error-convention.md)）のコードで答え、エラーの文では答えない（#1796）。Tauriやシステムの呼び出しが失敗したとき（ウィンドウを作れない、表示できない、動かせない、モニターを読めない、デスクトップのポータルやファイルの選択が失敗した）は、そのウィンドウの一般のコードで答える。`backend_start_failed`、`caption_overlay_unavailable`、`companion_unavailable`、`main_window_unavailable`、`quick_chat_unavailable`、`settings_window_unavailable`、`vr_panel_unavailable`のどれかである。ポータル、ファイルの選択、ウィンドウの共有は、それぞれのコード（`portal_unavailable`、`file_picker_unavailable`、`screencast_helper_failed`など）で答える。失敗した理由は、決まった名前と、I/OのエラーかHRESULTの番号で`startup.log`に書く。
 
 Quick Chatのコンテキストは、`ready`、`language`、`enter_to_send`、`clear_on_send`、`ui_scaling`（整数、40〜200%）、`font_family`（空白だけではなく、制御文字を含まない256文字以内のローカルフォント名）、`theme`を持つ。Rustは、すべてのウィンドウが設定を読む場所（`src-tauri/src/ui_state.rs`、#1352）から読む。中核が動く前は保存済みの設定から、実行中は中核の設定から読む。`ready`は中核の準備ができているかどうかである。形の違う値は既定値になり（英語、100%、`Yu Gothic UI`、テーマなし）、小窓に文言のない言語は英語になる。メインウィンドウはコンテキストを報告しない。小窓はフォント名をCSSの文字列として扱い、既存のNoto／システムフォントへのフォールバックを保つ。設定ファイルのキーやIPCの形式は変更しない。
 
-中核は要求の出どころ（`origin`）を確かめる（セキュリティ監査 SEC-02）。`origin`のない要求はアプリ自身のもので、`settings`は設定ウィンドウの要求を表す。ほかの出どころを名乗る要求は解釈せず、エンドポイントにかかわらず403と`request_origin_refused`を返す（`native/core/src/dispatch.rs`）。0.8.xでイベントを送る権限を持つのは`main`のウィンドウだけである（`src-tauri/capabilities`）。
+VRパネルの要求は`main`が中継する（セキュリティ監査 SEC-02）。中継するのは、VRパネルが実際に送る操作として`VR_PANEL_RELAY_PATHS`（`src-ui/logics/common/vrPanelWire.ts`）に載せたものだけで、載っていない操作は新しいエンドポイントも含めて中継しない。載せているのは、VRパネル自身の窓と操作バー、ランチャーの4つのスイッチ、言語の窓、VRの設定の窓が変える設定（デバイスとしきい値、翻訳・音声認識・チャット読み取りの選択、AI翻訳のモデルの選択、音声認識の区切りの秒数と最大語数、VRChatのチャットボックスのスイッチ、メッセージの変換、VRの字幕、表示言語とフォント）である。アプリの終了と更新、ファイルを開く操作、モデルや実行環境の取得、認証キーとトークン、接続先（URL、WebSocket・OBS・OSCのホストとポート、証明書）、音声の設定、テレメトリの有効化と同意は載せない。`main`は中継する要求に`"origin": "vr_panel"`を付け、バックエンドも同じ一覧（`native/core/src/dispatch.rs`の`vr_panel_endpoints`）で確かめる。一覧にない要求は解釈せず、403と`vr_panel_request_refused`を返す。`origin`のない要求は`main`自身のもので、`vr_panel`以外の`origin`は拒否する。3つの一覧が同じことは試験で確かめる。イベントを送る権限を持つのは`main`のウィンドウだけである（`src-tauri/capabilities`）。VRパネルが持つのはイベントを聞く権限だけで、`vr-panel-stdout`などの5つのイベントは`vr_panel_send`に渡し、Rustが`main`へ送る（[ウィンドウ間の連携](#ウィンドウ間の連携)）。VRパネルへ写す状態にも、認証キーとトークンは入れない（[VRパネルへ写す状態](#vrパネルへ写す状態)）。ウィンドウの共有を戻すトークン（`ocr_portal_restore_token`）も、中継と写しの対象から外す。
 
 ### ウィンドウ間の連携
+
+> **0.8.xの記述。** 今の版のウィンドウは1つのプロセスの中で状態を共有し、互いにイベントを送らない。
 
 | イベント | 向き | 内容 |
 |---|---|---|
@@ -967,9 +1016,30 @@ Quick Chatのコンテキストは、`ready`、`language`、`enter_to_send`、`c
 | `portal-shortcuts-lost` | Rust → `main` | Waylandでホットキーを預けたポータルのセッションが、アプリが頼んでいないのに終わった（ポータルの停止や再起動）。ペイロードはない。`main`は通知を出し、3秒後に1回だけ登録し直す。1分以内にまた切れたときは登録し直さず、設定を開いて閉じるよう案内する |
 | `portal-shortcuts-not-restored` | Rust → `main` | Waylandでポータルへの登録が失敗し、前に登録していたキーも登録し直せなかった。どのホットキーも効かない。ペイロードはない。`main`は、登録の失敗の知らせに続けて「前のキーにも戻せなかった」と知らせ、設定を開いて閉じるよう案内する。より新しい登録が始まっていたときは送らない。ホットキーを止めている間（設定を開いているときなど）に届いたときは、知らせない（#561） |
 | `app-update-restarting` | Rust → `main` | 更新でインストーラーの前に中核を止めたあと、インストーラーを起動できなかった（#561）。ペイロードはない。`main`は中核の停止の知らせを閉じ、「更新を入れられませんでした。今の版のままASTAROTを再起動します。」と知らせる。アプリは5秒後に今の版のまま再起動する。利用者が頼んでいない再起動なので、先に知らせる |
+| `vr-panel-ready` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルの準備ができた。`main`は状態を送り直す |
+| `vr-panel-stdout` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルからの要求。`main`が許可したものだけを中核へ渡す。形の違う要求は送らない（`src-ui/logics/ipc/codecs/vrPanel.ts`の`vrPanelRequest`、#1334）。言語の書き込みは、VR UI自身の要求（文字列の`requestId`と`endpoint`、`source`が`"vr"`）を持つこと |
+| `vr-panel-config-page` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VR内の設定を開いた・閉じた |
+| `vr-panel-voice` | `vr_panel` → Rust（`vr_panel_send`） → `main` | ランチャーの読み上げのスイッチか停止を押した（`"toggle_tts"`か`"stop"`）。`main`はホットキーと同じく自分のスイッチか停止を押し、中核へは何も送らない（#1314） |
+| `vr-panel-route` | `vr_panel` → Rust（`vr_panel_send`） → `main` | 経路のウィンドウを押した（#1077）。経路のスイッチかその翻訳（`{route, part: "on" \| "translate", value}`）、プリセット（`{preset}`）、「全部止める」（`{stop_all: true}`）、出力の音量（`{volume: "tts" \| "rvc", value: 50 \| 100 \| 200}`、#1837）のどれか。`main`は自分のスイッチと設定で変える（`src-ui/logics/routes/`）。ランチャーと同じく、それぞれの確認と通知を通る。音量は、`main`自身の`/set/data/tts_output_volume`か`/set/data/rvc_output_volume`としてすぐに送るので、中継の一覧は変わらない。設定画面がメイン機能を止めている間は「全部止める」と音量だけを受け、VR UIへ状態を送り直す。アプリの更新中は音量も受けない。その間はVR UIへ今の音量を送らないため |
+| `vr-panel-pointer` | `main` → 全体 | VR内のポインタの位置。数の`{x, y}`か`null`。VR UIは形の違う位置を読み飛ばし、ポインタはそれまでの位置のままにする（`vrPanelPointer`、#1334） |
 | `caption-overlay-changed` | Rust → `caption_overlay` | 描く内容か調整中の状態が変わった。ペイロードは使わず、`caption_overlay_snapshot`で読み直す |
 | `caption-overlay-moved` | Rust → `main` | Ctrlキーを押したままのドラッグが終わった。`{x, y}`はウィンドウの左上（物理ピクセル）。`main`は`/set/data/overlay_desktop_placement`で保存する |
 | `caption-overlay-font-step` | Rust → `main` | 字幕の上でCtrlキーと「+」か「-」が押された。`1`か`-1`。`main`は文字の大きさを2pxずつ16〜72pxの範囲で変え、`/set/data/overlay_desktop_settings`で保存する |
+
+#### VRパネルへ写す状態
+
+画面の状態は、イベントではなくVRパネルが開いたチャンネルで送る（セキュリティ監査 SEC-03、`src-tauri/src/vr_panel_state.rs`）。状態には会話ログが入る。イベントは聞く権限を持つほかのウィンドウ（字幕のオーバーレイとQuick Chat）にも届き、宛先を指定したイベントも、宛先を限らずに聞いているリスナーには届く。チャンネルのメッセージは、それを開いたウェブビューにだけ届く。
+
+- VRパネルは起動すると`vr_panel_state_subscribe`にチャンネルを渡し、受け付けられたら`vr-panel-ready`を送る。受け付けるのは`vr_panel`のウィンドウからの呼び出しだけで、開き直したパネルのチャンネルが前のものに替わる。
+- `main`は`vr_panel_state_push`で状態を送る。受け付けるのは`main`からの呼び出しだけ。購読しているパネルがなければ`false`を返し、次の会話ログは全件で送る。パネルのウィンドウを閉じるとチャンネルを捨てる。
+- 送るのは、VRパネルの画面が読む状態だけ（`src-ui/logics/common/vrPanelWire.ts`の`vrPanelStateNames`）。設定は、VRパネルが丸ごと読むカテゴリ（表示、デバイス、翻訳、音声認識、チャット読み取り、VR、その他）のもの。そのほかは会話ログ、ランチャーと言語の窓の状態（前提が足りないスイッチとその理由の識別子を含む）、メーター、入力と出力の表示など、名前で挙げたatomだけ。高度な設定（WebSocket、OBS、OSC、テレメトリ）、更新、ホットキーは送らない。認証キーとトークンは、カテゴリに入っていても送らない。VRパネルのコードが新しいatomを読むようになると、ソースを読む試験（`src-ui/logics/test/vrPanelStateScan.ts`）が一覧に足すまで失敗する。
+- 利用者が追加したローカル翻訳モデルは、重みのIDと表示名の組を送る。カタログの項目やAPIのURLはメイン画面に留める。
+- 会話ログだけは前に送ったログとの差分で送る。通し番号が合わなければ、VRパネルが`vr-panel-ready`で全件を頼み直す。
+- VR UIは、値を形が合うときだけ受け取る（`src-ui/logics/ipc/codecs/vrPanel.ts`の`mirroredState`、#1334）。どの値もatomの状態（`{state, data}`）で、VR UIの窓が描くときに分けて読むatom（並び、会話ログの行、言語の設定、入力と出力、翻訳エンジンと書き込み中の言語の変更、読み上げのスイッチと停止、経路のスイッチ（#1077）、利用者のモデルの名前）は、中身が窓の読む形であること。VR UIにはエラー画面がないので、形の違う値は受け取らない。atomはそれまでの値を保ち、コンソールにはatomの名前と形の違う場所だけを出す。数が個数でないログの差分と、ログの窓が描けない行の入ったログは、続かない差分と同じに扱い、全件を頼み直す。
+
+VRパネルで会話ログを閉じている間も、状態の受信とログの更新は続ける。閉じた領域は描画せず、操作も受け付けない。ログ本体の購読を外し、開き直すと保存した表示位置と末尾への追従状態を戻す。上へスクロールして読んでいた場合はその位置を保ち、それ以外は最新の末尾に追従する。保存中に古い行が保持上限を超えた場合は、通常のログ更新と同じように位置を補正する。
+
+レーザーの位置は最後の`vr-panel-pointer`を保持し、パネル内のスクロール、表示内容の差し替え、レイアウトの変更でもホバー対象を調べ直す。判定は1フレームに1回にまとめ、対象が変わらなければ`data-vr-hover`を書き換えない。ポインタがなくなったらホバー表示を解除する。
 
 ### ウィンドウの共有（Linux）
 
@@ -977,7 +1047,9 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 
 アプリは補助プロセス`astarot-screen-capture`の標準入力にPipeWireの接続を渡す。ポータルが`pipewire-serial`を返した場合は第5引数にその値を渡し、補助プロセスはその番号で接続先を指定する。値がなければノードIDを使う。共有ごとに専用ディレクトリ（0700）を作り、画像を`talk-screen`に書く。選択中に停止すると、応答待ちの要求を取り消す。共有が終わると、アプリは補助プロセスを止めてディレクトリを削除し、セッションを閉じる。
 
-以下は旧Tauri版のチャット読み取りの説明である。CPUI版ではチャット読み取り用のウィンドウをポータルで選ぶ機能は未実装である。
+チャット読み取りでは、ウィンドウを共有できない。gamescopeの中のVRChatなど、ネイティブのWaylandのウィンドウは読み取れず、「キャプチャ対象」にウィンドウの選択画面は出ない。Protonの既定の設定で動くVRChatはXWaylandで動き、名前で見つかる。これは0.9.0からの既知の制限で、0.10.0でなくすことは必須ではないと2026-12-23に決めた。
+
+**0.8.xの記述。** この節の残りは、Tauri版のチャット読み取りの説明である。
 
 チャット読み取りのために、利用者が選んだウィンドウ1つの映像を受け取る（[UC-05](use-cases.md)）。`screencast_start`を呼ぶのは、次の2つのときだけである。利用者が設定ページのボタンを押したとき。利用者がチャット読み取りをオンにし、読み取れるウィンドウが名前で見つからず、前に共有したウィンドウをデスクトップが覚えているとき（UC-05の「オンにしたときの共有のやり直し」）。起動時には呼ばない。
 
@@ -1008,6 +1080,8 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 - デスクトップの字幕の文字の大きさを変えるキー（Ctrlと`=`、Ctrl+Shiftと`=`、Ctrlとテンキーの`+`、Ctrlと`-`、Ctrlとテンキーの`-`）は、Ctrlキーを押したまま字幕のウィンドウの上にマウスがあるか、ドラッグしている間だけ、Rustがグローバルショートカットとして登録する。それ以外のときはほかのアプリに届く。利用者がホットキーに割り当て済みのキーは登録しない。
 
 ### 権限
+
+> **0.8.xの記述。** 今のアプリにTauriの権限の設定はない。
 
 `src-tauri/capabilities/`で、`main`と`settings`にウィンドウ操作、ショートカット、許可したサイトを開くことを許す（`vrct_capability.json`）。ファイル、HTTP、プログラムの起動（shell）のプラグインはアプリに入っていない。バックエンドのコマンドを呼ぶウィンドウはRust側で確かめる。`backend_start`と`backend_kill`を呼べるのは`main`だけで、`backend_write`は`main`と`settings`が呼べる（[IPCプロトコル](ipc-protocol.md#起動と初期化)）。`quick_chat`にはイベントの受信と自分の大きさの変更だけを許し、コマンドは呼び出し元のウィンドウ名をRust側で確かめる。
 

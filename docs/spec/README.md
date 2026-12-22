@@ -4,13 +4,14 @@
 
 The entry point to the documents that describe ASTAROT's features, API, data and promised behavior. Every document can be reached from here.
 
-The product's purpose and users are in `PRODUCT.md`, its look and operation in `DESIGN.md`, and how development works in `AGENTS.md` and `docs/development.md`. Under the policies those documents set, this specification describes "what works how, now". The source tree builds CPUI. Descriptions of Tauri, React, browser events and their source paths document compatibility with 0.8.x. See the [last tree with both frontends](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9) for those files.
+The product's purpose and users are in `PRODUCT.md`, its look and operation in `DESIGN.md`, and how development works in `AGENTS.md` and `docs/development.md`. Under the policies those documents set, this specification describes "what works how, now". The source tree builds the native UI (CPUI). Sections about the Tauri and React version up to 0.8.x are kept as a record and carry [a version note](#version-notes). See the [last tree with both frontends](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9) for those files.
 
 ## Documents
 
 | Document | Contents | Kind | How it is made |
 |---|---|---|---|
 | [Overview](overview.md) | Components, relations with outside systems, screens and pages | Explanation | Hand-written |
+| [Workflows](workflows.md) | The main window from 0.10.0: the route graph, the list of workflows, nodes and wires, applying, Stop all | Rules | Hand-written |
 | [IPC protocol](ipc-protocol.md) | The form of messages between the UI and the backend (the Rust core from 0.5.0, the Python sidecar up to 0.4), status codes, startup, locks, shutdown | Rules | Hand-written |
 | [Cross-cutting behavior](cross-cutting.md) | Errors, saving, consent, secrets, internationalization, stop and mute, handling during initialization | Rules | Hand-written |
 | [Error convention](error-convention.md) | How the Rust crates represent a failure: the stable codes and their table, each crate's own codes, the causes for the diagnostic log | Rules | Hand-written |
@@ -40,6 +41,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | Add a new setting | [Settings key list](reference/config-keys.md), [Saving settings](cross-cutting.md#saving-settings), [Data formats and storage](data-and-persistence.md) |
 | Add a new error | [Error convention](error-convention.md#adding-a-failure), [Error handling](cross-cutting.md#error-handling), [Error code list](reference/error-codes.md) |
 | Follow the flow of a feature | From [Use cases](use-cases.md) to [Sequences](sequences.md) |
+| Find out what an operation on the route graph does, or change one | [Workflows](workflows.md) |
 | Work with an outside app | [External interfaces](external-interfaces.md) |
 | Write code that reads a value, decides from it and writes (a setting, a session, a connection) | [Read-decide-write atomicity](atomicity.md) |
 | Check that a change does not break anything | [Contracts](contracts.md) |
@@ -70,6 +72,22 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 - Where a document says what the removed Python backend did, write it as the origin of the current behavior ("ported from the Python backend"), in its own sentence and in the past tense, apart from the statement of what the code does now.
 - `AGENTS.md`, "Facts in documents and comments", gives these rules outside the specification: the rules on copied counts and on the Python backend for all documents and code comments, and the rule on how far the work has got for code comments only.
 
+### Version notes
+
+A reader can open any section from a link, so a section says by itself when it is not about the current version.
+
+- When a whole section describes only an earlier version, put a note right under its heading. Name the version, and link the place that describes the current behavior:
+
+  ```md
+  > **0.8.x only.** The current main window is in [Workflows](workflows.md).
+  ```
+
+- When a section describes the screens of an earlier version and also rules of the core that still hold, the note says which part is old ("**0.8.x screens.** …").
+- When only a paragraph, a list item or a table row describes an earlier version, name the version in it ("In 0.8.x, …").
+- When a feature is in a beta and not in the latest stable release, name the version that brings it ("from 0.10.0").
+- A notice at the top of a file explains how the file is marked. It does not replace the note on the section.
+- When you change a page and find an old section without a note, add the note in the same pull request. When nothing refers to the section any more, delete it and link the archived source instead.
+
 ## Ideas this specification adopted
 
 To decide how to structure the documents, we looked at primary sources on how to make specifications and API documents (2026-11-02; the research notes are kept locally in `~/research/functional-spec-practices/`). What we adopted, and the sources, are listed below.
@@ -98,13 +116,14 @@ What the research could not settle:
 
 ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書の入口。ここから全部の文書に行ける。
 
-製品の目的と利用者は`PRODUCT.md`、見た目と操作は`DESIGN.md`、開発の進め方は`AGENTS.md`と`docs/development.md`にある。この仕様書は、それらが決めた方針のもとで「いま何がどう動くか」を書く。現在のビルド対象は CPUI です。Tauri、React、ブラウザーのイベントとそのソースのパスは 0.8.x との互換性の記録です。該当ファイルは[削除直前のツリー](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)で参照できます。
+製品の目的と利用者は`PRODUCT.md`、見た目と操作は`DESIGN.md`、開発の進め方は`AGENTS.md`と`docs/development.md`にある。この仕様書は、それらが決めた方針のもとで「いま何がどう動くか」を書く。このソースからビルドするのはネイティブのUI（CPUI）である。0.8.xまでのTauriとReactの版についての節は記録として残し、[版の断り](#版の断り)を付ける。該当するファイルは[削除直前のツリー](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)で読める。
 
 ## 文書の一覧
 
 | 文書 | 書いてあること | 種類 | 作り方 |
 |---|---|---|---|
 | [全体像](overview.md) | 構成要素、外のシステムとの関係、画面とページ | 説明 | 手書き |
+| [ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版) | 0.10.0からのメインウィンドウ。経路グラフ、ワークフローの一覧、ノードと線、適用、すべて停止 | 決まり | 手書き |
 | [IPCプロトコル](ipc-protocol.md) | UIとバックエンド（0.5.0からはRustの中核、0.4まではPythonのサイドカー）の間のメッセージの形、状態コード、起動、ロック、終了 | 決まり | 手書き |
 | [横断的な振る舞い](cross-cutting.md) | エラー、保存、同意、秘密情報、国際化、停止とミュート、初期化中の扱い | 決まり | 手書き |
 | [エラーの規約](error-convention.md#エラーの規約日本語版) | Rustのクレートが失敗をどう表すか。安定したコードとその表、クレートごとのコード、診断のログに行く原因 | 決まり | 手書き |
@@ -134,6 +153,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 | 新しい設定を足す | [設定キー一覧](reference/config-keys.md)、[設定の保存](cross-cutting.md#設定の保存)、[データ形式と保存](data-and-persistence.md) |
 | 新しいエラーを足す | [エラーの規約](error-convention.md#失敗を足すとき)、[エラーの扱い](cross-cutting.md#エラーの扱い)、[エラーコード一覧](reference/error-codes.md) |
 | 機能の流れを追う | [ユースケース](use-cases.md)から[シーケンス](sequences.md)へ |
+| 経路グラフの操作で何が起きるか知る、操作を変える | [ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版) |
 | 外部のアプリと連携する | [外部インターフェース](external-interfaces.md) |
 | 値を読み、それをもとに判断して書くコード（設定、セッション、接続）を書く | [読み→判断→書き込みの原子性](atomicity.md#読み判断書き込みの原子性日本語版) |
 | 変更が何かを壊さないか確かめる | [契約](contracts.md) |
@@ -163,6 +183,22 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 - 振る舞いは今の姿で書く。振る舞いの文に作業の進み具合（「まだ」「いまのところ」）を書かず、終わっていない部分はそれを追うIssueを挙げる。
 - 消したPythonのバックエンドがしていたことを書くときは、今の振る舞いの由来として、過去形の別の文にする（「Pythonのバックエンドから移した」）。今のコードがすることを書いた文と混ぜない。
 - `AGENTS.md`の「Facts in documents and comments」が、仕様の外での決まりを定める。件数の写しとPythonのバックエンドの決まりはすべての文書とコードのコメントに、作業の進み具合の決まりはコードのコメントにだけ当てはまる。
+
+### 版の断り
+
+読む人は、リンクからどの節でも直接開く。そこで、今の版の説明でない節は、その節だけで分かるようにする。
+
+- 節の全体が前の版だけの説明なら、見出しのすぐ下に断りを置く。版を書き、今の振る舞いを書いた場所へリンクする。
+
+  ```md
+  > **0.8.xの記述。** 今のメインウィンドウは[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)にある。
+  ```
+
+- 前の版の画面の説明と、今も続く中核の決まりが1つの節に混ざるときは、どこが古いかを断りに書く（「**0.8.xの画面の記述。** …」）。
+- 段落、箇条書きの項目、表の行だけが前の版の説明なら、その中に版を書く（「0.8.xでは…」）。
+- ベータ版にあり、最新の正式版にない機能は、入る版を書く（「0.10.0から」）。
+- ファイルの冒頭の断りは、そのファイルの印の付け方を説明するものである。節の断りの代わりにはならない。
+- ページを直すときに断りのない古い節を見つけたら、同じプルリクエストで断りを付ける。どこからも参照しない節は消し、削除前のソースへのリンクに替える。
 
 ## この仕様書が採り入れた考え方
 

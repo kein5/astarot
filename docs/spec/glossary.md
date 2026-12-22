@@ -2,7 +2,7 @@
 
 [日本語版](#用語集日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates) and `native/ui` (panel and settings). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes). Where the last column gives a path in that UI's folder or a React hook, the name is from 0.8.x.
 
 Words used in the specification and the code. Names shown on screen follow `locales/en.yml`, under the same keys that the Japanese version takes from `locales/ja.yml`.
 
@@ -38,12 +38,21 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `native/adapters/src/osc/` (`tinyoscquery` up to 0.5) |
 | VRC mic mute sync | The feature that excludes speech recorded during VRChat mute even when recognition finishes after unmute | `vrc_mic_mute_sync` |
 | Mic input word filter | The feature that does not send recognition results containing words you listed | `mic_word_filter` |
+| Workflow | A named set of nodes and wires that decides where each input goes ([Workflows](workflows.md)) | `Project`, `FreeGraph`, "plan" in `native/core/src/controller/messages/plan/` |
+| Node, wire | One input, processing step or output on the route graph, and the connection between two of them | `GraphNode`, `GraphEdge` |
+| Route graph | The main window's canvas, on which a workflow is edited (from 0.10.0) | `NodeGraphView` |
+| Applied, running | The workflow that decides the routes now, and whether an input or output of it works | `select_project`, `running_workflow` |
+| Stop all | Stops the routes, translation, downloads and the speech servers ASTAROT started, and reports whether each has stopped | `stop_workflow_targets`, `StopReport` |
+| Plugin | A program the user registered on this PC, which receives final text from a workflow ([Final text plugins](external-interfaces.md#final-text-plugins)) | `core.plugin`, `plugins/` |
+| Control panel | The small window with the feature switches, the input field and the state of the applied workflow. The tray opens it | `native/ui/src/panel.rs` |
+| Resources | The page with the memory in use and the memory the choices are expected to need | `native/ui/src/resources_page.rs` |
+| Talk AI | The feature for a spoken conversation with a realtime AI service or a local server (UC-23) | `talk_ai`, `native/talk-ai` |
 
 ---
 
 # 用語集（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。右端の列のうち、そのUIのフォルダーのパスとReactのフックは、0.8.xの名前である。
 
 仕様書とコードで使う言葉。画面の名前は`locales/ja.yml`に合わせる。
 
@@ -79,3 +88,12 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `native/adapters/src/osc/`（0.5までは`tinyoscquery`） |
 | VRCマイクミュート同期 | VRChatでミュート中に録ったマイク音声の認識結果を、解除後に届いても送らない機能 | `vrc_mic_mute_sync` |
 | ワードフィルター | 指定した語を含む認識結果を送らない機能 | `mic_word_filter` |
+| ワークフロー | 入力ごとの行き先を決める、名前の付いたノードと線の組（[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)） | `Project`、`FreeGraph`、`native/core/src/controller/messages/plan/`の「plan」 |
+| ノード、線 | 経路グラフの上の1つの入力、処理、出力と、2つの間の接続 | `GraphNode`、`GraphEdge` |
+| 経路グラフ | ワークフローを編集する、メインウィンドウのキャンバス（0.10.0から） | `NodeGraphView` |
+| 適用中、動作中 | 今の経路を決めているワークフローと、その入力か出力が動いているか | `select_project`、`running_workflow` |
+| すべて停止 | 経路、翻訳、ダウンロード、ASTAROTが起動した音声サーバーを止め、それぞれ止まったかを知らせる | `stop_workflow_targets`、`StopReport` |
+| プラグイン | 利用者がそのPCに登録したプログラム。ワークフローから確定した文を受け取る（[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)） | `core.plugin`、`plugins/` |
+| 操作パネル | 機能のスイッチ、入力欄、適用中のワークフローの状態を出す小さなウィンドウ。トレイから開く。コントロールパネルとも呼ぶ | `native/ui/src/panel.rs` |
+| リソース | 使用中のメモリと、設定で選んだものが使う見込みのメモリを出すページ | `native/ui/src/resources_page.rs` |
+| おしゃべりAI | リアルタイムのAIサービスかローカルサーバーと、声で会話する機能（UC-23） | `talk_ai`、`native/talk-ai` |
