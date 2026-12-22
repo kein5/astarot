@@ -83,7 +83,7 @@ filesystem cannot run the extracted program. Both modes preserve settings/data
 in the [XDG locations](linux-build-pipeline.md#run-and-inspect); the image is not
 the writable model directory. The bundled PipeWire template is under
 `usr/lib/astarot/_internal/config/pipewire/`; managed routing still requires
-the explicit [host setup](local-setup-linux.md). No host audio service is restarted.
+the explicit [host setup](../../site/en/guide/linux-audio.mdx). No host audio service is restarted.
 
 linuxdeploy leaves `libpipewire-0.3.so.0` to the host: its exclusion list keeps audio libraries
 that must match the host's services out of an image. The GUI links it, so on a system without
@@ -289,7 +289,7 @@ chmod +x ASTAROT-<version>-linux-x64-release.AppImage
 APPIMAGE_EXTRACT_AND_RUN=1 ./ASTAROT-<version>-linux-x64-release.AppImage
 ```
 
-展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#実行と検査)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](local-setup-linux.md)が要ります。ホストの音声のサービスは再起動しません。
+展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#実行と検査)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](../../site/ja/guide/linux-audio.mdx)が要ります。ホストの音声のサービスは再起動しません。
 
 linuxdeployは`libpipewire-0.3.so.0`をホストに任せます。除外の一覧が、ホストのサービスと合わせる必要のある音声のライブラリをイメージに入れないためです。GUIはこれにリンクしているので、PipeWireのないシステムではイメージが起動しませんでした（#1205）。イメージは、ビルドのホストでGUIがリンクしているファイルの写しを`usr/lib/fallback/libpipewire-0.3.so.0/`に持ちます。Cライブラリより先に何も要らないことは、ビルドで確かめます。起動の処理は、ホストのローダーがlibpipewireを見つけられないとき（`ldconfig`のキャッシュにないとき。`ldconfig`がなければ、よく使うライブラリのフォルダーにないとき）だけ、このフォルダーをGUIのライブラリの検索先の最後に足します。PipeWireのあるホストでは今までどおりホストのlibpipewireを使い、それがホストのPipeWireのモジュールを読み込みます。PipeWireがなければアプリは起動しますが、PipeWireを通しては何も鳴りません。アプリが起動するプログラムはホストのライブラリの検索先に戻るので、libpipewireにリンクしている音声の補助も、その環境では起動しません。
 

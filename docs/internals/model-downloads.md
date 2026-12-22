@@ -365,7 +365,7 @@ The RVC metadata is v2/48 kHz/f0=1. After the first short tests, a longer muted-
 
 On the fixed AppImage `b8050d10c7243da5d57dda92d09784912947ad6516eccde152d11e4ef3bb4fe0`, `native-rvc-fixed-strict-3` gave 1 PASS (45.82 seconds). For the whole synthesized-speech input while muted (138 non-zero frames), the output increase was 0, and after the input finished, a fresh running state with the same generation was confirmed. After unmuting, another complete input also finished, and a stop during a third input and OFF after restart were confirmed. Silence was judged as S16 absolute values of 64 or less, lasting 2 seconds after the stop; this is kept apart from tests that confirm all-zero bytes or perceived sound quality. For details, see the hardware test records.
 
-An RVC voice model and index alone do not run. A separate runtime is needed (from 2026-11-15: ONNX Runtime; the CUDA and cuDNN libraries; the HuBERT configuration and weights; RMVPE as ONNX. Conversion runs in the bundled `astarot-rvc-worker`). This download feature does not install the runtime and does not read pickle files. On Windows and Linux (x86-64), the runtime can be downloaded through a separate consent dialog (in 0.5.0, the core's `native/voice-conversion/src/runtime.rs`; up to 0.4, Python's `models/voice_conversion/runtime_setup.py`; see [Voice features on Windows](local-setup-windows.md#voice-changer-rvc) and [the Linux steps](local-setup-linux.md#rvc-runtime)).
+An RVC voice model and index alone do not run. A separate runtime is needed (from 2026-11-15: ONNX Runtime; the CUDA and cuDNN libraries; the HuBERT configuration and weights; RMVPE as ONNX. Conversion runs in the bundled `astarot-rvc-worker`). This download feature does not install the runtime and does not read pickle files. On Windows and Linux (x86-64), the runtime can be downloaded through a separate consent dialog (in 0.5.0, the core's `native/voice-conversion/src/runtime.rs`; up to 0.4, Python's `models/voice_conversion/runtime_setup.py`; see [Voice changer](../../site/en/features/voice-conversion.mdx#set-up-rvc)).
 
 ## Guidance by GPU and free VRAM
 
@@ -790,7 +790,7 @@ RVCのmetadataはv2/48 kHz/f0=1。初期の短時間試験後、長めのミュ�
 
 修正版AppImage `b8050d10c7243da5d57dda92d09784912947ad6516eccde152d11e4ef3bb4fe0` の `native-rvc-fixed-strict-3` は1 PASS（45.82秒）。ミュート中の全合成音声入力（非ゼロ138フレーム）に対し出力増分0、入力完了後の新鮮な稼働状態と同じgenerationを確認。解除後にも別の全入力を完了し、第三の入力中の停止と再起動OFFを確認した。無音判定はS16絶対値64以下、停止後2秒継続であり、全バイトゼロや知覚的な音質を確認した試験とは区別する。詳細は実機検証記録を参照。
 
-RVC音声モデル/indexだけでは動作しない。別途runtime（2026-11-15からはONNX Runtime、CUDA・cuDNNのライブラリ、HuBERT設定/重み、RMVPEのONNX。変換は同梱の`astarot-rvc-worker`）が必要。この取得機能はruntimeを入れず、pickleも読まない。WindowsとLinux（x86-64）では別の同意画面からruntimeを取得できる（0.5.0は中核の`native/voice-conversion/src/runtime.rs`、0.4まではPythonの`models/voice_conversion/runtime_setup.py`。[Windowsの音声機能](local-setup-windows.md#rvc)、[Linuxの手順](local-setup-linux.md#rvcの実行環境)）。
+RVC音声モデル/indexだけでは動作しない。別途runtime（2026-11-15からはONNX Runtime、CUDA・cuDNNのライブラリ、HuBERT設定/重み、RMVPEのONNX。変換は同梱の`astarot-rvc-worker`）が必要。この取得機能はruntimeを入れず、pickleも読まない。WindowsとLinux（x86-64）では別の同意画面からruntimeを取得できる（0.5.0は中核の`native/voice-conversion/src/runtime.rs`、0.4まではPythonの`models/voice_conversion/runtime_setup.py`。[ボイスチェンジャー](../../site/ja/features/voice-conversion.mdx#rvcを用意する)）。
 
 ## GPU・空きVRAMによる案内
 

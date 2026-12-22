@@ -158,7 +158,7 @@ cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DI
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
 Since 0.5.0 the Rust core does not read `HF_HOME`. See [Data and persistence](../spec/data-and-persistence.md). Existing development/Windows paths are unchanged.
 
-Managed audio still needs the explicit PipeWire setup in `local-setup-linux.md`.
+Managed audio still needs the explicit PipeWire setup in [Linux audio route](../../site/en/guide/linux-audio.mdx).
 The package carries the template at `_internal/config/pipewire/90-astarot-managed.conf`;
 it does not install it or restart the user's audio service. Owned audio workers
 require Linux >=6.9 (`PIDFD_THREAD`), in addition to a supported PipeWire runtime.
@@ -291,7 +291,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 
 Linuxの配布版では、設定とログを`state_dir`（`$XDG_CONFIG_HOME/astarot`、既定は`~/.config/astarot`）に置きます。アプリで取得したモデルは、`config.json`と同じ場所にある`state_dir/downloaded_models`に保存します。`telemetry_state.json`などは`data_dir`（`$XDG_DATA_HOME/astarot`、既定は`~/.local/share/astarot`）に保存します。アプリは`vrct-vox`から`astarot`へ[フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)すると、元の場所にリンクを残します。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
 
-管理対象の音声には引き続き`local-setup-linux.md`にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
+管理対象の音声には引き続き[Linuxの音声経路](../../site/ja/guide/linux-audio.mdx)にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
 
 ## 受け入れ試験と除外
 
