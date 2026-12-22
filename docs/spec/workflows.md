@@ -176,7 +176,7 @@ There are no drafts. When the user leaves a workflow with unsaved edits, the gra
 
 "Keep editing" and Escape change nothing. The edits and the undo steps end when the user leaves. Closing the window with the app in the tray asks nothing and keeps the workflow open.
 
-Saving does not apply a workflow. When the file of the open workflow has changed in the meantime, the graph loads the new version only if no edit would be lost, undone edits included. Otherwise the edits stay, and saving is refused until the user duplicates the workflow or discards the edits. No copy is made on its own.
+Saving does not apply a workflow. When the file of the open workflow has changed in the meantime, the graph loads the new version only if no edit would be lost. Undone edits count, and so does a node name still being typed. Otherwise the edits stay, and saving is refused until the user duplicates the workflow or discards the edits. No copy is made on its own.
 
 ## Nodes and wires
 
@@ -455,7 +455,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 「編集に戻る」とEscでは何も変わらない。編集と元に戻す履歴は、離れたときに終わる。アプリをトレイに残してウィンドウを閉じるときは聞かず、ワークフローも開いたままである。
 
-保存しても適用はしない。開いているワークフローのファイルが先に変わっていた場合、取り消した編集も含めて失う編集がないときだけ、新しい版を読み込む。それ以外は編集を残し、複製するか編集を破棄するまで保存を断る。自動でコピーを作ることはない。
+保存しても適用はしない。開いているワークフローのファイルが先に変わっていた場合、失う編集がないときだけ、新しい版を読み込む。取り消した編集と、入力中のノードの名前も編集に数える。それ以外は編集を残し、複製するか編集を破棄するまで保存を断る。自動でコピーを作ることはない。
 
 ## ノードと線
 

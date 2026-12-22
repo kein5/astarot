@@ -269,6 +269,14 @@ impl NodeSettings {
         self.open.remove(&UNSAVED_ID);
     }
 
+    /// A copy takes the place of the open workflow. What was changed there and not taken yet goes
+    /// into the copy, which starts with its cards closed.
+    pub(super) fn begin_copy(&mut self) {
+        self.draft = None;
+        self.open.remove(&UNSAVED_ID);
+        self.follow(self.plan, UNSAVED_ID);
+    }
+
     /// Drops what the fields hold and the changes not taken yet, as the edits are discarded.
     pub(super) fn forget_changes(&mut self) {
         self.draft = None;

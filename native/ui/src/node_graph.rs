@@ -425,8 +425,12 @@ impl NodeGraphViewState {
         }
     }
 
-    /// Takes the library's version of the open workflow, unless it has edits.
+    /// Takes the library's version of the open workflow, unless it has edits. A name still being
+    /// typed is one, or none once it is given up.
     fn follow_library(&mut self, projects: &Projects) {
+        if self.is_renaming() {
+            return;
+        }
         let id = self.current_plan_id();
         self.follow_saved(projects.saved.iter().find(|p| p.id == id));
     }
@@ -586,6 +590,12 @@ impl NodeGraphViewState {
     fn begin_visit(&mut self, session: Option<EditSession>) {
         self.settings.begin_visit();
         self.show_session(session);
+    }
+
+    /// Goes on in a copy of the open workflow, which takes its place.
+    fn begin_copy(&mut self, copy: EditSession) {
+        self.settings.begin_copy();
+        self.show_session(Some(copy));
     }
 
     fn show_session(&mut self, session: Option<EditSession>) {

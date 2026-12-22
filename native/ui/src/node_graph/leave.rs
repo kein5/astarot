@@ -103,12 +103,15 @@ impl NodeGraphViewState {
 
     /// As [`Self::leaving_loses_edits`], a name or a setting still being typed included.
     pub fn has_unsaved_changes(&self) -> bool {
-        self.leaving_loses_edits()
-            || self.settings.has_draft()
-            || self.canvas.inline_rename.as_ref().is_some_and(|rename| {
-                let name = rename.text.trim();
-                !name.is_empty() && name != rename.original
-            })
+        self.leaving_loses_edits() || self.settings.has_draft() || self.is_renaming()
+    }
+
+    /// Whether a new name for a node is being typed on the canvas.
+    pub(super) fn is_renaming(&self) -> bool {
+        self.canvas.inline_rename.as_ref().is_some_and(|rename| {
+            let name = rename.text.trim();
+            !name.is_empty() && name != rename.original
+        })
     }
 
     /// Asks before the host takes `step`, which leaves the open workflow. Returns whether it can
@@ -290,10 +293,10 @@ impl NodeGraphViewState {
             Leaving::Create { name, template } => self.create_workflow_from_template(name, template, projects),
             Leaving::Duplicate(None) => {
                 let rescued = self.session.as_ref().filter(|session| session.has_lost_its_file());
-                match rescued.map(|session| session.copy_with_history(Self::copy_of)) {
-                    Some(copy) => self.begin_visit(Some(copy)),
-                    None => self.open_copy(&self.current_project(projects)),
-                }
+                self.begin_copy(rescued.map_or_else(
+                    || EditSession::new(Self::copy_of(&self.current_project(projects))),
+                    |session| session.copy_with_history(Self::copy_of),
+                ));
             }
             Leaving::Duplicate(Some(id)) => {
                 self.open_plan(id, projects);
@@ -818,6 +821,38 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_file_waits_for_the_name_still_being_typed() {
+        let name = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap().custom_name().map(str::to_owned);
+        for quits in [true, false] {
+            let mut desk = Desk::new();
+            desk.host.view.discard_edits(&desk.host.projects);
+            desk.host.view.canvas.inline_rename = Some(InlineRenameState {
+                node_id: "in.mic".into(), original: "Microphone".into(), text: "Desk mic".into(),
+                needs_focus: true, was_focused: false,
+            });
+            if quits {
+                assert!(!desk.host.view.may_leave(NodeGraphAction::Quit));
+            }
+            // Saved elsewhere before the next frame.
+            desk.host.projects.saved[0].revision += 1;
+            desk.host.projects.saved[0].name = "Newer".into();
+            desk.frames();
+            if quits {
+                assert!(desk.asks() && desk.host.asked.is_empty());
+                assert_eq!((desk.open().1.name.as_str(), name(&desk.open().1).as_deref()), ("Plan A", Some("Desk mic")));
+                assert!(desk.says(&ng::CHANGED_ELSEWHERE.to_string()));
+                continue;
+            }
+            assert_eq!(desk.host.view.canvas.inline_rename.as_ref().unwrap().text, "Desk mic");
+            assert_eq!(desk.open().1.name, "Plan A");
+            // Typed back to what it was, nothing holds the newer file back.
+            desk.host.view.canvas.inline_rename.as_mut().unwrap().text = "Microphone".into();
+            desk.frames();
+            assert_eq!((desk.open().1.name.as_str(), name(&desk.open().1)), ("Newer", None));
+        }
+    }
+
+    #[test]
     fn a_setting_still_being_typed_on_a_card_is_an_edit() {
         let pitch = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "rvc.self").unwrap().own_pitch();
         let type_pitch = |desk: &mut Desk| desk.host.view.settings.type_number("rvc.self", SettingId::RvcPitch, 5.);
@@ -901,6 +936,31 @@ mod tests {
         desk.host.projects.busy = false;
         desk.frames();
         assert_eq!((desk.open().0, pitch(&desk.open().1), desk.host.view.has_unsaved_changes()), (2, None, false));
+    }
+
+    #[test]
+    fn a_change_that_waits_for_the_library_goes_into_the_copy() {
+        let pitch = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "rvc.self").unwrap().own_pitch();
+        // The open workflow is saved, saved elsewhere since, or the default.
+        for (id, changed) in [(1, false), (1, true), (0, false)] {
+            let mut desk = Desk::new();
+            desk.host.view.open_plan(id, &desk.host.projects);
+            desk.host.projects.busy = true;
+            desk.frames();
+            desk.host.view.settings.type_number("rvc.self", SettingId::RvcPitch, 5.);
+            desk.host.projects.saved[0].revision += u64::from(changed);
+            desk.ask(Leaving::Duplicate(None));
+            if desk.asks() {
+                desk.press(ng::leave::discard::DUPLICATE_OPEN);
+            }
+            assert!(!desk.asks() && is_unsaved_plan_id(desk.open().0), "{id} {changed}");
+            assert_eq!(pitch(&desk.open().1), None, "the library is still busy");
+            desk.host.projects.busy = false;
+            desk.frames();
+            assert_eq!((desk.open().0, pitch(&desk.open().1)), (u64::MAX, Some(5)), "{id} {changed}");
+            assert!(desk.host.view.undo_current() && pitch(&desk.open().1).is_none());
+            assert!(desk.saved(1).is_some_and(|plan| pitch(plan).is_none()));
+        }
     }
 
     #[test]

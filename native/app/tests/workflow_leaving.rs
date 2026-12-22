@@ -9,12 +9,13 @@ use astarot_core::backend::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
-use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng};
+use astarot_i18n::keys::{io_flow as flow_text, main_page::feature_settings::OPEN_PAGE, node_graph as ng};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
 use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState};
+use astarot_ui::bundled_asr_proposal::Phase;
 use astarot_ui::settings::CommandEffect;
-use astarot_ui::{RealtimeController, SettingsApp};
+use astarot_ui::{PageId, RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
 use cpui::{App, Key, Window};
 use segal_cpui::FontConfig;
@@ -300,6 +301,32 @@ fn the_settings_open_once_the_edits_are_saved_or_discarded() {
     assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
     desk.press("Talk");
     assert!(!desk.shows_changer() && !desk.can_undo());
+    desk.end();
+}
+
+/// The dialog of the models over the graph leads to the settings too.
+#[test]
+fn the_settings_of_speech_recognition_open_once_the_edits_are_decided_about() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    desk.press("Talk");
+    desk.edit();
+    let page = PageId::Transcription.label().to_string();
+    let open_page = tr!(OPEN_PAGE, page = &page).to_string();
+    let fails = |desk: &mut Desk| {
+        let failed = Some(Phase::Failed { message: "refused".into() });
+        desk.stage.app.downloads_mut().bundled_proposal_mut().set_state_for_test(failed, None);
+        desk.stage.frames(3);
+        desk.press(&open_page);
+        desk.stage.frames(3);
+    };
+    fails(&mut desk);
+    assert!(desk.stage.app.is_graph_workspace());
+    desk.go_back("Talk");
+    fails(&mut desk);
+    desk.press(&ng::leave::discard::PAGE.to_string());
+    assert!(!desk.stage.app.is_graph_workspace());
+    assert_eq!(desk.stage.app.settings_frame_mut().page(), PageId::Transcription);
     desk.end();
 }
 

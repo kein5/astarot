@@ -1848,8 +1848,9 @@ impl App for SettingsApp {
                 self.node_graph.models.take_pressed(),
                 Some(&mut || open_transcription = true),
             );
-            if open_transcription {
-                graph_actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Transcription)));
+            let step = NodeGraphAction::OpenCommonSettings(Some(PageId::Transcription));
+            if open_transcription && self.node_graph.may_leave(step.clone()) {
+                graph_actions.push(step);
             }
             return;
         }
