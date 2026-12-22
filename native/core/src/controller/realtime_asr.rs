@@ -2049,7 +2049,8 @@ impl Core {
                             return Ok(None);
                         }
                         if filtered {
-                            core.word_filter_took(update.text());
+                            let id = format!("{}:{}", update.namespace(), update.item_id());
+                            core.word_filter_took(source.as_str(), Some(&id), update.text());
                             return Ok(None);
                         }
                         let (current, admitted) = (current.clone(), admitted.clone());

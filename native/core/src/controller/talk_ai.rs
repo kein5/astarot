@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use crate::config::{Setting, keys};
 
+mod answers;
 mod audio;
 mod avatar_cues;
 mod proxy;
@@ -268,6 +269,17 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     let cues = Arc::new(avatar_cues::Cues::new(id, Arc::downgrade(core)));
     let review = Arc::new(Mutex::new(review::Review::new(core, id)));
+    // The words of each answer, for the log page. Gemini Live's come by the observer below.
+    let answers_said = Arc::new(Mutex::new(answers::Answers::new(id)));
+    let tell_answer = {
+        let notifier = Arc::downgrade(core);
+        move |answer: Option<Value>| {
+            if let (Some(answer), Some(core)) = (answer, notifier.upgrade()) {
+                core.notify(answers::NOTICE, answer);
+            }
+        }
+    };
+    let (gemini_said, tell_gemini) = (Arc::clone(&answers_said), tell_answer.clone());
     let state = Arc::new(Mutex::new(State {
         review: review.clone(),
         id,
@@ -294,6 +306,8 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let voice = Some(core.config().read(keys::TALK_AI_VOICE)).filter(|voice| !voice.is_empty());
     let on_update: astarot_talk_ai::session::OnUpdate = Box::new(move |update| {
             let report = matches!(update, Update::Event(Event::Ready) | Update::Closed(_));
+            let answer = answers_said.lock().unwrap().hear(&update);
+            tell_answer(answer);
             // What the avatar hears of it, told after the state is let go (#977).
             let cue = match &update {
                 Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
@@ -353,7 +367,20 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             Network::SystemProxy,
             key.expect("Gemini Live has its key"),
             gemini::Settings { model, instructions, voice },
-            Box::new(move |event| review.lock().unwrap().observe(event)),
+            Box::new(move |event| {
+                let mut review = review.lock().unwrap();
+                let answer = match &event {
+                    // A draft of a reply to VRChat stays with its review.
+                    gemini::Observation::Audio(turn) | gemini::Observation::Text(turn, _) if review.drafts(*turn) => {
+                        gemini_said.lock().unwrap().withhold(*turn)
+                    }
+                    gemini::Observation::Text(turn, text) => gemini_said.lock().unwrap().say(Some(*turn), text),
+                    _ => None,
+                };
+                review.observe(event);
+                drop(review);
+                tell_gemini(answer);
+            }),
             on_update,
         )
     } else {

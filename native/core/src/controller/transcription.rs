@@ -748,6 +748,7 @@ impl Core {
                     language: transcript.language,
                     id: None,
                     asr_ms: Some(transcript.asr_ms),
+                    reading: None,
                 };
                 let source = match source {
                     Source::Mic => super::messages::Source::Mic,

@@ -52,7 +52,7 @@ use crate::io_flow::{FileAction, IoFlow, ProjectAction, Projects};
 use crate::node_graph::{LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
-use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
+use crate::notices::{MIC_WAIT, Notice, NoticeTone, Notices, mic_wait_notice, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::quick_settings::QuickSettings;
@@ -343,6 +343,8 @@ pub struct SettingsApp {
     message: MessageBox,
     /// What the core says by itself: its refusals and failures, and how far its start-up is.
     notices: Notices,
+    /// The last wait for the microphone to open that was said ([`FeatureSwitches::mic_open_wait`]).
+    mic_wait_said: Option<String>,
     /// The control panel's quick settings.
     quick: QuickSettings,
     /// The VRChat page of the settings.
@@ -695,6 +697,7 @@ impl SettingsApp {
             switches: FeatureSwitches::new(),
             message: MessageBox::new(),
             notices: Notices::new(),
+            mic_wait_said: None,
             quick: QuickSettings::new(),
             vrchat: {
                 // The advanced page sets where OSC is sent, and chat reading has a page of its
@@ -2332,6 +2335,7 @@ impl App for SettingsApp {
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
+            self.say_mic_wait(ui, &link);
         }
         // Leave notices to a recently drawn panel. If it was minimized, settings takes
         // over. Local notices (including an unsuccessful update) need no core link.
@@ -2606,9 +2610,9 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
-        for notice in self.notices.take_history() {
-            self.node_graph.notify(notice);
-        }
+        let read = self.notices.seq();
+        let talk_ai = self.config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled();
+        self.node_graph.hear(link, read, self.notices.take_history().collect(), talk_ai);
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
@@ -2719,6 +2723,27 @@ impl SettingsApp {
             self.platform.commands.send(AppCommand::Restart);
         } else if quit {
             self.platform.commands.send(AppCommand::Quit);
+        }
+    }
+
+    /// Says that Mic input's microphone has not opened yet, once for each wait. The notice stays
+    /// until the wait ends or the user closes it. Every window that shows notices calls this:
+    /// a notice can only be put away in the window it shows in.
+    fn say_mic_wait(&mut self, ui: &mut Ui<'_>, link: &CoreLink) {
+        let now = Instant::now();
+        let snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: snap.as_ref(), muted: self.voice.state().muted() };
+        let on = self.switches.follow_mic(link, now, &inputs);
+        if on {
+            ui.request_repaint_after(self.switches.next_poll(now).max(Duration::from_millis(16)));
+        }
+        let Some(wait) = self.switches.mic_open_wait().filter(|_| on) else {
+            ui.close_toast(MIC_WAIT);
+            return;
+        };
+        if self.mic_wait_said.as_deref() != Some(wait) {
+            self.mic_wait_said = Some(wait.to_owned());
+            self.notices.add(mic_wait_notice());
         }
     }
 
@@ -2900,6 +2925,9 @@ impl SettingsApp {
         );
         self.message.text = draft;
         // The notices show where the user is: on the panel while it is open.
+        if let Some(link) = &link {
+            self.say_mic_wait(ui, link);
+        }
         self.show_notices(ui, true);
         let requested = actions.iter().any(|a| matches!(a, PanelAction::ApplyProject(_)));
         for action in actions {

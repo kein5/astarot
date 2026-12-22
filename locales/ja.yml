@@ -1743,8 +1743,8 @@ realtime:
   # #1300: Mic input's microphone has taken 3 s to open, as when Windows asks on the desktop.
   # #1314 (M-4): only Windows asks there. On Linux the device, or another app holding it, keeps it closed.
   mic_wait:
-    windows: "マイクがまだ開いていません。ASTAROTにマイクを使わせるかを、Windowsがデスクトップで確認しているかもしれません。そこで許可すると、字幕が始まります。"
-    linux: "マイクがまだ開いていません。マイクがつながっているか、ほかのアプリが使っていないかを確かめてください。開くと字幕が始まります。"
+    windows: "マイクがまだ開いていません。ASTAROTにマイクを使わせるかを、Windowsがデスクトップで確認しているかもしれません。そこで許可すると、音声認識が始まります。"
+    linux: "マイクがまだ開いていません。マイクがつながっているか、ほかのアプリが使っていないかを確かめてください。開くと音声認識が始まります。"
   save_help: "入力の設定を変えるとその字幕を停止し、サーバーやモデルを変えると両方の字幕を停止します。"
   auto_language: "自動判定（auto）"
   auto_help: "自動判定にはQwen3-ASRのように言語を判定できるモデルが必要です。日本語以外を話すプレイヤーがいるなら、聞き取りにそのようなモデルを使ってください。同梱ASRサーバーでは、「お使いのPCで動かす（speech.cpp）」の「聞き取りのモデル」で選べます。マイク入力のモデルは変わりません。"
@@ -2199,7 +2199,16 @@ voice_ui:
     discard_leave: "破棄して移動"
     input_conflict: "別の直接音声エンジンが動作中です。切り替える前にその設定ページで停止してください。"
     check_settings: "「{{page}}」の設定を確認してください。"
-    speech_expired: "読み上げの順番を5秒以上待ったメッセージは、読み上げずに飛ばしました。"
+    speech_expired: "5秒以内に読み上げを始められなかったメッセージを、読み上げずに飛ばしました。"
+    # Why a message was not read aloud (#2607), for failures that errors below has no words for.
+    # Some come after part of it was heard, so 最後まで.
+    unread:
+        connection: "読み上げサーバーとの通信に失敗したため、メッセージを最後まで読み上げられませんでした。設定の「テキスト読み上げ（TTS）」でサーバーを確認してください。"
+        too_slow: "読み上げに時間がかかりすぎたため、メッセージを最後まで読み上げられませんでした。GPUを使うほかのアプリを閉じるか、文を短くして送ってください。"
+        no_text: "読み上げられる文か、その言語のサーバーがないため、メッセージを読み上げられませんでした。設定の「テキスト読み上げ（TTS）」で、読み上げる内容と言語ごとのサーバーを確認してください。"
+        output: "音声の出力に問題が起きたため、メッセージを最後まで読み上げられませんでした。出力デバイスと、設定の「テキスト読み上げ（TTS）」を確認してください。"
+        other: "メッセージを最後まで読み上げられませんでした（{{code}}）。設定の「テキスト読み上げ（TTS）」を確認してください。"
+        unknown: "メッセージを最後まで読み上げられませんでした。必要なら、もう一度送ってください。"
     errors:
         backend_unavailable: "ASTAROTの処理部分に接続できません。"
         voice_request_unconfirmed: "要求への応答を確認できませんでした。しばらく待ってから状態を確かめてください。"
@@ -3442,6 +3451,7 @@ io_flow:
             failed: "VRAMの使用量を読めませんでした。"
     stage:
         recognition: "音声認識"
+        reading: "文字の読み取り"
         wait: "待ち"
         translate: "翻訳"
         deliver: "出力へ渡す"
@@ -3485,6 +3495,7 @@ io_flow:
     origin:
         final: "音声認識の確定からの時間です。話し終えた時刻はアプリにはわかりません。"
         recognition: "音声認識を始めてからの時間です"
+        reading: "文字の読み取りを始めてからの時間です"
         received: "認識した文を受け取ってからの時間です"
         send: "送信を受け付けてからの時間です"
     state:
@@ -4925,6 +4936,7 @@ node_graph:
         unsaved: "未保存の変更があります。"
         cancel: "やめる"
         workflows: "ワークフロー"
+        log: "ログ"
         resources: "リソース"
         resource_settings: "リソース設定を開く"
         unavailable: "GPU測定不可"
@@ -5113,6 +5125,62 @@ node_graph:
     guard_privacy_notice: "OCRの画像はPC内だけで処理し外部へ送信しません。未導入モデルやクラウドへの自動切り替えも行いません。"
     unresolved_notice: "このワークフローには未対応のノード（{{kinds}}）が含まれるため読み取り専用です。元のファイルは変更していません。"
     node_aria: "{{number}} {{name}}・{{destination}}・{{state}}・{{selected}}"
+    log:
+        title: "ログ"
+        kept: "マイク、手入力、聞き取り、チャット読み取りの内容と通知の記録です。{{count}}件を超えると古いものから消えます。この記録はファイルに保存しません。アプリを終了すると消えます。"
+        # Added to `kept` while Talk AI is on.
+        kept_talk_ai: "おしゃべりAIは応答だけを記録します。話しかけた内容、VRChatへの返事の文案、代理会話の応答は記録しません。"
+        all: "すべて"
+        latest: "最新の記録へ移動"
+        latest_new: "最新の記録へ移動（新着{{count}}件）"
+        count_one: "{{count}}件"
+        count_other: "{{count}}件"
+        at_latest: "最新の記録を表示中です"
+        empty: "記録はまだありません"
+        empty_hint: "ワークフローをオンにすると、話した内容や聞き取った内容が時刻順に並びます。"
+        empty_kinds: "記録はまだありません（{{kinds}}）"
+        open_details: "全文と詳細を開く"
+        close_details: "全文と詳細を閉じる"
+        voice: "声"
+        time_hint: "時間の内訳"
+        # Where the 0 of the chart is, beside its heading. io_flow.origin says the same in full.
+        time_origin:
+            final: "音声認識の確定から"
+            recognition: "音声認識の開始から"
+            reading: "文字の読み取りの開始から"
+            received: "認識した文の受け取りから"
+            send: "送信の受け付けから"
+        time_sent: "{{time}} で送信"
+        time_spoken: "{{time}} で再生開始"
+        time_about: "目安 {{time}}"
+        time_from: "{{step}}（{{time}} から）"
+        time_lane: "{{name}}：{{steps}}"
+        time_read: "帯はかかった時間、点線は待ち時間、丸は送信した時点と再生を始めた時点です。"
+        time_guide: "破線の枠は目安です。このメッセージの実測ではなく、直近の中央値です。行の右端の時間には含みません。"
+        captions_only: "字幕だけに表示し、送信しませんでした"
+        filtered: "ワードフィルターで除きました"
+        # An answer of Talk AI that was interrupted, or that its service did not finish.
+        cut_short: "途中で止まった応答です。再生されなかった部分も含むことがあります。"
+        send_failed: "VRChatに送信できませんでした"
+        speech_failed: "読み上げに失敗しました"
+        sent_not_spoken: "VRChatには送信しましたが、読み上げに失敗しました"
+        outcome_unknown: "結果を確認できませんでした"
+        # The few words at the end of a row. The sentence for each is in the row's details.
+        mark:
+            sent: "送信済み"
+            spoken: "読み上げ"
+            sent_and_spoken: "送信済み・読み上げ"
+            sending_off: "送信オフ"
+            not_sent: "送信せず"
+            send_failed: "送信失敗"
+            speech_failed: "読み上げ失敗"
+            failed: "失敗"
+            held: "入力欄へ"
+            captions_only: "字幕のみ"
+            cut_short: "途中まで"
+            filtered: "除外"
+            cancelled: "取り消し"
+            unknown: "結果不明"
     card_name:
         speaker: "聞き取り"
         chat: "手入力"

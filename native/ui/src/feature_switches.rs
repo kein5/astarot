@@ -571,6 +571,12 @@ impl FeatureSwitches {
 
     /// How long until [`Self::poll`] has something to read, for a frame to be drawn then.
     pub fn next_poll(&self, now: Instant) -> Duration {
+        // Nothing is read from a core that is starting or has ended, and the link wakes the
+        // screen when it gets ready. "Due now" would draw frame after frame until then, and
+        // for good after an end.
+        if !self.was_ready {
+            return POLL_EVERY;
+        }
         let due = |asked: Option<Instant>, every: Duration| {
             asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now))
         };
@@ -675,6 +681,25 @@ impl FeatureSwitches {
             .or(self.speaker_level)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .map(|v| (v / LEVEL_MAX).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Keeps the captions' state read while Mic input is on or on its way, on a page that shows no
+    /// switches too. Returns whether it is.
+    pub(crate) fn follow_mic(&mut self, link: &CoreLink, now: Instant, inputs: &SwitchInputs<'_>) -> bool {
+        let on = link.is_ready() && inputs.realtime.is_some_and(mic_on_or_pending);
+        if on {
+            self.poll(link, now, inputs);
+        }
+        on
+    }
+
+    /// The connection whose microphone takes longer to open than one usually does
+    /// (`capture_waiting`, #1300), by its namespace: each open is made for a new one. An unmute
+    /// opens the microphone again while the captions stay ready.
+    pub(crate) fn mic_open_wait(&self) -> Option<&str> {
+        let mic = self.captions.get("mic")?;
+        let opens = matches!(mic["state"].as_str(), Some("starting" | "ready"));
+        mic["namespace"].as_str().filter(|_| opens && mic["capture_waiting"] == true)
     }
 
     /// Mic input's words under its name and its level: from the captions while they run, and
@@ -1178,9 +1203,26 @@ mod tests {
     }
 
     #[test]
+    fn an_open_of_the_microphone_waits_until_it_ends_or_mic_input_stops() {
+        let wait = |state: &str, waiting: bool| {
+            let mut switches = FeatureSwitches::default();
+            let mic = json!({ "state": state, "namespace": "n1", "capture_waiting": waiting });
+            switches.set_for_test(&json!({}), &json!({}), &json!({ "mic": mic }));
+            switches.mic_open_wait().map(str::to_owned)
+        };
+        assert_eq!(wait("starting", true).as_deref(), Some("n1"));
+        assert_eq!(wait("ready", true).as_deref(), Some("n1"), "opened again after an unmute");
+        for (state, waiting) in [("starting", false), ("ready", false), ("stopping", true), ("failed", true)] {
+            assert_eq!(wait(state, waiting), None, "{state}, {waiting}");
+        }
+    }
+
+    #[test]
     fn the_next_read_is_due_as_often_as_the_captions_are_read() {
         let now = Instant::now();
-        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..FeatureSwitches::default() };
+        let ready = FeatureSwitches { was_ready: true, ..FeatureSwitches::default() };
+        assert_eq!(ready.next_poll(now), Duration::ZERO, "the first read of a ready core is due at once");
+        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..ready };
         assert_eq!(switches.next_poll(now), POLL_EVERY, "no frame twice a second while nothing shows a level");
         let switches = FeatureSwitches { level_every: LEVEL_EVERY, ..switches };
         assert_eq!(switches.next_poll(now), LEVEL_EVERY);

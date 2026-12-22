@@ -8,6 +8,8 @@ pub mod catalog;
 mod edit_session;
 pub mod inspector;
 mod leave;
+mod log_page;
+mod log_times;
 pub mod node_settings;
 mod plugin;
 pub mod search;

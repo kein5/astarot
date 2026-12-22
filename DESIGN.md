@@ -273,6 +273,18 @@ Keep the controls in place when routes or warnings appear. Keep confirmation, im
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall, and an estimate from a measurement. Shape and hatching tell them apart as well as color.
 
+### Log
+
+One list shows what went in and out in order of time, with the newest at the end. Each kind has an icon: mic input, typed messages, Listening, Chat reading, Talk AI's answers and notifications. The same icons above the list choose the kinds it shows. Talk AI's is there only while the feature is on or the list has an answer.
+
+A row stays one line high. A result that arrives later fills the space kept for it and moves nothing. A result has a color and a sign only when it needs attention. Pressing a row opens the full text, the reason and the times below it.
+
+The times of a message are a chart on one axis, like the network panel of a browser. Each output has one line with the way to it. A bar is as long as its step took, a dotted line is a wait, and a dot marks when the message was sent or began to play. An estimate is a dashed outline, because its number stands on it. The colors are those of the same work on Resources. The names and numbers are on the bars or beside them, so color is never the only sign. In a narrow window they go on a line above each bar. In a wide window each row has a small chart on an axis that all rows share. A narrower window drops the small charts and leaves their room to the texts.
+
+The text the user reads stands out: the original of their own messages, and the translation of what others said. A narrow window keeps that text and drops the other. It shows the result as an icon.
+
+The list follows new entries while its end is in view. It stays put while the user has scrolled back, has an entry open or is on a row with the keyboard. A dot on the button that goes to the latest entry then says that more have arrived.
+
 ### Settings menu
 
 The settings menu is a rail 208px wide. In a window of 800px or less, scaled with the UI size, it is a 56px rail of icons that widens over the page while the pointer or keyboard focus is on it. The icons do not move when it widens. Small windows scroll and drop no controls.
@@ -742,6 +754,18 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 GPUの計測値と上限はリソースのページに置きます。字幕のプレビューを始められないときは、その理由をグラフにも出します。
 
 測れなかったことと、測って足りなかったことを区別します。見込みと実測も区別し、色に加えて形と斜線でも見分けられるようにします。
+
+### ログ
+
+入力と出力の記録を1つの一覧に時刻順で並べ、いちばん新しいものを末尾に置きます。マイク、手入力、聞き取り、チャット読み取り、おしゃべりAIの応答、通知にはそれぞれアイコンがあります。一覧の上に同じアイコンのボタンを並べ、出す種類を選べるようにします。おしゃべりAIのボタンは、機能がオンのときか、一覧に応答があるときだけ出します。
+
+行の高さは1行分のまま変えません。結果はあとから届いても、空けておいた場所に入るので何も動きません。結果に色と印を付けるのは、利用者に見てほしいときだけです。行を押すと、全文、理由、時間がその下に開きます。
+
+メッセージの時間は、ブラウザーのネットワークの画面のように、1本の時間軸の図で示します。出力ごとに1行を使い、そこに届くまでの流れを並べます。帯の長さは段階にかかった時間、点線は待ち時間、丸の位置は送信した時点か再生を始めた時点です。目安の値は、上に数値を載せるので斜線ではなく破線の枠で描きます。色は、リソース画面で同じ処理に使う色とそろえます。名前と数値を帯の上か横に置き、色だけでは区別させません。狭いウィンドウでは、名前と数値を帯の上の行に移します。広いウィンドウでは、全部の行に共通の時間軸で、各行に小さな図を出します。狭いウィンドウでは小さな図を省き、その分を文に回します。
+
+利用者が読む文を目立たせます。自分のメッセージは原文、相手の発言は訳文です。狭いウィンドウではその文だけを残し、結果はアイコンで示します。
+
+末尾が見えているあいだは、一覧が新しい記録に付いていきます。さかのぼって読んでいるとき、行を開いているとき、キーボードで行を選んでいるときは動かしません。そのあいだに届いた記録は、最新の記録へ移るボタンに点を付けて知らせます。
 
 ### 設定のメニュー
 

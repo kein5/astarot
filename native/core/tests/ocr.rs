@@ -425,6 +425,11 @@ fn the_message_pipeline_watches_a_read_line_with_the_guard_it_came_with() {
     };
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["result"]["original"]["message"], "kept-line");
+    // Its times follow, from the start of its reading.
+    let trace = ui.wait_from(mark, "the line's times", |l| l["endpoint"] == "/run/io_trace")["result"].clone();
+    assert_eq!((&trace["id"], trace["input"].as_str(), trace["origin"].as_str()), (&told[0]["result"]["id"], Some("ocr"), Some("reading")));
+    assert!(["reading", "wait", "deliver"].iter().all(|stage| trace["stages"][stage].is_u64()), "{trace}");
+    assert_eq!(trace["outputs"], json!({}), "{trace}");
     ui.ok("/set/disable/ocr_capture", None);
     ui.stop();
 }

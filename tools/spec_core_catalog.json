@@ -3165,6 +3165,10 @@
       "endpoint": "/run/talk_ai_status"
     },
     {
+      "name": "talk_ai_answer",
+      "endpoint": "/run/talk_ai_answer"
+    },
+    {
       "name": "talk_ai_proxy_transcript",
       "endpoint": "/run/talk_ai_proxy_transcript"
     },

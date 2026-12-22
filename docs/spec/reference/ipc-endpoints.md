@@ -619,7 +619,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volumes of speech and the converted voice (#1837). Speech plays at the saved values, which no screen changes | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-## Notifications (core to UI, 89)
+## Notifications (core to UI, 90)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -709,6 +709,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |
 | `enable_osc_query` | `/run/enable_osc_query` |
@@ -1334,7 +1335,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 読み上げと変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | 同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-## 通知（中核からUIへ、89件）
+## 通知（中核からUIへ、90件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1424,6 +1425,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |
 | `enable_osc_query` | `/run/enable_osc_query` |

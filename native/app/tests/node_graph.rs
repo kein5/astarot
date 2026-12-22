@@ -1743,6 +1743,38 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
 }
 
 #[test]
+fn an_ended_core_does_not_keep_the_graph_redrawing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+
+    run.realtime.shutdown();
+    let deadline = Instant::now() + TIMEOUT;
+    while run.realtime.link().exit_code().is_none() {
+        assert!(Instant::now() < deadline, "the link did not hear the core's end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Half a second of frames first: the notice of the end slides in.
+    let mut now = Instant::now();
+    let mut idle = ctx.frame(&mut target, &mut app);
+    for _ in 0..30 {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
+        idle = ctx.frame(&mut target, &mut app);
+    }
+    let wait = idle.wake.map(|at| at.saturating_duration_since(now));
+    assert!(
+        !idle.repaint && wait.is_none_or(|wait| wait >= Duration::from_millis(500)),
+        "nothing changes after the core ended, but the next frame is due in {wait:?} (at once: {})",
+        idle.repaint,
+    );
+}
+
+#[test]
 fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -1905,12 +1937,15 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             assert_eq!(host.stops, 2);
             continue;
         }
-        let resources = button(&ng::sidebar::RESOURCES.to_string());
-        let settings = button(&ng::COMMON_SETTINGS.to_string());
-        assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
-        assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
-        assert!(settings.width() >= 32. && settings.height() >= 32.);
-        assert!(resources.width() >= 32. && resources.height() >= 32.);
+        // The buttons of the pages stand one above the other in one column, with the list open as
+        // in the rail.
+        let pages = [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::COMMON_SETTINGS].map(|key| button(&key.to_string()));
+        for pair in pages.windows(2) {
+            assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
+            assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
+        }
+        assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
+        let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
@@ -1920,11 +1955,11 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     n.label()
                         .is_some_and(|l| l.contains("ワークフロー") && l.contains(" / 101  ") && l.contains("ノード"))
                         && n.bounds()
-                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0 && b.height() == 88.)
+                            .is_some_and(|b| b.y0 >= 0. && b.y1 <= pages_top && b.height() == 88.)
                 })
                 .count();
             // The default workflow matches this filter too.
-            assert_eq!(visible, 5, "{shot}");
+            assert_eq!(visible, 4, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
             assert_eq!(second.y0 - first.y0, 88.);
@@ -1952,7 +1987,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         if shot == "search-scale200" {
             let last = button("101 / 101  ");
             let toggle = tree.nodes.iter().find_map(|(_,n)| (n.label()?.ends_with("ワークフロー 100") && n.role()!=Role::Button).then(||n.bounds()).flatten()).unwrap();
-            assert!(last.y0 >= 0. && toggle.y0 >= last.y0 && toggle.y1 <= last.y1 && last.y1 <= resources.y0, "{last:?} {toggle:?}");
+            assert!(last.y0 >= 0. && toggle.y0 >= last.y0 && toggle.y1 <= last.y1 && last.y1 <= pages_top, "{last:?} {toggle:?}");
         }
         if search {
             assert!(host.view.metrics.drawer_open);
@@ -2008,7 +2043,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
                     .then(|| n.bounds()).flatten()
             }).expect("new workflow in the viewport");
-            assert!(selected.y0 >= 0. && selected.y1 <= resources.y0, "{selected:?}");
+            assert!(selected.y0 >= 0. && selected.y1 <= pages_top, "{selected:?}");
             save_offscreen_png(&target, "draft-102.png");
             host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
             for _ in 0..4 {
@@ -2016,7 +2051,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             }
             assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
                 n.label().is_some_and(|s| s.starts_with("102 / 102  二つ目の字幕"))
-                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0)
+                    && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= pages_top)
             }));
         }
         if shot == "sidebar-live" {
@@ -2054,7 +2089,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     .collect::<Vec<_>>();
                 assert_eq!(selected.len(), 1);
                 let bounds = selected[0].1.bounds().unwrap();
-                assert!(bounds.y0 >= 0. && bounds.y1 <= resources.y0, "{id} {bounds:?}");
+                assert!(bounds.y0 >= 0. && bounds.y1 <= pages_top, "{id} {bounds:?}");
             }
             save_offscreen_png(&target, "last.png");
             ctx.input.shift = true;
@@ -3964,7 +3999,7 @@ fn clean_named_workflow_keeps_start_and_only_repeats_its_name_on_the_rail() {
 }
 
 #[test]
-fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
+fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::isolated(false, |_| {});
@@ -3986,18 +4021,18 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
         "transcription_send":{"ready":false,"reason":"asr_models"}
     })), None);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    save_offscreen_png(&target, "setup-four-rows.png");
+    save_offscreen_png(&target, "setup-three-rows.png");
     let tree = ctx.accessibility();
     let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
         (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
     ).unwrap_or_else(|| panic!("missing {key}"));
     let setup = button(ng::sidebar::CHECKLIST);
     let shortcut = button(ng::SETUP_ASR_MODELS);
-    assert!(shortcut.y0 >= setup.y1 && shortcut.y1 <= button(ng::sidebar::RESOURCES).y0);
+    assert!(shortcut.y0 >= setup.y1 && shortcut.y1 <= button(ng::sidebar::LOG).y0);
     let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
         (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
     ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 4, "{rows:?} {setup:?}");
+    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 3, "{rows:?} {setup:?}");
     run.shutdown();
 }
 
@@ -4005,7 +4040,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 9), (720., 200, 5), (480., 100, 5), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -4038,7 +4073,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
             }).unwrap_or_else(|| panic!("{height} {scale} {state} missing {key}"));
-            let pages = [button(ng::sidebar::RESOURCES), button(ng::COMMON_SETTINGS), button(flow_text::STOP_ALL)];
+            let pages = [button(ng::sidebar::LOG), button(ng::COMMON_SETTINGS), button(flow_text::STOP_ALL)];
             let rows = tree.nodes.iter().filter_map(|(_, n)| {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();

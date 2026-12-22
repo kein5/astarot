@@ -165,6 +165,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("config_save_recovered", "/run/config_save_recovered"),
     ("secret_store_failed", "/run/secret_store_failed"),
     ("talk_ai_status", "/run/talk_ai_status"),
+    // What Talk AI answered in a conversation, for the log page. Never logged.
+    ("talk_ai_answer", "/run/talk_ai_answer"),
     // The proxy session's transcript, to the settings windows only (#1563).
     ("talk_ai_proxy_transcript", "/run/talk_ai_proxy_transcript"),
     // What the AI's avatar on the screen shows, while it is on (#977).
