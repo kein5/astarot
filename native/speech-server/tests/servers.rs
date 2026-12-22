@@ -62,11 +62,29 @@ fn server(profile: Profile, options: StartOptions) -> SpeechServer {
     SpeechServer::new(profile, options, launch(Duration::from_secs(3)), Hooks::default())
 }
 
+/// A wait that runs out says how it went: how often it looked, and how long its longest look and
+/// its longest sleep took. One sleep of seconds means this thread was held up during the wait.
+/// Hundreds of looks with no long look or sleep mean it ran and what it waits for did not come
+/// (#1073). A look is timed from the end of the sleep before it and a sleep from the end of its
+/// look, so no moment of the wait is left out. The values say nothing about the server's threads.
 fn wait_for(what: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while !what() {
-        assert!(Instant::now() < deadline, "the condition did not come true");
+    let mut at = Instant::now();
+    let deadline = at + Duration::from_secs(4);
+    let (mut looks, mut look, mut sleep) = (0, Duration::ZERO, Duration::ZERO);
+    loop {
+        if what() {
+            return;
+        }
+        let looked = Instant::now();
+        looks += 1;
+        look = look.max(looked - at);
+        assert!(
+            looked < deadline,
+            "the condition did not come true ({looks} looks, the longest took {look:?}, the longest 10 ms sleep took {sleep:?})"
+        );
         std::thread::sleep(Duration::from_millis(10));
+        at = Instant::now();
+        sleep = sleep.max(at - looked);
     }
 }
 

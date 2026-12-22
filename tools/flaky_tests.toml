@@ -349,3 +349,18 @@ test = "tests/platform/test_appimage.py::test_appimage_settings_open_save_and_fi
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2551
+
+# One failure, on Windows (2026-12-08): a wait of 4 s ran out and a start passed the 3 s the test
+# gives it, while no test of the file finished for 5.68 s. The log does not say what stood still.
+# Tried on Linux: a slow child gives the log's two lines in the other order, a blocked spawn only
+# the first. A stop of the whole process group gives both in the log's order in 1 of 20 runs of
+# the test alone; run with the tests beside it, those fail too in 17 of 20 runs, and they passed
+# in CI. The cause is not found. #2552 makes a wait that runs out say how often it looked and how
+# long its longest look and sleep took, so the next failure says whether the test's thread was
+# held up. The deadline is the last day the failure is in the weekly list. If the test has not
+# failed again by then, remove this entry from 2027-01-06 on.
+[[tests]]
+test = "native/speech-server/tests/servers.rs::a_new_start_waits_until_the_last_process_is_found_gone"
+state = "open"
+deadline = 2027-01-05
+reason = "the cause is not in the log; #2552 makes the next failure say whether the test's thread was held up"
