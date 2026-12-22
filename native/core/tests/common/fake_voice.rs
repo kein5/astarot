@@ -285,7 +285,8 @@ impl ManagedVcDevices for FakeVoice {
     /// The microphone hands over no more than one block ahead of what the conversion has written.
     /// With [`Self::now_ns`], a test runner that stops a thread stops the audio with it: a
     /// conversion on this route ends when a block is 160 ms old or when two wait, and a runner can
-    /// stop for longer than that (#1073).
+    /// stop for longer than that (#1073). The block is the default one, which every test on this
+    /// route uses: a conversion with a longer block would never get a whole one, and would wait.
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         let CaptureCallbacks { mut on_audio, on_error } = callbacks;
         let output = self.0.played.lock().unwrap().iter().rev().find(|p| p.lock().unwrap().device == MANAGED_VC).cloned().expect("the output opens first");
