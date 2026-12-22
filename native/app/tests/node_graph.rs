@@ -3414,6 +3414,62 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
 }
 
 #[test]
+fn a_press_or_the_wheel_stops_a_glide_even_where_the_camera_stays() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core();
+    // Too wide to fit: the camera is at the smallest zoom before and after.
+    let mut wide = core.default_project().duplicate("広い".into());
+    wide.graph.nodes.iter_mut().find(|n| n.id == "out.audio").unwrap().xy = [6000, 0];
+    core.save_project(wide).unwrap();
+    let mut app = run.build_app_with_motion(false);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    click_access_node(&mut ctx, &mut target, &mut app, "2 / 2");
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let node = core.saved_projects().remove(0).graph.nodes.into_iter().find(|n| n.id == "in.mic").unwrap();
+    let vp = app.node_graph().canvas.viewport;
+    let fitted = app.node_graph().canvas.camera;
+    assert_eq!(fitted.zoom_percent(), 22);
+
+    for press in [false, true] {
+        // The switch of the first node is on screen, and stays there while the view glides.
+        let start = Camera { pan_x: 200. - node.xy[0] as f32 * fitted.zoom, pan_y: 200. - node.xy[1] as f32 * fitted.zoom, ..fitted };
+        app.node_graph_mut().canvas.camera = start;
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        let (x, y) = middle(view_tool_bounds(&ctx)[3]);
+        click_at(&mut ctx, &mut target, &mut app, x, y);
+        let gliding = app.node_graph().canvas.camera;
+        assert!(gliding != start && gliding != fitted, "{gliding:?}");
+        if press {
+            let (x, y) = gliding.graph_to_local(node.xy[0] as f32 + 250., node.xy[1] as f32 + 26.);
+            click_at(&mut ctx, &mut target, &mut app, vp.x + x, vp.y + y);
+            assert_eq!(app.node_graph().selected_node_id(), None);
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::SAVE_PLAN.to_string())), "the switch was pressed");
+        } else {
+            ctx.input.pointer = Some((vp.x + 330., vp.y + 330.));
+            ctx.input.scroll = 24.;
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+            ctx.input.scroll = 0.;
+            ctx.input.pointer = None;
+        }
+        let taken = app.node_graph().canvas.camera;
+        assert!(taken != fitted, "{press}");
+        step_frames(&mut ctx, &mut target, &mut app, 30);
+        assert_eq!(app.node_graph().canvas.camera, taken, "{press}");
+        // The view to come back to is this one, not the end of the glide.
+        let mut again = run.build_app_with_motion(false);
+        let mut ctx = Context::new(again.theme().to_cpui_theme());
+        step_frames(&mut ctx, &mut target, &mut again, 4);
+        let kept = again.node_graph().canvas.camera;
+        assert!((kept.pan_x - taken.pan_x).abs() < 0.5 && (kept.pan_y - taken.pan_y).abs() < 0.5, "{press} {taken:?} {kept:?}");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn wheel_and_flow_commands_change_how_the_canvas_moves_and_are_kept() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -3616,7 +3672,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
     }
     assert!(covered > 0, "no panel covered the canvas");
     // A low window lays them in one row in the same corner. The list of a narrow window has no zoom.
-    for (width, height, row) in [(700., 200., true), (600., 720., false)] {
+    for (width, height, column) in [(700., 200., Some(false)), (621., 720., Some(true)), (620., 720., None), (600., 720., None)] {
         let mut host = sidebar_host(&run);
         (host.width, host.height) = (width, height);
         let mut ctx = Context::new(host.theme.to_cpui_theme());
@@ -3624,9 +3680,9 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
         for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
         let vp = host.view.canvas.viewport;
         let strip = host.view.metrics.tools_rect;
-        assert_eq!(strip.is_some(), row);
-        if let Some(strip) = strip {
-            assert!(strip.w > strip.h && strip.y >= vp.y && strip.y + strip.h <= vp.y + vp.h, "{strip:?} {vp:?}");
+        assert_eq!(strip.map(|strip| strip.h > strip.w), column, "{width}x{height}");
+        if let Some(strip) = strip.filter(|_| column == Some(false)) {
+            assert!(strip.y >= vp.y && strip.y + strip.h <= vp.y + vp.h, "{strip:?} {vp:?}");
             let tools = view_tool_bounds(&ctx);
             assert!(tools.windows(2).all(|pair| pair[0].x1 <= pair[1].x0 && pair[0].y0 == pair[1].y0), "{tools:?}");
         }
@@ -3736,12 +3792,43 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     // The same wire dropped on the free canvas does offer a node, so the drag above was a wire.
     drag_between(&mut ctx, &mut target, &mut app, from, (from.0 + 60., from.1 + 220.));
     assert!(app.node_graph().add_dialog.is_open());
-    // The commands wait behind the dialog.
+    // The commands wait behind the dialog, for the pointer and for the keyboard.
     let camera = app.node_graph().canvas.camera;
-    click_at(&mut ctx, &mut target, &mut app, plus.0, plus.1);
+    let names = view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned());
+    for (x, y) in [plus, fit, wheel, flow] {
+        click_at(&mut ctx, &mut target, &mut app, x, y);
+    }
+    for _ in 0..60 {
+        ctx.input.push_key(Key::Tab);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        let focused = focused_label(&ctx);
+        if names.contains(&focused) {
+            ctx.input.push_key(Key::Enter);
+            step_frames(&mut ctx, &mut target, &mut app, 2);
+            assert_eq!(focused_label(&ctx), focused);
+        }
+    }
+    step_frames(&mut ctx, &mut target, &mut app, 30);
     assert_eq!(app.node_graph().canvas.camera, camera);
+    assert_eq!(view_tools(&ctx).map(|tool| tool.label().unwrap().to_owned()), names);
     app.node_graph_mut().add_dialog.close();
     step_frames(&mut ctx, &mut target, &mut app, 3);
+
+    // A port hidden under the strip does not draw in a wire dropped just beside it.
+    let target_node = project.graph.nodes.iter().find(|n| n.id == "asr.mic").unwrap();
+    let hidden = port_graph_position(target_node, PortDirection::In, "audio").unwrap();
+    let edge = app.node_graph().metrics.tools_rect.unwrap().x;
+    for (inside, opens) in [(6., true), (-6., false)] {
+        let camera = &mut app.node_graph_mut().canvas.camera;
+        (camera.zoom, camera.pan_x, camera.pan_y) = (1., edge + inside - vp.x - hidden.0, plus.1 - vp.y - hidden.1);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        let from = port_screen_pos(&app, &project, "in.mic", PortDirection::Out, "audio");
+        assert!(from.0 < edge - 20., "{from:?} {edge}");
+        drag_between(&mut ctx, &mut target, &mut app, from, (edge - 3., plus.1));
+        assert_eq!(app.node_graph().add_dialog.is_open(), opens, "{inside}");
+        app.node_graph_mut().add_dialog.close();
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+    }
 
     // While a node waits to be placed, the commands still zoom and do not place it.
     app.node_graph_mut().canvas.placing_kind = Some("core.mic".into());

@@ -447,6 +447,11 @@ impl GraphCanvas {
         self.glide.is_some()
     }
 
+    /// Leaves the camera where it is. Returns whether it was on its way somewhere.
+    pub(super) fn stop_glide(&mut self) -> bool {
+        self.glide.take().is_some()
+    }
+
     /// Moves the camera on. Returns whether the move goes on after this frame.
     pub(super) fn advance_glide(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let Some(mut glide) = self.glide.take().filter(|g| g.shown == self.camera && self.drag.is_none()) else {
@@ -1122,6 +1127,15 @@ impl GraphCanvas {
         let pointer_in_viewport =
             !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
+        // Taking hold of the canvas ends a move of the camera, also where the press or the wheel
+        // changes nothing else, such as a node's switch or the wheel at the largest zoom.
+        let input = ui.input();
+        let pressed = pointer_in_viewport && (input.pressed || input.middle_pressed);
+        let scrolled = input.scroll != 0.0 || input.scroll_x != 0.0 || input.pinch.is_some();
+        if (pressed || wheel_in_viewport && scrolled) && self.stop_glide() {
+            events.push(CanvasEvent::CameraChanged);
+        }
+
         // Cursor feedback for placement mode and active drag gestures.
         if pointer_in_viewport {
             if self.placing_kind.is_some() {
@@ -1481,14 +1495,14 @@ impl GraphCanvas {
                         // cancels the wire preview instead of committing or triggering Link Release.
                         if can_edit_graph && pointer_in_viewport {
                             // Find nearest visible compatible port within magnetic snap radius
-                            // (excluding ports outside the viewport or covered by the overlay drawer).
+                            // (excluding ports outside the viewport or under what floats over it).
                             if let Some((target_node, target_port)) = find_nearest_compatible_port_visible(
                                 nodes_by_id,
                                 &wire,
                                 WIRE_SNAP_RADIUS,
                                 self.camera,
                                 viewport,
-                                self.overlay_rect,
+                                &[self.notice_rect, self.overlay_rect, self.tools_rect],
                             ) {
                                 let (from_node, from_port, to_node, to_port) = match wire.from_dir {
                                     PortDirection::Out => (wire.from_node, wire.from_port, target_node, target_port),
@@ -1623,20 +1637,20 @@ pub fn find_nearest_compatible_port(
 }
 
 /// Finds the nearest visible compatible target port within `max_radius` (graph px),
-/// skipping candidates outside `viewport` or covered by `overlay_rect`.
+/// skipping candidates outside `viewport` or under one of `covers`.
 fn find_nearest_compatible_port_visible(
     nodes_by_id: &HashMap<&str, &GraphNode>,
     wire: &WireDragState,
     max_radius: f32,
     camera: Camera,
     viewport: Rect,
-    overlay_rect: Option<Rect>,
+    covers: &[Option<Rect>],
 ) -> Option<(String, String)> {
     find_nearest_compatible_port_inner(
         nodes_by_id,
         wire,
         max_radius,
-        Some((camera, viewport, overlay_rect)),
+        Some((camera, viewport, covers)),
     )
 }
 
@@ -1644,7 +1658,7 @@ fn find_nearest_compatible_port_inner(
     nodes_by_id: &HashMap<&str, &GraphNode>,
     wire: &WireDragState,
     max_radius: f32,
-    visibility: Option<(Camera, Rect, Option<Rect>)>,
+    visibility: Option<(Camera, Rect, &[Option<Rect>])>,
 ) -> Option<(String, String)> {
     let target_dir = match wire.from_dir {
         PortDirection::Out => PortDirection::In,
@@ -1667,12 +1681,12 @@ fn find_nearest_compatible_port_inner(
             let (lx, ly) = port_center_at(node.card_width() as f32, target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
-            if let Some((camera, viewport, overlay_rect)) = visibility {
+            if let Some((camera, viewport, covers)) = visibility {
                 let (vx, vy) = camera.graph_to_local(gx, gy);
                 let wx = viewport.x + vx;
                 let wy = viewport.y + vy;
                 if !viewport.contains(wx, wy)
-                    || overlay_rect.is_some_and(|ov| ov.contains(wx, wy))
+                    || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
                 {
                     continue;
                 }
@@ -2468,14 +2482,16 @@ mod tests {
         let viewport = Rect::new(0.0, 0.0, 1280.0, 720.0);
         // Without overlay, asr.mic:audio snaps.
         assert_eq!(
-            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, None),
+            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, &[None, None]),
             Some(("asr.mic".into(), "audio".into()))
         );
         // With an overlay covering asr.mic's input port, it is excluded from snap candidates.
         let overlay = Rect::new(gx - 20.0, 0.0, 400.0, 720.0);
-        assert_eq!(
-            find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, Some(overlay)),
-            None
-        );
+        for covers in [[Some(overlay), None], [None, Some(overlay)]] {
+            assert_eq!(
+                find_nearest_compatible_port_visible(&nodes_by_id, &wire, WIRE_SNAP_RADIUS, cam, viewport, &covers),
+                None
+            );
+        }
     }
 }

@@ -730,6 +730,8 @@ impl NodeGraphViewState {
 
     fn reset_transient_workspace_state(&mut self) {
         self.reset_graph_state();
+        // A move of the camera belongs to the workflow it started in.
+        self.canvas.stop_glide();
         self.template_dialog.close();
     }
 
@@ -1131,9 +1133,8 @@ impl NodeGraphViewState {
                         let strip = show_tools.then(|| self.view_tools(theme, right_drawer, active_overlay)).flatten();
                         self.canvas.tools_rect = strip.map(|strip| strip.rect());
                         if let Some(strip) = strip
-                            && let Some(command) = self.show_view_tools(ui, theme, strip, &project_snapshot)
-                            && !modal_open
-                            && !discard_open
+                            && let Some(command) =
+                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
                         {
                             canvas_events.push(command);
                         }
@@ -2661,13 +2662,15 @@ impl NodeGraphViewState {
 
     /// Draws the view commands in ComfyUI's order: zoom in, zoom out, fit, how the canvas moves and
     /// what it shows. The percentage stands between the two steps. The zoom belongs to the camera
-    /// alone: the strip reads it each frame and returns the same events as the keys do.
+    /// alone: the strip reads it each frame and returns the same events as the keys do. Nothing
+    /// acts while it is `blocked` by a dialog.
     fn show_view_tools(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         strip: ToolStrip,
         project: &Project,
+        blocked: bool,
     ) -> Option<CanvasEvent> {
         let camera = self.canvas.camera;
         let mut command = None;
@@ -2693,7 +2696,7 @@ impl NodeGraphViewState {
             } else {
                 (IconName::Move, ng::WHEEL_PAN)
             };
-            if tools.command(ui, icon, &wheel.to_string(), None).clicked() {
+            if tools.command(ui, icon, &wheel.to_string(), None).clicked() && !blocked {
                 self.view_state.wheel_zoom = !self.view_state.wheel_zoom;
                 self.view_state_dirty = true;
             }
@@ -2703,11 +2706,14 @@ impl NodeGraphViewState {
             } else {
                 (IconName::EyeOff, ng::FLOW_OFF)
             };
-            if tools.command(ui, icon, &flow.to_string(), reduced.as_deref()).clicked() {
+            if tools.command(ui, icon, &flow.to_string(), reduced.as_deref()).clicked() && !blocked {
                 self.view_state.animate_edges = !self.view_state.animate_edges;
                 self.view_state_dirty = true;
             }
         });
+        if blocked {
+            return None;
+        }
         if command == Some(CanvasEvent::FitView)
             && let Some(id) = self
                 .selected_node_id()
@@ -3303,8 +3309,10 @@ pub(crate) mod tests {
         view.canvas.camera.pan_x = -999.0;
         view.canvas.camera.pan_y = -888.0;
 
-        // Switch to Plan B (id=2) which has NO saved viewport yet.
+        // Switch to Plan B (id=2) which has NO saved viewport yet, while Fit View moves the camera.
+        view.canvas.glide_to(Camera { zoom: 0.5, pan_x: 10.0, pan_y: 20.0 });
         view.switch_plan(2, &projects);
+        assert!(!view.canvas.is_gliding(), "the move of the previous plan must not go on in Plan B");
         assert!(view.needs_initial_fit);
         assert_eq!(view.view_state.last_plan_id, 2);
         assert!(
