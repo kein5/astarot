@@ -652,8 +652,13 @@ impl Project {
     }
 
     pub fn languages(&self) -> String {
-        let from = self.own.tab(&self.tab).first().map_or("", |v| v.language.as_str());
-        let to = self.targets.tab(&self.tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
+        self.languages_of(&self.tab)
+    }
+
+    /// The languages of the language preset `tab`, whether or not it is the chosen one.
+    pub fn languages_of(&self, tab: &str) -> String {
+        let from = self.own.tab(tab).first().map_or("", |v| v.language.as_str());
+        let to = self.targets.tab(tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
         format!("{from} → {}", to.join(", "))
     }
 
