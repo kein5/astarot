@@ -135,6 +135,27 @@ impl Desk {
         assert!(!self.shows_changer());
     }
 
+    /// The language preset of the open workflow, as the field over the canvas shows it.
+    fn preset(&self) -> String {
+        let name = format!("{}: ", ng::workflow_preset::NAME);
+        let shown = self.stage.labels(Role::Button).into_iter().find_map(|l| l.strip_prefix(&name).map(str::to_owned));
+        shown.and_then(|l| l.split(' ').next().map(str::to_owned)).expect("the field of the preset")
+    }
+
+    fn open_presets(&mut self) {
+        self.press(&ng::workflow_preset::NAME.to_string());
+        self.stage.frames(20);
+    }
+
+    fn choose_preset(&mut self, tab: &str) {
+        self.open_presets();
+        let rows = self.stage.labels(Role::MenuItemCheckBox);
+        let row = rows.iter().find(|l| l.starts_with(&format!("{tab} "))).unwrap_or_else(|| panic!("no preset {tab}: {rows:?}"));
+        self.stage.click(Role::MenuItemCheckBox, row);
+        self.stage.frames(20);
+        assert_eq!(self.preset(), tab);
+    }
+
     fn can_undo(&self) -> bool {
         !self.stage.node(Role::Button, &ng::UNDO.to_string()).is_disabled()
     }
@@ -265,6 +286,37 @@ fn closing_the_app_asks_about_the_edits_and_ends_with_the_answer() {
         assert_eq!(desk.saved("Talk").revision, talk.revision + u64::from(saves));
         desk.end();
     }
+}
+
+// The control panel edits nothing, so the field over the canvas is the only place to change it.
+#[test]
+fn a_language_preset_chosen_for_the_workflow_is_an_edit_to_save_or_discard() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    let (talk, stream) = (desk.saved("Talk"), desk.saved("Stream"));
+    assert_eq!(talk.tab, "1");
+    desk.press("Talk");
+    desk.choose_preset("2");
+    desk.press("Stream");
+    assert!(desk.asks("Talk"), "{:?}", desk.stage.labels(Role::Dialog));
+    desk.stage.key(Key::Escape);
+    assert_eq!((desk.open(), desk.preset().as_str()), (talk.id, "2"));
+    desk.press("Stream");
+    desk.press(&ng::leave::discard::SWITCH.to_string());
+    assert_eq!((desk.open(), desk.saved("Talk")), (stream.id, talk.clone()));
+
+    // The question also comes up over the open menu, which goes.
+    desk.press("Talk");
+    assert_eq!(desk.preset(), "1");
+    desk.choose_preset("3");
+    desk.open_presets();
+    assert!(!desk.stage.app.close_requested(Window::MAIN));
+    desk.stage.frames(20);
+    assert!(desk.asks("Talk") && desk.stage.labels(Role::MenuItemCheckBox).is_empty());
+    desk.press(&ng::leave::save::QUIT.to_string());
+    assert!(desk.stage.quit);
+    assert_eq!((desk.saved("Talk").tab.as_str(), desk.saved("Talk").revision), ("3", talk.revision + 1));
+    desk.end();
 }
 
 #[test]
