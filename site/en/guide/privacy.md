@@ -1,8 +1,12 @@
 # Privacy
 
-The stable release is 0.9.0 (CPUI). The notes about WebView2, Talk AI and Wayland window sharing apply to 0.8.x only.
+The stable release is 0.9.0 (CPUI). The notes about WebView2 and Wayland window sharing apply to 0.8.x only. The notes about Talk AI apply to 0.8.x and the 0.10.0 beta.
 
-## Final text plugins (preview)
+> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
+
+## Final text plugins (beta)
+
+> **Beta** This feature was added in 0.10.0-beta.2. It is not in 0.9.0.
 
 Only run programs you trust. A plugin receives final text and runs with your permissions. It can read files and use the network. Registration copies the executable without running it.
 
@@ -54,8 +58,8 @@ Turning off usage reporting does not make every feature offline. Services you ch
 | LLM translation engines (OpenAI, Gemini, Groq, OpenRouter, PLaMo, OpenAI-compatible, LM Studio, Ollama) | The service or server you choose | The text to translate, plus up to five recent messages: what you said in chat or into the microphone, and what the speaker transcription heard from others. Each comes with the time it was said (hours and minutes). When the game audio's voices are told apart, the letters of the voices that spoke ("A", "B" and so on) come too, but not the names you gave them |
 | Checking translation and speech recognition engines | Services whose API key you saved | The API key and a request for the model list. At start only to the engines you have selected; to other engines when you select them. No conversation |
 | Cloud speech recognition (Groq Whisper, OpenAI Whisper, Deepgram, a custom Whisper server) | The service or server you choose | The audio of each utterance |
-| [Talk AI](../features/talk-ai) (OpenAI Realtime, Gemini Live, or your vLLM-Omni server). 0.8.x only: the new interface cannot start it yet | The service or server you choose (each start asks for consent) | Your microphone's voice until you end the conversation, the instructions you set, and — only after you start screen sharing and agree separately — pictures of the shared window, headset view or monitor |
-| [Talk AI proxy conversation](../features/talk-ai-proxy) (experimental). 0.8.x only | OpenAI or the OpenAI-compatible server you choose (each start asks for consent) | Your call names and situation note, and recent speech as text (the newest words from Listening and up to 12 earlier lines, including earlier proxy replies). Each line carries how many seconds ago it was said and, when speaker diarization is on, the speaker letter ("A", "B" and so on, without the names you gave them). No audio and nothing from your microphone is sent |
+| [Talk AI](../features/talk-ai) (OpenAI Realtime, Gemini Live, or your vLLM-Omni server). 0.8.x and the 0.10.0 beta only: 0.9.0 cannot start it | The service or server you choose (each start asks for consent) | Your microphone's voice until you end the conversation, the instructions you set, and — only after you start screen sharing and agree separately — pictures of the shared window, headset view or monitor |
+| [Talk AI proxy conversation](../features/talk-ai-proxy) (experimental). 0.8.x and the 0.10.0 beta only | OpenAI or the OpenAI-compatible server you choose (each start asks for consent) | Your call names and situation note, and recent speech as text (the newest words from Listening and up to 12 earlier lines, including earlier proxy replies). Each line carries how many seconds ago it was said and, when speaker diarization is on, the speaker letter ("A", "B" and so on, without the names you gave them). No audio and nothing from your microphone is sent |
 | Model downloads | Hugging Face | The download request |
 | In-app VOICEVOX runtime and voice pack downloads | GitHub (`github.com`, `release-assets.githubusercontent.com`) | The download request, after you agree to the terms |
 | Voice changer (RVC) runtime download | Hugging Face, NuGet (`api.nuget.org`, for ONNX Runtime) and PyPI (`files.pythonhosted.org`, for the libraries an NVIDIA GPU needs) | The download request |
@@ -72,7 +76,7 @@ On Windows, 0.8.x draws its window with a component from Microsoft (WebView2), w
 
 If you download "ONNX Runtime · DirectML", its license says DirectML may collect information about you and your use of it and send it to Microsoft.
 
-Local translation models, the bundled speech.cpp servers (speech, local speech recognition and realtime captions), in-app VOICEVOX (after its runtime and voices are downloaded), the voice changer (RVC) and chat reading run on your PC. The picture of a window you share for chat reading, and the `.vrm` file chosen for the Talk AI's avatar in 0.8.x, stay on your PC too.
+Local translation models, the bundled speech.cpp servers (speech, local speech recognition and realtime captions), in-app VOICEVOX (after its runtime and voices are downloaded), the voice changer (RVC) and chat reading run on your PC. The picture of a window you share for chat reading, and the `.vrm` file chosen for the Talk AI's avatar in 0.8.x and the 0.10.0 beta, stay on your PC too.
 
 You choose the speech recognition engine yourself the first time you turn transcription on. Audio is never sent to a service you did not choose, and the app does not switch to another engine on its own when a Local (speech.cpp) model is missing.
 
@@ -81,7 +85,7 @@ When you change the URL of an OpenAI-compatible endpoint or Custom Whisper, you 
 ## What is stored on your PC
 
 - The settings file (`config.json`), which holds the key for the OBS browser source and WebSocket and, with 0.8.x on Linux, what the desktop needs to share the same window again without its dialog. The new interface cannot share a window through that dialog yet.
-- API keys for translation, speech recognition and, in 0.8.x, the [Talk AI](../features/talk-ai) (OpenAI Realtime and Gemini Live, kept apart from the other keys), which are kept in the operating system's credential store instead of the settings file: Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet and others) on Linux. Up to 0.5.2 the keys were kept in `secrets.json` in the same folder as the settings file (on Windows, encrypted so that only the signed-in user can read them back); the first start after updating moves them to the credential store. A key that could not be moved stays in `secrets.json` and keeps working. On Linux, if no keyring is running or it is locked, a key you enter lasts only until the app closes.
+- API keys for translation, speech recognition and, in 0.8.x and the 0.10.0 beta, the [Talk AI](../features/talk-ai) (OpenAI Realtime and Gemini Live, kept apart from the other keys), which are kept in the operating system's credential store instead of the settings file: Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet and others) on Linux. Up to 0.5.2 the keys were kept in `secrets.json` in the same folder as the settings file (on Windows, encrypted so that only the signed-in user can read them back); the first start after updating moves them to the credential store. A key that could not be moved stays in `secrets.json` and keeps working. On Linux, if no keyring is running or it is locked, a key you enter lasts only until the app closes.
 - Logs, recording what the app did. Remove personal data and conversation text before posting them in a report.
 - Conversation logs, saved as text files only when "Auto save message logs" under Settings → "Advanced" is on.
 - The audio of saved phrases: copies of the WAV files you chose and the voices you recorded, in the `saved_phrases` folder beside the settings file. "Remove" under Settings → "Saved phrases" takes the audio off a phrase and tries to delete its file. If the file cannot be deleted, ASTAROT tries again the next time the audio of any phrase changes, and the file can stay even then.
