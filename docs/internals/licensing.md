@@ -827,6 +827,16 @@ On 2026-12-07, the decision of 2026-12-02 not to override `ws` changed. Remotion
 - 8.23.0 is MIT, the same as 8.21.0. It has no dependencies, and asks for the same optional `bufferutil` and `utf-8-validate` and the same Node.js.
 - The override goes once a Remotion release asks for `ws` 8.23.0 or later; `ws` then follows Remotion's updates again. A test fails when that happens (`tests/devtools/test_lockfile_exceptions.py`).
 
+## parse5 8.1.1 for the user guide (2026-12-22)
+
+osv.dev's record of GHSA-wp8c-jm64-5g84 (High) covers `parse5` from 7.0.0 up to, but not including, 8.1.1, which has the fix: two low surrogates in a row make the parser throw a `RangeError`. The record was last changed on 2026-12-21, and from that day the check of known vulnerabilities failed on main for the indirect `parse5` 7.3.0 in `site/package-lock.json`, the project that builds the user guide with Rspress. It is a development dependency, so the release packages and NOTICE do not change.
+
+- `parse5` 7.3.0 comes through `unhead` 2.1.19, which `@unhead/react` 2.1.19 asks for, and `@rspress/core` 2.1.6 asks for `@unhead/react` ^2.1.19. `unhead` 2.1.19 is the newest 2.x release and asks for `parse5` ^7.3.0, and no 7.x release has the fix. The newest `@rspress/core`, 2.2.0, asks for the same `@unhead/react`, so an update of Rspress does not bring the fix in.
+- `site/package.json` overrides `parse5` to 8.1.1 for `unhead`. The lock file already had `parse5` 8.1.1 and its `entities` 9.0.0 through `hast-util-raw` 9.2.1, so the override adds no package and raises no version. `parse5` 7.3.0 (MIT) and its `entities` 6.0.1 (BSD-2-Clause) leave the lock file.
+- 8.1.1 is the first release with the fix. It came out on 2026-11-07, so it was public for 45 days on 2026-12-22 ([development guide](../development.md)).
+- `parse5` 8.1.1 has no CommonJS build. `unhead` 2.1.19 loads `parse5` as an ES module and uses `parse`, `defaultTreeAdapter` and `html`, which 8.1.1 exports as 7.3.0 did. The build of the guide reads each of its 69 pages once with `parse5` through `unhead`. Built with and without the override, the 69 HTML pages are the same, apart from the name of the one script file that changes on every build.
+- The override goes once `unhead` asks only for `parse5` releases with the fix, or no longer asks for `parse5`. A test fails when that happens (`tests/devtools/test_lockfile_exceptions.py`).
+
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
 The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
@@ -1797,6 +1807,16 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - 8.23.0は直った最初の版。2026-11-12に出ていて、2026-12-07の時点で公開から25日たっている（[開発の手引き](../development.md)）。8.23.1は2026-11-27に出ていて、公開から14日たっていなかった。
 - 8.23.0は8.21.0と同じMIT。依存はなく、任意の`bufferutil`と`utf-8-validate`、求めるNode.jsも同じ。
 - Remotionの版が`ws` 8.23.0以上を求めるようになったら、このoverrideを外し、`ws`をRemotionの更新に任せる形に戻す。そうなると試験が失敗して知らせる（`tests/devtools/test_lockfile_exceptions.py`）。
+
+## 利用者ガイドのparse5 8.1.1（2026-12-22）
+
+osv.devのGHSA-wp8c-jm64-5g84（High）の記録は、`parse5`の7.0.0から、直った8.1.1の前までを対象にしている。下位サロゲートが2つ続くと、パーサーが`RangeError`を投げる、というもの。記録は2026-12-21に更新され、その日から、既知の脆弱性の検査が、`site/package-lock.json`の間接の依存の`parse5` 7.3.0でmainで落ちるようになった。`site`は利用者ガイドをRspressで作るプロジェクトで、`parse5`は開発の依存なので、配布物とNOTICEは変わらない。
+
+- `parse5` 7.3.0は`unhead` 2.1.19から入っている。`unhead`は`@unhead/react` 2.1.19が求め、`@rspress/core` 2.1.6は`@unhead/react` ^2.1.19を求める。`unhead` 2.1.19は2.xでいちばん新しい版で、`parse5` ^7.3.0を求める。7.xに直った版はない。いちばん新しい`@rspress/core` 2.2.0も同じ`@unhead/react`を求めるので、Rspressを上げても直らない。
+- `site/package.json`の`overrides`で、`unhead`の`parse5`を8.1.1にした。lockファイルには、`hast-util-raw` 9.2.1から`parse5` 8.1.1とその`entities` 9.0.0がもう入っていたので、overrideで新しく入るパッケージも、版が上がるパッケージもない。`parse5` 7.3.0（MIT）とその`entities` 6.0.1（BSD-2-Clause）がlockファイルから消える。
+- 8.1.1は直った最初の版。2026-11-07に出ていて、2026-12-22の時点で公開から45日たっている（[開発の手引き](../development.md)）。
+- `parse5` 8.1.1にはCommonJSのビルドがない。`unhead` 2.1.19は`parse5`をESモジュールとして読み、`parse`、`defaultTreeAdapter`、`html`を使う。8.1.1は7.3.0と同じくこの3つを公開している。ガイドのビルドは、69のページを1度ずつ、`unhead`を通して`parse5`で読む。overrideの前と後でビルドして比べると、69のHTMLのページは、ビルドのたびに名前が変わるスクリプト1つの名前を除いて同じだった。
+- `unhead`が直った`parse5`だけを求めるようになるか、`parse5`を求めなくなったら、このoverrideを外す。そうなると試験が失敗して知らせる（`tests/devtools/test_lockfile_exceptions.py`）。
 
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
