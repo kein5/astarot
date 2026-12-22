@@ -11,7 +11,7 @@
 # compare.py runs with these too (it used the Python backend's pins from uv.lock until the
 # backend went in 0.6.0).
 torch==2.15.0+cpu
-transformers==5.22.1
+transformers==5.25.0
 onnx==1.23.2
 onnxscript==0.7.2
 onnxruntime==1.32.0
