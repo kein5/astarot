@@ -2159,13 +2159,8 @@ impl App for SettingsApp {
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
-        let mut way_out_clicked = false;
         let mut lead = |ui: &mut Ui<'_>| {
             render_settings_lead(ui, &theme, &page_heading, current_page, waits_for_restart);
-        };
-        let mut way_out = |ui: &mut Ui<'_>| {
-            let button = ui.button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH)).icon(cpui::IconName::ArrowLeft).small();
-            way_out_clicked |= button.clicked();
         };
         let mut notices = |ui: &mut Ui<'_>| {
             render_settings_notices(ui, &theme, current_page, waits_for_restart, &voice_state, &mut stop_announced);
@@ -2207,7 +2202,7 @@ impl App for SettingsApp {
                             segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
-                        let parts = FrameParts { lead: &mut lead, way_out: &mut way_out, actions: &mut |_| {}, notices: &mut notices };
+                        let parts = FrameParts { lead: &mut lead, actions: &mut |_| {}, notices: &mut notices };
                         frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                         self.render_settings_body(
                             ui,
@@ -2263,7 +2258,7 @@ impl App for SettingsApp {
                                 segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
-                            let parts = FrameParts { lead: &mut lead, way_out: &mut way_out, actions: &mut actions, notices: &mut notices };
+                            let parts = FrameParts { lead: &mut lead, actions: &mut actions, notices: &mut notices };
                             frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                             self.render_settings_body(
                                 ui,
@@ -2357,7 +2352,7 @@ impl App for SettingsApp {
         self.title_bar = title_bar;
         self.frame = frame;
         self.stop_announced = stop_announced;
-        if open_graph_clicked || way_out_clicked {
+        if open_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
         }

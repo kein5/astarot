@@ -162,8 +162,6 @@ pub struct FrameLayout {
 pub struct FrameParts<'a> {
     /// Above the search: the heading of the settings.
     pub lead: &'a mut dyn FnMut(&mut Ui<'_>),
-    /// The way out of the settings, at the end of the frame's top row.
-    pub way_out: &'a mut dyn FnMut(&mut Ui<'_>),
     /// At the end of the row with the page's name.
     pub actions: &'a mut dyn FnMut(&mut Ui<'_>),
     /// Under that row: what holds for the page as a whole, such as a change that waits for a restart.
@@ -360,7 +358,7 @@ impl SettingsFrame {
         cx: &FrameContext<'_>,
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
-        let parts = FrameParts { lead: &mut |_| {}, way_out: &mut |_| {}, actions: &mut |_| {}, notices: &mut |_| {} };
+        let parts = FrameParts { lead: &mut |_| {}, actions: &mut |_| {}, notices: &mut |_| {} };
         self.show_with(ui, cx, parts, content);
     }
 
@@ -372,7 +370,7 @@ impl SettingsFrame {
         parts: FrameParts<'_>,
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
-        let FrameParts { lead, way_out, actions, notices } = parts;
+        let FrameParts { lead, actions, notices } = parts;
         let theme = cx.theme;
         self.set_absent_sections(cx.absent_sections);
         let mut usage = Usage::read(cx.config);
@@ -421,10 +419,7 @@ impl SettingsFrame {
         let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
             if narrow {
                 ui.column().w_fill().px(inset).pt(inset).gap(gap).children(|ui| {
-                    ui.row().w_fill().gap(gap).items_center().children(|ui| {
-                        lead(ui);
-                        way_out(ui);
-                    });
+                    lead(ui);
                     ui.row().w_fill().gap(gap).items_center().children(|ui| {
                         self.menu_button(ui, cx);
                         (layout.search, results) = self.search_field(ui, cx, &usage);
@@ -443,11 +438,7 @@ impl SettingsFrame {
                     layout.menu = self.menu(ui, cx, &usage);
                 });
                 ui.column().w(1.0).h_fill().bg(theme.palette.border).children(|_| {});
-                let mut actions = |ui: &mut Ui<'_>| {
-                    actions(ui);
-                    way_out(ui);
-                };
-                (layout.page, _) = self.page_area(ui, cx, &usage, &mut actions, notices, content);
+                (layout.page, _) = self.page_area(ui, cx, &usage, actions, notices, content);
             });
         });
         layout.pane = pane.rect();

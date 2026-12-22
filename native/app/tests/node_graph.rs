@@ -202,6 +202,20 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     click_at(ctx, target, app, cx, cy);
 }
 
+/// The name of the open workflow's row in the sidebar, the way from the resources and the settings
+/// back to the graph.
+fn open_workflow_row(ctx: &Context) -> String {
+    let selected = ng::sidebar::SELECTED.to_string();
+    let tree = ctx.accessibility();
+    let row = tree.nodes.iter().find_map(|(_, n)| n.label().filter(|l| n.role() == Role::Button && l.contains(" / ") && l.contains(&selected)));
+    row.expect("the open workflow's row").to_owned()
+}
+
+fn click_open_workflow(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    let row = open_workflow_row(ctx);
+    click_access_node(ctx, target, app, &row);
+}
+
 fn port_screen_pos(app: &SettingsApp, project: &Project, node_id: &str, dir: PortDirection, port_id: &str) -> (f32, f32) {
     let node = project
         .graph
@@ -1251,14 +1265,14 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     let resources = ctx.accessibility();
     assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
     assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
+    click_open_workflow(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
 
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
-    assert!(app.is_graph_workspace(), "Route graph button returns cleanly to graph workspace");
+    click_open_workflow(&mut ctx, &mut target, &mut app);
+    assert!(app.is_graph_workspace(), "the open workflow's row leads back to the graph");
     assert_eq!(app.node_graph().current_plan_id(), 0);
 
     run.shutdown();
@@ -2340,24 +2354,20 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         );
         ctx.input.push_key(Key::Enter);
         step_frames(&mut ctx, &mut target, &mut app, 4);
-        assert!(
-            ctx.accessibility()
-                .nodes
-                .iter()
-                .any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string()))
-        );
+        // Neither screen has a button back to the graph: the rail's list leads there from both,
+        // and Escape from the resources.
+        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string())));
         if key == ng::COMMON_SETTINGS {
-            click_access_node(
-                &mut ctx,
-                &mut target,
-                &mut app,
-                &ng::BACK_TO_GRAPH.to_string(),
-            );
+            assert_eq!(focused_label(&ctx), label);
+            click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::WORKFLOWS.to_string());
+            click_open_workflow(&mut ctx, &mut target, &mut app);
+            assert!(app.is_graph_workspace());
+            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
         } else {
             ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert_eq!(focused_label(&ctx), label);
         }
-        step_frames(&mut ctx, &mut target, &mut app, 4);
-        assert_eq!(focused_label(&ctx), label);
     }
     // Save belongs to a draft, so check its label and target there.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::DUPLICATE_PLAN.to_string());
@@ -3125,7 +3135,6 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"resource-links.png");
     let restore = ng::sidebar::SHOW_SETUP.to_string();
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
-    click_access_node(&mut ctx, &mut target, &mut app, &ng::BACK_TO_GRAPH.to_string());
     click_access_node(&mut ctx, &mut target, &mut app, &ng::COMMON_SETTINGS.to_string());
     let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
         (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
@@ -3319,6 +3328,117 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
         assert!(described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
     }
     run.shutdown();
+}
+
+/// How wide and high what is drawn in `area` is, apart from the ground, which its corner shows.
+fn drawn_size(target: &Offscreen, area: cpui::accesskit::Rect) -> (i32, i32) {
+    let shot = target.snapshot();
+    let pixel = |x: i32, y: i32| shot.pixels[y as usize * shot.width as usize + x as usize];
+    let (left, right, top, bottom) = (area.x0.ceil() as i32, area.x1 as i32, area.y0.ceil() as i32, area.y1 as i32);
+    let ground = pixel(left + 1, top + 1);
+    let inked = |x: i32, y: i32| pixel(x, y) != ground;
+    let columns: Vec<_> = (left..right).filter(|&x| (top..bottom).any(|y| inked(x, y))).collect();
+    let rows: Vec<_> = (top..bottom).filter(|&y| (left..right).any(|x| inked(x, y))).collect();
+    let span = |marks: &[i32]| marks.first().zip(marks.last()).map_or(0, |(first, last)| last - first + 1);
+    (span(&columns), span(&rows))
+}
+
+/// [`drawn_size`] of `icon` in a box with this side.
+fn icon_size(icon: cpui::IconName, side: f32) -> (i32, i32) {
+    struct Icon(cpui::IconName, f32);
+    impl App for Icon {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let (icon, side) = (self.0, self.1);
+            ui.canvas(48., 48.).paint(|p| {
+                let at = (48. - side) / 2.;
+                p.icon(icon, cpui::Rect::new(at, at, side, side), p.theme().foreground);
+            });
+        }
+    }
+    let mut target = Offscreen::new(48., 48., 1.).unwrap();
+    let _ = Context::new(SegalTheme::dark_studio().to_cpui_theme()).frame(&mut target, &mut Icon(icon, side));
+    drawn_size(&target, cpui::accesskit::Rect::new(0., 0., 48., 48.))
+}
+
+#[test]
+fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
+    use cpui::IconName;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let check = |target: &Offscreen, ctx: &Context, key: astarot_i18n::Key, icon: IconName, side: f32, at: &str| {
+        let name = key.to_string();
+        let tree = ctx.accessibility();
+        let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&name)).then(|| n.bounds()).flatten());
+        let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
+        // At a large scale the rail's list button reaches past the rail. Look at its middle.
+        let (x, y) = ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.);
+        let (w, h) = (r.width().min(48.) / 2., r.height().min(48.) / 2.);
+        let (drawn, wanted) = (drawn_size(target, cpui::accesskit::Rect::new(x - w, y - h, x + w, y + h)), icon_size(icon, side));
+        // The place of an icon in its button may round either edge.
+        let close = (drawn.0 - wanted.0).abs() <= 1 && (drawn.1 - wanted.1).abs() <= 1;
+        assert!(close, "{at}: {name} is {drawn:?}, not {wanted:?}");
+    };
+    for (percent, side) in [(100, 20.), (150, 24.), (200, 24.)] {
+        // Without a workflow of the user's own, so that the setup card is there.
+        let run = TestRealtime::isolated(false, |_| {});
+        run.realtime.config().write(astarot_core::config::keys::UI_SCALING, percent).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(1280., 900., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 8);
+        if app.first_run_mut().is_open() {
+            ctx.input.push_key(Key::Escape);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+        }
+        let both = [
+            (ng::stage2::NEW_WORKFLOW, IconName::Plus),
+            (ng::sidebar::CHECKLIST, IconName::List),
+            (ng::sidebar::CLOSE_SETUP, IconName::ChevronDown),
+            (ng::sidebar::RESOURCES, IconName::Layers),
+            (ng::COMMON_SETTINGS, IconName::Settings),
+            (ng::NOTIFICATIONS, IconName::Bell),
+            (voice_ui::MUTE_ROW, IconName::VolumeHigh),
+            // Nothing but the square: a ground of its own would be as large as the button.
+            (flow_text::STOP_ALL, IconName::Stop),
+        ];
+        // Keep the keyboard's ring off the button that folds the sidebar.
+        click_at(&mut ctx, &mut target, &mut app, 700., 700.);
+        for (key, icon) in both.into_iter().chain([(ng::sidebar::COLLAPSE, IconName::Sidebar)]) {
+            check(&target, &ctx, key, icon, side, &format!("{percent}% open"));
+        }
+        click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::COLLAPSE.to_string());
+        click_at(&mut ctx, &mut target, &mut app, 700., 700.);
+        ctx.input.pointer = None;
+        step_frames(&mut ctx, &mut target, &mut app, 12);
+        for (key, icon) in both.into_iter().chain([(ng::sidebar::EXPAND, IconName::Sidebar), (ng::sidebar::WORKFLOWS, IconName::List)]) {
+            check(&target, &ctx, key, icon, side, &format!("{percent}% folded"));
+        }
+
+        // While something is heard, the outputs stand in the bar as well.
+        for width in [1280., 860., 600., 400.] {
+            let mut host = sidebar_host(&run);
+            host.theme = host.theme.with_ui_scaling(percent);
+            host.width = width;
+            host.audience.active_routes = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER].map(|route| route.to_string()).to_vec();
+            let mut ctx = Context::new(host.theme.to_cpui_theme());
+            let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut host);
+            }
+            save_offscreen_png(&target, &format!("bar-{width}-{percent}.png"));
+            let side = if width < 500. { 20. } else { side };
+            let at = format!("{percent}% {width} px");
+            for (key, icon) in [(ng::sidebar::AUDIENCE, IconName::ChevronUp), (ng::NOTIFICATIONS, IconName::Bell), (flow_text::STOP_ALL, IconName::Stop)] {
+                check(&target, &ctx, key, icon, side, &at);
+            }
+            let tree = ctx.accessibility();
+            for route in &host.audience.active_routes {
+                let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Status && n.label() == Some(route)).then(|| n.bounds()).flatten()).expect("an output");
+                assert_eq!((bounds.width(), bounds.height()), (side.into(), side.into()), "{at}: {route}");
+            }
+        }
+        run.shutdown();
+    }
 }
 
 #[test]
@@ -4307,7 +4427,6 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
     step_frames(&mut ctx, &mut target, &mut app, 4);
     let resources = ng::sidebar::RESOURCES.to_string();
     let link = ng::sidebar::RESOURCE_SETTINGS.to_string();
-    let back = ng::BACK_TO_GRAPH.to_string();
     for keyboard in [false, true] {
         click_access_node(&mut ctx, &mut target, &mut app, &resources);
         let tree = ctx.accessibility();
@@ -4334,7 +4453,9 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
             assert_eq!(app.settings_frame().page().id(), "resources");
             save_offscreen_png(&target, "resources-settings.png");
         }
-        activate(&mut ctx, &mut target, &mut app, &back);
+        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string())));
+        let row = open_workflow_row(&ctx);
+        activate(&mut ctx, &mut target, &mut app, &row);
         assert!(app.is_graph_workspace());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
         save_offscreen_png(&target, "resources-return.png");

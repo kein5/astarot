@@ -28,7 +28,8 @@ enum Prompt {
 }
 const DIALOG: &str = "sidebar-confirm";
 
-use card_frame::{CardIconGlyph, draw_kind_icon};
+use card_frame::{CardIconGlyph, draw_kind_icon, draw_kind_icon_zoomed};
+use crate::drawn_button::drawn_button;
 use crate::io_flow::{MemoryLine, format_bytes};
 use segal_cpui::setting_surface::setting_group;
 use cpui::accesskit::Role;
@@ -124,6 +125,42 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
 /// The side of the button that folds the sidebar, in both widths.
 fn fold_size(theme: &cpui::Theme) -> f32 {
     theme.control_height_sm.clamp(32., 48.)
+}
+
+/// The side of every icon in the sidebar and in the bottom bar.
+const ICON_SIDE: f32 = 20.;
+
+/// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
+/// bar grows with the UI, and never goes below its own size.
+fn icon_side(theme: &SegalTheme) -> f32 {
+    (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 24.)
+}
+
+/// [`icon_side`] in the bottom bar of a window `width` wide. A narrow window has room for four
+/// outputs beside the buttons only at the icons' own size.
+fn bar_icon_side(theme: &SegalTheme, width: f32) -> f32 {
+    if width < 500. { ICON_SIDE } else { icon_side(theme) }
+}
+
+/// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
+/// larger than its words would be.
+fn icon_buttons(base: cpui::Theme, side: f32) -> cpui::Theme {
+    let size = side - 2.;
+    cpui::Theme { font_size: size, font_size_sm: size, ..base }
+}
+
+/// Paints `words` with `icon` before or after them, [`icon_side`] large, in the middle of a small
+/// button. CPUI's own button ties the icon's size to that of the words.
+fn icon_and_words(p: &mut cpui::Painter<'_>, theme: &SegalTheme, icon: IconName, icon_first: bool, words: &str) {
+    let (w, h) = p.size();
+    let (size, gap, color) = (p.theme().font_size_sm, 0.75 * p.theme().spacing, p.theme().foreground);
+    let side = icon_side(theme);
+    let font = cpui::Font::ui(size);
+    let length = p.measure(font, words);
+    let left = ((w - length - gap - side) / 2.).max(0.);
+    let (icon_x, words_x) = if icon_first { (left, left + side + gap) } else { (left + length + gap, left) };
+    p.icon(icon, cpui::Rect::new(icon_x.round(), ((h - side) / 2.).round(), side, side), color);
+    p.text(font, (words_x.round(), ((h - size * 1.35) / 2.).round()), words, color);
 }
 
 /// Marks the button of the screen that is open.
@@ -227,9 +264,8 @@ impl NodeGraphViewState {
                 // Both widths share a hit target. Keep it outside scrolling content.
                 if !short && cx.width >= COMPACT_BREAKPOINT {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
-                    let mut controls = ui.theme();
+                    let mut controls = icon_buttons(ui.theme(), icon_side(t));
                     controls.control_height_sm = fold_size(&controls);
-                    controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
                         ui.row().w_fill().px(if compact { inset - RAIL_INSET } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
@@ -289,7 +325,7 @@ impl NodeGraphViewState {
                     let mut navigation = navigation;
                     navigation(ui);
                 }
-                self.page_buttons(ui, compact, inset, blocked, actions);
+                self.page_buttons(ui, t, compact, inset, blocked, actions);
                 if let Some(id) = cx.audience.recording_files {
                     let label = flow_text::FILE_STOP.to_string();
                     let mut controls = ui.theme();
@@ -299,18 +335,15 @@ impl NodeGraphViewState {
                         controls.spacing = 2.;
                     }
                     let stop_files = ui.with_theme(controls, |ui| {
-                        ui.button(if compact {
-                            words::STOP.to_string()
-                        } else {
-                            label.clone()
-                        })
-                        .when(compact, |b| b.icon(IconName::File))
-                        .aria_label(&label)
-                        .tooltip(&label)
-                        .small()
-                        .ghost()
-                        .w_fill()
-                        .clicked()
+                        let shown = if compact { words::STOP.to_string() } else { label.clone() };
+                        let button = |ui: &mut Ui<'_>| {
+                            ui.button(&shown).aria_label(&label).tooltip(&label).small().ghost().w_fill().response()
+                        };
+                        if !compact {
+                            return button(ui).clicked();
+                        }
+                        let size = (cpui::Sizing::FILL, controls.control_height_sm);
+                        drawn_button(ui, t, size, |p| icon_and_words(p, t, IconName::File, true, &shown), button).clicked()
                     });
                     if stop_files && !blocked {
                         actions.push(NodeGraphAction::StopFiles(id));
@@ -349,7 +382,7 @@ impl NodeGraphViewState {
         } else {
             IconName::VolumeHigh
         };
-        let mut colors = ui.theme();
+        let mut colors = icon_buttons(ui.theme(), bar_icon_side(cx.theme, cx.width));
         if muted || uncertain {
             colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
             colors.foreground = cx.theme.palette.state_warning;
@@ -397,6 +430,7 @@ impl NodeGraphViewState {
         let tight_gap = t.spacing.xsmall.min(if narrow { 2. } else { 4. });
         let gap = t.spacing.small.min(8.);
         bar.spacing = tight_gap;
+        let icons = icon_buttons(bar, bar_icon_side(t, cx.width));
         ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
@@ -447,18 +481,18 @@ impl NodeGraphViewState {
                     ui.row().w_fill().items_center().gap(if cx.width > 960. { gap } else { tight_gap }).children(|ui| {
                         if !self.sidebar.offline && cx.audience.any_live() {
                             let detail = cx.audience.description();
-                            if ui
-                                .button("")
-                                .icon(IconName::ChevronUp)
-                                .icon_only()
-                                .small()
-                                .ghost()
-                                .aria_label(tr!(words::AUDIENCE))
-                                .aria_description(&detail)
-                                .tooltip(&detail)
-                                .clicked()
-                                && !blocked
-                            {
+                            let audience = ui.with_theme(icons, |ui| {
+                                ui.button("")
+                                    .icon(IconName::ChevronUp)
+                                    .icon_only()
+                                    .small()
+                                    .ghost()
+                                    .aria_label(tr!(words::AUDIENCE))
+                                    .aria_description(&detail)
+                                    .tooltip(&detail)
+                                    .clicked()
+                            });
+                            if audience && !blocked {
                                 self.sidebar.page = Page::Audience;
                                 open = true;
                             }
@@ -467,7 +501,9 @@ impl NodeGraphViewState {
                     });
                     self.sidebar.notice_rect = None;
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
-                    let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
+                    let bell = ui.with_theme(icons, |ui| {
+                        segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open)
+                    });
                     if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }
                     if bell.clicked() && !blocked { self.sidebar.notifications_open = !self.sidebar.notifications_open; self.sidebar.notice_query.clear(); }
                     if self.sidebar.notifications_open && !blocked {
@@ -544,15 +580,13 @@ impl NodeGraphViewState {
                     if graph {
                         Self::output_mute(ui, cx, blocked, actions);
                     }
-                    let mut danger = danger_theme(&ui.theme(), t);
-                    danger.control_height = 44.;
-                    danger.font_size = 22.;
-                    danger = danger.with_accent(t.palette.state_failed);
+                    // A red square alone, with the ground of the other buttons under the pointer.
+                    let danger = cpui::Theme { muted: icons.muted, ..danger_theme(&icons, t) };
                     let scope = ng::STOP_SCOPE.to_string();
                     let tip = format!("{}\n{scope}", flow_text::STOP_ALL);
                     let stop = ui.with_theme(danger, |ui| {
                         ui.button("")
-                            .primary()
+                            .ghost()
                             .icon(IconName::Stop)
                             .icon_only()
                             .w(44.)
@@ -578,15 +612,15 @@ impl NodeGraphViewState {
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
+        theme: &SegalTheme,
         compact: bool,
         inset: f32,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let mut controls = ui.theme();
-        let fold = fold_size(&controls);
+        let fold = fold_size(&ui.theme());
+        let mut controls = icon_buttons(ui.theme(), icon_side(theme));
         controls.control_height_sm = 32.;
-        controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
             // One above the other in the fold button's column, with the list open as in the
             // rail: folding the sidebar moves neither. The button that stops a file recording,
@@ -655,17 +689,18 @@ impl NodeGraphViewState {
             && self.missing_draft_ids(cx.projects).is_empty()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
-        let add = ui
-            .button("")
-            .icon(IconName::Plus)
-            .icon_only()
-            .small()
-            .ghost()
-            .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
-            .aria_description(&hint)
-            .tooltip(&hint)
-            .disabled(cx.projects.busy)
-            .response();
+        let add = ui.with_theme(icon_buttons(ui.theme(), icon_side(cx.theme)), |ui| {
+            ui.button("")
+                .icon(IconName::Plus)
+                .icon_only()
+                .small()
+                .ghost()
+                .aria_label(tr!(ng::stage2::NEW_WORKFLOW))
+                .aria_description(&hint)
+                .tooltip(&hint)
+                .disabled(cx.projects.busy)
+                .response()
+        });
         if self.sidebar.return_plus && !blocked {
             ui.focus(&add);
             self.sidebar.return_plus = false;
@@ -810,22 +845,26 @@ impl NodeGraphViewState {
         self.sidebar.rows.0.context_actions();
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
-        let event = self.sidebar.rows.0.show_with_details(
-            ui,
-            t,
-            &items,
-            Some(self.current_plan_id),
-            compact,
-            ItemLabels {
-                open: &words::WORKFLOWS.to_string(),
-                selected: &words::SELECTED.to_string(),
-                pending: &words::PENDING.to_string(),
-                menu: &ng::ROW_ACTIONS.to_string(),
-                reorder: &words::REORDER.to_string(),
-                moving: &words::MOVING.to_string(),
-            },
-            |index| data[index].3,
-        );
+        // The rail has one button in the list's place, which shows an icon.
+        let base = ui.theme();
+        let event = ui.with_theme(if compact { icon_buttons(base, icon_side(t)) } else { base }, |ui| {
+            self.sidebar.rows.0.show_with_details(
+                ui,
+                t,
+                &items,
+                Some(self.current_plan_id),
+                compact,
+                ItemLabels {
+                    open: &words::WORKFLOWS.to_string(),
+                    selected: &words::SELECTED.to_string(),
+                    pending: &words::PENDING.to_string(),
+                    menu: &ng::ROW_ACTIONS.to_string(),
+                    reorder: &words::REORDER.to_string(),
+                    moving: &words::MOVING.to_string(),
+                },
+                |index| data[index].3,
+            )
+        });
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
@@ -852,6 +891,7 @@ impl NodeGraphViewState {
 
     fn route_icons(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
         let text_size = ui.theme().font_size_sm;
+        let side = bar_icon_side(cx.theme, cx.width);
         let a = cx.audience;
         let tone = if a.has_external_audience {
             cx.theme.palette.state_warning
@@ -891,12 +931,11 @@ impl NodeGraphViewState {
                     .text_size(text_size)
                     .text_color(tone);
             } else {
-                let size = if cx.width < 500. { 20. } else if cx.width < 640. { 22. } else { 28. };
                 let icon = ui
-                    .canvas(size, size)
+                    .canvas(side, side)
                     .aria_label(route)
                     .aria_role(Role::Status)
-                    .paint(move |p| draw_kind_icon(p, glyph, (size / 2., size / 2.), tone));
+                    .paint(move |p| draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), side / ICON_SIDE, tone));
                 ui.tooltip(&icon, route);
             }
         }
@@ -912,8 +951,8 @@ impl NodeGraphViewState {
             };
             if cx.width < 500. && (a.recording_phrase || a.recording_files.is_some()) {
                 let glyph = if a.recording_phrase { CardIconGlyph::Mic } else { CardIconGlyph::SubtitleFile };
-                let icon = ui.canvas(20., 20.).aria_role(Role::Status).aria_label(label.to_string())
-                    .paint(move |p| draw_kind_icon(p, glyph, (10., 10.), tone));
+                let icon = ui.canvas(side, side).aria_role(Role::Status).aria_label(label.to_string())
+                    .paint(move |p| draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), side / ICON_SIDE, tone));
                 ui.tooltip(&icon, &label.to_string());
             } else {
                 ui.text(label.to_string()).aria_label(label.to_string()).tooltip(label.to_string()).text_size(text_size);
@@ -950,7 +989,9 @@ impl NodeGraphViewState {
             let resources = self.sidebar.page == Page::Resources;
             let mut back = false;
             column(ui, false, &mut |ui| {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                // As high as the row with a page's name in the settings, which has a button.
+                let height = ui.theme().control_height_sm;
+                ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center().children(|ui| {
                     if resources {
                         ui.heading(words::RESOURCES.to_string())
                             .w_fill()
@@ -958,7 +999,10 @@ impl NodeGraphViewState {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.palette.text);
                     }
-                    back = ui.button(ng::BACK_TO_GRAPH.to_string()).icon(IconName::ArrowLeft).small().clicked();
+                    // The rows of the sidebar lead from the resources back to the graph.
+                    if !resources {
+                        back = ui.button(ng::BACK_TO_GRAPH.to_string()).icon(IconName::ArrowLeft).small().clicked();
+                    }
                 });
             });
             if !blocked && (back || ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
@@ -1101,7 +1145,7 @@ fn node_link(ui: &mut Ui<'_>, theme: &SegalTheme, node: &search::NodeMeta) -> cp
         }
         painter.icon(IconName::ChevronRight, cpui::Rect::new(w - side - 4. * scale, (h - side) * 0.5, side, side), p.description_text);
     };
-    crate::drawn_button::drawn_button(ui, theme, (cpui::Sizing::FILL, height), face, |ui| {
+    drawn_button(ui, theme, (cpui::Sizing::FILL, height), face, |ui| {
         ui.button(&label).ghost().w_fill().aria_label(&label).response()
     })
 }
@@ -1774,10 +1818,9 @@ impl NodeGraphViewState {
         );
         let hint = format!("{title}\n{detail}");
         let mut tools = segal_cpui::IconTools::default();
-        let mut style = ui.theme();
+        let mut style = icon_buttons(ui.theme(), icon_side(theme));
         if compact {
             style.control_height_sm = 32.;
-            style.font_size_sm = 16.;
         }
         ui.with_theme(style, |ui| {
         if compact {
@@ -1814,8 +1857,20 @@ impl NodeGraphViewState {
             link.control_height_sm = link.control_height_sm.min(36.);
             link.font_size_sm = link.font_size_sm.min(18.);
             ui.with_theme(link, |ui| {
-                if ui.button(&label).small().ghost().icon_end(IconName::ChevronRight)
-                    .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
+                let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
+                // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
+                let width = (words + icon_side(theme) + 3.25 * link.spacing).ceil();
+                let open = drawn_button(
+                    ui,
+                    theme,
+                    (width.into(), link.control_height_sm),
+                    |p| icon_and_words(p, theme, IconName::ChevronRight, false, &label),
+                    |ui| {
+                        ui.button("").small().ghost().w_fill()
+                            .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).response()
+                    },
+                );
+                if open.clicked() && !blocked {
                     actions.push(target);
                 }
             });
