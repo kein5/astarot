@@ -27,16 +27,6 @@
 [[group]]
 class = "legacy"
 endpoints = [
-    "/run/feed_watchdog",
-]
-reason = "The browser UI told the core that it was alive. The CPUI app runs in the core's process, without the watchdog"
-reason_ja = "ブラウザー版のUIが、動いていることを中核に知らせていた。CPUIは中核と同じプロセスで動き、watchdogを使わない"
-basis = "[Sequences](../sequences.md)"
-basis_ja = "[シーケンス](../sequences.md)"
-
-[[group]]
-class = "legacy"
-endpoints = [
     "/get/data/available_releases",
     "/run/update_software",
     "/run/update_cuda_software",

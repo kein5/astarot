@@ -744,10 +744,6 @@ groups! {
         release_channels: Vec<String> = SELECTABLE_RELEASE_CHANNEL_LIST,
         max_mic_threshold: i64 = MAX_MIC_THRESHOLD,
         max_speaker_threshold: i64 = MAX_SPEAKER_THRESHOLD,
-        /// In seconds.
-        watchdog_timeout: i64 = WATCHDOG_TIMEOUT,
-        /// In seconds.
-        watchdog_interval: i64 = WATCHDOG_INTERVAL,
         tabs: Vec<String> = SELECTABLE_TAB_NO_LIST,
         target_language_slots: Vec<String> = SELECTED_TAB_TARGET_LANGUAGES_NO_LIST,
         weight_types: Vec<String> = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST,

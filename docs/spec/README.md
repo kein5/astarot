@@ -11,7 +11,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | Document | Contents | Kind | How it is made |
 |---|---|---|---|
 | [Overview](overview.md) | Components, relations with outside systems, screens and pages | Explanation | Hand-written |
-| [IPC protocol](ipc-protocol.md) | The form of messages between the UI and the backend (the Rust core from 0.5.0, the Python sidecar up to 0.4), status codes, startup, locks, monitoring | Rules | Hand-written |
+| [IPC protocol](ipc-protocol.md) | The form of messages between the UI and the backend (the Rust core from 0.5.0, the Python sidecar up to 0.4), status codes, startup, locks, shutdown | Rules | Hand-written |
 | [Cross-cutting behavior](cross-cutting.md) | Errors, saving, consent, secrets, internationalization, stop and mute, handling during initialization | Rules | Hand-written |
 | [Error convention](error-convention.md) | How the Rust crates represent a failure: the stable codes and their table, each crate's own codes, the causes for the diagnostic log | Rules | Hand-written |
 | [Data formats and storage](data-and-persistence.md) | The main data formats, `config.json`, log and model files, environment variables | Reference | Hand-written |
@@ -105,7 +105,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 | 文書 | 書いてあること | 種類 | 作り方 |
 |---|---|---|---|
 | [全体像](overview.md) | 構成要素、外のシステムとの関係、画面とページ | 説明 | 手書き |
-| [IPCプロトコル](ipc-protocol.md) | UIとバックエンド（0.5.0からはRustの中核、0.4まではPythonのサイドカー）の間のメッセージの形、状態コード、起動、ロック、監視 | 決まり | 手書き |
+| [IPCプロトコル](ipc-protocol.md) | UIとバックエンド（0.5.0からはRustの中核、0.4まではPythonのサイドカー）の間のメッセージの形、状態コード、起動、ロック、終了 | 決まり | 手書き |
 | [横断的な振る舞い](cross-cutting.md) | エラー、保存、同意、秘密情報、国際化、停止とミュート、初期化中の扱い | 決まり | 手書き |
 | [エラーの規約](error-convention.md#エラーの規約日本語版) | Rustのクレートが失敗をどう表すか。安定したコードとその表、クレートごとのコード、診断のログに行く原因 | 決まり | 手書き |
 | [データ形式と保存](data-and-persistence.md) | 主なデータの形、`config.json`、ログやモデルのファイル、環境変数 | 参照 | 手書き |

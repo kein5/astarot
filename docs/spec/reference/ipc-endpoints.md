@@ -13,7 +13,7 @@ What the columns mean:
 - UI receiver (frozen 0.8.x snapshot, independent of CPUI): the browser hook that handles a 200 answer, as recorded in `tests/contracts/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (605: get 267, set 153, delete 13, enable 54, disable 57, run 61)
+## Requests (604: get 267, set 153, delete 13, enable 54, disable 57, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -282,7 +282,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/notification_vrc_sfx` | get | accepted | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
 | `/set/enable/notification_vrc_sfx` | enable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
 | `/set/disable/notification_vrc_sfx` | disable | accepted | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | run | accepted | (receive only) |  |
 | `/get/data/speech_server_settings` | get | accepted | useSpeechServers.updateSettings |  |
 | `/set/data/speech_server_settings` | set | accepted | useSpeechServers.updateSettings |  |
 | `/get/data/speech_server_devices` | get | accepted | useSpeechServers.updateDevices |  |
@@ -625,17 +624,16 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_forecast` | get | accepted | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
-## Requests that no CPUI screen sends (117)
+## Requests that no CPUI screen sends (116)
 
 The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`, `native/ui-vr`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
 
-### Only 0.8.x sent these (79)
+### Only 0.8.x sent these (78)
 
 The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 
 | Endpoints | Why | Written in |
 |---|---|---|
-| `/run/feed_watchdog` | The browser UI told the core that it was alive. The CPUI app runs in the core's process, without the watchdog | [Sequences](../sequences.md) |
 | `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels | [App updates](../external-interfaces.md#app-updates) |
 | `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | Automatic download at startup was retired in 0.5.0. The core does not read the value | [Cross-cutting behavior](../cross-cutting.md) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | The virtual microphone guide does not open by itself since #943. The key stays for earlier versions that read the same settings file | [Data formats and storage](../data-and-persistence.md) |
@@ -795,10 +793,11 @@ In the archived browser UI, if one of these arrives with status 200, the UI writ
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (65)
+## Routes only in the UI (66)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
+- `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
@@ -878,7 +877,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先（0.8.xの凍結記録。CPUIは対象外）: 200の応答を処理するブラウザー版のフック（`tests/contracts/route_manifest.json`に記録）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（605件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 61）
+## 要求（604件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1147,7 +1146,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/notification_vrc_sfx` | 取得 | 可 | useOthers.updateFromBackendEnableNotificationVrcSfx |  |
 | `/set/enable/notification_vrc_sfx` | 有効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
 | `/set/disable/notification_vrc_sfx` | 無効化 | 可 | useOthers.setSuccessEnableNotificationVrcSfx |  |
-| `/run/feed_watchdog` | 実行 | 可 | （受け取るだけ） |  |
 | `/get/data/speech_server_settings` | 取得 | 可 | useSpeechServers.updateSettings |  |
 | `/set/data/speech_server_settings` | 設定 | 可 | useSpeechServers.updateSettings |  |
 | `/get/data/speech_server_devices` | 取得 | 可 | useSpeechServers.updateDevices |  |
@@ -1490,17 +1488,16 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_forecast` | 取得 | 可 | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
-## CPUIの画面が送らない要求（117件）
+## CPUIの画面が送らない要求（116件）
 
 中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`、`native/ui-vr`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
 
-### 0.8.xだけが送っていたもの（79件）
+### 0.8.xだけが送っていたもの（78件）
 
 0.8.xのブラウザー版のUIが送っていた。CPUIの画面には要らない。
 
 | エンドポイント | 理由 | 書いてある場所 |
 |---|---|---|
-| `/run/feed_watchdog` | ブラウザー版のUIが、動いていることを中核に知らせていた。CPUIは中核と同じプロセスで動き、watchdogを使わない | [シーケンス](../sequences.md) |
 | `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ | [アプリの更新](../external-interfaces.md#アプリの更新) |
 | `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | 起動時の自動取得は0.5.0で引退した。中核は値を読まない | [横断的な振る舞い](../cross-cutting.md) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | 仮想マイクの案内は#943から自分では開かない。キーは、同じ設定ファイルを読む前の版のために残している | [データ形式と保存](../data-and-persistence.md) |
@@ -1660,10 +1657,11 @@ CPUIの画面に出ていない機能の、中核の側。
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（66件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
+- `/run/feed_watchdog`
 - `/run/io_trace`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
