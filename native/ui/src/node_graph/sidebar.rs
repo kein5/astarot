@@ -146,6 +146,12 @@ fn rail_column(theme: &cpui::Theme, inset: f32) -> RailColumn {
     RailColumn { left: inset - RAIL_INSET - (slot - fold_size(theme)) / 2., slot }
 }
 
+/// The width CPUI gives a small button with words this wide and an icon after them: its two
+/// paddings, the gap and the icon.
+fn link_width(theme: &cpui::Theme, words: f32) -> f32 {
+    words + theme.font_size_sm + 2. + 3.25 * theme.spacing
+}
+
 /// A row for one control: centered in the rail's column, or as wide as the open sidebar.
 fn rail_cell<'u, 'a>(ui: &'u mut Ui<'a>, rail: Option<RailColumn>) -> cpui::Container<'u, 'a> {
     match rail {
@@ -288,7 +294,7 @@ impl NodeGraphViewState {
                     if compact {
                         rail_cell(ui, rail).children(|ui| self.plus(ui, cx, blocked));
                     }
-                    self.setup_card(ui, t, rail, created, blocked, actions);
+                    self.setup_card(ui, t, rail, width - 2. * inset, created, blocked, actions);
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -1672,6 +1678,7 @@ impl NodeGraphViewState {
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         rail: Option<RailColumn>,
+        room: f32,
         created: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
@@ -1742,22 +1749,35 @@ impl NodeGraphViewState {
         });
         if !compact && created && let Some(item) = progress.features.iter().find(|item| item.status != crate::setup_progress::StepStatus::Ready) {
             let why = crate::first_run::feature_status_words(item).unwrap_or_else(|| crate::first_run::step_status_label(item.status));
-            let (label, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
-                Some("asr_engine") => (ng::SETUP_ENGINE, NodeGraphAction::OpenSetting("transcription.engine")),
-                Some("asr_models") => (ng::SETUP_ASR_MODELS, NodeGraphAction::OpenSetting("transcription.downloads")),
-                Some("translation_model") =>
-                    (ng::SETUP_TRANSLATION_MODEL, NodeGraphAction::OpenSetting("translation.downloads")),
+            // What to do where the row leads, the name alone, and the setting.
+            let (label, name, target) = match item.block.as_ref().map(|b| b.reason.as_str()) {
+                Some("asr_engine") =>
+                    (ng::SETUP_ENGINE, ng::SETUP_ENGINE_NAME, NodeGraphAction::OpenSetting("transcription.engine")),
+                Some("asr_models") =>
+                    (ng::SETUP_ASR_MODELS, ng::SETUP_ASR_MODELS_NAME, NodeGraphAction::OpenSetting("transcription.downloads")),
+                Some("translation_model") => (
+                    ng::SETUP_TRANSLATION_MODEL,
+                    ng::SETUP_TRANSLATION_MODEL_NAME,
+                    NodeGraphAction::OpenSetting("translation.downloads"),
+                ),
                 // The download is running, so the row has no action to name.
-                Some("translation_downloading") =>
-                    (ng::SETUP_TRANSLATION_DOWNLOADING, NodeGraphAction::OpenSetting("translation.downloads")),
-                _ => (item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
+                Some("translation_downloading") => (
+                    ng::SETUP_TRANSLATION_MODEL_NAME,
+                    ng::SETUP_TRANSLATION_MODEL_NAME,
+                    NodeGraphAction::OpenSetting("translation.downloads"),
+                ),
+                _ => (item.target.label(), item.target.label(), NodeGraphAction::OpenCommonSettings(Some(item.target))),
             };
             let label = label.to_string();
             let mut link = ui.theme();
             link.control_height_sm = link.control_height_sm.min(36.);
             link.font_size_sm = link.font_size_sm.min(18.);
+            // The row shows the name alone where the sidebar has no room for what to do. The
+            // tooltip and the accessible name keep it.
+            let words = ui.font_system().measure(cpui::Font::ui(link.font_size_sm), &label);
+            let shown = if link_width(&link, words) > room + 0.5 { name.to_string() } else { label.clone() };
             ui.with_theme(link, |ui| {
-                if ui.button(&label).small().ghost().icon_end(IconName::ChevronRight)
+                if ui.button(&shown).small().ghost().icon_end(IconName::ChevronRight)
                     .aria_label(&label).aria_description(&why).tooltip(format!("{label}\n{why}")).clicked() && !blocked {
                     actions.push(target);
                 }

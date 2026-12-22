@@ -5270,8 +5270,11 @@ node_graph:
     setup_engine: "音声認識エンジンを選ぶ"
     setup_asr_models: "音声認識モデルを取得する"
     setup_translation_model: "翻訳モデルを取得する"
-    # 翻訳モデルを取得しているあいだの近道のラベル。行き先ですることがないので名前だけを出す。
-    setup_translation_downloading: "翻訳モデル"
+    # 近道の名前だけのラベル。上のラベルがサイドバーに収まらないときに出す。翻訳モデルは、取得しているあいだも
+    # 名前だけを出す（行き先ですることがないため）。
+    setup_engine_name: "音声認識エンジン"
+    setup_asr_models_name: "音声認識モデル"
+    setup_translation_model_name: "翻訳モデル"
     setup_short: "準備"
     graph_zoom: "グラフの倍率（%）"
     reset_zoom: "倍率を100%に戻す"

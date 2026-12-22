@@ -5286,9 +5286,12 @@ node_graph:
     setup_engine: "Choose an ASR engine"
     setup_asr_models: "Get ASR models"
     setup_translation_model: "Get the translation model"
-    # The shortcut's label while the translation model downloads. There is nothing to do
-    # where it leads, so it only names the model.
-    setup_translation_downloading: "Translation model"
+    # The shortcut's labels with the name alone, shown where the sidebar has no room for the
+    # labels above. The translation model's is also shown while it downloads, when there is
+    # nothing to do where the shortcut leads.
+    setup_engine_name: "ASR engine"
+    setup_asr_models_name: "ASR models"
+    setup_translation_model_name: "Translation model"
     setup_short: "Setup"
     graph_zoom: "Graph zoom (%)"
     reset_zoom: "Reset zoom to 100%"

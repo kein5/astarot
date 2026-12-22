@@ -3640,6 +3640,74 @@ fn setup_shortcut_says_what_to_do_and_keeps_the_reason_in_its_description() {
 }
 
 #[test]
+fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room() {
+    use astarot_ui::setup_progress::ReadinessSource;
+    // The scale, and whether the sidebar of a narrow window has room for what to do with the
+    // translation model. At 125% that differs between the two languages.
+    let scales = [(100, Some(true)), (125, None), (150, Some(false)), (200, Some(false))];
+    // The rows that say what to do, by the name each gives assistive technology, and the row that
+    // only names the translation model.
+    let reasons = [
+        ("transcription_send", "asr_engine", ng::SETUP_ENGINE),
+        ("transcription_send", "asr_models", ng::SETUP_ASR_MODELS),
+        ("translation", "translation_model", ng::SETUP_TRANSLATION_MODEL),
+        ("translation", "translation_downloading", ng::SETUP_TRANSLATION_MODEL_NAME),
+    ];
+    for lang in ["ja", "en"] {
+        let _lang = astarot_i18n::testing::use_language(lang);
+        for (scale, whole) in scales {
+            let run = TestRealtime::isolated(false, |_| {});
+            let core = run.realtime.backend().core();
+            core.config().set("UI_SCALING", json!(scale)).unwrap();
+            core.save_project(core.default_project().duplicate("配信用の字幕".into())).unwrap();
+            let mut app = run.build_app();
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            ctx.set_window_focused(true);
+            // Each row's width in a window this wide, and whether the row ends inside the
+            // sidebar's content.
+            let mut rows = |width: f32| {
+                let mut target = offscreen_with_jp_fonts(width, 720., 1.);
+                step_frames(&mut ctx, &mut target, &mut app, 8);
+                if app.first_run_mut().is_open() {
+                    ctx.input.push_key(Key::Escape);
+                    step_frames(&mut ctx, &mut target, &mut app, 4);
+                }
+                reasons.map(|(feature, reason, name)| {
+                    let mut readiness = json!({"transcription_send": {"ready": true}, "translation": {"ready": true}});
+                    readiness[feature] = json!({"ready": false, "reason": reason});
+                    app.open_graph_workspace();
+                    app.setup_monitor_mut().set_for_test(ReadinessSource::Loaded(readiness), None);
+                    step_frames(&mut ctx, &mut target, &mut app, 4);
+                    save_offscreen_png(&target, &format!("setup-shortcut-room-{lang}-{width}-{scale}-{reason}.png"));
+                    let tree = ctx.accessibility();
+                    let bounds = |label: String| tree.nodes.iter().find_map(|(_, n)| {
+                        (n.role() == Role::Button && n.label()? == label).then(|| n.bounds()).flatten()
+                    });
+                    let row = bounds(name.to_string()).unwrap_or_else(|| panic!("{lang} {width} {scale}%: no row for {reason}"));
+                    (row.x1 - row.x0, row.x1 <= bounds(ng::stage2::NEW_WORKFLOW.to_string()).unwrap().x1 + 0.5)
+                })
+            };
+            let (wide, narrow) = (rows(1280.), rows(959.));
+            let at = format!("{lang} {scale}%: {wide:?} {narrow:?}");
+            // A wide window's sidebar has room for what to do, which is longer than the name.
+            assert!(wide.iter().all(|row| row.1) && wide[2].0 > wide[3].0, "{at}");
+            // In a narrow window a row that says what to do ends inside the content, or it shows
+            // the name alone and is shorter. The row that only names the model does not change.
+            for (wide, narrow) in wide.iter().zip(&narrow).take(3) {
+                assert!(narrow.1 || narrow.0 < wide.0 - 0.5, "{at}");
+            }
+            assert_eq!(narrow[3].0, wide[3].0, "{at}");
+            match whole {
+                Some(true) => assert!(narrow[2].1 && narrow[2].0 == wide[2].0, "{at}"),
+                Some(false) => assert_eq!(narrow[2].0, narrow[3].0, "{at}"),
+                None => {}
+            }
+            run.shutdown();
+        }
+    }
+}
+
+#[test]
 fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
