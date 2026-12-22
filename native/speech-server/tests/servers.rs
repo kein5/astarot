@@ -18,7 +18,8 @@ impl Folder {
     fn new() -> Folder {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!("astarot-speech-server-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let path = std::env::temp_dir().join(name);
+        // Beside the stand-in, on its file system, so that `place` can link it there.
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&path).unwrap();
         Folder(path.canonicalize().unwrap())
     }
@@ -753,9 +754,21 @@ fn haas_pair(folder: &Folder, free: u64, mode: &str) -> SpeechServers {
     haas_with_launch(folder, free, mode, |_| {})
 }
 
+/// Puts the stand-in at `to`: a hard link on Unix, never a copy, as `tests/builds.rs` explains.
+/// A file a run that was killed left at `to` is replaced, as a copy replaces it.
+fn place(to: &Path) {
+    #[cfg(unix)]
+    {
+        let _ = std::fs::remove_file(to);
+        std::fs::hard_link(FAKE, to).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::copy(FAKE, to).unwrap();
+}
+
 fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOnce(&mut Launch)) -> SpeechServers {
     let binary = folder.0.join(format!("speech{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(FAKE, &binary).unwrap();
+    place(&binary);
     let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
     std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
     let mut launch = Launch::fixed(binary);
