@@ -12,8 +12,8 @@
 //!   [`SetupProgress`], with direct buttons to each page and the control panel. It downloads
 //!   nothing itself; each page asks for consent with license and size.
 //! - "Later" and Escape close it without ending the suggestion; "End setup guide" sets
-//!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the bottom of the settings
-//!   sidebar, or via the return button after visiting a setup page.
+//!   `FIRST_RUN_SETUP_PENDING = false`. It can always be reopened from the foot of the settings
+//!   menu, or via the return button after visiting a setup page.
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::page_link;

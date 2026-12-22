@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use astarot_app::start_realtime_controller;
 use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_i18n::keys::node_graph::INSPECTOR_CLOSE;
 use astarot_i18n::keys::realtime::mic_wait;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
@@ -145,10 +146,7 @@ fn each_wait_is_told_once() {
     run.draw_until_told();
     assert!(pressed.elapsed() >= WAIT_BEFORE_NOTICE, "the last wait was told again: {:?}", pressed.elapsed());
 
-    let ok = |stage: &Stage<SettingsApp>| stage.node(Role::Button, "OK").bounds();
-    let mut last = None;
-    run.stage.frames_until("the notice has slid in", |stage| std::mem::replace(&mut last, ok(stage)) == ok(stage));
-    run.stage.click(Role::Button, "OK");
+    run.stage.click(Role::Button, &INSPECTOR_CLOSE.to_string());
     run.stage.frames_until("the notice closes", |stage| !Run::told(stage));
     let closed = Instant::now();
     run.stage.frames_until("the captions are read again after the notice was closed", |stage| {

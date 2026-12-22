@@ -188,7 +188,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 ## UC-16 See where input goes and how long it takes
 
-> **0.8.x screens.** The current version shows where output goes on the graph and in the bottom bar ([Workflows](workflows.md#what-the-graph-shows-while-it-runs)). The core's records below (`/get/data/io_flow`, `/run/io_trace`, `/get/data/gpu_memory`) still apply.
+> **0.8.x screens.** The current version shows where output goes on the output nodes of the graph ([Workflows](workflows.md#what-the-graph-shows-while-it-runs)). The core's records below (`/get/data/io_flow`, `/run/io_trace`, `/get/data/gpu_memory`) still apply.
 
 - Trigger: The user presses "Inputs and outputs" at the top of the main screen. To show it on the desktop, the user turns on "Show inputs and outputs on the desktop" in the VR settings. In VR, the user presses "More windows" on the launcher, then "Inputs and outputs" (#1314).
 - Main flow: A diagram appears with your voice and chat on the left, the processing in between (speech recognition, translation, text to speech, voice conversion) in the middle, and the destinations (chatbox, voice reaching VRChat, desktop captions, the large VR log, clipboard, WebSocket) on the right, connected by lines. Text to speech and voice conversion are boxes that the 2 inputs share. Unused destinations are dotted boxes with no lines, and the reasons are summarized for each input below the diagram. The lines the latest message went through light up, and a new message sends a light along them once (not with the setting that reduces motion). Even with the microphone off, the diagram shows where its input would go once it is turned on. For each of your messages, it shows in ms the time of each stage (speech recognition, waiting, translation, handing to the outputs), the point when sending to the chatbox finished, the point when text to speech played its first sound, and how much of that time speech synthesis took. The panel on the main screen also shows GPU memory (VRAM) usage. It only displays information, and does not change settings, audio routes or sending.
@@ -215,7 +215,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 - The CPUI guide opens once after the usage data notice on a new installation. On Linux, when no saved config exists yet, the initial UI language is inferred from `LC_MESSAGES` and then `LANG` (falling back to English for unsupported or unset values); existing profiles are not overwritten. Language, environment and use choices are saved as they change. Optional display defaults apply only when selected.
 - The second step shows four setup stages (Models, Device, VRChat and Captions & start) evaluated by the page-independent progress model (`native/ui/src/setup_progress.rs`). Speech recognition, translation, text to speech, chat reading and voice conversion all use `/get/data/feature_readiness` directly without duplicating readiness rules in the UI; an unknown or failed state is distinct from ready and offers a manual retry. VRChat OSC presence keeps its own 5-second polling cadence while setup or the VRChat page is open.
-- A feature page handles model selection and consent. Contextual links on unconfigured pages lead to Device, VRChat, Captions & VR and the control panel. "Back to setup" in the banner, the permanent "First-run setup" entry in the sidebar and "Open First-run setup" in the top bar reopen the guide at any time, including after completion. "Back", "Later" and Escape leave the guide without starting a feature, and "End setup guide" ends the suggestion without interrupting existing profiles.
+- A feature page handles model selection and consent. Contextual links on unconfigured pages lead to Device, VRChat, Captions & VR and the control panel. "Back to setup" in the banner and the permanent "First-run setup" entry at the foot of the settings menu reopen the guide at any time, including after completion. "Back", "Later" and Escape leave the guide without starting a feature, and "End setup guide" ends the suggestion without interrupting existing profiles.
 - Related: `/get/data/first_run_setup`, `/set/disable/first_run_setup`, `/get/data/first_run_setup_auto_open`, `/set/disable/first_run_setup_auto_open`, `/set/data/usage_presets`, `/set/data/usage_environment`, `/get/data/feature_readiness`, `native/ui/src/setup_progress.rs`, `native/ui/src/first_run.rs`.
 
 ## UC-19 Listen to a sample of the text-to-speech voice
@@ -492,7 +492,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-16 入力が届く先と時間を見る
 
-> **0.8.xの画面の記述。** 今の版では、出力が流れる先を経路グラフとボトムバーに表示する（[ワークフロー](workflows.md#動作中の表示)）。以下のうち中核の記録（`/get/data/io_flow`、`/run/io_trace`、`/get/data/gpu_memory`）は今も当てはまる。
+> **0.8.xの画面の記述。** 今の版では、出力が流れる先を経路グラフの出力のノードに表示する（[ワークフロー](workflows.md#動作中の表示)）。以下のうち中核の記録（`/get/data/io_flow`、`/run/io_trace`、`/get/data/gpu_memory`）は今も当てはまる。
 
 - きっかけ: メイン画面の上部で「入力と出力」を押す。デスクトップに出すときは、VRの設定の「入力と出力をデスクトップに表示」をオンにする。VRではランチャーの「ほかのウィンドウ」を押し、「入力と出力」を押す（#1314）。
 - 主な流れ: 自分の声とチャットを左、途中の処理（音声認識、翻訳、読み上げ、声の変換）を中央、届く先（チャットボックス、VRChatに届く声、デスクトップの字幕、VRの大きいログ、クリップボード、WebSocket）を右に置き、線でつないだ図を出す。読み上げと声の変換は2つの入力で共通の箱にする。使わない先は点線の箱にして線を引かず、理由を図の下に入力ごとにまとめて示す。直近のメッセージが通った線を光らせ、新しいメッセージでは一度だけ光を走らせる（動きを減らす設定では走らせない）。マイクがオフでも、オンにしたときの届く先を示す。自分のメッセージごとに、段階（音声認識、待ち、翻訳、出力へ渡す）の時間と、チャットボックスへ送り終えた時点、読み上げの最初の音を出した時点、そのうち音声合成にかかった時間をmsで示す。メイン画面のパネルでは、GPUのメモリ（VRAM）の使用量も示す。表示だけで、設定、音声の経路、送信は変えない。
@@ -519,7 +519,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 - 新規インストール時は利用状況の送信に関する案内のあとでCPUIの初期設定が一度開く。Linuxで保存済みの設定ファイルがまだないときは、`LC_MESSAGES`、続いて`LANG`から初期の表示言語を推定し（未対応または未設定のときは英語）、既存プロファイルは上書きしない。言語と利用環境と用途は選ぶたびに保存する。表示の推奨設定は選択した場合のみ適用する。
 - 2番目の画面では、画面から独立した進捗モデル（`native/ui/src/setup_progress.rs`）が判定した4段階（モデル取得、デバイス選択、VRChat連携、字幕と開始）を示す。音声認識、翻訳、テキスト読み上げ、チャット読み取り、ボイスチェンジャーはいずれも `/get/data/feature_readiness` を直接参照し、UI側に準備判定を重複させない。確認中・確認失敗と準備完了を区別し、失敗時は手動で再確認できる。VRChatのOSC接続確認は、初期設定またはVRChatページが開いている間だけ既存の5秒間隔のポーリングを維持する。
-- モデルの選択と取得への同意は各機能のページで行う。未設定のページからデバイス、VRChat、字幕とVR、コントロールパネルへ進める導線を置く。バナーの「初回の準備に戻る」、サイドバーの常設「初期設定」、上部バーの「初期設定を開く」から完了後もいつでも再オープンできる。「戻る」「後で」とEscで機能を起動せずに案内を閉じ、「案内を終了」で既存利用者への割り込みを起こさずに初期設定の提案を終える。
+- モデルの選択と取得への同意は各機能のページで行う。未設定のページからデバイス、VRChat、字幕とVR、コントロールパネルへ進める導線を置く。バナーの「初回の準備に戻る」と設定のメニューの一番下に常に置く「初期設定」から、完了後もいつでも再オープンできる。「戻る」「後で」とEscで機能を起動せずに案内を閉じ、「案内を終了」で既存利用者への割り込みを起こさずに初期設定の提案を終える。
 - 関係: `/get/data/first_run_setup`、`/set/disable/first_run_setup`、`/get/data/first_run_setup_auto_open`、`/set/disable/first_run_setup_auto_open`、`/set/data/usage_presets`、`/set/data/usage_environment`、`/get/data/feature_readiness`、`native/ui/src/setup_progress.rs`、`native/ui/src/first_run.rs`。
 
 ## UC-19 読み上げの声を試聴する

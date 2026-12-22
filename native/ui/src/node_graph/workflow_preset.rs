@@ -7,7 +7,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::{Align, Font, Response, Ui};
-use segal_cpui::SegalTheme;
+use segal_cpui::{SegalTheme, island_height};
 
 use crate::language_settings::engine_label;
 use crate::panel::{menu_field, menu_field_width};
@@ -54,9 +54,12 @@ pub(super) fn show_field(ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project,
     let name = ng::workflow_preset::NAME.to_string();
     let shown = words(project, &project.tab);
     let said = format!("{name}: {shown}");
-    // As high and as large as the small controls of the bar.
+    // As high as the islands of the bar, and on the same ground.
     let mut base = ui.theme();
-    base.control_height = base.control_height_sm;
+    base.control_height = island_height(theme);
+    base.surface = theme.palette.surface;
+    base.border = theme.palette.border;
+    base.radius = theme.radii.control;
     let mut small = *theme;
     small.typography.body = theme.typography.description;
     // The widest of the three, so that a choice does not move the field.

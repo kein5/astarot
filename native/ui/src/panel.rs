@@ -62,6 +62,7 @@ pub enum PanelAction {
     Files(FileAction),
     SaveProject(Box<Project>),
     ApplyProject(Box<Project>),
+    /// Stop everything, once the host has asked.
     StopAll,
     /// Stop speech. Sent only while a press would do something.
     StopSpeech,
@@ -230,7 +231,7 @@ impl ControlPanel {
         let mut actions = Vec::new();
         let consent_open = self.pending_consent.is_some();
         let box_had_keyboard = self.message_focused;
-        let confirming = ui.is_dialog_open(DISCARD);
+        let confirming = ui.is_dialog_open(DISCARD) || ui.is_dialog_open(crate::confirm::STOP_ALL);
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -252,13 +253,8 @@ impl ControlPanel {
             let (_, voice_resp) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(|ui| {
                 self.voice_actions(ui, cx, &mut actions);
                 if let Some(view) = cx.flow.and_then(|v| v.projects.as_ref()) {
-                    if let Some(run) = view.saving {
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                            ui.text(tr!(flow_text::FILE_LIVE)).w_fill().text_color(theme.palette.state_active);
-                            let stop = ui.key(("stop-files", run), |ui| ui.button(tr!(flow_text::FILE_STOP)).small().outline().response());
-                            self.stops.add(&stop);
-                            if stop.clicked() { actions.push(PanelAction::Files(FileAction::Stop(run))); }
-                        });
+                    if view.saving.is_some() {
+                        ui.text(tr!(flow_text::FILE_LIVE)).w_fill().text_color(theme.palette.state_active);
                     }
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         let name = view.active.as_ref().map_or_else(|| flow_text::PROJECT_DEFAULT.to_string(), |p| p.name.clone());

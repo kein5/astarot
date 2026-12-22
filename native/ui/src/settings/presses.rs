@@ -44,10 +44,7 @@ impl SettingsApp {
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
-            "stop_all" => {
-                self.stop_from_desktop();
-                CommandEffect::None
-            }
+            "stop_all" => self.ask_stop_by_hotkey(),
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // The same presses as the control panel's switches, with their rules: a switch that

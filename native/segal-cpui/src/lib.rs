@@ -26,6 +26,7 @@ pub mod setting_surface;
 pub mod fonts;
 // From kein5/segal#238, e77ed3a.
 pub mod compact_controls;
+pub mod state_mark;
 pub mod step_meter;
 pub use step_meter::step_meter;
 // Made for the log page and kept free of the app, so that kein5/segal can take the file as it is.
@@ -33,7 +34,7 @@ pub mod waterfall;
 pub use waterfall::{SpanKind, Waterfall, WaterfallLane, WaterfallSpan, shared_axis, waterfall_strip};
 pub use compact_controls::{IconTools,notification_button,percent_slider};
 pub mod tool_strip;
-pub use tool_strip::ToolStrip;
+pub use tool_strip::{ToolStrip, island_command, island_height, tool_island};
 pub mod item_list;
 pub mod theme_preview;
 pub mod node_card;
@@ -71,10 +72,12 @@ pub use tokens::{
 pub use widgets::{
     ConfirmDialog, DangerButton, SIDEBAR_COMPACT_WIDTH_BASE, SIDEBAR_WIDTH_BASE, SidebarEntry, SwitchOptions,
     ToastPlacement, ToastTone,
-    combobox, confirm_dialog, danger_button, danger_theme, dialog, focus_when_shown, fold, group, idle_danger_theme, place_toasts, progress,
+    combobox, confirm_dialog, danger_button, danger_theme, dialog, focus_when_shown, fold, group, idle_danger_theme, on_raised, place_toasts, progress,
     scaled_switch, separator, sidebar, sidebar_action, sidebar_compact_width, sidebar_entry, sidebar_group,
     sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
 pub use item_list::{
-    ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow, StatusCard, StatusLine, item_sidebar_width,
+    ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemRow, StatusCard, StatusLine,
+    item_sidebar_width,
 };
+pub use state_mark::{ItemMark, mark_turn, paint_item_mark, paint_mark_in};

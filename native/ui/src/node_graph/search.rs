@@ -12,7 +12,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, Key as CpuiKey, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::settings_frame::PageId;
@@ -42,11 +42,16 @@ pub struct NodeMeta {
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// Where a running output goes, then its summary. The card says it in place of "running",
+    /// which its mark tells.
+    pub(super) outlet: Option<String>,
     /// The number and the name of the node whose settings run in place of this one's.
     pub(super) replaced_by: Option<String>,
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
+    /// Whether a node that asks before it is switched on has been confirmed.
+    pub confirmed: bool,
     pub lane: NodeLane,
     pub primary_port: PortKind,
     pub enabled: bool,
@@ -56,19 +61,39 @@ pub struct NodeMeta {
 }
 
 impl NodeMeta {
-    /// The compact face is independent of the full search, tooltip and AccessKit text.
-    pub(super) fn face(&self) -> (super::card_frame::CardStatusTone, &str) {
-        use super::card_frame::CardStatusTone;
+    /// The mark and the words of the card's status line. Without `detail` the graph is drawn small,
+    /// and a stopped node gives only what is chosen: the mark says that it does not run.
+    pub(super) fn face(&self, detail: bool) -> (ItemMark, &str) {
         match self.card_state {
             NodeCardState::SelfOff | NodeCardState::StoppedByWorkflow | NodeCardState::EmergencyStopped => {
                 if let Some(reason) = &self.attention {
-                    (CardStatusTone::Warning, reason)
+                    (ItemMark::Attention, reason)
                 } else {
-                    (CardStatusTone::Inactive, "")
+                    (ItemMark::Off, if detail { &self.status_line } else { &self.summary })
                 }
             }
-            state => (state.tone(), &self.status_line),
+            NodeCardState::Running => (ItemMark::Running, self.outlet.as_ref().unwrap_or(&self.status_line)),
+            state => (state.mark(), &self.status_line),
         }
+    }
+
+    /// A node that is on and stands still in the applied workflow says when its feature is on its
+    /// way, or why it did not start.
+    pub(super) fn show_start(&mut self, audience: &super::LiveAudienceSummary) {
+        if self.card_state != NodeCardState::StoppedByWorkflow {
+            return;
+        }
+        let of_card = |feature| super::feature_kinds(feature).contains(&self.kind.as_str());
+        let told = if audience.starting.iter().any(|&feature| of_card(feature)) {
+            self.card_state = NodeCardState::Starting;
+            &self.summary
+        } else if let Some((_, why)) = audience.failed.iter().find(|(feature, _)| of_card(*feature)) {
+            self.card_state = NodeCardState::Failed;
+            self.attention.insert(why.lines().next().unwrap_or_default().to_owned())
+        } else {
+            return;
+        };
+        self.status_line = format_card_status_line(&self.kind, self.card_state, told);
     }
 }
 
@@ -260,13 +285,16 @@ fn describe_node(
     } else {
         replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
     };
-    let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
+    let outlet = (card_state == NodeCardState::Running)
+        .then(|| super::catalog::outlet_words(&node.kind)).flatten()
+        .map(|words| format!("{words} ・ {summary}"));
+    let status_line = if pending && card_state.mark() == ItemMark::Off {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
     } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some() && card_state != NodeCardState::InputDisconnected) {
         // An unconnected input is the first thing to fix, and two reasons do not fit on the line.
         format_card_status_line(&node.kind, card_state, told)
     } else if card_state == NodeCardState::Running {
-        format!("{}  {summary}", ng::STATE_RUNNING)
+        format!("{}  {}", ng::STATE_RUNNING, outlet.as_ref().unwrap_or(&summary))
     } else {
         format_card_status_line(&node.kind, card_state, &summary)
     };
@@ -296,10 +324,12 @@ fn describe_node(
         summary,
         status_line,
         attention,
+        outlet,
         replaced_by,
         level: None,
         card_state,
         needs_confirm,
+        confirmed: node.consent_confirmed(),
         lane,
         primary_port,
         enabled,
@@ -418,7 +448,7 @@ impl SearchPanel {
     ) -> Option<SearchAction> {
         let scale = theme.ui_scaling_percent as f32 / 100.;
         // Keep three full-height rows when a wide, shallow drawer can share its header.
-        let inline = rect.h < 170. * scale || (rect.w >= 400. * scale && rect.h < 200. * scale);
+        let inline = rect.h < 170. * scale || (rect.w >= 400. * scale && rect.h < 212. * scale);
         let condensed = inline && rect.w < 400. * scale;
         let stacked = !inline && rect.w < 300. * scale;
         let gap = if inline { 2. } else { theme.spacing.small };
@@ -438,7 +468,7 @@ impl SearchPanel {
             .py(gap)
             .gap(gap)
             .bg(theme.palette.surface_elevated)
-            .children(|ui| {
+            .children(segal_cpui::on_raised(theme, |ui| {
                 let title = |ui: &mut Ui<'_>| {
                     ui.text(tr!(ng::SEARCH_LIST))
                         .text_size(theme.typography.subheading)
@@ -736,7 +766,7 @@ impl SearchPanel {
                         }
                     }
                 }
-            });
+            }));
 
         action
     }
@@ -769,9 +799,8 @@ mod tests {
     }
 
     #[test]
-    fn only_idle_cards_without_actionable_reasons_drop_the_visual_line() {
+    fn a_card_tells_what_is_chosen_unless_something_needs_attention() {
         let _lang = astarot_i18n::testing::use_language("en");
-        use super::super::card_frame::CardStatusTone;
         let project = sample_project();
         let mut cards = build_node_catalog(&project);
         let chat = cards.iter().find(|m| m.kind == "core.chatbox").unwrap();
@@ -780,15 +809,16 @@ mod tests {
         m.attention = None;
         for state in [NodeCardState::SelfOff, NodeCardState::StoppedByWorkflow, NodeCardState::EmergencyStopped] {
             m.card_state = state;
-            assert_eq!(m.face(), (CardStatusTone::Inactive, ""));
+            assert_eq!(m.face(true), (ItemMark::Off, m.status_line.as_str()));
+            assert_eq!(m.face(false), (ItemMark::Off, m.summary.as_str()), "a graph drawn small leaves the state to the mark");
             assert!(super::super::canvas::node_aria_label(m, false).contains(&m.status_line));
         }
         m.attention = Some("reason".into());
-        assert_eq!(m.face(), (CardStatusTone::Warning, "reason"));
+        assert_eq!(m.face(true), (ItemMark::Attention, "reason"));
         m.attention = None;
         for state in [NodeCardState::Running, NodeCardState::ConsentRequired, NodeCardState::InputDisconnected, NodeCardState::StoppedBySafeMode] {
             m.card_state = state;
-            assert_eq!(m.face(), (state.tone(), m.status_line.as_str()));
+            assert_eq!(m.face(true), (state.mark(), m.status_line.as_str()));
         }
         let mut cfg = NodeConfigSummary { populated: true, ..Default::default() };
         assert!(super::super::catalog::missing_setup("core.asr", &cfg));

@@ -257,25 +257,14 @@ impl Core {
         self.file_status().gaps
     }
 
-    pub fn stop_file_run(&self, id: u64) {
-        self.close_files(Some(id));
-    }
-
     pub fn stop_files(&self) {
-        self.close_files(None);
-    }
-
-    fn close_files(&self, expected: Option<u64>) {
         let mut state = self.delivery.files.state.lock().unwrap();
-        if expected.is_some_and(|id| id != state.sequence) {
-            return;
-        }
         self.delivery.files.enabled.store(false, Relaxed);
         state.run = None;
     }
 
     /// Shutdown may wait briefly after closing admission. Neither the audio
-    /// worker nor the Stop button waits here.
+    /// worker nor Stop all waits here.
     pub(crate) fn finish_files(&self) {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -1080,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn a_delayed_stop_cannot_close_the_next_run_and_publication_is_reported() {
+    fn each_run_reports_its_own_publication() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut p = core.default_project().duplicate("copy".into());
@@ -1089,13 +1078,12 @@ mod tests {
         assert!(core.select_project(p.clone(), core.delivery_epoch()));
         core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
         let first = core.file_status().active.unwrap();
-        core.stop_file_run(first);
+        core.stop_files();
         core.start_files(&p, dir.path(), core.delivery_epoch()).unwrap();
         let second = core.file_status().active.unwrap();
-        core.stop_file_run(first);
-        assert_eq!(core.file_status().active, Some(second));
+        assert_ne!(first, second);
         core.file_text("chat", Instant::now(), None, Some("second"), false);
-        core.stop_file_run(second);
+        core.stop_files();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = core.file_status();

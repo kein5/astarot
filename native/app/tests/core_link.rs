@@ -1495,14 +1495,14 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
 
     // The first frame is given every slice, so the page reads all it shows once.
     draw(&mut ctx, &mut app);
-    assert_eq!(app.given[0].0, PageId::Translation);
+    assert_eq!(app.given[0].0, PageId::Appearance);
     assert!(app.given[0].1.touches(Changed::APPEARANCE) && app.given[0].1.touches(Changed::SETTINGS));
     assert_eq!(app.scaling, Some(120));
     // Nothing changed since: the frames after it are given nothing to read again.
     assert!(app.given.last().is_some_and(|(_, changed)| changed.is_empty()), "{:?}", app.given);
 
     // Moving through the menu, searching and opening the uses is drawn from the settings alone.
-    for page in [PageId::Appearance, PageId::Device, PageId::AboutVrct] {
+    for page in [PageId::Translation, PageId::Device, PageId::AboutVrct] {
         app.frame.open_page(page);
         draw(&mut ctx, &mut app);
         assert_eq!(app.given.last().map(|(page, _)| *page), Some(page));

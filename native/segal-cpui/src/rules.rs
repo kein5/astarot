@@ -473,6 +473,9 @@ fn every_theme_is_dark_and_its_layers_rise_toward_the_light() {
         for pair in layers.windows(2) {
             found.expect(luminance(pair[1].1) > luminance(pair[0].1), || format!("{}: {} under {}", case.name, pair[1].0, pair[0].0));
         }
+        // A tooltip has no edge of its own: it is lighter than every pane and the gaps between them.
+        found.expect(luminance(t.tooltip) > luminance(p.surface), || format!("{}: the tooltip is lost on a pane", case.name));
+        found.expect(luminance(p.secondary_hover) > luminance(t.tooltip), || format!("{}: the tooltip is lost on a raised panel", case.name));
         found.expect(luminance(p.dialog) >= luminance(p.surface), || format!("{}: the dialog under the surface", case.name));
         found.expect(luminance(opaque(p.shadow)) < luminance(p.rail), || format!("{}: the shadow is not the darkest", case.name));
         found.expect(rgb(p.canvas) != [0, 0, 0], || format!("{}: a black canvas", case.name));
@@ -510,6 +513,7 @@ fn text_reaches_4_5_on_every_ground_it_stands_on() {
             found.reaches(name, &format!("the raised fill's text at {what}"), (t.secondary_foreground, fill), 4.5);
         }
         found.reaches(name, "a tooltip", (t.tooltip_foreground, t.tooltip), 4.5);
+        found.reaches(name, "a tooltip on a raised panel", (t.tooltip_foreground, p.secondary_hover), 4.5);
         for (what, fill) in [("rest", t.accent), ("hover", t.accent_hover), ("pressed", t.accent_active)] {
             found.reaches(name, &format!("text on the primary fill at {what}"), (t.accent_foreground, fill), 4.5);
         }

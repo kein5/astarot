@@ -51,9 +51,13 @@ impl Desk {
     }
 
     fn sized(width: f32, height: f32, scaling: u32) -> Self {
+        Self::with_motion(width, height, scaling, false)
+    }
+
+    fn with_motion(width: f32, height: f32, scaling: u32, moves: bool) -> Self {
         let run = TestRealtime::with_options(|options| options.services.audio = Arc::new(Devices));
         run.realtime.backend().core().config().set("UI_SCALING", json!(scaling)).unwrap();
-        let app = run.build_app();
+        let app = run.build_app_with_motion(!moves);
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
         let library = sidebar_host(&run).projects;
@@ -165,8 +169,7 @@ impl Desk {
 
     /// Duplicates the default workflow: the copy can be edited.
     fn edit_a_copy(&mut self) {
-        let label = ng::DUPLICATE_PLAN.to_string();
-        self.click_on(Role::Button, &label);
+        self.click_on(Role::Button, &ng::bar::EDIT_COPY.to_string());
         self.frames(3);
         assert_ne!(self.app.node_graph().current_plan_id(), 0);
     }
@@ -332,14 +335,14 @@ fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
         // The end of the field stands right above what floats there.
         let ends = desk.get(Role::ComboBox, &device).bounds().unwrap();
         let camera = &mut desk.app.node_graph_mut().canvas.camera;
-        camera.pan_x += cover.x + cover.w - ends.x1 as f32;
+        camera.pan_x += cover.x + 4.0 - ends.x0 as f32;
         camera.pan_y += cover.y - 4.0 - ends.y1 as f32;
         desk.frames(3);
         desk.click_on(Role::ComboBox, &device);
         desk.frames(20);
         save_offscreen_png(&desk.target, &format!("accordion-list-over-{}.png", if under { "panel" } else { "view-tools" }));
         let option = desk.get(Role::ListBoxOption, "Monitor").bounds().unwrap();
-        let at = (option.x1 as f32 - 12.0, ((option.y0 + option.y1) * 0.5) as f32);
+        let at = (option.x0 as f32 + 12.0, ((option.y0 + option.y1) * 0.5) as f32);
         assert!(cover.contains(at.0, at.1), "{at:?} {cover:?}");
         let camera = desk.camera();
         desk.click(at);
@@ -347,6 +350,32 @@ fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
         assert_eq!((desk.camera(), &desk.app.node_graph().drawer), (camera, &DetailDrawer::Node("out.audio".into())), "{width}");
         desk.done();
     }
+}
+
+#[test]
+fn escape_closes_a_menu_or_a_list_before_the_panel() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::sized(1280.0, 720.0, 100);
+    desk.edit_a_copy();
+    let body = desk.on_card("tx.mic", 100.0, 62.0);
+    desk.click(body);
+    let panel = DetailDrawer::Node("tx.mic".into());
+    let entries = |desk: &Desk| {
+        desk.ctx.accessibility().nodes.iter()
+            .filter(|(_, node)| matches!(node.role(), Role::MenuItem | Role::MenuItemCheckBox | Role::ListBoxOption)).count()
+    };
+    let menus = [(Role::Button, ng::view::OPTIONS.to_string()), (Role::Button, ng::bar::MENU.to_string()), (Role::ComboBox, ng::LANGUAGE_TAB.to_string())];
+    for (role, name) in menus {
+        desk.click_on(role, &name);
+        desk.frames(20);
+        assert_ne!(entries(&desk), 0, "{name} is open");
+        desk.key(Key::Escape);
+        desk.frames(20);
+        assert_eq!((entries(&desk), &desk.app.node_graph().drawer), (0, &panel), "{name}");
+    }
+    desk.key(Key::Escape);
+    assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
+    desk.done();
 }
 
 #[test]
@@ -810,6 +839,59 @@ fn a_second_press_on_a_chevron_closes_the_card_again() {
 }
 
 #[test]
+fn the_settings_slide_open_and_take_nothing_more_once_they_are_closing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for moves in [true, false] {
+        let mut desk = Desk::with_motion(1280.0, 720.0, 100, moves);
+        desk.go_to(&show(MIC));
+        let auto = field(MIC, device_text::LABEL_AUTO_SELECT);
+        let closing = |desk: &Desk| desk.find(Role::Switch, &auto).map(|node| node.is_disabled());
+        // The press ends two frames before these are read, and the slide takes twelve.
+        desk.click_on(Role::Button, &show(MIC));
+        assert_eq!(closing(&desk), Some(false), "an opening card takes presses at once");
+        desk.frames(14);
+        let before = on(&desk, &auto);
+        let at = Desk::center(&desk.get(Role::Switch, &auto));
+        desk.click_on(Role::Button, &hide(MIC));
+        assert_eq!(closing(&desk), moves.then_some(true), "without motion the settings are gone at once");
+        desk.click(at);
+        desk.frames(14);
+        assert_eq!(closing(&desk), None);
+        desk.open_as_it_is(MIC);
+        assert_eq!(on(&desk, &auto), before, "a press on a closing setting changed it");
+        desk.done();
+    }
+}
+
+#[test]
+fn all_settings_under_a_card_opens_the_details_of_its_node() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for keyboard in [false, true] {
+        let mut desk = Desk::new();
+        desk.open(OUTPUT);
+        let all = field(OUTPUT, ng::settings::ALL);
+        assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
+        if keyboard {
+            for _ in 0..80 {
+                if focused_label(&desk.ctx) == all {
+                    break;
+                }
+                desk.key(Key::Tab);
+            }
+            assert_eq!(focused_label(&desk.ctx), all);
+            desk.key(Key::Enter);
+        } else {
+            desk.click_on(Role::Button, &all);
+        }
+        desk.frames(3);
+        let graph = desk.app.node_graph();
+        assert_eq!((graph.selected_node_id(), &graph.drawer), (Some("out.audio"), &DetailDrawer::Node("out.audio".into())));
+        assert!(desk.find(Role::Button, &hide(OUTPUT)).is_some(), "the card stays open");
+        desk.done();
+    }
+}
+
+#[test]
 fn a_card_opened_with_the_keyboard_comes_into_view() {
     let _lang = astarot_i18n::testing::use_language("ja");
     for keyboard in [true, false] {
@@ -818,7 +900,7 @@ fn a_card_opened_with_the_keyboard_comes_into_view() {
         desk.click_on(Role::Button, &hide(RVC));
         // The card stands at the lower edge, with room for no setting under it.
         let view = desk.app.node_graph().canvas.viewport;
-        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 118.0).1;
+        let below = view.y + view.h - desk.on_card("rvc.self", 0.0, 142.0).1;
         desk.app.node_graph_mut().canvas.camera.pan_y += below - 2.0;
         desk.frames(2);
         let before = desk.camera();
@@ -859,7 +941,7 @@ fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
     let mut desk = Desk::new();
     desk.edit_a_copy();
     // The copy leaves the microphone's route off, as its text waits for a consent. The speaker's is on.
-    let chevron = desk.on_card("tx.speaker", 11.0, 24.0);
+    let chevron = desk.on_card("tx.speaker", 142.0, 124.0);
     desk.click(chevron);
     desk.frames(12);
     let on_card = field(TRANSLATE, ng::settings::TRANSLATE);
@@ -876,6 +958,31 @@ fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
 }
 
 #[test]
+fn the_foot_of_the_details_starts_a_wire_from_the_node_without_a_drag() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    desk.edit_a_copy();
+    let body = desk.on_card("in.mic", 100.0, 62.0);
+    desk.click(body);
+    assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
+    // The details hold more than the window shows: the button comes into view with the keyboard.
+    let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
+    for _ in 0..80 {
+        if focused_label(&desk.ctx) == connect { break; }
+        desk.key(Key::Tab);
+    }
+    assert_eq!(focused_label(&desk.ctx), connect);
+    desk.key(Key::Enter);
+    desk.frames(3);
+    let graph = desk.app.node_graph();
+    assert_eq!(graph.drawer, DetailDrawer::Closed, "the graph with the ports is in view");
+    assert!(graph.canvas.keyboard_wire.is_some());
+    desk.key(Key::Escape);
+    assert!(desk.app.node_graph().canvas.keyboard_wire.is_none());
+    desk.done();
+}
+
+#[test]
 fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
     let _lang = astarot_i18n::testing::use_language("ja");
     for (width, height, scaling) in [(1280.0, 720.0, 200), (900.0, 640.0, 100), (700.0, 640.0, 150)] {
@@ -888,7 +995,7 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
         let fields: Vec<_> = desk.ctx.accessibility().nodes.iter()
             .filter(|(_, node)| node.role() == Role::SpinButton).filter_map(|(_, node)| node.bounds()).collect();
         assert_eq!(fields.len(), 2, "{width} at {scaling}%");
-        let (left, top) = desk.on_card("rvc.self", 0.0, 118.0);
+        let (left, top) = desk.on_card("rvc.self", 0.0, 142.0);
         let viewport = desk.app.node_graph().canvas.viewport;
         let mut above = f64::from(top);
         for bounds in fields {
