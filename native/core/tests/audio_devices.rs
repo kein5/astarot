@@ -15,7 +15,9 @@ use astarot_audio_routing::manager::Topology;
 use astarot_audio_routing::snapshot::RawLists;
 use std::sync::{Arc, Mutex};
 use astarot_audio_routing::identity::Device;
+use astarot_audio_routing::selection::Saved;
 use astarot_core::controller::audio_devices::{CaptureOwner, Reopened, Source};
+use astarot_core::controller::messages::plan::node_values::NodeValue;
 
 const A: &str = "mic:Windows WASAPI:{a}";
 const H: &str = "mic:Windows WASAPI:{h}";
@@ -666,4 +668,107 @@ fn pipewire_mic_and_speaker_survive_serial_cookie_refresh_and_keep_missing_disco
         }
         ui.stop();
     }
+}
+
+/// A saved workflow whose microphone node holds `device`.
+fn workflow(core: &astarot_core::controller::Core, name: &str, device: Option<Saved>) -> astarot_core::controller::messages::plan::Project {
+    let mut plan = core.default_project().duplicate(name.into());
+    let mic = plan.graph.nodes.iter_mut().find(|node| node.id == "in.mic").unwrap();
+    if let Some(device) = device {
+        assert!(mic.set_own(&NodeValue::Capture(device)));
+    }
+    core.save_project(plan).unwrap()
+}
+
+#[test]
+fn a_workflows_microphone_goes_before_the_common_one_and_leaves_it_alone() {
+    let fake = FakeAudio::with(pc());
+    let mut saved = manual();
+    saved["SELECTED_MIC_HOST"] = json!("Windows WASAPI");
+    saved["SELECTED_MIC_DEVICE"] = json!("Mic A");
+    saved["SELECTED_MIC_DEVICE_ID"] = json!(A);
+    let ui = start(&fake, saved);
+    ui.ready();
+    fake.settle();
+    let core = ui.backend.core().clone();
+    let devices = core.audio_devices();
+    let headset = Saved { host: "Windows WASAPI".into(), name: "Headset Mic".into(), id: H.into(), auto: false };
+    let own = workflow(&core, "Headset", Some(headset.clone()));
+    let plain = workflow(&core, "Plain", None);
+    let target = || devices.target(Source::Mic, true).and_then(|device| device.id);
+    let common = || (ui.ok("/get/data/selected_mic_device", None), ui.ok("/get/data/selected_mic_device_id", None), ui.ok("/get/data/auto_mic_select", None));
+
+    // Saved and not run yet: the common microphone.
+    assert_eq!(target().as_deref(), Some(A));
+    let revision = ui.lines().len();
+    assert!(core.select_project(own.clone(), core.delivery_epoch()));
+    assert_eq!((target().as_deref(), devices.saved(Source::Mic)), (Some(H), headset.clone()));
+    assert_eq!(common(), (json!("Mic A"), json!(A), json!(false)), "the settings keep their own choice");
+    assert!(ui.on(revision, "/run/selected_mic_device_id").iter().all(|line| line["result"] == A), "the pages show the settings' choice");
+    assert_eq!(devices.node_choice(Source::Speaker), None);
+
+    // The settings change behind it: saved, and not captured.
+    let capture = Arc::new(Capture::default());
+    devices.set_capture_owner(capture.clone());
+    core.config().put("ENABLE_CHECK_ENERGY_SEND", json!(true));
+    assert_eq!(ui.ok("/set/data/selected_mic_device_id", Some(json!(H))), H);
+    assert_eq!(ui.ok("/set/data/selected_mic_device_id", Some(json!(A))), A);
+    assert_eq!(ui.ok("/set/enable/auto_mic_select", None), true);
+    assert_eq!(common(), (json!("Headset Mic"), json!(H), json!(true)), "Auto Select takes the default for the settings");
+    assert_eq!(ui.ok("/set/disable/auto_mic_select", None), false);
+    assert_eq!(ui.ok("/set/data/selected_mic_device_id", Some(json!(A))), A);
+    assert_eq!(devices.saved(Source::Mic), headset);
+    assert!(capture.moved.lock().unwrap().iter().all(|id| id == H), "{:?}", capture.moved.lock().unwrap());
+    core.config().put("ENABLE_CHECK_ENERGY_SEND", json!(false));
+
+    // Gone, it is not replaced; back, it is the same again.
+    fake.set(windows(&[("Mic A", "{a}")], Some("{a}"), &[("Speakers", "{s}")], Some("{s}")));
+    fake.event(Topology::DeviceChanged);
+    eventually("the headset is gone", || target().is_none());
+    assert_eq!(devices.saved(Source::Mic), headset);
+    fake.set(pc());
+    fake.event(Topology::DeviceChanged);
+    eventually("the headset is back", || target().as_deref() == Some(H));
+
+    // Another workflow without a device of its own, and the default one: the settings' choice.
+    assert!(core.select_project(plain, core.delivery_epoch()));
+    assert_eq!(target().as_deref(), Some(A));
+    assert!(core.select_project(own, core.delivery_epoch()));
+    assert_eq!(target().as_deref(), Some(H));
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert_eq!((target().as_deref(), devices.node_choice(Source::Mic)), (Some(A), None));
+    assert_eq!(common(), (json!("Mic A"), json!(A), json!(false)));
+    ui.stop();
+}
+
+#[test]
+fn a_workflows_microphone_can_follow_the_default_while_the_common_one_does_not() {
+    let fake = FakeAudio::with(pc());
+    let mut saved = manual();
+    saved["SELECTED_MIC_HOST"] = json!("Windows WASAPI");
+    saved["SELECTED_MIC_DEVICE"] = json!("Mic A");
+    saved["SELECTED_MIC_DEVICE_ID"] = json!(A);
+    let ui = start(&fake, saved);
+    ui.ready();
+    fake.settle();
+    let core = ui.backend.core().clone();
+    let devices = core.audio_devices();
+    let own = workflow(&core, "Default", Some(Saved { auto: true, ..Saved::default() }));
+    assert!(core.select_project(own, core.delivery_epoch()));
+    let saved = || devices.saved(Source::Mic);
+    assert_eq!((saved().auto, saved().id.as_str()), (true, H), "the default is the headset");
+    fake.set(windows(&[("Mic A", "{a}"), ("Headset Mic", "{h}"), ("USB Mic", "{u}")], Some("{u}"), &[("Speakers", "{s}")], Some("{s}")));
+    fake.event(Topology::DefaultChanged);
+    eventually("the node follows the new default", || saved().name == "USB Mic");
+    fake.settle();
+    assert_eq!(ui.ok("/get/data/selected_mic_device_id", None), A);
+    assert_eq!(ui.ok("/get/data/auto_mic_select", None), false);
+    // Back to the settings, nothing follows the default any more.
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert_eq!((saved().auto, saved().id.as_str()), (false, A));
+    fake.set(pc());
+    fake.event(Topology::DefaultChanged);
+    fake.settle();
+    assert_eq!((saved().auto, saved().id.as_str()), (false, A));
+    ui.stop();
 }

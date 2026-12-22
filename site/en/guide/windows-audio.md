@@ -7,6 +7,8 @@ route: windows-audio
 > **0.9.0** Install [VB-CABLE](https://vb-audio.com/Cable/) and restart Windows. In ASTAROT, open Settings → Text to speech (TTS) and select “CABLE Input” as the output device. In VRChat, set the microphone to “CABLE Output”.
 >
 > From the system tray, open the control panel and turn on TTS. Leave audio unmuted. Send a short line and check the microphone meter in VRChat. Talk AI is unavailable.
+>
+> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
 
 The steps and screenshots below are for 0.8.0 unless marked otherwise.
 
@@ -25,6 +27,8 @@ It adds "CABLE Input" to your output (playback) devices and "CABLE Output" to yo
 
 ## Connect it to VRChat
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 3.
+
 1. In ASTAROT, choose "CABLE Input" as "Output device" under Settings → "Text to speech (TTS)", and save. If it is missing, press "Refresh devices".
 2. In VRChat, choose "CABLE Output" as your microphone.
 3. Turn on "Text to speech (TTS)" on the main screen and send a short line. If VRChat's microphone meter moves, it is connected.
@@ -41,9 +45,15 @@ If "Input to forward" for the voice changer is "CABLE Output", it does not start
 
 ## Mute
 
-**0.8.0** At the top of the main screen, "Mute ASTAROT's audio output" stops speech and the voice changer. It also silences Talk AI replies if ASTAROT recognizes the output name as a virtual cable. Replies still play through unrecognized cables, headphones or speakers. While muted, ASTAROT sends silence to the recognized cable.
+> **0.9.0** "Mute" is at the top of the control panel and the settings window.
+>
+> **0.8.0** At the top of the main screen, "Mute ASTAROT's audio output" stops speech and the voice changer. It also silences Talk AI replies if ASTAROT recognizes the output name as a virtual cable. Replies still play through unrecognized cables, headphones or speakers. While muted, ASTAROT sends silence to the recognized cable.
 
-**Development builds** In the workflow editor, select the speaker button next to "Stop all" in the bottom bar. "Mute ASTAROT's audio output" mutes speech, converted voice and Talk AI answers on all Windows outputs, including headphones and speakers. Microphone recognition continues.
+### Mute from the workflow editor (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no workflow editor.
+
+In the workflow editor, select the speaker button next to "Stop all" in the bottom bar. "Mute ASTAROT's audio output" mutes speech, converted voice and Talk AI answers on all Windows outputs, including headphones and speakers. Microphone recognition continues.
 
 ## Check with a test sound
 
