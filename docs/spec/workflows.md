@@ -29,7 +29,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
 | Sidebar, buttons | Open Resources and the settings. While the sidebar is a narrow strip, a list button opens the list as a page |
-| Commands above the canvas | Add a node, search, wire with the keyboard, center the selected node, undo and redo, duplicate the workflow |
+| Commands above the canvas | Add a node, search, wire with the keyboard, center the selected node, undo and redo, duplicate the workflow. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower right | Zoom in and out, return to 100%, fit all nodes, the wheel's behavior, the flow animation |
 | Row under the canvas | The state of the open workflow, with "Save plan" and "Discard changes" for a draft, or "Apply this route" for a saved workflow that is not applied. It is shown only when there is something to say, and moves above the canvas in a very low window |
 | Bottom bar | What others can hear, with a button that opens "Who can hear you now?" while something is live, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
@@ -114,6 +114,16 @@ The details stand at the right of the graph, or at the bottom in a window narrow
 "Route & behavior" and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
 
 Devices, engines, models and voices are set on the settings pages. The card shows the choice in use.
+
+### Language preset of the workflow
+
+"Workflow language preset", at the right end of the bar above the canvas, sets the preset of the whole workflow (`Project::tab`). It is the value for every translation node without a preset of its own, and for speech recognition whose text goes through no translation node.
+
+- Pressing it opens a menu with the three presets, their languages and their translators. The languages of a preset are those the workflow was made with.
+- A choice is an edit of the workflow like any other: it can be undone, and it takes effect once the workflow is saved and applied. Choosing the preset in use changes nothing. On the default workflow, a choice makes a copy and changes the copy, and the menu says so.
+- Nodes with their own preset keep it. The menu says so when the workflow has one. "Use workflow's preset" in the details of such a node returns it to this value.
+- The field is off while the workflow cannot be edited.
+- In a narrow window the field drops its name first, then shows the number alone. Its tooltip and accessible name keep both. When even the number has no room beside the commands, the field moves to a line of its own.
 
 ### Drafts and saving
 
@@ -240,7 +250,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
 | サイドバーのボタン | 「リソース」と設定を開く。サイドバーが細いときは、一覧のボタンで一覧をページとして開く |
-| キャンバスの上のコマンド | ノードの追加、検索、キーボードでの接続、選んだノードを中央に表示、元に戻すとやり直す、ワークフローの複製 |
+| キャンバスの上のコマンド | ノードの追加、検索、キーボードでの接続、選んだノードを中央に表示、元に戻すとやり直す、ワークフローの複製。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの右下のコマンド | 拡大、縮小、100%に戻す、すべてのノードを表示、ホイールの働き、流れの表示 |
 | キャンバスの下の行 | 開いているワークフローの状態。下書きなら「計画を保存」と「変更を破棄」、保存済みで適用していないものなら「この経路を適用」も出す。伝えることがあるときだけ出し、高さのないウィンドウではキャンバスの上に出す |
 | ボトムバー | 相手に聞こえるもの（何かが動いている間は「今、誰に聞こえるか」を開くボタンも出す）、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
@@ -325,6 +335,16 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 「経路と動作」と「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
 
 機器、エンジン、モデル、声は設定のページで決める。カードには今の選択を表示する。
+
+### ワークフローの言語プリセット
+
+キャンバスの上の右端にある「ワークフローの言語プリセット」は、ワークフロー全体のプリセット（`Project::tab`）を決める。自分のプリセットを持たない翻訳のノードと、翻訳のノードを通らない入力の音声認識が、この値を使う。
+
+- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。各プリセットの言語は、ワークフローを作ったときのものである。
+- 選ぶとワークフローの編集になる。ほかの編集と同じく元に戻せて、保存して適用すると使われる。今のプリセットを選んでも何も変わらない。既定のワークフローで選ぶとコピーができ、コピーのほうが変わる。メニューにもそのことを書く。
+- 自分のプリセットを持つノードは変わらない。そういうノードがあるときは、メニューにもそのことを書く。ノードの詳細の「ワークフローに合わせる」を押すと、この値に戻る。
+- ワークフローを編集できない間は押せない。
+- ウィンドウが狭いときは、まず名前を省き、次に番号だけにする。ツールチップと読み上げの名前には両方を残す。コマンドの横に番号も入らないときは、次の行に置く。
 
 ### 下書きと保存
 
