@@ -32,7 +32,7 @@ const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const TEXT_BESIDE: f32 = 150.;
 const TEXT_BESIDE_TIMES: f32 = 200.;
 /// The width of a row's small chart of its times, at 100% scaling.
-const STRIP: f32 = 72.;
+const STRIP: f32 = 96.;
 
 #[derive(Debug, Default)]
 pub(super) struct LogPage {
@@ -497,7 +497,8 @@ fn show_row(
                 end -= width;
                 // The open row has the whole chart below.
                 if !open {
-                    strip(p, theme, Rect::new(end, square(icon), width, icon), &trace.steps(), took.span);
+                    let tall = (8. * columns.scale).round();
+                    strip(p, theme, Rect::new(end, square(tall), width, tall), &trace.steps(), took.span);
                 }
                 end -= GAP;
             }
@@ -553,10 +554,10 @@ fn tone_color(palette: &segal_cpui::SegalPalette, tone: Tone, plain: Color) -> C
 }
 
 /// The height of a line of text for its size.
-pub(super) const LINE: f32 = 1.4;
+const LINE: f32 = 1.4;
 
 /// As much of `text` as fits on one line.
-pub(super) fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, color: Color) {
+fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, color: Color) {
     let line = text.replace(['\r', '\n'], " ");
     let shown = sentence_prefix(&line, room, |part| p.measure(font, part));
     p.text(font, at, shown, color);
@@ -602,7 +603,7 @@ fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &
             });
         }
         if timed {
-            chart(ui, theme, &steps, entry.trace.as_ref().and_then(Trace::origin_words));
+            chart(ui, theme, &steps, entry.trace.as_ref());
         }
     });
 }

@@ -57,6 +57,19 @@ pub fn sentence_prefix(text: &str, width: f32, mut measure: impl FnMut(&str) -> 
     best
 }
 
+/// The y to give [`cpui::Painter::text`] so one line reads as centered on `center_y`.
+///
+/// CPUI centers a line's capitals in a box as tall as the font's ascent plus descent,
+/// starting at the y it is given. That box is taller than the font size by an amount
+/// each font chooses: 1.36 times the size in Noto Sans, 1.45 in Noto Sans CJK JP.
+/// A factor guessed for one font leaves the text low or high in the next, so ask the
+/// fonts the window draws with. Take them from [`cpui::Ui::font_system`] before the
+/// canvas borrows the `Ui`. The baseline still snaps to a device pixel.
+pub fn centered_line_top(fonts: &cpui::FontSystem, font: cpui::Font, center_y: f32) -> f32 {
+    let metrics = fonts.metrics(font);
+    center_y - (metrics.ascent + metrics.descent) / 2.
+}
+
 /// A one-line identifier with its original name available on hover and keyboard focus.
 /// Use a stable key for each label, even if two labels currently show the same value.
 /// Only abbreviated labels join the Tab order. For selectable text, prefer wrapping.

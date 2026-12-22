@@ -1,225 +1,165 @@
-//! The times of a message, drawn as a browser's network panel draws those of a request: every step
-//! on one axis from the message's origin, a bar as long as the step took, a dot where an output was
-//! reached. An open row has the whole chart. A row that is not open has a small one, on an axis all
-//! the rows share, so that a slow message stands out.
-use super::log_page::{LINE, fit};
+//! The times of a message, drawn as a browser's network panel draws those of a request: each
+//! output of the message and what led up to it on one axis from the message's origin. An open row
+//! has the whole chart. A row that is not open has a strip, on an axis all the rows share, so that
+//! a slow message stands out.
 use super::*;
 use crate::io_flow::{Part, Step, Timing, Trace, format_ms};
-use crate::resources_page::draw_hatch;
 use cpui::accesskit::Role;
-use cpui::{Color, Font, Painter, Sizing};
+use cpui::{Color, Painter};
 use ng::log as words;
-use segal_cpui::SegalPalette;
+use segal_cpui::{SegalPalette, SpanKind, Waterfall, WaterfallLane, WaterfallSpan, shared_axis, waterfall_strip};
+use std::collections::BTreeMap;
 
 /// No axis is shorter, so that a message that took a few ms does not look slow.
 const AT_LEAST: u64 = 100;
-/// The rows' small charts cover no more, so that one very slow message does not shrink the others'
-/// bars to nothing. Its own is broken off.
+/// The rows' strips cover no more, so that one very slow message does not shrink the others' bars
+/// to nothing. Its own is broken off.
 const AT_MOST: u64 = 3_000;
-/// Space between the names, the bars and the times.
-const GAP: f32 = 12.;
-/// The narrowest the bars may be beside their names, at 100% scaling. Below it they go under them.
-const BARS_BESIDE: f32 = 100.;
-/// The size of a dot, and the height of a bar, at 100% scaling.
-const DOT: f32 = 7.;
-const BAR: f32 = 8.;
 
-/// The least of `steps`, times a power of ten, that `ms` does not exceed.
-fn round_up(ms: u64, steps: &[u64]) -> u64 {
-    let mut ten: u64 = 1;
-    loop {
-        if let Some(round) = steps.iter().map(|n| ten.saturating_mul(*n)).find(|round| *round >= ms) {
-            return round;
-        }
-        ten = ten.saturating_mul(10);
-    }
+/// The ms the rows' strips cover.
+pub(super) fn shared_span<'a>(traces: impl Iterator<Item = &'a Trace>) -> u64 {
+    shared_axis(traces.filter_map(Trace::total).fold(AT_LEAST, u64::max).min(AT_MOST))
 }
 
-/// The ms the rows' small charts cover. It goes up in steps, so that a new message seldom changes
-/// the others' bars.
-pub(super) fn shared_span<'a>(traces: impl Iterator<Item = &'a Trace>) -> u64 {
-    round_up(traces.filter_map(Trace::total).fold(AT_LEAST, u64::max).min(AT_MOST), &[10, 15, 20, 30, 50, 70])
+/// The steps by the lane they are drawn in. An output has the way to it in its lane, and a wait is
+/// in the lane of what waited. An output that was not reached has only the reason, so handing the
+/// message over is then a lane of its own.
+fn lanes(steps: &[Step]) -> BTreeMap<Part, Vec<&Step>> {
+    let took = |part: Part| steps.iter().any(|step| step.part == part && step.timing.end().is_some());
+    let deliver = if took(Part::Chatbox) { Part::Chatbox } else { Part::Deliver };
+    let mut lanes = BTreeMap::<_, Vec<_>>::new();
+    for step in steps {
+        let lane = match step.part {
+            Part::Wait if took(Part::Translate) => Part::Translate,
+            Part::Wait if took(Part::Deliver) => deliver,
+            Part::Deliver => deliver,
+            Part::Queue | Part::Synthesis => Part::Speech,
+            part => part,
+        };
+        lanes.entry(lane).or_default().push(step);
+    }
+    lanes
 }
 
 /// The colors are those of the same work on the Resources page: speech.cpp's, translation's and the
-/// voice changer's. What the app itself takes is gray, and waiting is a gray outline.
+/// voice changer's. What the app itself takes is gray.
 fn color(palette: &SegalPalette, part: Part) -> Color {
     match part {
         Part::Recognition | Part::Synthesis => palette.primary,
         Part::Translate => palette.speaker_c,
         Part::Conversion => palette.speaker_b,
-        Part::Deliver | Part::Wait | Part::Queue => palette.field_border,
-        Part::Chatbox | Part::Speech => palette.text,
+        _ => palette.field_border,
     }
 }
 
-/// A bar of a step from `x` to `end`. One that took no time is still seen.
-fn bar(p: &mut Painter<'_>, palette: &SegalPalette, step: &Step, (x, end): (f32, f32), y: f32, h: f32) {
-    let rect = Rect::new(x, y, (end - x).max(2.), h);
-    let color = color(palette, step.part);
-    if matches!(step.timing, Timing::Guide(..)) {
-        p.rect(rect, color.alpha(0.32));
-        draw_hatch(p, rect, 6., color.alpha(0.75));
-    } else if matches!(step.part, Part::Wait | Part::Queue) && rect.w > 3. {
-        for side in [(x, y, rect.w, 1.), (x, y + h - 1., rect.w, 1.), (x, y, 1., h), (x + rect.w - 1., y, 1., h)] {
-            p.rect(Rect::new(side.0, side.1, side.2, side.3), color);
+/// The bar of a step that took time.
+fn span<'a>(palette: &SegalPalette, step: &Step, label: &'a str) -> Option<WaterfallSpan<'a>> {
+    let (kind, start) = match step.timing {
+        Timing::Took(from, _) if matches!(step.part, Part::Wait | Part::Queue) => (SpanKind::Wait, from),
+        Timing::Took(from, _) => (SpanKind::Work, from),
+        Timing::Guide(from, _) => (SpanKind::Estimate, from),
+        Timing::Reached(_) | Timing::NotReached(_) => return None,
+    };
+    Some(WaterfallSpan { kind, start, end: step.timing.end()?, color: color(palette, step.part), label })
+}
+
+/// When the last step was over.
+fn whole(steps: &[Step]) -> u64 {
+    steps.iter().filter_map(|step| step.timing.end()).max().unwrap_or(0)
+}
+
+/// Whether a step is the handover of the message and was over in no time beside the rest of the
+/// way. When the output was reached then says it all.
+fn passing(step: &Step, whole: u64) -> bool {
+    step.part == Part::Deliver && matches!(step.timing, Timing::Took(_, ms) if ms < whole.max(AT_LEAST) / 10)
+}
+
+/// The strip of a row that is not open.
+pub(super) fn strip(p: &mut Painter<'_>, theme: &SegalTheme, rect: Rect, steps: &[Step], axis: u64) {
+    let whole = whole(steps);
+    let bars = |lane: &Vec<&Step>| lane.iter().filter(|step| !passing(step, whole)).filter_map(|step| span(&theme.palette, step, "")).collect();
+    let lanes: Vec<Vec<_>> = lanes(steps).values().map(bars).collect();
+    let lanes: Vec<_> = lanes.iter().map(Vec::as_slice).collect();
+    let reached = |step: &Step| if let Timing::Reached(at) = step.timing { Some(at) } else { None };
+    waterfall_strip(p, theme, rect, &lanes, steps.iter().filter_map(reached).max(), axis);
+}
+
+/// What the chart says of a lane.
+struct Said {
+    name: String,
+    /// A few words for each of its steps.
+    steps: Vec<String>,
+    /// All of it, with when each step began.
+    detail: String,
+}
+
+fn said(lane: Part, steps: &[&Step], whole: u64) -> Said {
+    let name = if lane == Part::Conversion { flow_text::CONVERSION.to_string() } else { lane.label() };
+    let value = |step: &Step| match step.timing {
+        Timing::Reached(_) if step.part == Part::Speech => tr!(words::TIME_SPOKEN, time = step.value()).to_string(),
+        Timing::Reached(_) => tr!(words::TIME_SENT, time = step.value()).to_string(),
+        Timing::Guide(..) => tr!(words::TIME_ABOUT, time = step.value()).to_string(),
+        // The lane's name says what it was.
+        _ if step.part == lane => step.value(),
+        _ => format!("{} {}", step.part.label(), step.value()),
+    };
+    let short = |step: &&Step| match step.timing {
+        // A wait stands in the lane of what waited.
+        Timing::Took(..) if step.part == Part::Queue => format!("{} {}", Part::Wait.label(), step.value()),
+        _ if lane != Part::Deliver && passing(step, whole) => String::new(),
+        _ => value(step),
+    };
+    let long = |step: &&Step| match step.timing {
+        Timing::Took(from, _) | Timing::Guide(from, _) if from > 0 => {
+            tr!(words::TIME_FROM, step = value(step), time = format_ms(Some(from))).to_string()
         }
-    } else {
-        p.rounded(rect, (rect.w / 2.).min(2.), color);
-    }
+        _ => value(step),
+    };
+    let detail = steps.iter().map(long).collect::<Vec<_>>().join(&flow_text::LIST_SEPARATOR.to_string());
+    Said { steps: steps.iter().map(short).collect(), detail: tr!(words::TIME_LANE, name = name.as_str(), steps = detail).to_string(), name }
 }
 
-/// The small chart of a row that is not open: its stages one after another, and its speech, which
-/// may begin before they end, below them. A bar that goes on past the axis is broken off at its end.
-pub(super) fn strip(p: &mut Painter<'_>, theme: &SegalTheme, rect: Rect, steps: &[Step], span: u64) {
-    let right = rect.x + rect.w;
-    let at = |ms: u64| rect.x + rect.w * (ms.min(span) as f32 / span as f32);
-    let spoken = |step: &Step| matches!(step.part, Part::Queue | Part::Synthesis | Part::Speech | Part::Conversion);
-    let lane = (rect.h / 3.).round();
-    let two = steps.iter().any(|step| spoken(step) && step.timing.end().is_some());
-    let top = if two { rect.y } else { rect.y + ((rect.h - lane) / 2.).round() };
-    for (y, below) in [(top, false), (rect.y + rect.h - lane, true)] {
-        let mut drawn = rect.x;
-        for step in steps.iter().filter(|step| spoken(step) == below) {
-            let Some(over) = step.timing.end() else { continue };
-            let end = at(over);
-            match step.timing {
-                // A line of the ground parts two bars.
-                Timing::Took(from, _) | Timing::Guide(from, _) if from < span => {
-                    let cut = if over > span { 2. * lane } else { 0. };
-                    bar(p, &theme.palette, step, (at(from).min(right - cut - 2.), end - cut - 1.), y, lane);
-                    if over > span {
-                        p.rect(Rect::new(right - lane, y, lane, lane), color(&theme.palette, step.part));
-                    }
-                }
-                // An output reached after the bars are over ends its lane.
-                Timing::Reached(_) if end > drawn + 1. => p.rect(Rect::new(end.min(right) - 2., y, 2., lane), theme.palette.text),
-                _ => {}
-            }
-            drawn = drawn.max(end);
-        }
-    }
-}
-
-/// What the chart says of a step: how long it took, when it was reached, or why not.
-fn value(step: &Step) -> String {
-    match step.timing {
-        Timing::Reached(_) => tr!(words::TIME_REACHED, time = step.value()).to_string(),
-        _ => step.value(),
-    }
-}
-
-/// The same in words alone, which also say when it began.
-fn spelled(step: &Step) -> String {
-    let said = format!("{} {}", step.part.label(), value(step));
-    match step.timing {
-        Timing::Took(from, _) | Timing::Guide(from, _) if from > 0 => tr!(words::TIME_FROM, step = said, time = format_ms(Some(from))).to_string(),
-        _ => said,
-    }
-}
-
-/// How far apart the marks of an axis are: a round number, for about `count` of them. It is never
-/// past the axis, which would leave only the mark at 0.
-fn every(span: u64, count: u64) -> u64 {
-    (count.max(1)..).map(|count| round_up(span.div_ceil(count), &[1, 2, 5])).find(|every| *every <= span).unwrap_or(span)
-}
-
-/// The whole chart, under a heading whose mark says how to read it.
-pub(super) fn chart(ui: &mut Ui<'_>, theme: &SegalTheme, steps: &[Step], origin: Option<String>) {
+/// The whole chart, under a heading that says where 0 is and has a mark with how to read it.
+pub(super) fn chart(ui: &mut Ui<'_>, theme: &SegalTheme, steps: &[Step], trace: Option<&Trace>) {
     let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
-    let palette = &theme.palette;
-    let font = Font::ui(theme.typography.description).tabular_nums();
+    let small = theme.typography.description;
     let heading = words::TIME_HINT.to_string();
-    let mark = (16. * scale).round();
-    let width = ui.available_width();
-    let fonts = ui.font_system();
-    let span = steps.iter().filter_map(|step| step.timing.end()).fold(AT_LEAST, u64::max);
-    let label = steps.iter().map(|step| fonts.measure(font, &step.part.label())).fold(fonts.measure(font, &heading) + 6. + mark, f32::max).ceil();
-    let values = steps.iter().filter(|step| step.timing.end().is_some()).map(|step| fonts.measure(font, &value(step))).fold(0., f32::max).ceil();
-    let tick = fonts.measure(font, &format_ms(Some(span)));
-    let dot = DOT * scale;
+    let guide = steps.iter().any(|step| matches!(step.timing, Timing::Guide(..))).then(|| words::TIME_GUIDE.to_string());
+    let origin = trace.and_then(Trace::origin_words);
+    let hint: Vec<String> = origin.into_iter().chain([words::TIME_READ.to_string()]).chain(guide).collect();
 
-    let beside = width - label - values - 2. * GAP >= BARS_BESIDE * scale;
-    let (left, room) = if beside { (label + GAP, width - label - values - 2. * GAP) } else { (0., width) };
-    // The last dot has its place at the end.
-    let room = room - dot / 2.;
-    let every = every(span, ((room / (tick + 24. * scale)) as u64).min(6));
-    let at = |ms: u64| room * (ms as f32 / span as f32);
-    let ticks: Vec<u64> = (0..=span / every).map(|n| n * every).collect();
-
-    let text = (font.size * LINE).round();
-    let height = (BAR * scale).round();
-    let line = if beside { text + (5. * scale).round() } else { text + height + (8. * scale).round() };
-    let axis = |ui: &mut Ui<'_>| {
-        ui.canvas(Sizing::FILL, text).paint(|p| {
-            let (w, _) = p.size();
-            let mut free = 0.;
-            for &tick in &ticks {
-                let words = format_ms(Some(tick));
-                let wide = p.measure(font, &words);
-                let x = (at(tick) - wide / 2.).min(w - wide).max(0.);
-                // Where the marks are close, some of them have no number.
-                if x >= free {
-                    p.text(font, (x, 0.), &words, palette.description_text);
-                    free = x + wide + GAP;
-                }
-            }
-        });
-    };
-    let read = |ui: &mut Ui<'_>| {
-        let guide = steps.iter().any(|step| matches!(step.timing, Timing::Guide(..))).then(|| words::TIME_GUIDE.to_string());
-        let hint: Vec<String> = origin.iter().cloned().chain([words::TIME_READ.to_string()]).chain(guide).collect();
-        ui.row().when(beside, |row| row.w(label)).gap(6.).items_center().children(|ui| {
-            ui.text(&heading).text_size(font.size).line_height(text).text_color(palette.secondary_text);
-            info_mark(ui, theme, mark, &hint.join("\n"));
-        });
-    };
-    ui.column().w_fill().children(|ui| {
-        if beside {
-            ui.row().w_fill().gap(GAP).items_center().children(|ui| {
-                read(ui);
-                axis(ui);
-            });
-        } else {
-            read(ui);
-            axis(ui);
-        }
-        let said: Vec<String> = steps.iter().map(spelled).collect();
-        let bars = ui
-            .canvas(Sizing::FILL, line * steps.len() as f32)
-            .aria_role(Role::Image)
-            .aria_label(said.join(&flow_text::LIST_SEPARATOR.to_string()));
-        bars.paint(|p| {
-            let (w, _) = p.size();
-            let bar_top = |row: usize| {
-                let end = (row + 1) as f32 * line;
-                (end - height - if beside { (line - height) / 2. } else { 5. * scale }).round()
-            };
-            for (row, step) in steps.iter().enumerate() {
-                let top = bar_top(row);
-                // No line of the axis runs through words: names over their bars, or why there is none.
-                let (y, h) = if beside { (row as f32 * line, line) } else { (top - 2. * scale, height + 4. * scale) };
-                for &tick in ticks.iter().filter(|_| step.timing.end().is_some()) {
-                    p.rect(Rect::new((left + at(tick)).round(), y, 1., h), palette.border);
-                }
-                let words = if beside { (top + (height - text) / 2.).round() } else { top - text };
-                let value = value(step);
-                let wide = p.measure(font, &value);
-                let end = left + step.timing.end().map_or(0., at);
-                let room = if beside { label } else { w - wide - GAP };
-                fit(p, font, (0., words), room, &step.part.label(), palette.secondary_text);
-                p.text(font, (w - wide, words), &value, if step.timing.end().is_some() { palette.text } else { palette.secondary_text });
+    let whole = whole(steps);
+    let said: Vec<_> = lanes(steps).into_iter().map(|(lane, steps)| (said(lane, &steps, whole), steps)).collect();
+    let spans: Vec<Vec<_>> = said
+        .iter()
+        .map(|(said, steps)| steps.iter().zip(&said.steps).filter_map(|(step, label)| span(&theme.palette, step, label)).collect())
+        .collect();
+    let rows: Vec<_> = said
+        .iter()
+        .zip(&spans)
+        .map(|((said, steps), spans)| {
+            let mut row = WaterfallLane { name: &said.name, spans, detail: &said.detail, ..Default::default() };
+            for (step, label) in steps.iter().zip(&said.steps) {
                 match step.timing {
-                    Timing::Took(from, _) | Timing::Guide(from, _) => bar(p, palette, step, (left + at(from), end), top, height),
-                    Timing::Reached(_) => {
-                        let middle = top + (height / 2.).floor();
-                        p.rect(Rect::new(left, middle, end - left, 1.), palette.field_border);
-                        p.rounded(Rect::new(end - dot / 2., middle + 0.5 - dot / 2., dot, dot), dot / 2., color(palette, step.part));
-                    }
-                    Timing::NotReached(_) => {}
+                    Timing::Reached(at) => row.mark = Some((at, label)),
+                    Timing::NotReached(_) => row.note = label,
+                    _ => {}
                 }
             }
+            row
+        })
+        .collect();
+    ui.column().w_fill().gap(6. * scale).children(|ui| {
+        ui.flow().w_fill().gap(8. * scale).gap_y(2. * scale).items_center().children(|ui| {
+            ui.row().gap(6. * scale).items_center().children(|ui| {
+                ui.text(&heading).text_size(small).text_color(theme.palette.secondary_text);
+                info_mark(ui, theme, (16. * scale).round(), &hint.join("\n"));
+            });
+            if let Some(origin) = trace.and_then(|trace| trace.origin_in("node_graph.log.time_origin")) {
+                ui.text(&origin).text_size(small).text_color(theme.palette.description_text);
+            }
         });
+        Waterfall { label: &heading, lanes: &rows, least: AT_LEAST, format: &|ms| format_ms(Some(ms)) }.show(ui, theme);
     });
 }
 
@@ -244,13 +184,15 @@ fn info_mark(ui: &mut Ui<'_>, theme: &SegalTheme, side: f32, hint: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    fn trace(stages: Value, outputs: Value) -> Trace {
+        Trace::parse(&json!({ "id": "a", "input": "voice", "stages": stages, "outputs": outputs })).unwrap()
+    }
 
     #[test]
-    fn the_axis_of_the_rows_goes_up_in_steps_and_holds_the_longest_message() {
-        assert_eq!([0, 1, 2, 3, 6, 100, 101, 4001].map(|ms| round_up(ms, &[1, 2, 5])), [1, 1, 2, 5, 10, 100, 200, 5000]);
-        assert_eq!(round_up(u64::MAX, &[1, 2, 5]), u64::MAX);
-        let trace = |ms: u64| Trace::parse(&json!({ "id": "a", "input": "chat", "stages": { "deliver": ms }, "outputs": {} })).unwrap();
+    fn the_axis_of_the_rows_goes_up_in_steps_and_leaves_out_what_is_very_slow() {
+        let trace = |ms: u64| trace(json!({ "deliver": ms }), json!({}));
         assert_eq!(shared_span([].into_iter()), 100, "with nothing measured");
         assert_eq!(shared_span([trace(3)].iter()), 100, "a few ms do not fill the axis");
         assert_eq!(shared_span([trace(3), trace(640), trace(195)].iter()), 700);
@@ -258,13 +200,40 @@ mod tests {
     }
 
     #[test]
-    fn an_axis_has_a_mark_beside_the_one_at_its_start() {
-        for span in (100..6_000).step_by(7).chain([u64::MAX]) {
-            for count in 0..=6 {
-                let every = every(span, count);
-                assert!((1..=span).contains(&every) && span / every <= 12, "{every} of {span}, for {count}");
-            }
-        }
-        assert_eq!((every(450, 2), every(1_177, 6), every(1_177, 1)), (200, 200, 1_000));
+    fn a_lane_has_the_way_to_its_output_and_a_wait_is_with_what_waited() {
+        let parts = |stages, outputs| {
+            let steps = trace(stages, outputs).steps();
+            lanes(&steps).into_iter().map(|(lane, steps)| (lane, steps.iter().map(|step| step.part).collect::<Vec<_>>())).collect::<Vec<_>>()
+        };
+        use Part::*;
+        let all = json!({ "recognition": 90, "wait": 5, "translate": 200, "deliver": 10 });
+        let spoken = json!({ "state": "playing", "at_ms": 800, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
+        assert_eq!(
+            parts(all.clone(), json!({ "chatbox": { "state": "sent", "at_ms": 300 }, "speech": spoken })),
+            [
+                (Recognition, vec![Recognition]),
+                (Translate, vec![Wait, Translate]),
+                (Chatbox, vec![Deliver, Chatbox]),
+                (Speech, vec![Queue, Synthesis, Speech]),
+                (Conversion, vec![Conversion]),
+            ]
+        );
+        assert_eq!(
+            parts(all, json!({ "chatbox": { "state": "off" }, "speech": { "state": "queued" } })),
+            [
+                (Recognition, vec![Recognition]),
+                (Translate, vec![Wait, Translate]),
+                (Deliver, vec![Deliver]),
+                (Chatbox, vec![Chatbox]),
+                (Speech, vec![Speech]),
+            ],
+            "an output that was not reached has only the reason"
+        );
+        assert_eq!(
+            parts(json!({ "wait": 5, "deliver": 10 }), json!({ "chatbox": { "state": "sent", "at_ms": 12 } })),
+            [(Chatbox, vec![Wait, Deliver, Chatbox])],
+            "without a translation"
+        );
+        assert_eq!(parts(json!({ "wait": 5 }), json!({})), [(Wait, vec![Wait])]);
     }
 }

@@ -117,8 +117,8 @@ impl Reached {
     }
 }
 
-/// What one step of a message's way through the app was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What one step of a message's way through the app was, in the order of that way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part {
     Recognition,
     Wait,
@@ -246,7 +246,12 @@ impl Trace {
 
     /// Where the times are counted from, in words.
     pub(crate) fn origin_words(&self) -> Option<String> {
-        self.origin.as_deref().and_then(|origin| errors::key_in("io_flow.origin", origin)).map(|key| key.to_string())
+        self.origin_in("io_flow.origin")
+    }
+
+    /// The same in the words of `section`.
+    pub(crate) fn origin_in(&self, section: &str) -> Option<String> {
+        self.origin.as_deref().and_then(|origin| errors::key_in(section, origin)).map(|key| key.to_string())
     }
 
     /// What the core says of the chatbox: "sent", "off", "superseded" or "failed".
@@ -294,13 +299,13 @@ impl Trace {
     /// The time until the last output was reached, or the stages' end when nothing went out. All of
     /// it was measured: the voice changer's guide is left out.
     pub(crate) fn measured(&self) -> Option<u64> {
-        [self.stages_end(), self.chatbox_at(), self.speech_at().map(|(at, ..)| at)].into_iter().flatten().max()
+        self.chatbox_at().max(self.speech_at().map(|(at, ..)| at)).or(self.stages_end())
     }
 
-    /// The same with the voice changer's guide.
+    /// When all of it was over, the voice changer's guide included.
     pub fn total(&self) -> Option<u64> {
         let converted = self.speech_at().and_then(|(at, _, conversion)| Some(at.saturating_add(conversion?)));
-        self.measured().max(converted)
+        self.measured().max(self.stages_end()).max(converted)
     }
 
     /// The message's way through the app: the stages one after another, then each output's arrival,
@@ -1416,6 +1421,8 @@ mod tests {
         assert_eq!(late.steps()[2], Step { part: Part::Queue, timing: Timing::Took(410, 190) });
         assert!(!late.rows().iter().any(|row| row.label == Part::Queue.label()), "the core did not measure it");
         assert_eq!((late.measured(), late.total()), (Some(900), Some(1050)), "the guide is no measurement");
+        let sent = trace("a", "chat", json!({ "translate": 400, "deliver": 10 }), json!({ "chatbox": { "state": "sent", "at_ms": 405 } }));
+        assert_eq!((sent.measured(), sent.total()), (Some(405), Some(410)), "the stages end a little after the message was sent");
         // Times past any clock are drawn at its end, not wrapped.
         assert_eq!(trace("a", "voice", json!({ "wait": u64::MAX, "translate": 5 }), json!({})).total(), Some(u64::MAX));
         // A synthesis longer than the way to the first sound began with the message.

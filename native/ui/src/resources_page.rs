@@ -1548,7 +1548,7 @@ fn draw_stacked_segments(
     cursor
 }
 
-pub(crate) fn draw_hatch(p: &mut cpui::Painter<'_>, rect: Rect, step: f32, color: Color) {
+fn draw_hatch(p: &mut cpui::Painter<'_>, rect: Rect, step: f32, color: Color) {
     let mut offset = -rect.h;
     while offset < rect.w {
         let x0 = (rect.x + offset).max(rect.x);

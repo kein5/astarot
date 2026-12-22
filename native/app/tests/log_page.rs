@@ -223,7 +223,7 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     assert_eq!(listed.len(), 4, "{listed:?}");
     assert_eq!(listed[0], "マイク  おはよう  Good morning");
     assert_eq!(listed[1], "聞き取り  Hello there  ");
-    assert_eq!(listed[2], "手入力  よろしく    送信済み  12 ms");
+    assert_eq!(listed[2], "手入力  よろしく    送信済み  11 ms");
     assert!(listed[3].starts_with("通知  "));
     assert!(stage.says("4件"));
     shot(&stage, "log-few.png");
@@ -296,10 +296,11 @@ fn the_reason_for_one_output_leaves_the_other_its_own() {
     stage.frames(4);
     stage.click(Role::Button, &row(&stage, "ひとつめ"));
     assert!(stage.says(&words::SEND_FAILED.to_string()));
-    assert_eq!(stage.labels(Role::Image), ["出力へ渡す 12 ms、読み上げ 読み上げなし"]);
+    let lanes = |stage: &Stage<SettingsApp>| stage.node(Role::Image, &words::TIME_HINT.to_string()).description().unwrap().to_owned();
+    assert_eq!(lanes(&stage), "出力へ渡す：12 ms\n読み上げ：読み上げなし");
     stage.click(Role::Button, &row(&stage, "ふたつめ"));
     assert!(stage.says(&words::SENT_NOT_SPOKEN.to_string()));
-    assert_eq!(stage.labels(Role::Image), ["出力へ渡す 12 ms、チャットボックス 到達 11 ms"]);
+    assert_eq!(lanes(&stage), "チャットボックス：出力へ渡す 12 ms、11 ms で送信");
 }
 
 /// From where to where `color` is seen in `area` of the screen, from its left edge.
@@ -335,12 +336,21 @@ fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts
     let (long, short) = (bar(&stage, "おまたせ").unwrap(), bar(&stage, "すぐ行きます").unwrap());
     assert!((long / short - 2.).abs() < 0.2, "{long} and {short} for 400 and 200 ms");
     assert_eq!(bar(&stage, "Hello there"), None);
-    assert!(row(&stage, "おまたせ").ends_with("  520 ms"));
+    assert!(row(&stage, "おまたせ").ends_with("  515 ms"));
 
     stage.click(Role::Button, &row(&stage, "おまたせ"));
     assert!(bar(&stage, "おまたせ").is_none(), "an open row has the whole chart in place of the small one");
-    let chart = |stage: &Stage<SettingsApp>| stage.node(Role::Image, &stage.labels(Role::Image).pop().expect("the chart")).bounds().unwrap();
-    assert_eq!(stage.labels(Role::Image), ["待ち 100 ms、翻訳 400 ms（開始 100 ms）、出力へ渡す 20 ms（開始 500 ms）、チャットボックス 到達 515 ms、読み上げ 読み上げ待ち"]);
+    let node = |stage: &Stage<SettingsApp>| stage.node(Role::Image, &words::TIME_HINT.to_string());
+    let chart = |stage: &Stage<SettingsApp>| node(stage).bounds().unwrap();
+    let said = |stage: &Stage<SettingsApp>| node(stage).description().unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(
+        said(&stage),
+        [
+            "翻訳：待ち 100 ms、400 ms（100 ms から）",
+            "チャットボックス：出力へ渡す 20 ms（500 ms から）、515 ms で送信",
+            "読み上げ：読み上げ待ち",
+        ]
+    );
     let (from, to) = drawn(&stage, chart(&stage), palette.speaker_c).unwrap();
     let per_ms = (to - from) / 400.;
     shot(&stage, "log-times-queued.png");
@@ -351,11 +361,8 @@ fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts
     stage.frames(4);
     assert!(row(&stage, "おまたせ").ends_with("  900 ms"), "the guide is no part of it");
     assert_eq!(
-        stage.labels(Role::Image),
-        [
-            "待ち 100 ms、翻訳 400 ms（開始 100 ms）、出力へ渡す 20 ms（開始 500 ms）、チャットボックス 到達 515 ms、\
-             読み上げ待ち 80 ms（開始 520 ms）、音声合成 300 ms（開始 600 ms）、読み上げ 到達 900 ms、ボイスチェンジャー（目安） 100 ms（開始 900 ms）"
-        ]
+        said(&stage)[2..],
+        ["読み上げ：読み上げ待ち 80 ms（520 ms から）、音声合成 300 ms（600 ms から）、900 ms で再生開始", "ボイスチェンジャー：目安 100 ms（900 ms から）"]
     );
     let (translation, synthesis) = (drawn(&stage, chart(&stage), palette.speaker_c).unwrap(), drawn(&stage, chart(&stage), palette.primary).unwrap());
     let now_per_ms = (translation.1 - translation.0) / 400.;
