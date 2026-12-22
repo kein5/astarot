@@ -461,6 +461,10 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
     };
     report.insert("asr".into(), asr);
     drop(scratch);
+    // A stop ends the run it comes in, and the steps read that run as one that failed.
+    if check.cancelled() {
+        return Err("cancelled");
+    }
     Ok(Value::Object(report))
 }
 
