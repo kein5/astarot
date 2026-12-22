@@ -76,19 +76,25 @@ impl AboutPage {
         let mut opened: Option<&'static str> = None;
         let mut copy: Option<&'static str> = None;
         let last = self.last_link.clone();
-        // A link, and under the one pressed last its address with a button that copies it: the
-        // browser may not open, and a failure is said there, where the keyboard is.
-        let mut link = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, name: String, url: &'static str| {
-            let button = ui.button(&name).small().outline().response();
-            page.tab_stop(&button);
-            if button.clicked() {
-                opened = Some(url);
-            }
-            if let Some(last) = last.as_ref().filter(|last| last.url == url) {
+        // Links side by side, each with its whole name: what does not fit goes on to the next
+        // line. Under them stands the address of the one pressed last with a button that copies
+        // it: the browser may not open, and a failure is said there.
+        let mut links = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, links: &[(String, &'static str)]| {
+            ui.row().w_fill().flex_wrap().gap(theme.spacing.small).children(|ui| {
+                for (name, url) in links {
+                    let button = ui.button(name).small().outline().response();
+                    page.tab_stop(&button);
+                    if button.clicked() {
+                        opened = Some(url);
+                    }
+                }
+            });
+            if let Some(last) = last.as_ref().filter(|last| links.iter().any(|(_, url)| *url == last.url)) {
+                let url = last.url;
                 if last.failed {
                     status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
                 }
-                ui.row().gap(theme.spacing.small).items_center().children(|ui| {
+                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
                     // i18n-exempt: a URL to copy
                     ui.text(url).mono().text_size(small).selectable();
                     let button = ui.button(tr!(own_text::COPY_LINK)).small().outline().response();
@@ -113,22 +119,17 @@ impl AboutPage {
                     }
                     ui.text(tr!(text::SUMMARY));
                     ui.text(tr!(text::FORK_NOTICE)).text_size(small);
-                    // One under the other: they keep their whole names in a narrow window.
-                    ui.column().gap(theme.spacing.xsmall).children(|ui| {
-                        for (name, url) in LINKS {
-                            link(ui, page, name.to_string(), url);
-                        }
-                    });
+                    links(ui, page, &LINKS.map(|(name, url)| (name.to_string(), url)));
                 });
             });
 
             setting_group(ui, theme, &tr!(text::ORIGINAL_HEADING).to_string(), |ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     ui.text(tr!(text::ORIGINAL_DESC));
-                    ui.column().gap(theme.spacing.xsmall).children(|ui| {
-                        link(ui, page, text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language));
-                        link(ui, page, text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL);
-                    });
+                    links(ui, page, &[
+                        (text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language)),
+                        (text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL),
+                    ]);
                 });
             });
 

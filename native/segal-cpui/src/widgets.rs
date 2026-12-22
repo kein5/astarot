@@ -438,7 +438,17 @@ pub fn dialog<R>(
     let outer = ui.theme();
     let scoped = dialog_theme(&outer, theme);
     // The panel is the dialog's; what stands in it keeps the look it has anywhere else.
-    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, body)))
+    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, on_raised(theme, body))))
+}
+
+/// `body` for a panel as light as a tooltip is elsewhere, such as a dialog: the tooltips opened in
+/// it are one step lighter, so that their edge shows on it.
+pub fn on_raised<R>(theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> impl FnOnce(&mut Ui<'_>) -> R {
+    let tooltip = theme.palette.secondary_hover;
+    move |ui| {
+        let base = ui.theme();
+        ui.with_theme(Theme { tooltip, ..base }, body)
+    }
 }
 
 /// The words of a [`confirm_dialog`].
@@ -867,6 +877,7 @@ mod tests {
         confirmed: u32,
         /// The surface of the theme the dialog's content was declared with.
         inner_surface: Option<Color>,
+        inner_tooltip: Option<Color>,
         /// Where the combobox's field is: CPUI's combobox node covers only the text in it.
         field: Rect,
     }
@@ -914,6 +925,7 @@ mod tests {
                     });
                     dialog(ui, &theme, "review", REVIEW_TITLE, |ui| {
                         self.inner_surface = Some(ui.theme().surface);
+                        self.inner_tooltip = Some(ui.theme().tooltip);
                         let first = ui.button(FETCH).response();
                         focus_when_shown(ui, &first);
                         if ui.button(CLOSE).clicked() {
@@ -959,6 +971,7 @@ mod tests {
                 placement: (ToastPlacement::Settings, 0.0),
                 confirmed: 0,
                 inner_surface: None,
+                inner_tooltip: None,
                 field: Rect::new(0.0, 0.0, 0.0, 0.0),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -1387,6 +1400,8 @@ mod tests {
             assert_pixel(&stage, under, on(p.canvas, p.scrim), &format!("{name}: no shadow under it"));
             // What stands in the dialog is drawn as anywhere else.
             assert_eq!(stage.app.inner_surface, Some(p.surface), "{name}");
+            // But for a tooltip, which has the dialog's color elsewhere and would show no edge.
+            assert_eq!((stage.app.inner_tooltip, theme.to_cpui_theme().tooltip), (Some(p.secondary_hover), p.dialog), "{name}");
         }
     }
 

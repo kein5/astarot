@@ -68,6 +68,7 @@ fn the_bar_sets_the_language_preset_of_the_nodes_that_hold_none() {
     assert_eq!(desk.preset_item("1").unwrap().toggled(), Some(Toggled::True));
     assert_eq!(desk.preset_item("2").unwrap().toggled(), Some(Toggled::False));
     assert!(desk.says(ng::workflow_preset::MAKES_COPY) && !desk.says(ng::workflow_preset::NODES_KEEP));
+    assert!(!desk.get(Role::Button, &ng::OPEN_START.to_string()).is_disabled(), "the next step does not dim under the menu");
     desk.key(Key::Escape);
     assert_eq!((desk.app.node_graph().current_plan_id(), desk.project().tab.as_str()), (0, "1"));
     desk.choose_preset("2");
@@ -152,7 +153,7 @@ fn the_menu_works_by_keyboard_and_what_is_done_in_it_does_not_reach_the_graph() 
     let switch = desk.on_card("tx.speaker", 260.0, 20.0);
     let project = desk.project();
     let view = desk.app.node_graph().canvas.viewport;
-    let empty = (view.x + 20.0, view.y + view.h - 60.0);
+    let empty = (view.x + 100.0, view.y + view.h - 60.0);
     for (from, to) in [(empty, empty), (empty, (empty.0 + 70.0, empty.1 - 30.0)), (switch, switch)] {
         desk.open_presets();
         desk.drag(from, to);
@@ -173,15 +174,18 @@ fn the_field_stands_at_the_end_of_the_bar_beside_its_commands_in_both_languages(
     for lang in ["ja", "en"] {
         let _lang = astarot_i18n::testing::use_language(lang);
         // The width, the height, the UI size, and whether the name of the field stands beside it.
-        for (width, height, scaling, named) in [(1280.0, 720.0, 100, true), (960.0, 720.0, 100, false), (640.0, 560.0, 100, false), (1280.0, 900.0, 150, false), (1280.0, 720.0, 200, lang == "en"), (2560.0, 1440.0, 200, true)] {
+        for (width, height, scaling, named) in [(1280.0, 720.0, 100, true), (960.0, 720.0, 100, true), (640.0, 560.0, 100, false), (1280.0, 900.0, 150, true), (1280.0, 720.0, 200, false), (2560.0, 1440.0, 200, true)] {
             let at = format!("{lang} {width}x{height} {scaling}%");
             let mut desk = Desk::sized(width, height, scaling);
             save_offscreen_png(&desk.target, &format!("workflow-preset-{lang}-{width}-{scaling}.png"));
             let field = desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
             let canvas = desk.app.node_graph().canvas.viewport;
-            assert!((field.x1 as f32 - canvas.x - canvas.w).abs() <= 1.0, "{at}: {field:?} {canvas:?}");
+            // The bar keeps as far from the end of the graph as from its start.
+            let add = desk.get(Role::Button, &ng::stage2::ADD_NODE.to_string()).bounds().unwrap();
+            let (start, end) = (add.x0 as f32 - canvas.x, canvas.x + canvas.w - field.x1 as f32);
+            assert!((start - end).abs() <= 1.5, "{at}: {start} {end}");
             assert!((field.y1 as f32) <= canvas.y, "{at}: {field:?} {canvas:?}");
-            for beside in [ng::DUPLICATE_PLAN, ng::OPEN_START] {
+            for beside in [ng::stage2::ADD_NODE, ng::SEARCH_LIST] {
                 let button = desk.get(Role::Button, &beside.to_string()).bounds().unwrap();
                 assert!(button.x1 <= field.x0 || button.y1 <= field.y0, "{at}: {button:?} {field:?}");
             }
@@ -200,7 +204,7 @@ fn the_field_stands_at_the_end_of_the_bar_beside_its_commands_in_both_languages(
 #[test]
 fn a_low_window_scrolls_the_field_into_view_by_tab() {
     let _lang = astarot_i18n::testing::use_language("en");
-    let mut desk = Desk::sized(640.0, 300.0, 100);
+    let mut desk = Desk::sized(640.0, 500.0, 200);
     let cut = desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
     assert!(cut.x1 > 640.0, "{cut:?}");
     desk.tab_to_preset_field();

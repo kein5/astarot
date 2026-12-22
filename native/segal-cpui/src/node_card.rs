@@ -4,20 +4,22 @@
 //! - Default card body width: `CARD_WIDTH = 284.0` px (plus `PORT_OVERHANG = 8.0` px on left/right
 //!   inside the widget canvas so 15 px port circles sit centered on the card edges without clipping).
 //! - Tier 1 (Header, `0..54` px): 38×38 rounded-11 icon tile (16% tint + kind-color line glyph,
-//!   with optional confirmation-required badge), 14.5 px semibold single-line truncated title,
+//!   with optional confirmation-required badge), semibold single-line truncated title,
 //!   42×24 on/off toggle pill.
 //! - Tier 2 (Status, `56..80` px): status symbol and optional single-line text (+ optional
 //!   5-bar live level meter on the right edge when real audio level data is provided).
 //! - Tier 3 (Ports, `84..` px): `max(in_ports.len(), out_ports.len()).max(1)` rows × 26 px + 8 px
 //!   bottom padding. Input ports sit on the left edge, output ports on the right edge (15 px circles:
 //!   filled when connected, colored ring when unconnected; 11.5 px labels inside the card).
-//! - Settings (only while the card is open): one row for each setting under the ports, a label on
-//!   the left and its field on the right ([`CardSettingsLayout`]). A chevron at the start of the
-//!   header opens and closes them ([`card_disclosure`]). The first three tiers keep their places.
+//! - Settings (only on a card that has any): a bar across the foot of the card opens and closes
+//!   them ([`card_drawer_bar`]). While they are open the card grows downward by one row for each
+//!   setting, a label on the left and its field on the right ([`CardSettingsLayout`]). The first
+//!   three tiers and the bar keep their places.
 
 use crate::SegalTheme;
+use crate::state_mark::{ItemMark, paint_mark_in};
 use cpui::accesskit::Role;
-use cpui::{Color, Corners, Font, FontWeight, Key, LineCap, LineJoin, Path, Rect, Response, Sizing, StrokeStyle, Ui};
+use cpui::{Color, CursorIcon, Font, FontWeight, IconName, Key, LineCap, LineJoin, Path, Rect, Response, Sizing, StrokeStyle, Ui};
 
 /// Default logical width of the visual node card body (graph px).
 pub const CARD_WIDTH: f32 = 284.0;
@@ -29,6 +31,13 @@ pub const CARD_WIDGET_WIDTH: f32 = CARD_WIDTH + PORT_OVERHANG * 2.0;
 
 /// Tier 1 header height.
 pub const CARD_HEADER_HEIGHT: f32 = 54.0;
+/// The middle of Tier 2, where the mark of the state and its words stand.
+pub const STATUS_CENTER_Y: f32 = 67.5;
+/// The middle of the mark, and its size.
+const STATUS_MARK_X: f32 = 19.5;
+const STATUS_MARK_SIZE: f32 = 13.0;
+/// Where the words of the state start.
+pub const STATUS_TEXT_X: f32 = 34.0;
 /// Y start of the 1 px divider above Tier 3 ports.
 pub const CARD_PORTS_DIVIDER_Y: f32 = 82.0;
 /// Y start of Tier 3 port rows.
@@ -62,13 +71,11 @@ pub const TITLE_Y: f32 = 12.0;
 pub const TITLE_W: f32 = TOGGLE_X - TITLE_X - 8.0;
 pub const TITLE_H: f32 = 32.0;
 
-/// The chevron that opens and closes a card's settings, at the start of the header. It stands in
-/// the space before the icon, so the icon and the title keep their places on every card. The
-/// target is taller than the mark, for a graph drawn small.
-pub const DISCLOSURE_X: f32 = 0.0;
-pub const DISCLOSURE_Y: f32 = TOGGLE_Y + (TOGGLE_H - DISCLOSURE_H) * 0.5;
-pub const DISCLOSURE_W: f32 = 24.0;
-pub const DISCLOSURE_H: f32 = 38.0;
+/// The bar at the foot of a card that opens and closes its settings. It is as wide as the card, so
+/// it is easy to press on a graph drawn small.
+pub const DRAWER_BAR_HEIGHT: f32 = 30.0;
+/// How long the settings of a card take to open and to close, in seconds.
+pub const DRAWER_SECONDS: f32 = 0.2;
 
 /// Card outer corner radius.
 pub const CARD_RADIUS: f32 = 12.0;
@@ -95,14 +102,6 @@ pub enum PortVisualState {
     KeyboardTarget,
 }
 
-/// Semantic status tone for Tier 2's status symbol and text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardStatusTone {
-    Active,
-    Warning,
-    Inactive,
-}
-
 /// Presentation descriptor for a single port row item.
 #[derive(Clone, Debug)]
 pub struct CardPortSpec<'a> {
@@ -119,8 +118,9 @@ pub struct CardFrameSpec<'a> {
     pub width: f32,
     pub title: &'a str,
     pub icon_color: Color,
-    /// Small confirmation-required shield badge on the icon tile (without altering card height).
-    pub needs_confirm_badge: bool,
+    /// For a kind of node that asks before it is switched on: whether the user has confirmed it. A
+    /// shield over the corner of the icon's tile says so.
+    pub confirmed: Option<bool>,
     pub toggle_on: bool,
     /// Renders card contents at 52% opacity when the node is stopped or off.
     pub inactive_dimmed: bool,
@@ -129,14 +129,17 @@ pub struct CardFrameSpec<'a> {
     pub hovered: bool,
     pub focused: bool,
     pub show_detail: bool,
-    pub status_tone: CardStatusTone,
+    pub mark: ItemMark,
+    /// How far the arc of [`ItemMark::Starting`] has turned ([`crate::mark_turn`]).
+    pub turn: f32,
     /// Empty for a quiet state. The caller keeps the full status in its accessible name and tooltip.
     pub status_text: &'a str,
     /// Real live audio level `0.0..=1.0`, if available; `None` hides the 5-bar meter.
     pub level_meter: Option<f32>,
     pub in_ports: &'a [CardPortSpec<'a>],
     pub out_ports: &'a [CardPortSpec<'a>],
-    /// The height of the settings of an opened card, under its ports; `None` while it is closed.
+    /// The height the settings under the bar at the card's foot have now, 0 while they are closed.
+    /// `None` for a card without settings, which has no bar.
     pub settings: Option<f32>,
 }
 
@@ -151,11 +154,13 @@ pub enum CardField {
     Words,
 }
 
-/// The rows of settings under the ports of an opened card. The rows are drawn by the caller with
+/// The rows of settings under the bar of an opened card. The rows are drawn by the caller with
 /// [`card_setting_row`], so that each field is a control of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CardSettingsLayout {
     pub field_height: f32,
+    /// The row under the settings, which leads to all of them.
+    pub foot_height: f32,
     label_height: f32,
     /// The label sits above its field: large text leaves a field beside it too narrow.
     pub stacked: bool,
@@ -164,10 +169,11 @@ pub struct CardSettingsLayout {
 impl CardSettingsLayout {
     /// Space between the card's edge and a row's label or field.
     pub const INSET: f32 = 14.0;
-    /// Space under the last row. The ports' own bottom padding is the space above the first.
-    pub const BOTTOM_PAD: f32 = 8.0;
-    const FIELD: f32 = 28.0;
-    const GAP: f32 = 4.0;
+    /// Space under the last row.
+    pub const BOTTOM_PAD: f32 = 4.0;
+    const FIELD: f32 = 30.0;
+    const GAP: f32 = 10.0;
+    const FOOT: f32 = 44.0;
     const LABEL_GAP: f32 = 8.0;
     /// The space of a switch: its track, and room around it to press.
     const SWITCH: f32 = 56.0;
@@ -179,7 +185,7 @@ impl CardSettingsLayout {
         let field_height = even((Self::FIELD * scale).max(24.0));
         let stacked = scale >= 1.25;
         let label_height = if stacked { (theme.typography.description * 1.5).round() } else { 0.0 };
-        Self { field_height, label_height, stacked }
+        Self { field_height, foot_height: field_height + Self::FOOT - Self::FIELD, label_height, stacked }
     }
 
     pub fn row_height(&self, field: CardField) -> f32 {
@@ -189,7 +195,8 @@ impl CardSettingsLayout {
 
     /// The height the settings `fields` add to a card.
     pub fn height(&self, fields: &[CardField]) -> f32 {
-        if fields.is_empty() { 0.0 } else { fields.iter().map(|field| self.row_height(*field)).sum::<f32>() + Self::BOTTOM_PAD }
+        let rows = fields.iter().map(|field| self.row_height(*field)).sum::<f32>();
+        if fields.is_empty() { 0.0 } else { rows + self.foot_height + Self::BOTTOM_PAD }
     }
 
     /// Whether the label sits above `field`.
@@ -197,7 +204,7 @@ impl CardSettingsLayout {
         self.stacked && field != CardField::Switch
     }
 
-    fn row_width(&self, card_width: f32) -> f32 {
+    pub fn row_width(&self, card_width: f32) -> f32 {
         card_width - 2.0 * Self::INSET
     }
 
@@ -208,8 +215,7 @@ impl CardSettingsLayout {
     }
 
     /// The theme for the fields of a card: compact controls that fit [`Self::field_height`]. The
-    /// list of a field is as wide as the field, so its words are of the field's size too. The
-    /// steps keep a fill of their own on the lit ground of a card under the pointer.
+    /// list of a field is as wide as the field, so its words are of the field's size too.
     pub fn field_theme(&self, base: cpui::Theme) -> cpui::Theme {
         cpui::Theme { control_height_sm: self.field_height, spacing: base.spacing.min(8.0), font_size: base.font_size_sm, secondary: base.muted, ..base }
     }
@@ -342,7 +348,8 @@ pub fn paint_card_frame(
     let width = spec.width;
     let toggle_x = width - 12. - TOGGLE_W;
     let palette = theme.palette;
-    let h = card_height(spec.in_ports.len(), spec.out_ports.len()) + spec.settings.unwrap_or(0.0);
+    let h = card_height(spec.in_ports.len(), spec.out_ports.len()) + spec.settings.map_or(0.0, |rows| DRAWER_BAR_HEIGHT + rows);
+    let open = spec.settings.is_some_and(|rows| rows > 0.0);
     let ox = PORT_OVERHANG;
     let card_rect = Rect::new(ox, 0.0, width, h);
     let content_alpha = if spec.inactive_dimmed { INACTIVE_OPACITY } else { 1.0 };
@@ -364,112 +371,71 @@ pub fn paint_card_frame(
     let (border_color, border_w) = if spec.focused {
         (palette.focus, 2.)
     } else {
-        // An opened card can reach over the card below it: its edge stays drawn.
-        let edge = match spec.settings {
-            Some(_) if spec.show_detail => 1.,
-            // Drawn small, a line of one pixel would come and go.
-            Some(_) => 2.4,
-            None => hover,
+        // Drawn small, a line of one pixel would come and go.
+        let edge: f32 = if spec.show_detail { 1. } else { 2. };
+        // What has to be put right shows on the edge too, which a graph drawn small still tells.
+        let quiet = match spec.mark {
+            ItemMark::Failed => palette.state_failed,
+            ItemMark::Attention => palette.state_warning.alpha(0.8),
+            // An opened card can reach over the card below it: its edge is as clear as under the pointer.
+            _ => palette.border.mix(palette.field_border, if open { 1. } else { hover }),
         };
-        (palette.field_border.mix(palette.primary, outline), edge.max(2. * outline))
+        (quiet.mix(palette.primary, outline), edge.max(2. * outline))
     };
-    let fill = palette.surface.mix(palette.surface_elevated, hover.max(selection));
-    if border_w > 0.0 {
-        p.rounded(card_rect, CARD_RADIUS, border_color);
-    }
+    let fill = palette.surface;
+    p.rounded(card_rect, CARD_RADIUS, border_color);
     let inner = Rect::new(ox + border_w, border_w, (width - border_w * 2.0).max(0.0), (h - border_w * 2.0).max(0.0));
     p.rounded(inner, (CARD_RADIUS - border_w).max(0.0), fill);
-    if spec.settings.is_some() {
-        // The band tells the name from the settings under it.
-        let r = (CARD_RADIUS - border_w).max(0.0);
-        let band = Rect::new(inner.x, inner.y, inner.w, CARD_HEADER_HEIGHT - border_w);
-        p.rounded(band, Corners { top_left: r, top_right: r, bottom_right: 0.0, bottom_left: 0.0 }, palette.canvas.alpha(0.55));
-    }
+    // The tile and the glyph have the color of the kind of node on every card, paler on a stopped one.
+    let tile = Rect::new(ox + ICON_TILE_X, ICON_TILE_Y, ICON_TILE_SIZE, ICON_TILE_SIZE);
+    p.rounded(tile, ICON_TILE_RADIUS, spec.icon_color.alpha(0.16 * content_alpha.max(0.7)));
+    draw_icon(p, (tile.x + tile.w * 0.5, tile.y + tile.h * 0.5), spec.icon_color.alpha(content_alpha.max(0.7)));
 
-    // A quiet card still has a type glyph. Reserve saturated type marks for activity or warnings.
-    let icon = if spec.status_tone == CardStatusTone::Inactive && spec.status_text.is_empty() {
-        palette.secondary_text
-    } else {
-        spec.icon_color
-    };
-    if !spec.show_detail {
-        p.rounded(Rect::new(ox + ICON_TILE_X + 11., ICON_TILE_Y + 11., 16., 16.), 5., icon.alpha(content_alpha));
-    }
-    if spec.show_detail {
-        draw_icon(
-            p,
-            (ox + ICON_TILE_X + ICON_TILE_SIZE * 0.5, ICON_TILE_Y + ICON_TILE_SIZE * 0.5),
-            icon.alpha(content_alpha),
-        );
-    }
-
-    // Confirmation-required indicator badge on bottom-right corner of the icon tile (0 px height impact).
-    if spec.needs_confirm_badge {
-        let bx = ox + ICON_TILE_X + ICON_TILE_SIZE - 5.0;
-        let by = ICON_TILE_Y + ICON_TILE_SIZE - 5.0;
-        let badge_r = 6.5;
-        p.rounded(
-            Rect::new(bx - badge_r - 1.0, by - badge_r - 1.0, (badge_r + 1.0) * 2.0, (badge_r + 1.0) * 2.0),
-            badge_r + 1.0,
-            fill,
-        );
-        p.rounded(
-            Rect::new(bx - badge_r, by - badge_r, badge_r * 2.0, badge_r * 2.0),
-            badge_r,
-            palette.state_warning.alpha(if spec.inactive_dimmed { 0.85 } else { 1.0 }),
-        );
+    // Over the lower right corner of the tile, on a round patch of the card's own ground.
+    if let Some(confirmed) = spec.confirmed {
+        let (x, y) = (tile.x + tile.w - 3.0, tile.y + tile.h - 3.0);
+        // The lines of the shield are too thin on a graph drawn small, which has a disc for it.
+        let patch = if spec.show_detail { 9.5 } else { 8.5 };
+        if spec.show_detail || !confirmed {
+            p.rounded(Rect::new(x - patch, y - patch, 2.0 * patch, 2.0 * patch), patch, fill);
+        }
         if spec.show_detail {
-            // Crisp exclamation mark inside the confirmation badge.
-            let mark_color = palette.canvas;
-            p.rect(Rect::new(bx - 0.9, by - 3.8, 1.8, 4.4), mark_color);
-            p.rect(Rect::new(bx - 0.9, by + 1.8, 1.8, 1.8), mark_color);
+            let (icon, color) = if confirmed { (IconName::ShieldCheck, palette.secondary_text) } else { (IconName::Shield, palette.state_warning) };
+            p.icon(icon, Rect::new(x - 7.5, y - 7.5, 15.0, 15.0), color);
+        } else if !confirmed {
+            p.rounded(Rect::new(x - 7.0, y - 7.0, 14.0, 14.0), 7.0, palette.state_warning);
         }
     }
 
-    // Title (theme subheading, 1-line truncated, follows UI scaling).
-    let title_font = Font::ui(theme.typography.subheading);
+    // Title (theme subheading, 1-line truncated, follows UI scaling). It stays easy to read on a
+    // stopped card.
+    let title_font = Font::ui(theme.typography.subheading).weight(FontWeight::SEMIBOLD);
     let fitted_title = fit_identifier(p, title_font, spec.title, toggle_x - TITLE_X - 8.);
     let title_y = ((CARD_HEADER_HEIGHT - theme.typography.subheading) * 0.5).max(6.0);
-    p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha));
+    p.text(title_font, (ox + TITLE_X, title_y), &fitted_title, palette.text.alpha(content_alpha.max(0.76)));
 
     // The switch describes the saved setting even when the workflow is stopped.
     paint_card_toggle(p, ox + toggle_x, theme, spec.toggle_on, spec.show_detail, feedback.toggle);
 
-    // Tier 2: 7 px status dot + 11.5 px status 1-line (+ optional 5-bar level meter).
-    let dot_color = match spec.status_tone {
-        CardStatusTone::Active => STATUS_ACTIVE_GREEN,
-        CardStatusTone::Warning => palette.state_warning,
-        CardStatusTone::Inactive => palette.secondary_text.alpha(content_alpha),
-    };
-    let dot_cx = ox + 15.5;
-    let dot_cy = 67.5;
-    // A 7 px ring collapses to three pixels at Fit. Use more of the same 24 px tier.
-    let r = if spec.show_detail { 3.5 } else { 6. };
-    // Shape distinguishes running, idle and warning even without hue.
-    match spec.status_tone {
-        CardStatusTone::Active => p.rect(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), dot_color),
-        CardStatusTone::Inactive => {
-            p.rounded(Rect::new(dot_cx - r, dot_cy - r, 2. * r, 2. * r), r, dot_color);
-            p.rounded(Rect::new(dot_cx - r * 0.55, dot_cy - r * 0.55, r * 1.1, r * 1.1), r * 0.55, fill);
-        }
-        CardStatusTone::Warning => {
-            p.rect(Rect::new(dot_cx - 1.5, dot_cy - 5., 3., 6.), dot_color);
-            p.rect(Rect::new(dot_cx - 1.5, dot_cy + 2., 3., 3.), dot_color);
-        }
-    }
+    // Tier 2: the mark of the state and its words on one line (+ optional 5-bar level meter).
+    let mark_color = spec.mark.color(theme);
+    // A graph drawn small takes more of the same 24 px tier for the mark.
+    let size = if spec.show_detail { STATUS_MARK_SIZE } else { STATUS_MARK_SIZE + 5. };
+    let mark_at = (ox + STATUS_MARK_X - size / 2., STATUS_CENTER_Y - size / 2.);
+    paint_mark_in(p, spec.mark, mark_color, mark_at, size, spec.turn);
 
     if spec.show_detail {
         let meter_reserve = if spec.level_meter.is_some() { 34.0 } else { 0.0 };
         let status_font = Font::ui(theme.typography.description);
-        let status_max_w = (width - 26.0 - 12.0 - meter_reserve).max(40.0);
+        let status_max_w = (width - STATUS_TEXT_X - 12.0 - meter_reserve).max(40.0);
         let fitted_status = fit_text_width(p, status_font, spec.status_text, status_max_w);
-        let status_color = match spec.status_tone {
-            CardStatusTone::Warning => palette.state_warning,
-            CardStatusTone::Active => palette.secondary_text,
-            CardStatusTone::Inactive => palette.secondary_text.alpha(content_alpha),
+        let status_color = match spec.mark {
+            ItemMark::Attention | ItemMark::Failed => mark_color,
+            ItemMark::Off => palette.secondary_text.alpha(content_alpha),
+            ItemMark::Stopped | ItemMark::Starting | ItemMark::Running => palette.secondary_text,
         };
-        let status_y = (dot_cy - theme.typography.description * 0.55).max(CARD_HEADER_HEIGHT + 2.0);
-        p.text(status_font, (ox + 26.0, status_y), &fitted_status, status_color);
+        let status_y = (STATUS_CENTER_Y - theme.typography.description * 0.55).max(CARD_HEADER_HEIGHT + 2.0);
+        p.text(status_font, (ox + STATUS_TEXT_X, status_y), &fitted_status, status_color);
 
         if let Some(level) = spec.level_meter {
             paint_level_meter(
@@ -485,6 +451,9 @@ pub fn paint_card_frame(
 
     if spec.hovered || spec.focused || spec.selected {
         p.rounded(Rect::new(ox + width - 5., 48., 3., 26.), 1.5, palette.focus);
+    }
+    if spec.show_detail {
+        paint_card_divider(p, ox, CARD_PORTS_DIVIDER_Y, width, palette.border);
     }
 
     // Tier 3: Port rows (26 px each; input on left edge, output on right edge; 15 px circles).
@@ -527,36 +496,70 @@ pub fn paint_card_frame(
     }
 }
 
-/// The chevron at the start of a card's header that opens and closes its settings: toward the title while
-/// they are closed, down while they are open. Declare it in the card's own coordinates.
-/// `keyboard` makes it a stop of Tab. Answers its response and whether it was pressed, with the
-/// pointer, the keyboard or assistive technology.
-pub fn card_disclosure(ui: &mut Ui<'_>, theme: &SegalTheme, open: bool, name: &str, detail: bool, keyboard: bool) -> (Response, bool) {
+/// The line between two parts of a card that is `width` wide.
+fn paint_card_divider(p: &mut cpui::Painter<'_>, x: f32, y: f32, width: f32, color: Color) {
+    p.rect(Rect::new(x + 12.0, y, width - 24.0, 1.0), color.alpha(0.7));
+}
+
+/// The words of the bar that opens and closes a card's settings.
+#[derive(Clone, Copy, Debug)]
+pub struct DrawerWords<'a> {
+    /// What a press does, and to which card: the accessible name.
+    pub name: &'a str,
+    pub title: &'a str,
+    /// How many settings there are.
+    pub count: &'a str,
+}
+
+/// The bar at the foot of a card that opens and closes its settings: their title, how many there
+/// are, and a chevron that points where they go. Declare it in the card's own coordinates, at the
+/// [`card_height`] of its ports. `grown` is how far the settings are open, from 0 to 1. Without
+/// `detail` the graph is drawn too small for its words. `keyboard` makes it a stop of Tab. Answers
+/// its response and whether it was pressed, with the pointer, the keyboard or assistive technology.
+pub fn card_drawer_bar(ui: &mut Ui<'_>, theme: &SegalTheme, width: f32, grown: f32, words: DrawerWords<'_>, detail: bool, keyboard: bool) -> (Response, bool) {
     let palette = theme.palette;
-    let turned = ui.animate("card-disclosure", f32::from(open));
-    let mut canvas = ui.canvas(DISCLOSURE_W, DISCLOSURE_H).aria_role(Role::Button).aria_label(name).rounded(theme.radii.small);
+    let mut canvas = ui.canvas(width, DRAWER_BAR_HEIGHT).aria_role(Role::Button).aria_label(words.name).rounded(theme.radii.small);
     if keyboard {
         canvas = canvas.keys(&[Key::Enter, Key::Space]);
     }
     let response = canvas.paint(|p| {
         let lit = p.response().hovered() || p.response().focused();
-        let center = (11.0, DISCLOSURE_H * 0.5);
-        if lit {
-            p.rounded(Rect::new(center.0 - 9.0, center.1 - 11.0, 18.0, 22.0), theme.radii.small, palette.secondary_hover);
+        let color = if lit { palette.text } else { palette.description_text };
+        let middle = (width - 21.0, DRAWER_BAR_HEIGHT * 0.5);
+        if detail {
+            paint_card_divider(p, 0.0, 0.0, width, palette.border);
+            let size = theme.typography.description.min(20.0);
+            let font = Font::ui(size);
+            let y = middle.1 - size * 0.6;
+            let count_x = width - 36.0 - p.measure(font, words.count);
+            let title = fit_text_width(p, font, words.title, count_x - 14.0 - 8.0);
+            p.text(font, (14.0, y), &title, color);
+            p.text(font, (count_x, y), words.count, palette.description_text);
         }
         // Few pixels are left of it at a small zoom: a larger and heavier mark stays a chevron.
-        let (reach, half, stroke) = if detail { (2.2, 4.4, 1.6) } else { (3.6, 7.0, 3.2) };
-        let (sin, cos) = (turned * std::f32::consts::FRAC_PI_2).sin_cos();
-        let at = |x: f32, y: f32| (center.0 + x * cos - y * sin, center.1 + x * sin + y * cos);
-        let (start, tip, end) = (at(-reach, -half), at(reach, 0.0), at(-reach, half));
+        let (reach, half, stroke) = if detail { (2.2, 4.5, 1.6) } else { (3.6, 7.0, 3.2) };
+        // It turns over as the settings open.
+        let depth = reach * (1.0 - 2.0 * grown);
         let mut mark = Path::new();
-        mark.move_to(start.0, start.1).line_to(tip.0, tip.1).line_to(end.0, end.1);
-        let color = if lit { palette.text } else { palette.secondary_text };
+        mark.move_to(middle.0 - half, middle.1 - depth).line_to(middle.0, middle.1 + depth).line_to(middle.0 + half, middle.1 - depth);
         p.stroke_path(&mark, StrokeStyle::new(stroke).cap(LineCap::Round).join(LineJoin::Round), color);
     });
+    if response.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
     let keyed = keyboard && (ui.key_pressed_on(&response, Key::Enter) || ui.key_pressed_on(&response, Key::Space));
     let pressed = response.clicked() || keyed;
     (response, pressed)
+}
+
+/// The row under the settings of an opened card: `words` at its end lead to all of the node's
+/// settings. `name` says which node's. Answers the response of the button.
+pub fn card_settings_foot(ui: &mut Ui<'_>, layout: CardSettingsLayout, card_width: f32, words: &str, name: &str, keyboard: bool) -> Response {
+    let mut response = None;
+    ui.row().w(layout.row_width(card_width)).h(layout.foot_height).justify_end().items_center().children(|ui| {
+        response = Some(ui.button(words).small().ghost().icon_end(IconName::ChevronRight).tab_stop(keyboard).aria_label(name).response());
+    });
+    response.expect("the button is drawn")
 }
 
 /// One setting of an opened card: its label, and the field that `field` draws in the space that
@@ -796,7 +799,9 @@ mod tests {
     fn the_settings_add_the_height_of_their_rows_and_none_when_there_are_none() {
         let layout = CardSettingsLayout::new(&scaled(100));
         assert_eq!(layout.height(&[]), 0.0);
-        assert_eq!((layout.field_height, layout.height(&FIELDS)), (28.0, 3.0 * 32.0 + CardSettingsLayout::BOTTOM_PAD));
+        // Rows of 40 px, and under them the one that leads to all settings.
+        assert_eq!((layout.field_height, layout.foot_height), (30.0, 44.0));
+        assert_eq!(layout.height(&FIELDS), 3.0 * 40.0 + 44.0 + CardSettingsLayout::BOTTOM_PAD);
     }
 
     #[test]
@@ -823,10 +828,12 @@ mod tests {
     }
 
     #[test]
-    fn the_chevron_stands_in_the_header_clear_of_the_title_and_the_ports() {
-        let (right, bottom) = (DISCLOSURE_X + DISCLOSURE_W, DISCLOSURE_Y + DISCLOSURE_H);
-        assert!(right <= TITLE_X && DISCLOSURE_Y >= 0.0 && bottom <= CARD_HEADER_HEIGHT);
-        // The first input port keeps its own target.
-        assert_ne!(hit_test_card(DISCLOSURE_X, bottom, 1, 1), CardHitZone::Port { dir: PortDirection::In, index: 0 });
+    fn the_bar_stands_under_the_ports_and_leaves_the_next_card_its_room() {
+        for (ins, outs) in [(0, 1), (2, 1), (1, 3)] {
+            let last = port_center_local(PortDirection::In, ins.max(outs) - 1).1;
+            assert!(card_height(ins, outs) >= last + PORT_RADIUS_COMPATIBLE, "the circle of a port stays clear of the bar");
+        }
+        // Two cards one row of the templates apart do not meet.
+        assert!(card_height(1, 1) + DRAWER_BAR_HEIGHT < 150.0);
     }
 }

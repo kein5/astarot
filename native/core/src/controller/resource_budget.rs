@@ -60,7 +60,7 @@ impl Load {
 
     /// The load where its VRAM is not on the GPU of the line: run on the CPU or an integrated
     /// GPU, which works in the main memory, the model is held there.
-    fn in_ram(self) -> Self {
+    pub fn in_ram(self) -> Self {
         Self { vram: 0, ram: self.vram.saturating_add(self.ram) }
     }
 }
@@ -93,6 +93,13 @@ const TTS_LOADS: [(&str, Load); 5] = [
     ("irodori-v5-q8", Load::mib(2888, 219)),
     ("irodori-v5-mf-q8", Load::mib(3019, 204)),
 ];
+
+/// What a speech recognition or text to speech model on the bundled server uses on the GPU, by its
+/// catalog id. `None` for a model that is not measured.
+pub fn measured_model_load(id: &str) -> Option<Load> {
+    ASR_LOADS.iter().chain(&TTS_LOADS).find(|(name, _)| *name == id).map(|(_, load)| *load)
+}
+
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.

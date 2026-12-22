@@ -8,8 +8,9 @@
 //!   it. Nothing is sent to the core from here.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
 //!   field or a step takes it once; Escape drops it.
-//! - A node has a row only for what one press can change. A model to download, a permission or the
-//!   terms of a voice stay in the settings that show them.
+//! - A node has a row only for what one press can change. The models have a list of their own in the
+//!   panel ([`node_models`](super::node_models)), and a permission or the terms of a voice stay in
+//!   the settings that show them.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -29,7 +30,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_r
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
-use super::card_frame::{CardField, CardSettingsLayout, card_setting_row};
+use super::card_frame::{CardField, CardSettingsLayout, DRAWER_BAR_HEIGHT, card_setting_row, card_settings_foot};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -167,8 +168,10 @@ pub(super) struct RowsUse {
     pub focused: bool,
     /// Escape in a field with nothing to drop: the keyboard goes back to the card.
     pub leave: bool,
-    /// The keyboard pressed the chevron.
+    /// The keyboard pressed the bar that opens and closes the settings.
     pub keyed: bool,
+    /// The way to all settings of the node was pressed.
+    pub all: bool,
 }
 
 /// The settings of the cards for one frame of the graph.
@@ -328,11 +331,19 @@ impl NodeSettings {
         self.lists[2].asked = false;
     }
 
-    /// How much taller the settings make each opened card.
+    /// How much taller the settings make each card that has any.
     pub(super) fn heights(&self, catalog: &[NodeMeta], theme: &SegalTheme) -> HashMap<String, f32> {
         let layout = CardSettingsLayout::new(theme);
-        catalog.iter().filter(|meta| self.is_open(&meta.id))
-            .map(|meta| (meta.id.clone(), layout.height(&self.fields(meta)))).collect()
+        catalog.iter().map(|meta| (meta.id.clone(), self.added_height(meta, layout)))
+            .filter(|(_, added)| *added > 0.0).collect()
+    }
+
+    /// How much taller the settings make the card of a node: the bar that opens and closes them,
+    /// and their rows while they are open.
+    pub(super) fn added_height(&self, meta: &NodeMeta, layout: CardSettingsLayout) -> f32 {
+        let fields = self.fields(meta);
+        let rows = if self.is_open(&meta.id) { layout.height(&fields) } else { 0.0 };
+        if fields.is_empty() { 0.0 } else { DRAWER_BAR_HEIGHT + rows }
     }
 
     /// The fields on the card of a node, for the space they take.
@@ -669,7 +680,8 @@ impl NodeSettings {
         }
     }
 
-    /// Draws the rows of an opened card under its ports, in the card's own coordinates. `keyboard`
+    /// Draws the rows of an opened card under its bar, in the card's own coordinates, and the way to
+    /// all settings of the node. `keyboard`
     /// makes the fields stops of Tab.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_on_card(
@@ -700,6 +712,11 @@ impl NodeSettings {
             seen.focused |= response.focused();
             seen.leave |= leave;
         }
+        let words = ng::settings::ALL.to_string();
+        let foot = card_settings_foot(ui, layout, width, &words, &format!("{}: {words}", meta.title), keyboard);
+        seen.hovered |= foot.hovered();
+        seen.focused |= foot.focused();
+        seen.all = foot.clicked();
         // A press on a field makes its card the one that Tab goes through.
         seen.focused |= seen.hovered && ui.input().pressed;
         if seen.focused {

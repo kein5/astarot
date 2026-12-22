@@ -12,7 +12,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
-use astarot_platform::{AppCommand, Platform, TrayService, TrayState};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState};
 use astarot_ui::settings::CommandEffect;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
@@ -100,6 +100,20 @@ impl Desk {
         self.stage.click(Role::Button, &name);
     }
 
+    /// Chooses `command` in the menu that a right click on the row of a workflow opens.
+    fn row_command(&mut self, row: &str, command: astarot_i18n::Key) {
+        let name = self.stage.labels(Role::Button).into_iter().find(|l| l.contains(row)).expect("the row");
+        let at = self.stage.node(Role::Button, &name).bounds().expect("bounds");
+        self.stage.ctx.input.pointer = Some((((at.x0 + at.x1) / 2.) as f32, ((at.y0 + at.y1) / 2.) as f32));
+        self.stage.frames(1);
+        self.stage.ctx.input.secondary = true;
+        self.stage.frames(1);
+        self.stage.ctx.input.pointer = None;
+        self.stage.frames(20);
+        self.stage.click(Role::MenuItem, &command.to_string());
+        self.stage.frames(20);
+    }
+
     fn open(&self) -> u64 {
         self.stage.app.node_graph().current_plan_id()
     }
@@ -154,6 +168,10 @@ impl Desk {
         self.stage.click(Role::MenuItemCheckBox, row);
         self.stage.frames(20);
         assert_eq!(self.preset(), tab);
+    }
+
+    fn open_settings(&mut self) {
+        self.stage.click(Role::Button, &ng::sidebar::SETTINGS.to_string());
     }
 
     fn can_undo(&self) -> bool {
@@ -218,15 +236,38 @@ fn stop_works_with_the_question_up_and_goes_back_to_the_edits() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk", "Stream"]);
     let talk = desk.saved("Talk");
+    let question = flow_text::STOP_QUESTION.to_string();
     desk.press("Talk");
     desk.edit();
     let stop = desk.stage.node(Role::Button, &flow_text::STOP_ALL.to_string()).bounds().expect("bounds");
     desk.press("Stream");
     assert!(desk.asks("Talk"));
-    assert!(!desk.stage.says(&ng::EMERGENCY_STOPPED_BANNER.to_string()));
     desk.stage.press_at(stop);
-    desk.stage.frames_until("the stop", |stage| stage.says(&ng::EMERGENCY_STOPPED_BANNER.to_string()));
-    assert!(!desk.asks("Talk"), "a press outside the question goes back to the edits");
+    assert_eq!(desk.stage.labels(Role::Dialog), [question.clone()]);
+    desk.stage.key(Key::Escape);
+    assert_eq!(desk.stage.labels(Role::Dialog), [""; 0], "one question at a time");
+    assert!(!desk.stage.app.node_graph().has_stop_receipt());
+
+    // Closing the app stops everything too: its question takes the place of the other.
+    desk.stage.press_at(stop);
+    assert!(!desk.stage.app.close_requested(Window::MAIN));
+    desk.stage.frames(3);
+    assert!(desk.asks("Talk"));
+    desk.go_back("Talk");
+    assert_eq!(desk.stage.labels(Role::Dialog), [""; 0]);
+
+    // By the hotkey as well.
+    desk.press("Stream");
+    assert!(desk.asks("Talk"));
+    let _ = desk.stage.app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+    desk.stage.frames(3);
+    assert_eq!(desk.stage.labels(Role::Dialog), [question]);
+    // The dialog is drawn over the button that opened it.
+    let confirm = desk.stage.ctx.accessibility().nodes.into_iter().rev()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(&flow_text::STOP_ALL.to_string())).then(|| n.bounds())?);
+    desk.stage.press_at(confirm.expect("the button that confirms"));
+    desk.stage.frames_until("the stop", |stage| stage.app.node_graph().has_stop_receipt());
+    assert_eq!(desk.stage.labels(Role::Dialog), [""; 0]);
     assert_eq!((desk.open(), desk.shows_changer()), (talk.id, false));
     assert_eq!(desk.saved("Talk"), talk);
     desk.end();
@@ -239,7 +280,7 @@ fn the_settings_open_once_the_edits_are_saved_or_discarded() {
     let talk = desk.saved("Talk");
     desk.press("Talk");
     desk.edit();
-    desk.press(&ng::COMMON_SETTINGS.to_string());
+    desk.open_settings();
     desk.go_back("Talk");
 
     // A step of the host's own asks as well.
@@ -248,17 +289,56 @@ fn the_settings_open_once_the_edits_are_saved_or_discarded() {
     desk.press(&ng::leave::discard::PAGE.to_string());
     assert!(!desk.stage.app.is_graph_workspace());
     assert_eq!(desk.saved("Talk"), talk);
-    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    desk.press("Talk");
     assert_eq!(desk.open(), talk.id);
     assert!(desk.shows_changer() && !desk.can_undo(), "no draft waited behind the settings");
 
     desk.edit();
-    desk.press(&ng::COMMON_SETTINGS.to_string());
+    desk.open_settings();
     desk.press(&ng::leave::save::PAGE.to_string());
     assert!(!desk.stage.app.is_graph_workspace());
     assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
-    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    desk.press("Talk");
     assert!(!desk.shows_changer() && !desk.can_undo());
+    desk.end();
+}
+
+/// Nothing unsaved is behind the settings, so what their sidebar opens is there at once.
+#[test]
+fn the_sidebar_beside_the_settings_opens_a_workflow_on_the_graph_without_a_question() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    let (talk, stream) = (desk.saved("Talk"), desk.saved("Stream"));
+    let arrives = |desk: &Desk| {
+        assert!(desk.stage.app.is_graph_workspace() && desk.stage.labels(Role::Dialog).is_empty(), "{:?}", desk.stage.labels(Role::Dialog));
+        desk.open()
+    };
+    desk.press("Talk");
+    desk.open_settings();
+    desk.press("Stream");
+    assert_eq!(arrives(&desk), stream.id);
+
+    desk.open_settings();
+    desk.row_command("Talk", ng::DUPLICATE_PLAN);
+    assert_eq!(arrives(&desk), u64::MAX);
+    assert!(desk.stage.says("Copy of Talk"));
+    // The copy is not saved: it does not wait behind the settings either.
+    desk.open_settings();
+    assert!(desk.stage.app.is_graph_workspace());
+    desk.press(&ng::leave::discard::PAGE.to_string());
+    assert!(!desk.stage.app.is_graph_workspace() && !desk.stage.says("Copy of Talk"));
+
+    // A new name is an edit of that workflow, to save or discard on the graph.
+    desk.row_command("Stream", ng::sidebar::RENAME);
+    desk.stage.click(Role::TextInput, &ng::sidebar::RENAME.to_string());
+    desk.stage.type_text("ing");
+    desk.stage.click(Role::Button, &ng::sidebar::RENAME.to_string());
+    assert_eq!(arrives(&desk), stream.id);
+    assert!(desk.can_undo() && desk.saved("Stream") == stream && desk.saved("Talk") == talk);
+    desk.press("Talk");
+    assert_eq!(desk.open(), stream.id);
+    desk.press(&ng::leave::discard::SWITCH.to_string());
+    assert_eq!(arrives(&desk), talk.id);
     desk.end();
 }
 
@@ -393,7 +473,7 @@ fn a_workflow_saved_elsewhere_never_replaces_edits_and_leaves_no_copy() {
     desk.stage.app.open_common_settings();
     desk.stage.frames(3);
     desk.press(&ng::leave::discard::PAGE.to_string());
-    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    desk.press("Third");
     assert!(desk.stage.says("Third") && desk.shows_changer());
     assert_eq!(desk.saved("Third").revision, talk.revision + 2);
     desk.end();
@@ -442,7 +522,7 @@ fn the_panel_opens_the_workflow_it_shows_once_the_edits_are_saved_or_discarded()
     assert_eq!((desk.open(), desk.saved("Stream")), (0, stream.clone()));
 
     // From the settings, where no edit can be waiting, it is there at once.
-    desk.press(&ng::COMMON_SETTINGS.to_string());
+    desk.open_settings();
     assert!(!desk.stage.app.is_graph_workspace());
     from_panel(&mut desk, "Stream");
     assert!(desk.stage.app.is_graph_workspace() && !desk.asks("Stream"));

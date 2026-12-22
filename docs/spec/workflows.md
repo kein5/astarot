@@ -28,23 +28,45 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Place | What it does |
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
-| Sidebar, buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. While the sidebar is a narrow strip, a list button opens the list as a page |
-| Commands above the canvas | Add a node, search, wire with the keyboard, center the selected node, undo and redo, duplicate the workflow. The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
-| Commands over the canvas, lower right | Zoom in and out, return to 100%, fit all nodes, the wheel's behavior, the flow animation |
-| Row under the canvas | The state of the open workflow, with "Save workflow" and "Discard changes" while it is unsaved, or "Apply this route" for a saved workflow that is not applied. It is shown only when there is something to say, and moves above the canvas in a very low window |
-| Bottom bar | What others can hear, with a button that opens "Who can hear you now?" while something is live, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
+| Sidebar, page buttons | Open the log (UC-27 in [Use cases](use-cases.md)), Resources and the settings. The open sidebar has their names beside the icons, the collapsed one the icons alone, in the same places (decided on 2026-12-23). In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
+| Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
+| Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
+| Bottom bar | One low line. At the left, the mark and the name of the open workflow, a menu to rename, duplicate or discard its changes, "Save", the next step ("Apply this route", or "Speech recognition → Start" once it is applied), and the state in words where there is room. At the right, [notices and warnings](#notices-and-warnings), the icons of [what is live](#what-is-live), the bell with the notices so far, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
-The settings open in the same window, on Appearance. The button "Route graph" goes back to the graph. On the log, Resources, "Who can hear you now?" and the list page, Escape does the same; on the log it first closes an open entry.
+The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the log, Resources and the settings. Escape does the same on the log and on Resources. On the log it first closes an open entry.
 
-Resources shows how much GPU memory is in use, how much the choices in the settings are expected to need, and links to the resource settings, the model catalog and the nodes of the open workflow. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
+Resources shows how much GPU memory is in use, how much running everything is expected to need, and a breakdown by node: one line for each node that needs memory, with its state, its amount and a button that opens its details. The breakdown is of the workflow that is on, or of the open one when none is on. Nodes that share one model share one line. Measuring separates the parts of the app but not the nodes, so the amounts in the breakdown are estimates. Below are links to the resource settings and the model catalog. Measuring and the memory budget are in [Cross-cutting behavior](cross-cutting.md#initialization-offline-use-and-missing-capabilities).
 
 In a window narrower than 680 px, or lower than 404 px without its title bar, the sidebar becomes a narrow strip by itself. This does not change the saved choice of the "Collapse workflows" button.
+
+### What is live
+
+The bottom bar shows a small icon for each input and output that is live now, with the green mark of a running card (decided on 2026-12-23). It stands on the graph, on Resources and in the settings, and shows what the app measured, not what the open workflow would do.
+
+| Icons | What is live |
+|---|---|
+| Inputs | The microphone, listening to others, reading the chat, Talk AI |
+| Outputs | The VRChat chat box, the virtual microphone, the user's own speaker, the captions, files |
+
+- Each icon is the one of its node, in the same color. A line separates the inputs from the outputs. The tooltip and the accessible name give both in words.
+- Nothing stands there while nothing is live, or while the core does not answer.
+- A voice that runs with no confirmed output has the mark for attention on the icon of the virtual microphone, and the words that others may hear it.
+- In a narrow bar, the icons that do not fit are counted as "+2".
+
+### Notices and warnings
+
+Notices and warnings appear in the bottom bar, one at a time on one line (decided on 2026-12-23). What the core reports, the result of saving or applying, and what became of an edit, with a way to undo it, all go there. The control panel is a window of its own and shows the notices itself while it is open.
+
+- **Order.** A state that is not known, a stop in progress and a stop that could not be confirmed come first and stay as long as they hold. A new notice comes next, the newest first. What only is so comes last: a phrase being recorded, a confirmed stop, no caption preview for lack of memory, or a microphone that waits.
+- **How long.** A notice goes after 9 seconds, or when it is closed. A failure that lasts stays until it is closed or put right.
+- **Room.** A long notice is cut and has all its words in its tooltip. With too little room for it, or beside a state that comes first, it stands right over the bar with all its words. While the list of the bell is open, only the list stands there, and a state stays in the bar, cut to fit.
+- **The bell.** It opens the notices so far, the newest first, each with its kind, its words and how long ago it was. The result of the last stop is at the top. They can be searched and cleared. The list holds 32 and is not kept after the app closes. A dot on the bell means that the core reported something the user has not opened yet.
 
 ## The list of workflows
 
 The default workflow is always first. The saved workflows follow in the order the user gave them. The open workflow comes last while it has no saved file.
 
-- **Row.** Pressing the name opens the workflow. The switch starts or stops it. The second line gives the number of nodes, how many of them run, and the state of the microphone.
+- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The [mark](#what-the-graph-shows-while-it-runs) shows the state. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A workflow that was never saved has no Delete. It goes away when the user leaves it without saving.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Delete.** The workflow that is open or applied, one with unsaved edits, one that cannot be read and one with a node this version does not know are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
@@ -61,7 +83,7 @@ While a dialog is open, the switches of the rows are disabled.
 - No device is chosen for the user, and no consent is filled in.
 - The new workflow opens unsaved.
 
-Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
+Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. The default workflow cannot be edited, so its first edit opens a copy and goes into that. The bottom bar offers "Edit a copy" for it where the other workflows have "Save". When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
 
 ## Editing on the canvas
 
@@ -72,6 +94,8 @@ Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wire
 | Press a card | Selects the node and opens its [details](#node-details) |
 | Press the name on a card | Renames the node in place |
 | Press the switch on a card | Turns the node on or off in the open workflow |
+| Press "Quick settings" at the foot of a card | Shows or hides the main settings of the node in the card. Only the kinds that have some carry it |
+| Press "All settings" under the quick settings | Opens the [details](#node-details) of the node |
 | Drag a card | Moves it |
 | Drag the right edge of a card | Changes its width |
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
@@ -100,21 +124,35 @@ In a window 620 px wide or narrower, the nodes stand in one column in three grou
 | +, -, 0, . | Zoom in, zoom out, fit all nodes, center the selected node |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 
-In the one-column view, the width keys, C and the zoom keys do nothing. Escape closes one thing at a time: the dialog, then placing, renaming or wiring, then the details. The selection stays.
+In the one-column view, the width keys, C and the zoom keys do nothing. Escape closes one thing at a time: the dialog, then an open menu or list, then placing, renaming or wiring, then the details. The selection stays.
 
 ### Node details
 
-The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. They hold the node's switch, the reason when it cannot run, and these sections:
+The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. The heading holds the node's switch and the button that closes them. Under it come, from the top:
 
-- "Overview": the destination of the output.
-- "Main settings": the node's own settings, the same as on its opened card. A translation node has its language preset (1 to 3) here.
-- "Route & behavior": whether the route is on. A translation node also has whether it translates.
+- The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. A node stopped by safe mode also has a button to "Resources".
+- "Model", for a speech recognition or text to speech node: the models to choose from, described below.
+- "Main settings": the same rows as "Quick settings" in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
+- "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
 
-"Route & behavior" and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
+The switches of the route and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
 
-Engines and models are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
+The buttons at the foot duplicate or delete the node, and connect it with the keyboard as the C key does. In details 440 px high or more, at a UI size of 100%, the state and these buttons stay in place while the rest scrolls. Lower ones scroll everything under the heading.
+
+The predicted memory is that of "Resources" (`Core::resource_outlook`), read again every 5 seconds while the details are open. Without a measurement, the figure of the chosen model's card stands in, or "Not measured".
+
+#### Choosing a model
+
+The list has one row for each model, with its license, the size of the download, the memory it takes, and whether it is recommended (`ModelDownloads::choices` in `native/ui/src/model_downloads/choices.rs`). The models on this PC come first, then the recommended ones. The rest open with a press. Only the default file of a model is listed. Its other files are in the model catalog, which a button under the list opens.
+
+- A press on a row on this PC chooses that model. The arrow keys never do.
+- The model is one of the common settings, not a part of the workflow, so a choice holds in every workflow. The list says so. A recognition node that hears only the "Listening" input sets the model of "Listening", and any other sets the model of the microphone.
+- "Get" opens the [confirmation of the download](../internals/model-downloads.md) with the license and the size. Nothing is downloaded before the user agrees there.
+- While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when the settings use another engine or an external server, so that these models are not in use.
+
+Translation, chat reading, VOICEVOX and the voice changer have no list here. Their models, and the engines, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
 
 ### Language preset of the workflow
 
@@ -128,7 +166,7 @@ Engines and models are set on the settings pages, and the card shows the choice 
 
 ### Editing and saving
 
-Edits stay in memory until the user saves, with up to 64 steps of undo (`MAX_UNDO`). "Save workflow" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Only the graph edits and saves a workflow. The control panel opens the one it shows in the graph.
+Edits stay in memory until the user saves, with up to 64 steps of undo (`MAX_UNDO`). "Save" writes the file, and needs a name. "Discard changes" returns to the saved version after a question. Only the graph edits and saves a workflow. The control panel opens the one it shows in the graph.
 
 There are no drafts. When the user leaves a workflow with unsaved edits, the graph asks whether to save, discard or go back (`leave.rs`). A name or a setting still being typed counts as an edit. These steps leave a workflow:
 
@@ -157,7 +195,7 @@ Removing a node also removes its wires and does not join the nodes on its two si
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission.
+Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
 The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC, apart from the workflow. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
@@ -169,29 +207,42 @@ The row's switch and "Apply this route" do the same (`Core::start_workflow`):
 2. The core stops what runs and waits until the stop is confirmed.
 3. The core checks that the workflow, its version and the translation engine are still the ones the user confirmed, and then applies the workflow. If anything changed, it applies nothing and says so.
 
-**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" above the canvas opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
+**Applying starts no input.** The microphone starts from "Start" on the speech recognition page, which "Speech recognition → Start" in the bottom bar opens, and each feature starts from its own switch in the control panel. The workflow only limits where the results may go.
 
-Turning the row's switch off is [Stop all](#stop-all).
+Turning the row's switch off is [Stop all](#stop-all), with the same question.
 
 The applied workflow is not remembered. After a launch, the default workflow is applied, and the window opens the workflow that was open last.
 
 ## What the graph shows while it runs
 
-- A node that runs is marked, and the microphone and listening nodes show the level.
+- The rows of the list, the cards, the details of a node and the bottom bar use the same marks (decided on 2026-12-23). The shape tells the state, and the color repeats it:
+
+  | Mark | State |
+  |---|---|
+  | A pale ring | Off, or stopped with nothing to put right |
+  | An orange ring | A workflow that is on and has nothing running |
+  | A turning arc | On its way to run |
+  | A green ring with a dot | Running |
+  | An orange ring with "!" | Held back for a reason that can be put right |
+  | A red ring with "×" | Could not start, or its state is not known |
+
+- The microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
 - Recording that this workflow did not start is shown as "Recording outside this node".
 - A feature that safe mode holds back says so on its node.
-- The bottom bar shows where the output goes: the chatbox, captions, the virtual microphone, your speakers. "Who can hear you now?" lists them.
+- An output node that runs says on its card who gets it: the VRChat chatbox, the voice in VRChat, your captions, your speakers or a file. No panel or bar sums the destinations up (decided on 2026-12-23).
 - When the state is unknown, the screen says that others may hear the user. It never shows an unknown state as stopped.
 
 ## Stop all
 
 "Stop all" is in the bottom bar and in the control panel, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
 
-It stops the routes, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. It disconnects from external servers and leaves them running. The settings of the nodes do not change.
+It asks before it stops anything (decided on 2026-12-23), because it also ends the recordings to files. "Stop all?" lists what would stop now, and says so when files are being saved. The bottom bar, the switch of a running workflow, the control panel and the hotkey ask the same question (`SettingsApp::confirm_stop`). Until the user confirms it, everything keeps running. Escape and "Keep working" take it back. The question opens in the window where the user pressed. The hotkey brings the main window to the front to ask, or the control panel if the question is already open there. The main window asks one question at a time: this one takes the place of the question about [unsaved edits](#editing-and-saving), and the edits stay as they are. When the user closes or restarts the app instead, that question takes the place of this one.
+
+It stops the routes, the recordings to files, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. No other control ends a recording on its own (decided on 2026-12-23). It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
 The result has one line for each of the five parts: routes, downloads, speech servers, translation and connections (`StopReport`). Each is stopped, still running or unconfirmed. ASTAROT reports the stop as done only when all five are stopped (CT-26 in [Contracts](contracts.md)).
 
-After a confirmed stop, "Restore before stop" turns the features that were on back on:
+After a confirmed stop, the upper left of the graph says that everything is stopped and that the nodes are still on or off as they were (decided on 2026-12-23). "Restore before stop" stands beside it and turns the features that were on back on:
 
 - It does nothing if the routes or the settings have changed since.
 - Talk AI stays off, and so does every feature whose output reaches a node that needs consent. The microphone stays off when it sends to the chatbox.
@@ -256,23 +307,45 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | 場所 | すること |
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
-| サイドバーのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、設定を開く。サイドバーが細いときは、一覧のボタンで一覧をページとして開く |
-| キャンバスの上のコマンド | ノードの追加、検索、キーボードでの接続、選んだノードを中央に表示、元に戻すとやり直す、ワークフローの複製。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
-| キャンバスの右下のコマンド | 拡大、縮小、100%に戻す、すべてのノードを表示、ホイールの働き、流れの表示 |
-| キャンバスの下の行 | 開いているワークフローの状態。未保存なら「ワークフローを保存」と「変更を破棄」、保存済みで適用していないものなら「この経路を適用」も出す。伝えることがあるときだけ出し、高さのないウィンドウではキャンバスの上に出す |
-| ボトムバー | 相手に聞こえるもの（何かが動いている間は「今、誰に聞こえるか」を開くボタンも出す）、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
+| サイドバーのページのボタン | 「ログ」（[ユースケース](use-cases.md)のUC-27）、「リソース」、「設定」を開く。サイドバーを広げているときはアイコンの横に名前を出し、畳んだときはアイコンだけにする。アイコンの位置は変わらない（2026-12-23の決定）。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
+| キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
+| キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
+| ボトムバー | 低い1行の帯。左に、開いているワークフローの状態の印と名前、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）、入りきるときは状態の言葉。右に、[通知と警告](#通知と警告)、[いま生きている入出力](#いま生きている入出力)のアイコン、これまでの通知を出すベル、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
-設定は同じウィンドウで開き、最初に「デザイン」を表示する。「経路グラフ」のボタンでグラフへ戻る。「ログ」、「リソース」、「今、誰に聞こえるか」、一覧のページでは、Escでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
+設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。「ログ」、「リソース」、設定からは、一覧の行を押すとグラフへ戻る。「ログ」と「リソース」ではEscでも戻る。「ログ」で行を開いているときは、先にその行を閉じる。
 
-「リソース」は、使用中のGPUメモリ、設定で選んだものが使う見込みの量、リソース設定、モデルカタログ、開いているワークフローのノードへのリンクを表示する。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
+「リソース」は、使用中のGPUメモリ、全部を動かしたときに使う見込みの量、ノードごとの内訳を表示する。内訳はメモリを使うノードごとに1行で、状態、量、詳細を開くボタンを並べる。オンのワークフローの内訳を出し、オンのものがなければ開いているワークフローの内訳を出す。1つのモデルを共有するノードは1行にまとめる。測定で分けられるのはアプリの部分ごとまでで、ノードごとには分けられないため、内訳の量は見込みである。下にリソース設定とモデルカタログへのリンクを置く。測定とメモリの上限は[横断的な振る舞い](cross-cutting.md#初期化中オフライン能力の不足)にある。
 
 ウィンドウの幅が680px未満か、タイトルバーを除いた高さが404px未満のとき、サイドバーは自動で細くなる。このとき「一覧を畳む」で保存した選択は変わらない。
+
+### いま生きている入出力
+
+ボトムバーは、いま生きている入力と出力を1つずつ小さなアイコンで示し、動作中のカードと同じ緑の印を付ける（2026-12-23の決定）。グラフ、「リソース」、設定のどれでも出す。示すのはアプリが測った実際の状態で、開いているワークフローの予定ではない。
+
+| アイコン | 生きているもの |
+|---|---|
+| 入力 | マイク、相手の声の聞き取り、チャットの読み取り、おしゃべりAI |
+| 出力 | VRChatのチャット欄、仮想マイク、自分のスピーカー、字幕、ファイル |
+
+- アイコンと色はノードと同じにする。入力と出力のあいだに線を引く。ツールチップとアクセシブルな名前が、両方を言葉で示す。
+- 何も生きていないときと、中核が応答しないときは、何も出さない。
+- 声が動いているのに出力を確認できないときは、仮想マイクのアイコンに注意の印を付け、相手に聞こえているかもしれないことを言葉で示す。
+- 狭いバーに入りきらないアイコンは、「+2」のように数で示す。
+
+### 通知と警告
+
+通知と警告は、ボトムバーに1行で1つずつ出す（2026-12-23の決定）。中核からの知らせ、保存や適用の結果、編集の結果と「元に戻す」は、どれもここに出る。操作パネルは別のウィンドウなので、開いている間は通知を自分で出す。
+
+- **順番。** 状態不明、停止の途中、停止の未確認を最初に出し、続く間は消さない。次が新しい通知で、新しいものから出す。最後が、続いている状態である。定型文の録音中、停止済み、メモリ不足で字幕のプレビューを出せないこと、マイクの待機がこれにあたる。
+- **時間。** 通知は9秒たつか、閉じると消える。続く失敗は、閉じるか直るまで残す。
+- **幅。** 長い通知は途中で切り、ツールチップに全文を出す。幅が足りないときと、先に出す状態があるときは、バーのすぐ上に全文を出す。ベルの一覧を開いている間、バーの上に出すのは一覧だけで、状態はバーの中に収まるように切って出す。
+- **ベル。** これまでの通知を新しい順に出す。それぞれに種類、本文、何分前かを付ける。直前の停止の結果は先頭に置く。検索と消去ができる。残すのは32件までで、アプリを終えると消える。中核からの知らせをまだ開いていない間は、ベルに点を付ける。
 
 ## ワークフローの一覧
 
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べる。開いているワークフローに保存先のファイルがない間は、それを最後に出す。
 
-- **行。** 名前を押すと開く。スイッチは開始と停止である。2行目にノードの数、動作中の数、マイクの状態を出す。
+- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。[印](#動作中の表示)が状態を示す。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していないワークフローに削除はない。保存せずに離れると消える。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないもの、この版が知らないノードを含むものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
@@ -289,7 +362,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - 機器は代わりに選ばず、同意も済ませない。
 - 新しいワークフローは未保存の状態で開く。
 
-複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
+複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。ほかのワークフローで「保存」が並ぶ所に、ボトムバーは「複製して編集」を出す。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
 
 ## キャンバスでの編集
 
@@ -300,6 +373,8 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | カードを押す | ノードを選び、[詳細](#ノードの詳細)を開く |
 | カードの名前を押す | その場で名前を変える |
 | カードのスイッチを押す | 開いているワークフローのノードをオンかオフにする |
+| カードの下端の「簡易設定」を押す | ノードの主な設定をカードの中に出す、しまう。設定のある種類にだけ付く |
+| 簡易設定の下の「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
 | カードをドラッグする | 動かす |
 | カードの右端をドラッグする | 幅を変える |
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
@@ -313,7 +388,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 倍率は22%から180%まで（`ZOOM_MIN`と`ZOOM_MAX`）。
 
-ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。右下のコマンドは出ない。
+ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。左下のコマンドは出ない。
 
 ### キーボードでの操作
 
@@ -328,21 +403,35 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | +、-、0、. | 拡大、縮小、すべてのノードを表示、選んだノードを中央に表示 |
 | Ctrl+Z、Ctrl+Shift+Z | 元に戻す、やり直す |
 
-縦1列の表示では、幅を変えるキー、C、表示を変えるキーは働かない。Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の途中の操作、最後に詳細の順である。選択は残る。
+縦1列の表示では、幅を変えるキー、C、表示を変えるキーは働かない。Escは1つずつ閉じる。ダイアログ、開いているメニューや一覧、配置・改名・接続の途中の操作、詳細の順である。選択は残る。
 
 ### ノードの詳細
 
-詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。ノードのスイッチ、動かせない理由と、次の項目がある。
+詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。見出しにノードのスイッチと閉じるボタンがある。その下は、上から次の順に並ぶ。
 
-- 「概要」：出力先。
-- 「主な設定」：そのノードだけの設定。開いたカードにも同じ項目がある。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
-- 「経路と動作」：経路を使うか。翻訳のノードでは翻訳するかも選ぶ。
+- 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。安全モードで止まったノードには「リソース」を開くボタンも出る。
+- 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
+- 「主な設定」：カードの「簡易設定」と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
+- 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
 
-「経路と動作」と「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
+経路のスイッチと「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
 
-エンジンとモデルは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
+足元のボタンで、ノードの複製と削除、キーボードでの接続（Cキーと同じ）ができる。UIの大きさが100%で高さが440px以上の詳細では、状態とこのボタンの位置を変えず、間だけをスクロールする。それより低い詳細では、見出しの下をすべてスクロールする。
+
+使う見込みのメモリは「リソース」と同じもので（`Core::resource_outlook`）、詳細を開いているあいだ5秒ごとに読み直す。計測がないときは、選んだモデルのカードの値か「未計測」を出す。
+
+#### モデルを選ぶ
+
+一覧は1つのモデルを1行で示し、ライセンス、ダウンロードの大きさ、使うメモリ、おすすめかどうかを添える（`native/ui/src/model_downloads/choices.rs`の`ModelDownloads::choices`）。このPCにあるモデルが先で、おすすめのモデルが次に来る。残りは押すと開く。載せるのは各モデルの既定のファイルだけである。ほかのファイルはモデルカタログにあり、一覧の下のボタンで開く。
+
+- このPCにあるモデルの行を押すと、そのモデルを選ぶ。矢印キーでは変わらない。
+- モデルは共通設定の1つで、ワークフローには含まれない。選んだモデルはすべてのワークフローに効き、一覧にもそう書く。「聞き取り」の入力だけを聞く認識のノードでは聞き取りのモデルを、ほかの認識のノードではマイクのモデルを変える。
+- 「取得」は、ライセンスと大きさを示す[ダウンロードの確認](../internals/model-downloads.md#設定画面からの既定モデル取得日本語版)を開く。そこで同意するまで何も取得しない。
+- その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定がほかのエンジンか外部サーバーを使っていて、このモデルを使っていないときも、そう書く。
+
+翻訳、チャット読み取り、VOICEVOX、ボイスチェンジャーには、この一覧がない。それらのモデルとエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
 
 ### ワークフローの言語プリセット
 
@@ -356,7 +445,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ### 編集と保存
 
-編集した内容は、保存するまでメモリにだけある。64回まで元に戻せる（`MAX_UNDO`）。「ワークフローを保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。ワークフローを編集して保存できるのはグラフだけである。操作パネルからは、表示中のワークフローをグラフで開ける。
+編集した内容は、保存するまでメモリにだけある。64回まで元に戻せる（`MAX_UNDO`）。「保存」はファイルに書く。名前が要る。「変更を破棄」は、確かめたあと保存済みの版に戻す。ワークフローを編集して保存できるのはグラフだけである。操作パネルからは、表示中のワークフローをグラフで開ける。
 
 下書きはない。未保存の編集があるワークフローから離れるとき、保存するか、破棄するか、編集に戻るかを聞く（`leave.rs`）。入力途中の名前や設定も編集として数える。離れる操作は次のとおり。
 
@@ -385,7 +474,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。
+おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
 おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可はワークフローとは別にそのPCに保存する。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
@@ -397,29 +486,42 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 2. 中核が、動いているものを止め、停止を確認できるまで待つ。
 3. ワークフローとその版、翻訳エンジンが、利用者が確かめたときと同じかを中核が調べてから適用する。どれかが変わっていれば適用せず、そのことを知らせる。
 
-**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはキャンバスの上の「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
+**適用しても入力は始まらない。** マイクは音声認識のページの「開始」で始める。このページはボトムバーの「音声認識 → 開始」から開ける。ほかの機能は操作パネルのそれぞれのスイッチで始める。ワークフローが決めるのは、結果を流してよい先だけである。
 
-行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ動作になる。
+行のスイッチをオフにすると、[すべて停止](#すべて停止)と同じ確認を出し、同じように止める。
 
 適用中のワークフローは記録しない。次に起動すると既定のワークフローを適用し、画面には最後に開いていたワークフローを出す。
 
 ## 動作中の表示
 
-- 動いているノードに印を付ける。マイクと聞き取りのノードには音量を出す。
+- 一覧の行、カード、ノードの詳細、ボトムバーは、同じ印を使う（2026-12-23の決定）。形で状態を表し、色を重ねる。
+
+  | 印 | 状態 |
+  |---|---|
+  | 薄い輪 | オフ。または、直すところがなく止まっている |
+  | 橙の輪 | オンだが何も動いていないワークフロー |
+  | 回る弧 | 開始の準備中 |
+  | 緑の輪と点 | 動作中 |
+  | 橙の輪と「!」 | 直せる理由で止まっている |
+  | 赤い輪と「×」 | 開始できなかった。または、状態が分からない |
+
+- マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
 - このワークフローが始めたのではない収音は「ノード外で収音中」と表示する。
 - 安全モードが止めている機能は、そのノードに表示する。
-- ボトムバーに、チャットボックス、字幕、仮想マイク、自分のスピーカーのうち、出力が流れる先を出す。「今、誰に聞こえるか」で一覧を見られる。
+- 動いている出力のノードは、誰に届くかをカードに出す（VRChatのチャットボックス、VRChatの声、自分の字幕、自分のスピーカー、ファイル）。行き先をまとめるパネルや帯は置かない（2026-12-23の決定）。
 - 状態が分からないときは、相手に聞こえているかもしれないと表示する。分からない状態を停止とは表示しない。
 
 ## すべて停止
 
 「すべて停止」はボトムバーと操作パネルにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
 
-経路、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
+ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。メインウィンドウに出す確認は一度に1つである。[未保存の編集](#編集と保存)の確認中に押すと、編集をそのまま残してこの確認に替わる。この確認中にアプリの終了か再起動を選ぶと、そちらの確認に替わる。
+
+経路、ファイルへの記録、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。記録だけを止める操作はほかにない（2026-12-23の決定）。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
 
 結果は、経路、ダウンロード、音声サーバー、翻訳、外部への接続の5つに分けて出す（`StopReport`）。それぞれ、停止済み、動作中、未確認のどれかである。5つとも停止済みになったときだけ、停止が終わったと知らせる（[契約](contracts.md)のCT-26）。
 
-停止を確認したあとの「止める前に戻す」は、使っていた機能をオンに戻す。
+停止を確認したあとは、グラフの左上に、すべて停止中であることと、ノードのオンとオフは変わっていないことを出す（2026-12-23の決定）。その横の「止める前に戻す」は、使っていた機能をオンに戻す。
 
 - そのあと経路か設定が変わっていれば、何もしない。
 - おしゃべりAIと、同意が要るノードへ出力が流れる機能はオフのままにする。チャットボックスへ送るマイクもオフのままになる。

@@ -5,19 +5,25 @@
 use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
-use cpui::{IconName, Ui};
+use cpui::{IconName, Rect, Ui};
 use segal_cpui::{ReadoutTone, danger_theme, dialog, focus_when_shown, status_readout};
 
 use super::edit_session::EditSession;
 use super::{GraphToast, NodeGraphAction, NodeGraphContext, NodeGraphViewState};
 use crate::io_flow::Projects;
+use std::time::{Duration, Instant};
 
 const LEAVE_DIALOG: &str = "node-graph-leave";
+
+/// How soon the second press of a double click can follow.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// A step that takes the user out of the open workflow.
 #[derive(Debug, Clone)]
 pub(super) enum Leaving {
     Open(u64),
+    /// Another workflow, to look at one of its nodes.
+    OpenNode { id: u64, node: String },
     Create { name: String, template: WorkflowTemplate },
     /// A copy of another workflow, or with `None` of what is on the screen, edits included.
     Duplicate(Option<u64>),
@@ -32,7 +38,7 @@ impl Leaving {
     fn labels(&self) -> (astarot_i18n::Key, astarot_i18n::Key) {
         use ng::leave::{discard, save};
         match self {
-            Self::Open(_) | Self::Rename { .. } => (save::SWITCH, discard::SWITCH),
+            Self::Open(_) | Self::OpenNode { .. } | Self::Rename { .. } => (save::SWITCH, discard::SWITCH),
             Self::Create { .. } => (save::CREATE, discard::CREATE),
             // The edits go into the copy either way: only their own workflow does without them.
             Self::Duplicate(None) => (save::DUPLICATE, discard::DUPLICATE_OPEN),
@@ -48,7 +54,7 @@ impl Leaving {
     /// The saved workflow the step leads to.
     fn saved_target(&self) -> Option<u64> {
         match self {
-            Self::Open(id) | Self::Duplicate(Some(id)) | Self::Rename { id, .. } => Some(*id).filter(|id| *id != 0),
+            Self::Open(id) | Self::OpenNode { id, .. } | Self::Duplicate(Some(id)) | Self::Rename { id, .. } => Some(*id).filter(|id| *id != 0),
             Self::Create { .. } | Self::Duplicate(None) | Self::Host(_) => None,
         }
     }
@@ -124,11 +130,16 @@ impl NodeGraphViewState {
     pub fn open_workflow(&mut self, id: u64) {
         if id == self.current_plan_id() {
             self.close_sidebar_page();
-            if let Some(question) = &mut self.leaving {
-                question.stage = Stage::Withdrawn;
-            }
+            self.keep_editing();
         } else {
             self.ask_to_leave(Leaving::Open(id));
+        }
+    }
+
+    /// Takes the question back from outside it: the user goes on with the edits as they are.
+    pub(crate) fn keep_editing(&mut self) {
+        if let Some(question) = &mut self.leaving {
+            question.stage = Stage::Withdrawn;
         }
     }
 
@@ -203,7 +214,7 @@ impl NodeGraphViewState {
             } else if self.leads_nowhere(&question.leaving, cx.projects) {
                 ui.close_dialog(LEAVE_DIALOG);
                 self.close_sidebar_page();
-                self.toast = Some(GraphToast {
+                self.tell(GraphToast {
                     tone: ReadoutTone::Warning,
                     message: ng::leave::GONE.to_string(),
                     can_undo: false,
@@ -212,7 +223,7 @@ impl NodeGraphViewState {
                 ui.request_repaint();
             } else if !self.leaving_loses_edits() || self.copy_keeps_everything(&question.leaving) {
                 ui.close_dialog(LEAVE_DIALOG);
-                self.leave(question.leaving, cx.projects, actions);
+                self.leave(question.leaving, cx, actions);
                 ui.request_repaint();
             } else {
                 if question.stage == Stage::Asked {
@@ -220,7 +231,12 @@ impl NodeGraphViewState {
                     question.stage = Stage::Open;
                 }
                 let refusal = self.save_refusal(ui, unlocked);
-                match self.leave_dialog(ui, cx, &question, refusal) {
+                let answer = self.leave_dialog(ui, cx, &question, refusal);
+                if answer.is_some() && let Some((x, y)) = ui.input().pointer {
+                    let now = ui.input().time.unwrap_or_else(Instant::now);
+                    self.answered = Some((now, Rect::new(x - 8., y - 8., 16., 16.)));
+                }
+                match answer {
                     Some(Answer::Save) => {
                         actions.push(NodeGraphAction::SaveProject {
                             draft_id: self.current_plan_id(),
@@ -236,7 +252,7 @@ impl NodeGraphViewState {
                         if matches!(question.leaving, Leaving::Host(_)) {
                             self.discard_edits(cx.projects);
                         }
-                        self.leave(question.leaving, cx.projects, actions);
+                        self.leave(question.leaving, cx, actions);
                         ui.request_repaint();
                     }
                     Some(Answer::Stay) => self.go_back(ui, &question.leaving),
@@ -249,15 +265,28 @@ impl NodeGraphViewState {
         }
     }
 
+    /// Where a press still belongs to the answer before it. The second one of a double click is
+    /// not for the card that the question covered.
+    pub(super) fn answered_place(&mut self, ui: &Ui<'_>) -> Option<Rect> {
+        let now = ui.input().time.unwrap_or_else(Instant::now);
+        self.answered.take_if(|(at, _)| now.saturating_duration_since(*at) >= DOUBLE_CLICK);
+        self.answered.map(|(_, place)| place)
+    }
+
     fn go_back(&mut self, ui: &mut Ui<'_>, leaving: &Leaving) {
         ui.close_dialog(LEAVE_DIALOG);
         self.restart_put_off |= leaving.restarts();
         ui.request_repaint();
     }
 
-    fn leave(&mut self, leaving: Leaving, projects: &Projects, actions: &mut Vec<NodeGraphAction>) {
+    fn leave(&mut self, leaving: Leaving, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+        let projects = cx.projects;
         match leaving {
             Leaving::Open(id) => self.open_plan(id, projects),
+            Leaving::OpenNode { id, node } => {
+                self.open_plan(id, projects);
+                self.show_node(node, cx);
+            }
             Leaving::Create { name, template } => self.create_workflow_from_template(name, template, projects),
             Leaving::Duplicate(None) => {
                 let rescued = self.session.as_ref().filter(|session| session.has_lost_its_file());
@@ -345,6 +374,7 @@ impl NodeGraphViewState {
 mod tests {
     use super::*;
     use crate::node_graph::canvas::InlineRenameState;
+    use crate::node_graph::card_frame::{TOGGLE_X, TOGGLE_Y};
     use crate::node_graph::node_settings::SettingId;
     use crate::node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphView, PendingConsent, is_unsaved_plan_id};
     use crate::settings_frame::PageId;
@@ -484,6 +514,7 @@ mod tests {
         vec![
             Leaving::Open(2),
             Leaving::Open(0),
+            Leaving::OpenNode { id: 2, node: "in.mic".into() },
             Leaving::Create { name: "New".into(), template: WorkflowTemplate::Listening },
             Leaving::Duplicate(None),
             Leaving::Duplicate(Some(2)),
@@ -532,7 +563,7 @@ mod tests {
         let (id, open) = desk.open();
         let expected = match leaving {
             Leaving::Open(0) => (0, "".to_owned()),
-            Leaving::Open(_) => (2, "Plan B".to_owned()),
+            Leaving::Open(_) | Leaving::OpenNode { .. } => (2, "Plan B".to_owned()),
             Leaving::Create { name, .. } => (u64::MAX, name.clone()),
             Leaving::Duplicate(None) => (u64::MAX, "Copy of Edited".to_owned()),
             Leaving::Duplicate(Some(_)) => (u64::MAX, "Copy of Plan B".to_owned()),
@@ -543,6 +574,10 @@ mod tests {
             }
         };
         assert_eq!((id, open.name), expected, "{leaving:?}");
+        let shown = desk.host.view.selected_node_id().filter(|_| desk.host.view.drawer != DetailDrawer::Closed);
+        if let Leaving::OpenNode { node, .. } = leaving {
+            assert_eq!(shown, Some(node.as_str()));
+        }
         // The app is over after the other two.
         if !matches!(leaving, Leaving::Host(step) if !leaves_page(step)) {
             assert!(!desk.host.view.session.as_ref().is_some_and(|open| open.can_redo()), "{leaving:?}");
@@ -569,6 +604,7 @@ mod tests {
         assert_eq!(labels, [
             (save::SWITCH, discard::SWITCH), // another workflow
             (save::SWITCH, discard::SWITCH), // the default
+            (save::SWITCH, discard::SWITCH), // a node of another workflow
             (save::CREATE, discard::CREATE),
             (save::DUPLICATE, discard::DUPLICATE_OPEN), // the edits go into the copy
             (save::DUPLICATE, discard::DUPLICATE),
@@ -588,12 +624,25 @@ mod tests {
             desk.ask(Leaving::Open(2));
             let label = if save { ng::leave::save::SWITCH } else { ng::leave::discard::SWITCH };
             let (x, y, _) = desk.button(label).unwrap();
-            desk.press_at(x, y);
+            let now = Instant::now();
+            desk.ctx.input.time = Some(now);
             desk.press_at(x, y);
             assert!(!desk.asks());
+            // The switch of a card stands where the button was.
+            let card = desk.open().1.graph.nodes[0].xy;
+            let canvas = &mut desk.host.view.canvas;
+            let (left, top) = canvas.camera.graph_to_local(card[0] as f32 + TOGGLE_X + 21., card[1] as f32 + TOGGLE_Y + 12.);
+            canvas.camera.pan_x += x - canvas.viewport.x - left;
+            canvas.camera.pan_y += y - canvas.viewport.y - top;
+            desk.frames();
+            desk.press_at(x, y);
             assert_eq!(desk.saved(1).unwrap().revision, revision + u64::from(save));
             assert_eq!(desk.open().0, 2);
             assert!(!desk.host.view.has_unsaved_changes());
+            // A press of its own reaches the switch again.
+            desk.ctx.input.time = Some(now + DOUBLE_CLICK);
+            desk.press_at(x, y);
+            assert!(desk.host.view.has_unsaved_changes());
         }
     }
 
@@ -704,7 +753,7 @@ mod tests {
             desk.press(ng::leave::STAY);
             // The list keeps the row of a workflow whose file went, as long as it is open.
             assert_eq!(desk.says(&ng::sidebar::MISSING_SOURCE.to_string()), gone);
-            assert!(desk.says(&format!("{}  Edited", ng::STATE_DRAFT)));
+            assert!(desk.says(&format!("Edited  {} · ", ng::STATE_DRAFT)));
             // The way out that keeps the edits needs no question: the copy has them all.
             desk.ask(Leaving::Duplicate(None));
             assert!(!desk.asks());
@@ -882,7 +931,7 @@ mod tests {
     #[test]
     fn a_step_to_a_workflow_that_went_leaves_the_edits_open() {
         let to_another: Vec<_> = steps().into_iter().filter(|leaving| leaving.saved_target() == Some(2)).collect();
-        assert_eq!(to_another.len(), 3, "open, duplicate and rename");
+        assert_eq!(to_another.len(), 4, "open, look at a node, duplicate and rename");
         for leaving in to_another {
             // It goes while the question is up, or the library finds out as the edits are saved.
             for saved in [false, true] {

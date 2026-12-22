@@ -372,7 +372,7 @@ impl IoLog {
         let tone = match notice.tone {
             NoticeTone::Failed => Tone::Failed,
             NoticeTone::Warning => Tone::Warning,
-            NoticeTone::Success => Tone::Plain,
+            NoticeTone::Info | NoticeTone::Success => Tone::Plain,
         };
         self.add(Kind::Notice, &notice.text, at).tone = tone;
     }

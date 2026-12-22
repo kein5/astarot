@@ -3,6 +3,9 @@ use astarot_i18n::keys::cpui::safeguard;
 use cpui::Ui;
 use segal_cpui::{ConfirmDialog, SegalTheme, confirm_dialog};
 
+/// The key of the question before Stop all, which each window asks over everything else in it.
+pub(crate) const STOP_ALL: &str = "stop-all";
+
 pub(crate) fn ask(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,

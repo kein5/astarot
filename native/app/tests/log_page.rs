@@ -223,7 +223,7 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     open(&mut stage);
     assert!(stage.says(&words::EMPTY.to_string()));
     shot(&stage, "log-empty.png");
-    stage.click(Role::Button, &ng::BACK_TO_GRAPH.to_string());
+    stage.key(Key::Escape);
 
     // The page is closed while these come.
     said(run.core(), "おはよう", "Good morning");
@@ -582,7 +582,7 @@ fn an_open_entry_that_gives_way_leaves_the_page_as_if_it_was_closed() {
 
 /// The bounds of the buttons of the sidebar's pages, from the top.
 fn page_buttons(stage: &Stage<SettingsApp>) -> [cpui::accesskit::Rect; 3] {
-    [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::COMMON_SETTINGS]
+    [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS]
         .map(|key| stage.node(Role::Button, &key.to_string()).bounds().expect("bounds"))
 }
 
@@ -599,13 +599,17 @@ fn the_sidebar_keeps_its_page_buttons_in_one_column_on_every_page_and_in_both_wi
         }
         for (page, name) in [(ng::sidebar::LOG, "log"), (ng::sidebar::RESOURCES, "resources")] {
             stage.click(Role::Button, &page.to_string());
-            assert!(stage.says(&ng::BACK_TO_GRAPH.to_string()));
+            let selected = |stage: &Stage<SettingsApp>| stage.node(Role::Button, &page.to_string()).description() == Some(ng::sidebar::SELECTED.to_string().as_str());
+            assert!(selected(&stage), "{name} at {scale}%");
             assert_eq!(page_buttons(&stage), wide, "{name} at {scale}%");
             stage.click(Role::Button, &ng::sidebar::COLLAPSE.to_string());
-            assert_eq!(page_buttons(&stage), wide, "{name} at {scale}%, folded");
+            // Folding takes the names away and moves none of the buttons.
+            assert_eq!(page_buttons(&stage).map(|page| (page.y0, page.y1)), wide.map(|page| (page.y0, page.y1)), "{name} at {scale}%, folded");
+            assert!(selected(&stage), "{name} at {scale}%, folded");
             shot(&stage, &format!("sidebar-{name}-{scale}-folded.png"));
             stage.click(Role::Button, &ng::sidebar::EXPAND.to_string());
-            stage.click(Role::Button, &ng::BACK_TO_GRAPH.to_string());
+            stage.key(Key::Escape);
+            assert!(!selected(&stage), "{name} at {scale}%");
         }
     }
 }
@@ -680,8 +684,7 @@ fn every_part_of_the_page_stays_inside_it_at_each_size_and_language() {
         shot(&stage, &format!("log-{name}-empty.png"));
         evening(run.core());
         stage.frames(4);
-        // The device switch opens a notice over the corner.
-        press(&mut stage, "OK");
+        // The device switch is told in the bottom bar and covers nothing of the page.
         stage.frames(30);
         shot(&stage, &format!("log-{name}.png"));
         let page = stage.ctx.accessibility();

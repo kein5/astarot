@@ -764,7 +764,7 @@ impl UpdaterPage {
                         Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
                         None => fork_distribution::RELEASES.to_string(),
                     };
-                    let button = ui.button(&notes).small().ghost().response();
+                    let button = ui.button(&notes).small().outline().response();
                     page.reveal_target(ui, "updater.releases", &button);
                     open_notes = button.clicked();
                     if let Some(url) = &link_failed {

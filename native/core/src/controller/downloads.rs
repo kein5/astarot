@@ -135,7 +135,8 @@ impl Core {
         self.ops.get().map_or(0, |ops| ops.downloads.generation())
     }
 
-    pub(crate) fn workflow_downloads_idle(&self) -> Option<bool> {
+    /// None while a download changes its state.
+    pub fn workflow_downloads_idle(&self) -> Option<bool> {
         let models = self.ops.get().map_or(Some(true), |ops| ops.downloads.idle());
         let setup = self.voice().map_or(Some(true), |v| v.runtime_idle());
         if models == Some(false) || setup == Some(false) { return Some(false); }

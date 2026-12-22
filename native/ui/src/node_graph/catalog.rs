@@ -10,10 +10,10 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
-    CardIconGlyph, CardStatusTone, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
+    CardIconGlyph, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
     fit_text_width,
 };
 use super::search::normalize_search;
@@ -22,6 +22,10 @@ use super::search::normalize_search;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeCardState {
     Running,
+    /// On its way to run.
+    Starting,
+    /// It was started and does not run. The reason is the node's `attention`.
+    Failed,
     StoppedBySafeMode,
     ConsentRequired,
     InputDisconnected,
@@ -31,22 +35,14 @@ pub enum NodeCardState {
 }
 
 impl NodeCardState {
-    pub fn tone(self) -> CardStatusTone {
+    pub fn mark(self) -> ItemMark {
         match self {
-            Self::Running => CardStatusTone::Active,
-            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => CardStatusTone::Warning,
-            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => CardStatusTone::Inactive,
+            Self::Running => ItemMark::Running,
+            Self::Starting => ItemMark::Starting,
+            Self::Failed => ItemMark::Failed,
+            Self::ConsentRequired | Self::StoppedBySafeMode | Self::InputDisconnected => ItemMark::Attention,
+            Self::StoppedByWorkflow | Self::EmergencyStopped | Self::SelfOff => ItemMark::Off,
         }
-    }
-
-    pub fn is_dimmed(self) -> bool {
-        matches!(
-            self,
-            Self::StoppedBySafeMode
-                | Self::StoppedByWorkflow
-                | Self::EmergencyStopped
-                | Self::SelfOff
-        )
     }
 }
 
@@ -421,6 +417,19 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
     }
 }
 
+/// Who gets what an output node of this kind sends: other people in VRChat, only the user, or a
+/// file. The graph has no other place that says it.
+pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
+    Some(match kind {
+        "core.chatbox" => ng::sidebar::CHAT,
+        "core.output" => ng::sidebar::VOICE,
+        "core.caption" => ng::sidebar::CAPTIONS,
+        "core.speaker_output" => ng::sidebar::SPEAKER,
+        _ if kind.starts_with("core.file.") => ng::LIVE_AUDIENCE_RECORDING,
+        _ => return None,
+    })
+}
+
 /// Formats the final Tier 2 single-line status string according to screen rules:
 /// - Running: summary only
 /// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`
@@ -430,6 +439,8 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 pub fn format_card_status_line(kind: &str, state: NodeCardState, summary: &str) -> String {
     match state {
         NodeCardState::Running => summary.to_owned(),
+        NodeCardState::Starting => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_STARTING),
+        NodeCardState::Failed => format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_FAILED),
         NodeCardState::ConsentRequired => ng::RESTORE_CARD.to_string(),
         NodeCardState::StoppedBySafeMode => {
             format!("{} ・ {summary}", ng::stage2::STATUS_PREFIX_SAFE_MODE)
@@ -580,7 +591,7 @@ impl AddNodeDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
                             &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
                         if close.clicked() {
@@ -645,7 +656,7 @@ impl AddNodeDialog {
                                 });
                             });
                         }
-                    });
+                    }));
             });
 
         action
@@ -936,7 +947,7 @@ impl TemplateDialog {
                     .rounded(theme.radii.control + 4.0)
                     .p(theme.spacing.medium)
                     .gap(theme.spacing.small)
-                    .children(|ui| {
+                    .children(segal_cpui::on_raised(theme, |ui| {
                         let close = segal_cpui::compact_controls::list_header(ui, theme, &ng::stage2::TEMPLATE_DIALOG_TITLE.to_string(),
                             &tr!(ng::LIST_COUNT, count = WorkflowTemplate::ALL.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
                         if close.clicked() {
@@ -1042,7 +1053,7 @@ impl TemplateDialog {
                                 });
                             }
                         });
-                    });
+                    }));
             });
 
         action

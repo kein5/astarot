@@ -342,7 +342,8 @@ impl SpeechServers {
         (builds, self.environment.clone())
     }
 
-    pub(crate) fn owned_idle(&self) -> bool {
+    /// Whether none of the servers ASTAROT starts runs.
+    pub fn owned_idle(&self) -> bool {
         Profile::ALL.into_iter().all(|p| !self.is_running(p))
     }
 
