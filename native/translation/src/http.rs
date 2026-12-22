@@ -465,13 +465,23 @@ mod tests {
         assert_eq!(Cancel::new().run(|| 7), Some(7));
     }
 
+    /// A loopback port where a connection attempt just failed. A port the OS chose for port 0 and
+    /// that was let go can be chosen again at once, for the listener of another test or as the
+    /// local port of the very connection made to it, which then reaches itself; either way a
+    /// request to it gets a socket instead of a refusal. This one is below the ranges the OS
+    /// picks ports from by default (Linux from 32768, Windows from 49152) and above the ports
+    /// the core's tests give their servers (`free_port` in `native/core/tests/common/net.rs`).
+    fn closed_port() -> u16 {
+        let refuses = |port: &u16| Cancel::new().connect(SocketAddr::from(([127, 0, 0, 1], *port)), Duration::from_secs(1)).is_err();
+        (32000..32768).find(refuses).expect("a loopback port nothing listens on")
+    }
+
     #[test]
     fn a_cancel_gives_up_a_connection_to_a_closed_loopback_port() {
         // Linux refuses a closed loopback port at once, and so does Windows now (the shared
         // transport's connect). Either way the request ends soon after the cancel instead of
         // waiting out the connection's timeout.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let url = format!("http://127.0.0.1:{port}/v1/models");
+        let url = format!("http://127.0.0.1:{}/v1/models", closed_port());
         let cancel = Cancel::new();
         let timer = cancel_after(&cancel, Duration::from_millis(50));
         let started = Instant::now();
