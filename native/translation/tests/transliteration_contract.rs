@@ -3,9 +3,11 @@
 //!
 //! The recorded morphemes of each text go into the Rust readings ([`analyze`]), which must give
 //! the readings Python gave, with and without macrons; every kana string must give Python's
-//! Hepburn. This needs no dictionary. With the path of a SudachiDict `system.dic` in
-//! `ASTAROT_SUDACHI_DICTIONARY` (the version the file names), sudachi.rs must also give the recorded
-//! morphemes; without it that part does nothing.
+//! Hepburn. This needs no dictionary. The last test is ignored, because it needs one: with the path
+//! of a SudachiDict `system.dic` (the version the file names), sudachi.rs must also give the
+//! recorded morphemes.
+//!
+//!     ASTAROT_SUDACHI_DICTIONARY=<system.dic> cargo test --manifest-path native/translation/Cargo.toml --test transliteration_contract -- --ignored
 
 use serde_json::Value;
 use astarot_translation::transliteration::sudachi::Sudachi;
@@ -81,10 +83,9 @@ fn every_kana_reads_as_python_reads_it() {
 }
 
 #[test]
+#[ignore = "requires ASTAROT_SUDACHI_DICTIONARY"]
 fn sudachi_gives_the_recorded_morphemes() {
-    let Some(path) = std::env::var_os("ASTAROT_SUDACHI_DICTIONARY").filter(|p| !p.is_empty()) else {
-        return;
-    };
+    let path = std::env::var_os("ASTAROT_SUDACHI_DICTIONARY").filter(|p| !p.is_empty()).expect("set ASTAROT_SUDACHI_DICTIONARY");
     let sudachi = Sudachi::open(std::path::Path::new(&path)).expect("the dictionary opens");
     let document = document();
     let mut broken = Vec::new();
