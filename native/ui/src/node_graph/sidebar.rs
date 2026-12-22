@@ -32,11 +32,16 @@ const DIALOG: &str = "sidebar-confirm";
 /// What a workflow's row says. The words are its tooltip and its accessible name: only the name,
 /// the mark and a dot for unsaved changes are drawn.
 struct RowState {
+    id: u64,
     name: String,
     detail: String,
     on: bool,
     mark: ItemMark,
     unsaved: bool,
+    /// Its file cannot be read.
+    missing: bool,
+    /// Something in its file is unknown to this version, so it can only be read.
+    read_only: bool,
 }
 
 /// What a workflow does now, for its row and for the bottom bar.
@@ -76,6 +81,13 @@ enum Page {
     Log,
     /// The app's settings, which their host draws beside the sidebar.
     Settings,
+}
+
+impl Page {
+    /// Whether the workflows' own icon stands for this page.
+    fn shows_workflows(&self) -> bool {
+        matches!(self, Page::Graph | Page::List)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +162,9 @@ const ICON_SIDE: f32 = 20.;
 
 /// The room CPUI keeps for the scrollbar of the list.
 const LIST_GUTTER: f32 = 14.;
+
+/// The room between the icon of the workflows and their heading.
+const HEADING_GAP: f32 = 8.;
 
 /// The room right of the button that adds a workflow, which puts the plus over the switches.
 const PLUS_INSET: f32 = 17.;
@@ -298,30 +313,30 @@ impl NodeGraphViewState {
                         }
                     });
                 }
+                let data = self.row_states(cx);
+                let shown = self.shown_workflow(cx.projects, &data);
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
                         column.show(ui, |ui| {
-                            self.workflow_list(ui, cx, Some(column), blocked, actions);
+                            self.rail_list(ui, t, column, &shown, blocked);
                             self.plus(ui, cx, Some(column), blocked);
                         });
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The name starts over the icons of the column, and the plus ends over the
+                        // The icon stands in the column, as in the rail, and the plus ends over the
                         // switches of the rows.
-                        let from = column.center() - icon_side(t) / 2.;
-                        ui.row().w_fill().pl(from).pr(PLUS_INSET).items_center().children(|ui| {
-                            ui.text(if scale > 1.4 {
-                                words::LIST.to_string()
-                            } else {
-                                words::WORKFLOWS.to_string()
-                            })
-                            .when(tight, |heading| {
-                                heading.text_size(t.typography.description.max(12.))
-                            })
-                            .w_fill()
-                            .text_color(t.palette.secondary_text);
+                        ui.row().w_fill().pr(PLUS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
+                            column.heading_icon(ui, t, self.sidebar.page.shows_workflows(), shown.mark);
+                            let size = if tight { t.typography.description.max(12.) } else { ui.theme().font_size };
+                            let name = words::WORKFLOWS.to_string();
+                            let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + ui.theme().control_height_sm + PLUS_INSET;
+                            let fits = ui.font_system().measure(cpui::Font::ui(size), &name).ceil() <= width - padding - taken;
+                            ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
+                                .text_size(size)
+                                .w_fill()
+                                .text_color(t.palette.secondary_text);
                             if self.sidebar.refocus {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
@@ -332,9 +347,9 @@ impl NodeGraphViewState {
                             ui.column()
                                 .w_fill()
                                 .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
-                                .children(|ui| self.workflow_list(ui, cx, None, blocked, actions));
+                                .children(|ui| self.workflow_list(ui, cx, &data, blocked, actions));
                         } else {
-                            self.workflow_list(ui, cx, None, blocked, actions);
+                            self.workflow_list(ui, cx, &data, blocked, actions);
                         }
                     }
                     ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
@@ -656,16 +671,8 @@ impl NodeGraphViewState {
         RunState { on, mark, detail, short }
     }
 
-    /// The workflows: a row for each, or in the `rail` the one icon they share.
-    fn workflow_list(
-        &mut self,
-        ui: &mut Ui<'_>,
-        cx: &NodeGraphContext<'_>,
-        rail: Option<Column>,
-        blocked: bool,
-        actions: &mut Vec<NodeGraphAction>,
-    ) {
-        let t = cx.theme;
+    /// What the row of each workflow says, in the order of the list.
+    fn row_states(&self, cx: &NodeGraphContext<'_>) -> Vec<RowState> {
         let projects = cx.projects;
         let mut rows = vec![(0, &projects.default)];
         rows.extend(projects.saved.iter().map(|p| (p.id, p)));
@@ -676,17 +683,17 @@ impl NodeGraphViewState {
                 .iter()
                 .filter_map(|id| self.drafts.get(id).map(|d| (*id, &d.project))),
         );
-        let data: Vec<_> = rows
-            .iter()
+        rows.iter()
             .map(|&(id, p)| {
-                let draft = self.drafts.get(&id).filter(|d| d.is_dirty() || missing.binary_search(&id).is_ok());
+                let missing = missing.binary_search(&id).is_ok();
+                let draft = self.drafts.get(&id).filter(|d| d.is_dirty() || missing);
                 let item = draft.map_or(p, |d| &d.project);
                 let name = if id == 0 {
                     words::DEFAULT_NAME.to_string()
                 } else {
                     item.name.clone()
                 };
-                let run = self.run_state(cx, id, item, missing.binary_search(&id).is_ok());
+                let run = self.run_state(cx, id, item, missing);
                 let mut detail = run.detail;
                 // The row shows a dot for it.
                 if let Some(draft) = draft {
@@ -694,22 +701,36 @@ impl NodeGraphViewState {
                         .map(|(_, source)| format!("{}  ", tr!(flow_text::RECOVERED_DRAFT, source = source)));
                     detail = format!("{} · {}{detail}", ng::STATE_DRAFT, source.unwrap_or_default());
                 }
-                RowState { name, detail, on: run.on, mark: run.mark, unsaved: draft.is_some() }
+                RowState { id, name, detail, on: run.on, mark: run.mark, unsaved: draft.is_some(), missing, read_only: !p.unresolved.is_empty() }
             })
-            .collect();
-        if let Some(column) = rail {
-            let shown = if let Some(row) = data.iter().find(|row| row.on) {
-                Shown { mark: row.mark, hint: format!("{}\n{}", row.name, row.detail) }
-            } else if self.sidebar.offline || self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok) {
-                let applied = projects.active.as_ref().map_or(0, |p| p.id);
-                let name = rows.iter().position(|&(id, _)| id == applied).map_or("", |at| data[at].name.as_str());
-                Shown { mark: ItemMark::Failed, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
-            } else {
-                Shown { mark: ItemMark::Off, hint: String::new() }
-            };
-            self.rail_list(ui, t, column, &shown, blocked);
-            return;
+            .collect()
+    }
+
+    /// The workflow the icon of all of them stands for: the one that is on, or the applied one
+    /// while it is not known whether that runs.
+    fn shown_workflow(&self, projects: &Projects, data: &[RowState]) -> Shown {
+        if let Some(row) = data.iter().find(|row| row.on) {
+            Shown { mark: row.mark, hint: format!("{}\n{}", row.name, row.detail) }
+        } else if self.sidebar.offline || self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok) {
+            let applied = projects.active.as_ref().map_or(0, |p| p.id);
+            let name = data.iter().find(|row| row.id == applied).map_or("", |row| row.name.as_str());
+            Shown { mark: ItemMark::Failed, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
+        } else {
+            Shown { mark: ItemMark::Off, hint: String::new() }
         }
+    }
+
+    /// The workflows, a row for each of `data`.
+    fn workflow_list(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &NodeGraphContext<'_>,
+        data: &[RowState],
+        blocked: bool,
+        actions: &mut Vec<NodeGraphAction>,
+    ) {
+        let t = cx.theme;
+        let projects = cx.projects;
         let rename = words::RENAME.to_string();
         let duplicate = ng::DUPLICATE_PLAN.to_string();
         let delete = words::REMOVE.to_string();
@@ -733,27 +754,26 @@ impl NodeGraphViewState {
         let unknown = words::UNKNOWN.to_string();
         let missing_reason = words::MISSING_SOURCE.to_string();
         let readonly = ng::STATE_READ_ONLY.to_string();
-        let items: Vec<_> = rows
+        let items: Vec<_> = data
             .iter()
-            .zip(&data)
-            .map(|(&(id, p), row)| ItemRow {
-                id,
+            .map(|row| ItemRow {
+                id: row.id,
                 name: &row.name,
                 detail: &row.detail,
                 on: row.on,
                 busy: projects.busy || projects.stopping,
                 toggle_disabled_reason: if self.sidebar.offline {
                     Some(unknown.as_str())
-                } else if !row.on && missing.binary_search(&id).is_ok() {
+                } else if !row.on && row.missing {
                     Some(missing_reason.as_str())
-                } else if !p.unresolved.is_empty() {
+                } else if row.read_only {
                     Some(readonly.as_str())
                 } else {
                     None
                 },
-                commands: &commands[..if id == 0 {
+                commands: &commands[..if row.id == 0 {
                     1
-                } else if is_unsaved_plan_id(id) || missing.binary_search(&id).is_ok() {
+                } else if is_unsaved_plan_id(row.id) || row.missing {
                     2
                 } else {
                     3
@@ -815,18 +835,14 @@ impl NodeGraphViewState {
     fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) {
         let name = words::WORKFLOWS.to_string();
         let listed = self.sidebar.page == Page::List;
-        let current = !matches!(self.sidebar.page, Page::Log | Page::Resources | Page::Settings);
+        let current = self.sidebar.page.shows_workflows();
         let selected = words::SELECTED.to_string();
         let says: Vec<_> = [current.then_some(selected.as_str()), Some(shown.hint.as_str())]
             .into_iter().flatten().filter(|part| !part.is_empty()).collect();
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
-        let side = icon_side(theme);
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
-        let open = column.button(ui, theme, say, current, true, |p, ink| {
-            p.icon(IconName::List, rail::icon_box(p, side), ink);
-            rail::paint_mark(p, theme, shown.mark, turn);
-        });
+        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, shown.mark, turn, ink));
         // While the list is open, it stands on a page of its own and keeps its own focus.
         let asked = if listed { open.clicked() } else { self.sidebar.rows.0.folded(ui, &open, Some(self.current_plan_id)) };
         if asked && !blocked {
@@ -903,7 +919,10 @@ impl NodeGraphViewState {
             }
             match self.sidebar.page {
                 Page::Resources => column(ui, true, &mut |ui| self.resource_cards(ui, cx, blocked, actions)),
-                Page::List if compact => self.workflow_list(ui, cx, None, blocked, actions),
+                Page::List if compact => {
+                    let data = self.row_states(cx);
+                    self.workflow_list(ui, cx, &data, blocked, actions);
+                }
                 _ => {}
             }
         });

@@ -72,7 +72,7 @@ impl Column {
         let response = ui.with_theme(style, |ui| {
             let face = |painter: &mut Painter<'_>| {
                 if current {
-                    painter.rounded(Rect::new(0., 0., side, side), radius, p.selected);
+                    paint_ground(painter, theme, radius);
                 }
                 face(painter, ink);
             };
@@ -83,6 +83,35 @@ impl Column {
         });
         ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
         response
+    }
+
+    /// The icon the workflows share in the rail, as a picture at the start of their heading in the
+    /// open sidebar. It stands in the column. Its ground is no higher than the small buttons of that
+    /// row, so that the list stays where it is and the ground clear of a selected first row. The
+    /// rows say all it shows, so assistive technology skips it.
+    pub fn heading_icon(self, ui: &mut Ui<'_>, theme: &SegalTheme, current: bool, mark: ItemMark) {
+        let side = self.heading_side(ui);
+        let radius = ui.theme().radius;
+        let ink = if current { theme.palette.text } else { theme.palette.secondary_text };
+        let turn = segal_cpui::mark_turn(ui, theme, mark);
+        let left = self.center() - side / 2.;
+        ui.column().ml(left.max(0.)).offset(left.min(0.), 0.).children(|ui| {
+            ui.canvas(side, side).pointer_events_none().paint(|painter| {
+                if current {
+                    paint_ground(painter, theme, radius);
+                }
+                paint_workflows(painter, theme, mark, turn, ink);
+            });
+        });
+    }
+
+    fn heading_side(self, ui: &Ui<'_>) -> f32 {
+        self.side.min(ui.theme().control_height_sm)
+    }
+
+    /// Where [`Column::heading_icon`] ends, from the left edge of what the sidebar holds.
+    pub fn heading_icon_end(self, ui: &Ui<'_>) -> f32 {
+        self.center() + self.heading_side(ui) / 2.
     }
 
     /// The button of a screen in the open sidebar: a row as wide as those of the workflows, with
@@ -140,6 +169,19 @@ pub(super) fn icon_box(painter: &Painter<'_>, side: f32) -> Rect {
     Rect::new(((w - side) / 2.).round(), ((h - side) / 2.).round(), side, side)
 }
 
+/// Paints the ground of the button of the screen that is open.
+fn paint_ground(painter: &mut Painter<'_>, theme: &SegalTheme, radius: f32) {
+    let (w, h) = painter.size();
+    painter.rounded(Rect::new(0., 0., w, h), radius, theme.palette.selected);
+}
+
+/// Paints the icon all workflows share, with the mark of the one that is on.
+pub(super) fn paint_workflows(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark, turn: f32, ink: Color) {
+    let at = icon_box(painter, super::sidebar::icon_side(theme));
+    painter.icon(IconName::List, at, ink);
+    paint_mark(painter, theme, mark, turn);
+}
+
 /// The workflow the mark stands for, in the words its row has in the open list.
 pub(super) struct Shown {
     pub mark: ItemMark,
@@ -148,7 +190,7 @@ pub(super) struct Shown {
 
 /// Paints `mark` over the lower right corner of the button, on a round patch of the sidebar's own
 /// ground, so that its color is the same whatever lies under it.
-pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark, turn: f32) {
+fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark, turn: f32) {
     let (w, h) = painter.size();
     let s = (w / 36.).max(1.);
     let (patch, size) = (7. * s, 10. * s);
@@ -370,6 +412,72 @@ mod tests {
             for y in (row.y0 as u32 + 1..row.y1 as u32).filter(|&y| (y as f32 + 0.5 - cy).abs() > 10.) {
                 for x in row.x0 as u32 + 1..row.x1 as u32 {
                     assert!(near(shown.pixel(x as f32, y as f32), ground), "{mark:?} draws a second line at {x}, {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_heading_of_the_open_list_has_the_icon_of_the_rail() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let (ground, selected) = (SegalTheme::dark_studio().palette.rail, SegalTheme::dark_studio().palette.selected);
+        let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 4.);
+        for (on, live, scale) in [(false, false, 100), (true, false, 100), (true, true, 100), (true, true, 150)] {
+            let mut shown = Shown::new((1280., 720.), scale);
+            let plan = shown.0.projects.saved[0].clone();
+            shown.0.projects.active = Some(plan.clone());
+            shown.0.view.sidebar.running = on.then_some(plan);
+            shown.0.audience.mic_live = live;
+            shown.frames(2);
+            // The upper left of the icon and the middle of its mark, which nothing else covers.
+            let look = |shown: &Shown, at: Rect| -> Vec<[u8; 3]> {
+                let (left, top) = (at.x + at.w / 2. - 10., at.y + at.h / 2. - 10.);
+                let mark = 7. * (at.w / 36.).max(1.);
+                let (x, y) = (at.x + at.w - mark - 5., at.y + at.h - mark - 5.);
+                let part = |x: f32, y: f32| (0..100).map(move |n| (x + (n % 10) as f32, y + (n / 10) as f32));
+                part(left, top).chain(part(x, y)).map(|(x, y)| shown.pixel(x, y)).collect()
+            };
+            // The heading's ground is as high as the button in its row, and never larger than the rail's.
+            let heading = |shown: &Shown| {
+                let plus = shown.place(ng::stage2::NEW_WORKFLOW);
+                let side = plus.h.min(if scale == 100 { 36. } else { 40. });
+                Rect::new((WIDTH - side) / 2., plus.y + (plus.h - side) / 2., side, side)
+            };
+            for page in [None, Some(words::RESOURCES)] {
+                if let Some(page) = page {
+                    shown.click(page);
+                }
+                shown.0.view.sidebar.collapsed = true;
+                shown.frames(3);
+                let folded = look(&shown, shown.place(words::WORKFLOWS));
+                shown.0.view.sidebar.collapsed = false;
+                shown.frames(3);
+                let at = heading(&shown);
+                assert_eq!(look(&shown, at), folded, "{on} {live} {scale}% {page:?}");
+                // It has the ground of the open screen where the button in the rail has it.
+                let color = if page.is_none() { selected } else { ground };
+                assert!(near(shown.pixel(at.x + 3., at.y + at.h / 2.), color), "{on} {live} {scale}% {page:?}");
+                // A picture, not a second button to the list.
+                assert!(shown.button(words::WORKFLOWS).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn the_heading_with_its_icon_stays_on_one_line_over_the_list() {
+        for language in ["ja", "en"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for size in [(700., 600.), (800., 600.), (1000., 700.), (1280., 720.), (1920., 1080.)] {
+                for scale in [100, 125, 140, 150, 200] {
+                    let mut shown = Shown::new(size, scale);
+                    shown.0.view.sidebar.collapsed = false;
+                    shown.frames(3);
+                    let plus = shown.place(ng::stage2::NEW_WORKFLOW);
+                    let row = shown.1.accessibility().nodes.iter()
+                        .find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten())
+                        .expect("the first row");
+                    let gap = row.y0 as f32 - (plus.y + plus.h);
+                    assert!((0. ..=4.5).contains(&gap), "{language} {size:?} {scale}%: {gap} px between {plus:?} and {row:?}");
                 }
             }
         }
