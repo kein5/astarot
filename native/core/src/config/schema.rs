@@ -107,7 +107,7 @@ pub fn is_valid_rvc_block(ms: u32) -> bool {
 }
 
 /// The output volumes of the speech and of the converted voice, in percent (#1835, decision 2 (a)
-/// of 2026-12-04): small, medium (the voice as it is made) and large, as the VR panel offers them.
+/// of 2026-12-04): small, medium (the voice as it is made) and large.
 pub const OUTPUT_VOLUMES: [u16; 3] = [50, astarot_audio_routing::volume::UNITY, 200];
 
 /// `TTS_OUTPUT_VOLUME` and `RVC_OUTPUT_VOLUME`: one of [`OUTPUT_VOLUMES`].
@@ -162,36 +162,6 @@ fn overlay_log(name: &'static str) -> Check {
                     new.insert(key.clone(), float(v));
                 }
                 "display_duration" | "fadeout_duration" if is_int(v) => {
-                    new.insert(key.clone(), v.clone());
-                }
-                _ => {}
-            }
-        }
-        Some(Value::Object(new))
-    })
-}
-
-/// The VR UI windows, moved by hand in VR (`_validate_overlay_vr_window`). Missing keys keep
-/// their value; unknown keys refuse the whole value.
-fn overlay_vr_window(name: &'static str) -> Check {
-    validated(move |value, ctx| {
-        let value = value.as_object()?;
-        let current = ctx.get(name);
-        let mut new = current.as_object()?.clone();
-        if value.keys().any(|k| !new.contains_key(k)) {
-            return None;
-        }
-        for (key, v) in value {
-            match key.as_str() {
-                "tracker" if matches!(v.as_str(), Some("HMD" | "LeftHand" | "RightHand" | "Playspace")) => {
-                    new.insert(key.clone(), v.clone());
-                }
-                "x_pos" | "y_pos" | "z_pos" | "x_rotation" | "y_rotation" | "z_rotation" | "opacity" | "ui_scaling"
-                    if v.is_number() =>
-                {
-                    new.insert(key.clone(), float(v));
-                }
-                "display_duration" | "fadeout_duration" | "width" | "height" if is_int(v) => {
                     new.insert(key.clone(), v.clone());
                 }
                 _ => {}
@@ -1086,8 +1056,6 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_DESKTOP_SETTINGS", overlay_desktop()),
         key("OVERLAY_DESKTOP_PLACEMENT", overlay_desktop_placement()),
         key("IO_FLOW_OVERLAY_SETTINGS", io_flow_overlay()),
-        key("OVERLAY_VR_PANEL_SETTINGS", overlay_vr_window("OVERLAY_VR_PANEL_SETTINGS")),
-        key("OVERLAY_VR_LAUNCHER_SETTINGS", overlay_vr_window("OVERLAY_VR_LAUNCHER_SETTINGS")),
         key("SEND_MESSAGE_FORMAT_PARTS", message_format()),
         key("RECEIVED_MESSAGE_FORMAT_PARTS", message_format()),
         key("VOICE_SETTINGS", validated(tts_settings)),
@@ -1124,11 +1092,6 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_SMALL_LOG", b()),
         key("OVERLAY_LARGE_LOG", b()),
         key("OVERLAY_DESKTOP", b()),
-        key("OVERLAY_VR_PANEL", b()),
-        key("OVERLAY_VR_PANEL_LOCKED", b()),
-        key("OVERLAY_VR_PANEL_FONT_SIZE", plain(Ty::Int)),
-        key("OVERLAY_VR_LAUNCHER_AUTO_HIDE", b()),
-        key("OVERLAY_VR_TOOLTIP", b()),
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
@@ -1136,7 +1099,7 @@ pub fn keys() -> Vec<Key> {
         // nothing leaves for VRChat from settings that say nothing about it. A saved value is
         // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
-        // The VR panel's route switches (#1077): which outputs take their input, and whether with
+        // The route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
         key("ROUTE_SWITCHES", route_switches()),
         key("SEND_RECEIVED_MESSAGE_TO_VRC", b()),
@@ -1397,12 +1360,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_DESKTOP_SETTINGS", json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 })),
         ("OVERLAY_DESKTOP_PLACEMENT", json!({ "x": null, "y": null })),
         ("IO_FLOW_OVERLAY_SETTINGS", json!({ "desktop": false, "count": 1 })),
-        ("OVERLAY_VR_PANEL_SETTINGS", json!({
-            "width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509,
-            "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138,
-            "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace",
-        })),
-        ("OVERLAY_VR_LAUNCHER_SETTINGS", default_launcher()),
         ("SEND_MESSAGE_FORMAT_PARTS", format_parts.clone()),
         ("RECEIVED_MESSAGE_FORMAT_PARTS", format_parts),
         ("VOICE_SETTINGS", voice),
@@ -1425,11 +1382,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
         ("OVERLAY_DESKTOP", json!(false)),
-        ("OVERLAY_VR_PANEL", json!(false)),
-        ("OVERLAY_VR_PANEL_LOCKED", json!(false)),
-        ("OVERLAY_VR_PANEL_FONT_SIZE", json!(17)),
-        ("OVERLAY_VR_LAUNCHER_AUTO_HIDE", json!(true)),
-        ("OVERLAY_VR_TOOLTIP", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),
@@ -1513,15 +1465,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OCR_PORTAL_RESTORE_TOKEN", json!("")),
     ];
     entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
-}
-
-/// Where "reset the launcher" puts the wrist band (`DEFAULT_OVERLAY_VR_LAUNCHER_SETTINGS`).
-pub fn default_launcher() -> Value {
-    json!({
-        "x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063,
-        "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646,
-        "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand",
-    })
 }
 
 #[cfg(test)]

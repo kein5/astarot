@@ -105,7 +105,7 @@ A successful candidate build does not mean that everything about the release fil
 ### Environments it runs on
 
 - The Linux release files are built on GitHub-hosted Ubuntu 24.04. Other distributions need to be checked separately. Even with the AppImage, the user's system needs the kernel and glibc, the GPU drivers, PipeWire and the audio command-line tools. The bundled audio helper needs Linux 6.9 or later ([AppImage](appimage.md#acceptance-and-limits)).
-- On Linux desktops, only KDE Plasma (Wayland) has been checked. The VR UI on Linux and chat reading from the headset view have been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
+- On Linux desktops, only KDE Plasma (Wayland) has been checked. Chat reading from the headset view on Linux has been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
 - The Linux release files are for x64 ([README](../readmes/README.ja.md)).
 - Checking the licenses of the dependencies included statically at run time, and checking the licenses and the software bill of materials (SBOM) of the native and Rust parts, are conditions to finish before publishing. The build does not check them ([AppImage](appimage.md#acceptance-and-limits)).
 
@@ -569,7 +569,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 動く環境
 
 - Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#受け入れ試験と制限)）。
-- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。LinuxのVR UIと、ヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
+- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。Linuxでのヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
 - Linuxの配布物はx64向けです（[README](../readmes/README.ja.md)）。
 - 実行時に静的に入る依存のライセンスの確認と、ネイティブとRustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#受け入れ試験と制限)）。
 

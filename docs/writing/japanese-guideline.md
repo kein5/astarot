@@ -261,7 +261,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 | ボイスチェンジャー（RVC） ("Voice changer (RVC)") | 声質変換 ("voice conversion"; in user-facing text) | The feature's name in the UI. Developer documents also use 「声質変換」. |
 | チャット読み取り（OCR） ("Chat reading (OCR)") | | The feature's name in the UI. |
 | 字幕オーバーレイ ("Subtitle overlay") | | The display that shows the conversation in the VR view. |
-| VR UI | VRパネル ("VR panel") | The name in the glossary. The UI has both. |
+| VR UI | VRパネル ("VR panel") | The name in the glossary, for text about 0.9.0 and earlier. |
 | チャット入力の小窓 ("small chat input window") | クイックチャット ("Quick Chat" in katakana) | Developer documents also use Quick Chat. |
 | ホットキー ("hotkey") | ショートカット ("shortcut") | Use 「ショートカット」 only for the desktop environment's feature (the GlobalShortcuts portal). |
 | 既定、既定値 ("default", "default value") | デフォルト | When you quote UI text such as 「初期値に戻す」 ("Reset to default"), write it as it is. |
@@ -635,7 +635,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | ボイスチェンジャー（RVC） | 声質変換（利用者向け文書で） | 画面の機能名です。開発者向け文書では「声質変換」も使います。 |
 | チャット読み取り（OCR） | | 画面の機能名です。 |
 | 字幕オーバーレイ | | VRの視界に会話を出す表示です。 |
-| VR UI | VRパネル | 用語集の名前です。画面には両方があります。 |
+| VR UI | VRパネル | 用語集の名前です。0.9.0までの版について書くときに使います。 |
 | チャット入力の小窓 | クイックチャット | 開発者向け文書ではQuick Chatも使います。 |
 | ホットキー | ショートカット | 「ショートカット」は、デスクトップ環境の機能（GlobalShortcuts portal）を指すときだけ使います。 |
 | 既定、既定値 | デフォルト | 画面の「初期値に戻す」のような文言を引くときはそのまま書きます。 |

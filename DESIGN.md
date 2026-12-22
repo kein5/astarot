@@ -89,7 +89,7 @@ components:
 
 [日本語版](#astarotのデザイン日本語版)
 
-> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app`, `native/ui` and `native/ui-vr`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app` and `native/ui`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 ## Overview
 
@@ -186,8 +186,6 @@ Keep the user's configured UI font and UI size. CPUI bundles `NotoSansJP[wght].t
 Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added.
 
 A path shown as text and a field for a path are in the monospace face. Its backslash stays a backslash where a Japanese UI face draws it as ¥ (#1535). The tooltip shows the whole path.
-
-In the VR UI, titles and captions are 24px and other lines are 20px, in the window's own pixels. No text there is smaller than 16px.
 
 ## Layout
 
@@ -299,7 +297,7 @@ Quick settings holds three settings worth changing during a conversation: VRChat
 
 A switch that misses something it needs says why when pressed, with a button to the page that provides it. A switch that is on can always be turned off. The panel names switches that are starting or stopping.
 
-The panel lists each input and output format of the files it saves. While saving is on, the panel and the VR log show it and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+The panel lists each input and output format of the files it saves. While saving is on, the panel shows it and keeps Stop saving beside Stop all. The sharing controls show the JSON before export.
 
 At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
 
@@ -322,10 +320,6 @@ During a session a band above the page says in words what is sent and where the 
 - The end button is there in every phase, also while connecting.
 - When the main window is hidden or minimized, a small window offers the same controls at the top right of the work area, where the desktop allows placement.
 - If the small window cannot show the controls, ASTAROT brings back the main window. If neither window can show them, it asks the core to end the conversation.
-
-### VR UI
-
-The VR log keeps the active workflow and Stop all above the scrolling captions. Buttons in the VR UI carry their words.
 
 ### Names of features
 
@@ -520,7 +514,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 # ASTAROTのデザイン（日本語版）
 
-> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`、`native/ui`、`native/ui-vr`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
+> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`と`native/ui`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
 
 ## デザインの方向
 
@@ -639,8 +633,6 @@ Lilacの塗りの上の文字はDark Plumです（5.4:1）。白では3.1:1し�
 UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。
 
 文字で示すパスとパスの欄は等幅の書体にします。日本語の書体では`\`が円記号に見えることがあり、それを防ぐためです（#1535）。パスの全体はツールチップに出します。
-
-VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィンドウ自身のピクセルです。16pxより小さい文字は置きません。
 
 ## レイアウト
 
@@ -770,7 +762,7 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 準備が足りないスイッチを押すと、その理由と、用意できるページを開くボタンを出します。オンのスイッチはいつでもオフにできます。開始中と停止中のスイッチには機能の名前も示します。
 
-ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルとVRログにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
+ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
 
 いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
 
@@ -797,10 +789,6 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 - 終了のボタンは接続中も含めていつでも押せます。
 - メインウィンドウを隠すか最小化したときは、作業領域の右上に小さいウィンドウを出して同じ操作を置きます。デスクトップが置き場を選べる場合に限ります。
 - 小さいウィンドウに操作を出せなければメインウィンドウを前に戻します。どちらにも出せなければ中核に対話の終了を求めます。
-
-### VR UI
-
-VRログは適用中のワークフローと「すべて停止」を、スクロールする字幕の上に置きます。VR UIのボタンには言葉を書きます。
 
 ### 機能の名前
 

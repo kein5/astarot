@@ -81,8 +81,8 @@ fn a_setting_this_version_does_not_know_is_written_back_as_it_was() {
 
 #[test]
 fn the_settings_of_removed_features_are_not_written_back() {
-    // The local Whisper engine and its options went in #288, and the hexagram's overlay after
-    // them: a saved file of that time still names their settings. They must not come back as
+    // The local Whisper engine and its options went in #288, and the hexagram's overlay and the
+    // VR UI after them: a saved file of that time still names their settings. They must not come back as
     // unknown keys kept for a newer version.
     let retired = json!({
         "WHISPER_WEIGHT_TYPE": "small",
@@ -99,6 +99,14 @@ fn the_settings_of_removed_features_are_not_written_back() {
         "TRAY_COMPANION_WHEEL_HINT_SHOWN": true,
         "TRAY_COMPANION_POSITION": "end",
         "TRAY_COMPANION_ROTATION": 4,
+        // The VR UI, on and changed from its defaults.
+        "OVERLAY_VR_PANEL": true,
+        "OVERLAY_VR_PANEL_SETTINGS": { "width": 1200, "height": 900, "opacity": 0.5, "ui_scaling": 0.4, "tracker": "HMD" },
+        "OVERLAY_VR_PANEL_LOCKED": true,
+        "OVERLAY_VR_PANEL_FONT_SIZE": 20,
+        "OVERLAY_VR_LAUNCHER_SETTINGS": { "x_pos": 0.1, "tracker": "RightHand" },
+        "OVERLAY_VR_LAUNCHER_AUTO_HIDE": false,
+        "OVERLAY_VR_TOOLTIP": false,
     });
     assert_eq!(retired.as_object().unwrap().len(), RETIRED_KEYS.len());
     let known: Vec<&str> = astarot_core::config::schema::keys().iter().map(|key| key.name).collect();

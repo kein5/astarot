@@ -2,7 +2,7 @@
 
 [日本語版](#設定画面からの既定モデル取得日本語版)
 
-> The CPUI implementation is in `native/app`, `native/ui` and `native/ui-vr`. References to React and Tauri describe 0.8.x and point to the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The CPUI implementation is in `native/app` and `native/ui`. References to React and Tauri describe 0.8.x and point to the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 A download UI was added inside "Models and servers" for TTS and ASR (the section for the bundled speech.cpp server) and on the RVC settings page. It shows the provider, model name, exact size, links to the terms of use, purpose, cautions and save location, and it requires consent through a checkbox and a start action. Local translation (ONNX Runtime) models in the catalog are downloaded through the same confirmation dialog.
 
@@ -429,7 +429,7 @@ Archived React relay: The overlay relay refuses all 7 new routes (catalog, state
 
 # 設定画面からの既定モデル取得（日本語版）
 
-> CPUI の実装は `native/app`、`native/ui`、`native/ui-vr` にあります。React と Tauri の記述とパスは 0.8.x 当時のものです。[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> CPUI の実装は `native/app` と `native/ui` にあります。React と Tauri の記述とパスは 0.8.x 当時のものです。[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
 
 TTS・ASRの「モデルとサーバー」（同梱speech.cppサーバーの欄）内とRVC設定画面に取得UIを追加。提供元、モデル名、正確な容量、利用条件へのリンク、用途・注意、保存先を表示し、チェックボックスへの同意と開始操作を必要とする。カタログにあるローカル翻訳（ONNX Runtime）のモデルも同じ確認画面で取得する。
 

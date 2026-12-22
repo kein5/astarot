@@ -37,7 +37,6 @@ members = [
     "native/translation",
     "native/tts",
     "native/ui",
-    "native/ui-vr",
     "native/voice-conversion",
     "native/voicevox",
     "native/vr-overlay",

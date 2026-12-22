@@ -166,60 +166,6 @@ fn chat_reading_settings_are_checked_and_stored() {
 }
 
 #[test]
-fn vr_window_settings_are_checked_and_stored() {
-    let ui = Ui::start();
-    ui.ready();
-    assert_eq!(ui.ok("/set/data/overlay_vr_panel_opacity", Some(json!(0.456))), 0.46);
-    assert_eq!(ui.ok("/set/data/overlay_vr_panel_opacity", Some(json!(0.1 + 0.2))), 0.3, "float noise is rounded away");
-    assert_eq!(ui.ok("/set/data/overlay_vr_panel_opacity", Some(json!("0.8"))), 0.8);
-    for bad in [json!(0.0), json!(0.19), json!(1.01), json!(-1), json!("x"), Value::Null, json!({})] {
-        let answer = ui.request("/set/data/overlay_vr_panel_opacity", Some(bad.clone()));
-        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
-        assert_eq!(answer["result"]["data"], 0.8);
-    }
-
-    // The launcher moves to the same place on the other hand.
-    // The default launcher, on the left wrist.
-    let before = json!({ "x_pos": 0.0641, "y_pos": -0.0416 });
-    assert_eq!(ui.ok("/set/data/overlay_vr_launcher_hand", Some(json!("RightHand"))), "RightHand");
-    let answer = ui.request("/set/data/overlay_vr_launcher_hand", Some(json!("HMD")));
-    assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
-    assert_eq!(answer["result"]["data"], "RightHand");
-    ui.ok("/run/shutdown", None);
-    let moved = ui.saved()["OVERLAY_VR_LAUNCHER_SETTINGS"].clone();
-    assert_eq!(moved["tracker"], "RightHand");
-    assert_eq!(moved["x_pos"].as_f64().unwrap(), -before["x_pos"].as_f64().unwrap());
-    assert_eq!(moved["y_pos"], before["y_pos"]);
-    ui.stop();
-}
-
-#[test]
-fn the_vr_panel_layout_follows_the_saved_log_size() {
-    let mut panel = json!({
-        "width": 1200, "height": 900, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509,
-        "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138,
-        "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace",
-    });
-    let ui = Ui::with(Setup { saved: Some(json!({ "OVERLAY_VR_PANEL_SETTINGS": panel.clone() })), ..Setup::default() });
-    let snapshot = ui.ready();
-    let layout = &snapshot["/get/data/vr_panel_layout"];
-    assert_eq!(layout["atlas"], json!([1928, 1036]));
-    assert_eq!(layout["regions"]["panel"], json!([0, 0, 1200, 900]));
-    assert_eq!(layout["regions"]["launcher"], json!([10, 908, 880, 128]));
-    // The overlay's tooltip generation: random, never 0 (`Overlay.__init__`).
-    assert!(layout["tooltip_epoch"].as_u64().is_some_and(|epoch| epoch > 0), "{layout}");
-    ui.stop();
-
-    // A size outside the range (an older file) is drawn at the nearest allowed size.
-    panel["width"] = json!(300);
-    let ui = Ui::with(Setup { saved: Some(json!({ "OVERLAY_VR_PANEL_SETTINGS": panel })), ..Setup::default() });
-    ui.ready();
-    let layout = ui.ok("/get/data/vr_panel_layout", None);
-    assert!(layout["regions"]["panel"][2].as_i64().unwrap() >= 600, "{layout}");
-    ui.stop();
-}
-
-#[test]
 fn turning_the_chat_reading_off_answers_off() {
     let ui = Ui::start();
     ui.ready();
@@ -228,20 +174,11 @@ fn turning_the_chat_reading_off_answers_off() {
 }
 
 #[test]
-fn the_launcher_reset_and_the_overlay_switches() {
-    let saved = json!({ "OVERLAY_SMALL_LOG": true, "OVERLAY_VR_PANEL": true, "OVERLAY_VR_PANEL_LOCKED": false });
-    let ui = Ui::with(Setup { saved: Some(saved), ..Setup::default() });
+fn the_overlay_switches_and_the_logs_settings_are_saved() {
+    let ui = Ui::with(Setup { saved: Some(json!({ "OVERLAY_SMALL_LOG": true })), ..Setup::default() });
     ui.ready();
-    ui.ok("/set/data/overlay_vr_launcher_hand", Some(json!("RightHand")));
-    let mark = ui.send("/run/vr_launcher_reset", None);
-    assert_eq!(ui.wait_endpoint(mark, "/run/vr_launcher_reset")["result"], true);
-    assert_eq!(ui.wait_endpoint(mark, "/run/overlay_vr_launcher_hand")["result"], "LeftHand");
-
     assert_eq!(ui.ok("/set/disable/overlay_small_log", None), false);
-    assert_eq!(ui.ok("/set/disable/overlay_vr_panel", None), false);
     assert_eq!(ui.ok("/set/disable/overlay_large_log", None), false);
-    assert_eq!(ui.ok("/set/enable/overlay_vr_panel_locked", None), true);
-    assert_eq!(ui.ok("/set/disable/overlay_vr_launcher_auto_hide", None), false);
 
     let small = ui.ok("/get/data/overlay_small_log_settings", None);
     let mut changed = small.clone();
@@ -252,15 +189,11 @@ fn the_launcher_reset_and_the_overlay_switches() {
     ui.ok("/run/shutdown", None);
     let file = ui.saved();
     assert_eq!(file["OVERLAY_SMALL_LOG"], false);
-    assert_eq!(file["OVERLAY_VR_PANEL"], false);
-    assert_eq!(file["OVERLAY_VR_PANEL_LOCKED"], true);
-    assert_eq!(file["OVERLAY_VR_LAUNCHER_AUTO_HIDE"], false);
-    assert_eq!(file["OVERLAY_VR_LAUNCHER_SETTINGS"]["tracker"], "LeftHand");
     assert_eq!(file["OVERLAY_SMALL_LOG_SETTINGS"]["opacity"], 0.5);
     ui.stop();
 }
 
-/// The objects that the overlays' settings and the VR page's messages take (#1476): what each
+/// The objects that the overlays' settings take (#1476): what each
 /// request is answered, refused with and saved as. Answers and saved values are compared as text,
 /// so the order of the fields and whether a number is whole count too.
 #[test]
@@ -386,18 +319,6 @@ fn the_overlay_objects_are_answered_and_saved_field_by_field() {
     }
     let io_flow_saved = r#"{"desktop":false,"count":2}"#;
     assert_eq!(send(io_flow, json!({ "desktop": false, "count": 2 })), taken(io_flow_saved));
-
-    // The VR page's open windows: only `true` opens one.
-    let windows = "/run/vr_panel_windows";
-    assert_eq!(send(windows, json!({ "log": true, "popup": "yes" })), taken(r#"{"log":true,"popup":false}"#));
-    assert_eq!(send(windows, json!({ "popup": true, "log": 1, "menu": true })), taken(r#"{"log":false,"popup":true}"#));
-    assert_eq!(send(windows, json!([true, true])), taken(r#"{"log":false,"popup":false}"#));
-    // The log size the page drew: two whole numbers, answered as they came.
-    let rendered = "/run/vr_panel_layout_rendered";
-    assert_eq!(send(rendered, json!([-1, 5_000_000_000_i64])), taken("[-1,5000000000]"));
-    for bad in [json!([900]), json!([900, 700, 1]), json!([900.0, 700]), json!([true, 700]), json!(["900", 700]), json!({ "width": 900, "height": 700 })] {
-        assert_eq!(send(rendered, bad.clone()), refused("null"), "{bad}");
-    }
 
     ui.ok("/run/shutdown", None);
     let file = ui.saved();

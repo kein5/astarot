@@ -42,5 +42,5 @@ pub mod ui_snapshot;
 pub mod voice_settings;
 
 pub use backend::{Backend, Options, STARTUP_FAILED_EXIT, STARTUP_LIMIT, STARTUP_TIMEOUT_EXIT, Sink};
-/// The VR overlay crate, for the app's VR panel surface (its layout).
+/// The VR overlay crate, for the tests' fake SteamVR ([`vr_overlay::runtime::fake::FakeVr`]).
 pub use astarot_vr_overlay as vr_overlay;

@@ -248,7 +248,6 @@ jobs:
       - run: cargo test --locked --manifest-path native/i18n/Cargo.toml
       - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
       - run: cargo test --locked --manifest-path native/ui/Cargo.toml
-      - run: cargo test --locked --manifest-path native/ui-vr/Cargo.toml
       - run: cargo test --locked --manifest-path native/overlay/Cargo.toml
       - run: cargo test --locked --manifest-path native/app/Cargo.toml
   # The line, function and region coverage of each Rust crate with its own tests (#550, decision 1

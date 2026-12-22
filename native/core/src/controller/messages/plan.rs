@@ -996,10 +996,6 @@ impl Core {
         Project::from_config(self.config())
     }
 
-    pub fn active_project_name(&self) -> Option<String> {
-        self.delivery.selected.read().unwrap().as_ref().filter(|p| p.id != 0).map(|p| p.name.clone())
-    }
-
     pub fn active_project(&self) -> Option<Project> {
         self.delivery.selected.read().unwrap().clone().filter(|p| p.id != 0)
     }

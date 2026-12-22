@@ -3,7 +3,7 @@
 //! server). An entry is a named Whisper-compatible endpoint (this PC, the LAN or the internet)
 //! with its model and its key; using it points the custom Whisper server engine at it, through
 //! the same check of the address and the key as typing them in (`set_custom_whisper_key_and_url`).
-//! It is not an engine of its own: the engine list, the consent and the VR panel stay as they are.
+//! It is not an engine of its own: the engine list and the consent stay as they are.
 //!
 //! An entry's key is kept in the secret store (`TRANSCRIPTION_CATALOG/<id>`), never in
 //! `transcription_catalog.json` or `config.json`. When the store does not take it, the key is

@@ -134,7 +134,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-020: Adopt trunk-based development on main and ship releases from release/X.Y branches](adr-020-trunk-based-development.md) — Use main for integration and release/X.Y for releases. The develop transition has ended.
 
-[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log.
+[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log. The VR UI was removed on 2026-12-23 to be rebuilt.
 
 ## Relocation (2026-11-18)
 
@@ -324,7 +324,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-020: mainを本線とするトランクベース開発へ移行しrelease/X.Yブランチからリリースを出す](adr-020-trunk-based-development.md) — 統合にはmain、公開にはrelease/X.Yを使います。developからの移行は終わりました。
 
-[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。
+[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。VR UI は作り直すために2026-12-23に外しました。
 
 ## 配置の移行（2026-11-18）
 

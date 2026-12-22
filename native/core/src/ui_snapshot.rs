@@ -193,7 +193,7 @@ pub struct UiLine {
     pub text: String,
     pub status: u16,
     pub endpoint: Option<String>,
-    /// The request's origin, repeated (`settings`, `vr_panel`); `None` for the main window's and
+    /// The request's origin, repeated (`settings`); `None` for the main window's and
     /// for a notification.
     pub origin: Option<String>,
 }
