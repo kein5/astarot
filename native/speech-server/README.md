@@ -69,16 +69,32 @@ The tests start a small executable that stands in for speech.cpp (`tests/fixture
 
 A stop after which the process is still there when the wait is over (#1786) is not produced by putting load on the PC. `Launch::slow_end` makes the stand-in's process count as still there after the cleanup until the test releases it. With it, the tests check the path that later finds the process gone, and the path where that cannot be confirmed even after the limit (`Launch::end_check_limit`).
 
-To check with the real speech.cpp and a model, set the environment variables. Without them, these tests do nothing and pass.
+The tests that check with the real speech.cpp and a model are in `tests/real.rs`. A normal run does not run them and shows them as ignored. To run one, set the environment variables and pass `--ignored` and the test's name. It fails when a variable it needs is missing.
 
 ```sh
 ASTAROT_SPEECHCPP_BUNDLE=<folder of build/speechcpp> \
 ASTAROT_SPEECH_MODEL=<.gguf of a TTS model> \
 ASTAROT_SPEECH_DEVICE=cpu \
-cargo test --manifest-path native/speech-server/Cargo.toml --test real --test devices -- --nocapture
+cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --ignored --nocapture the_real_server_starts
 ```
 
-With `ASTAROT_SPEECHCPP_BUNDLE` alone, the checks that need no model run. The check for #2006 is one of them. The test makes the GGUF headers of files that speech.cpp refuses (a file for a later version, a model of a kind it does not run, a file cut off partway), and checks that the app reports each with a different code. The app reads the kind of refusal from the wording of speech.cpp's line, so run this check when you update speech.cpp. If the wording has changed, it fails here.
+The environment variables that the stop checks on a GPU need (#1342) are at the top of `tests/real.rs`.
+
+The check for #2006 needs only `ASTAROT_SPEECHCPP_BUNDLE`.
+
+```sh
+ASTAROT_SPEECHCPP_BUNDLE=<folder of build/speechcpp> \
+cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --ignored the_real_server_tells
+```
+
+This check makes the GGUF headers of files that speech.cpp refuses (a file for a later version, a model of a kind it does not run, a file cut off partway), and checks that the app reports each with a different code. The app reads the kind of refusal from the wording of speech.cpp's line, so run this check when you update speech.cpp. If the wording has changed, it fails here.
+
+`the_real_bundle_is_admitted_and_lists_devices` in `tests/devices.rs` is an ignored test with the real speech.cpp too. It checks that the bundled folder is accepted as the pinned version and that the devices of this PC can be listed. It needs only `ASTAROT_SPEECHCPP_BUNDLE`.
+
+```sh
+ASTAROT_SPEECHCPP_BUNDLE=<folder of build/speechcpp> \
+cargo test --manifest-path native/speech-server/Cargo.toml --test devices -- --ignored
+```
 
 ---
 
@@ -171,7 +187,7 @@ cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --igno
 
 この確かめでは、speech.cpp が断るファイル（後の版が読むファイル、動かさない種類のモデル、途中で切れたファイル）の GGUF のヘッダーを試験の中で作り、アプリがそれぞれを別のコードで伝えることを確かめます。アプリは断りの種類を speech.cpp の行の言い回しから読むので、speech.cpp の版を上げたらこの確かめを流してください。言い回しが変わっていれば、ここで落ちます。
 
-`tests/devices.rs` の `the_real_bundle_is_admitted_and_lists_devices` も、実物の speech.cpp で確かめる ignored の試験です。同梱のフォルダが固定した版として受け入れられることと、この PC の機器を一覧にできることを確かめます。要るのは `ASTAROT_SPEECHCPP_BUNDLE` だけです。
+`tests/devices.rs` の `the_real_bundle_is_admitted_and_lists_devices` も、実物の speech.cpp で確かめる ignored の試験です。同梱のフォルダーが固定した版として受け入れられることと、この PC の機器を一覧にできることを確かめます。要るのは `ASTAROT_SPEECHCPP_BUNDLE` だけです。
 
 ```sh
 ASTAROT_SPEECHCPP_BUNDLE=<build/speechcpp のフォルダ> \
