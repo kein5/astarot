@@ -571,6 +571,12 @@ impl FeatureSwitches {
 
     /// How long until [`Self::poll`] has something to read, for a frame to be drawn then.
     pub fn next_poll(&self, now: Instant) -> Duration {
+        // Nothing is read from a core that is starting or has ended, and the link wakes the
+        // screen when it gets ready. "Due now" would draw frame after frame until then, and
+        // for good after an end.
+        if !self.was_ready {
+            return POLL_EVERY;
+        }
         let due = |asked: Option<Instant>, every: Duration| {
             asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now))
         };
@@ -1180,7 +1186,9 @@ mod tests {
     #[test]
     fn the_next_read_is_due_as_often_as_the_captions_are_read() {
         let now = Instant::now();
-        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..FeatureSwitches::default() };
+        let ready = FeatureSwitches { was_ready: true, ..FeatureSwitches::default() };
+        assert_eq!(ready.next_poll(now), Duration::ZERO, "the first read of a ready core is due at once");
+        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..ready };
         assert_eq!(switches.next_poll(now), POLL_EVERY, "no frame twice a second while nothing shows a level");
         let switches = FeatureSwitches { level_every: LEVEL_EVERY, ..switches };
         assert_eq!(switches.next_poll(now), LEVEL_EVERY);
