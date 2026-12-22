@@ -245,6 +245,7 @@ pub(super) fn show_inspector(
     emergency_stopped: bool,
     focus_first: &mut bool,
     plugins: &mut super::plugin::Panel,
+    settings: super::node_settings::CardSettings<'_>,
 ) -> Option<InspectorAction> {
     let mut action = None;
     let rows = InspectorRowLayout::new(theme, compact);
@@ -522,6 +523,11 @@ pub(super) fn show_inspector(
                                         }
                                     });
                                 }
+
+                                // The rows of the card that are not the workflow's: the card and this
+                                // panel show one value of each.
+                                let own = settings.state.of(meta, project, can_edit, settings.converting);
+                                settings.state.show_in_panel(ui, theme, &rows, meta, &own);
 
                                 // 4. File output branches as uniform single-line toggle rows.
                                 if let Some(source_index) = source_index_for_node(&meta.id) {

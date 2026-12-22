@@ -664,6 +664,9 @@ pub struct SwitchOptions<'a> {
     /// which grows toward the row's start. Otherwise it stands at the start, where it heads its
     /// column, as in a settings row, and the target grows toward the end.
     pub at_row_end: bool,
+    /// Tab passes the switch by, where it is one of a group of which only one part at a time is a
+    /// stop, as a card of a graph.
+    pub skip_tab: bool,
 }
 
 /// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
@@ -684,7 +687,7 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
         .items_center()
         .disabled(options.disabled)
         .children_with_response(|ui| {
-            let mut element = ui.switch(on, text);
+            let mut element = ui.switch(on, text).tab_stop(!options.skip_tab);
             if let Some(name) = options.name {
                 element = element.aria_label(name);
             }

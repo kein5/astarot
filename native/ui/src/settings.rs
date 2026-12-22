@@ -2180,6 +2180,7 @@ impl App for SettingsApp {
                     if let Some(controller) = &self.realtime {
                         self.node_graph.plugin_frame(controller.backend().core(), self.platform.dialogs.as_ref(), projects);
                     }
+                    self.node_graph.settings.frame(&self.config, self.core_link.as_deref());
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else {

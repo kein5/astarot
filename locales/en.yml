@@ -5411,6 +5411,20 @@ node_graph:
         file_translated_srt: "Sub SRT"
         file_txt: "TXT"
         file_wav: "WAV"
+    # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
+    settings:
+        show: "Show settings of {{name}}"
+        hide: "Hide settings of {{name}}"
+        section: "Main settings"
+        shared: "Saved as soon as you change it. Applies to every workflow."
+        translate: "Translate"
+        pitch: "Pitch"
+        pitch_hint: "Semitones, -24 to 24"
+        blend: "Retrieval blend"
+        blend_hint: "0 to 1. Above 0 needs a retrieval index."
+        voice: "Japanese voice"
+        managed: "The audio route \"Managed virtual microphone (Linux)\" sets the output device."
+        read_only: "Duplicate the default workflow to change this."
     node_kind:
         mic: "Microphone"
         chat: "Typed chat"

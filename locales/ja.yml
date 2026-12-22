@@ -5396,6 +5396,20 @@ node_graph:
         file_translated_srt: "訳文SRT"
         file_txt: "原文TXT"
         file_wav: "録音WAV"
+    # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
+    settings:
+        show: "「{{name}}」の設定を開く"
+        hide: "「{{name}}」の設定を閉じる"
+        section: "主な設定"
+        shared: "変えるとすぐに保存され、すべてのワークフローに反映されます。"
+        translate: "翻訳する"
+        pitch: "ピッチ"
+        pitch_hint: "半音単位、-24〜24"
+        blend: "検索結果の混合率"
+        blend_hint: "0〜1。0より大きい値には検索インデックスが必要です。"
+        voice: "日本語の声"
+        managed: "音声経路が「管理対象の仮想マイク（Linux）」のため、出力デバイスは変更できません。"
+        read_only: "既定のワークフローを複製すると変更できます。"
     node_kind:
         mic: "マイク"
         chat: "手入力"

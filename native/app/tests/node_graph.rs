@@ -4,6 +4,8 @@
 //! screenshot capture for `native/ui/src/node_graph`.
 
 mod support;
+#[path = "node_graph/card_settings.rs"]
+mod card_settings;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

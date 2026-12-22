@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
+pub mod node_settings;
 mod plugin;
 pub mod search;
 mod sidebar;
@@ -36,6 +37,7 @@ use self::catalog::{
     TemplateDialogAction, display_kind_name, show_consent_dialog,
 };
 use self::inspector::{InspectorAction, show_inspector};
+use self::node_settings::{CardSettings, NodeSettings};
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -342,6 +344,8 @@ pub struct NodeGraphViewState {
     needs_initial_fit: bool,
     view_state_dirty: bool,
     pub canvas: GraphCanvas,
+    /// The main settings of the nodes, on their cards and in the detail panel.
+    pub settings: NodeSettings,
     /// Currently selected node ID (independent of whether the detail drawer is open, so × / Esc
     /// close the panel while keeping selection, whereas empty-space click clears selection).
     pub selected_node: Option<String>,
@@ -388,6 +392,7 @@ impl Default for NodeGraphViewState {
             needs_initial_fit: true,
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
+            settings: NodeSettings::default(),
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
@@ -447,6 +452,7 @@ impl NodeGraphViewState {
             None
         };
         self.drafts.insert(saved_id, PlanDraft::new_saved(saved));
+        self.settings.plan_renumbered(draft_id, saved_id);
         if self.current_plan_id == draft_id {
             self.current_plan_id = saved_id;
             self.view_state.last_plan_id = saved_id;
@@ -902,6 +908,11 @@ impl NodeGraphViewState {
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
+        self.settings.show_plan(self.current_plan_id);
+        let typed_before = self.settings.begin();
+        if self.settings.has_changes() {
+            ui.request_repaint();
+        }
         let mut defer_history = false;
         if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
@@ -915,7 +926,7 @@ impl NodeGraphViewState {
             } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
             {
                 // Tab or a click can move focus to the query in this same input batch.
-                defer_history = matches!(self.drawer, DetailDrawer::Search);
+                defer_history = matches!(self.drawer, DetailDrawer::Search) || typed_before;
                 if !defer_history {
                     self.graph_history_keys(ui);
                 }
@@ -970,11 +981,10 @@ impl NodeGraphViewState {
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
 
+        self.canvas.opened = self.settings.heights(&catalog, theme);
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
-            self.canvas
-                .camera
-                .fit_nodes(&project_snapshot.graph.nodes, self.canvas.viewport.w, self.canvas.viewport.h);
+            self.canvas.fit(&project_snapshot.graph.nodes);
             self.needs_initial_fit = false;
             self.record_viewport_dirty();
         }
@@ -1105,6 +1115,11 @@ impl NodeGraphViewState {
                                 can_edit_graph,
                                 vertical_mode,
                                 false,
+                                CardSettings {
+                                    state: &mut self.settings,
+                                    can_edit: is_editable_copy && unlocked,
+                                    converting: cx.audience.rvc_live,
+                                },
                             );
                         });
 
@@ -1139,6 +1154,11 @@ impl NodeGraphViewState {
                                                 self.has_stop_receipt() && displayed_is_active,
                                                 &mut self.focus_inspector_next,
                                                 &mut self.plugins,
+                                                CardSettings {
+                                                    state: &mut self.settings,
+                                                    can_edit: is_editable_copy && unlocked,
+                                                    converting: cx.audience.rvc_live,
+                                                },
                                             );
                                         }
                                     }
@@ -1155,7 +1175,7 @@ impl NodeGraphViewState {
                         }
                     }
 
-                    if defer_history && !self.search.editing_query() {
+                    if defer_history && !self.search.editing_query() && !self.settings.typing() {
                         self.graph_history_keys(ui);
                     }
 
@@ -1206,6 +1226,7 @@ impl NodeGraphViewState {
                         cx.projects,
                         right_drawer,
                         can_edit_graph,
+                        &mut actions,
                     );
                     if let Some(sa) = search_action {
                         self.apply_search_action(sa, &project_snapshot, right_drawer);
@@ -1814,7 +1835,22 @@ impl NodeGraphViewState {
             return;
         };
         let free = self.unobstructed_local_rect(right_drawer);
-        if self.canvas.camera.reveal_node_in_bounds(node, free) {
+        if self.canvas.reveal(node, free) {
+            self.record_viewport_dirty();
+        }
+    }
+
+    /// Minimal pan so `node_id` is in view and clear of an open panel.
+    fn reveal_focused(&mut self, node_id: &str, project: &Project, right_drawer: bool) {
+        let Some(node) = project.graph.nodes.iter().find(|n| n.id == node_id) else {
+            return;
+        };
+        let bounds = if matches!(self.drawer, DetailDrawer::Closed) {
+            Rect::new(0.0, 0.0, self.canvas.viewport.w, self.canvas.viewport.h)
+        } else {
+            self.unobstructed_local_rect(right_drawer)
+        };
+        if self.canvas.reveal(node, bounds) {
             self.record_viewport_dirty();
         }
     }
@@ -1833,6 +1869,7 @@ impl NodeGraphViewState {
         projects: &Projects,
         right_drawer: bool,
         can_edit_graph: bool,
+        actions: &mut Vec<NodeGraphAction>,
     ) {
         for event in events {
             match event {
@@ -1857,17 +1894,9 @@ impl NodeGraphViewState {
                     }
                 }
                 CanvasEvent::FocusNode(id) => {
-                    if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                        let bounds = if matches!(self.drawer, DetailDrawer::Closed) {
-                            Rect::new(0.0, 0.0, self.canvas.viewport.w, self.canvas.viewport.h)
-                        } else {
-                            self.unobstructed_local_rect(right_drawer)
-                        };
-                        if self.canvas.camera.reveal_node_in_bounds(node, bounds) {
-                            self.record_viewport_dirty();
-                        }
-                    }
+                    self.reveal_focused(&id, project, right_drawer);
                 }
+                CanvasEvent::Setting(action) => self.apply_inspector_action(action, projects, actions),
                 CanvasEvent::ResizeNode { id, width } => {
                     if !can_edit_graph { continue; }
                     let mut candidate = self.current_project(projects);
@@ -2502,7 +2531,7 @@ impl NodeGraphViewState {
                 self.focus_inspector_next = true;
                 if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
                     let free = self.unobstructed_local_rect(right_drawer);
-                    self.canvas.camera.center_on(node, free.w.max(200.0), free.h.max(160.0), true);
+                    self.canvas.center(node, free.w.max(200.0), free.h.max(160.0));
                     self.record_viewport_dirty();
                 }
             }
@@ -2633,9 +2662,7 @@ impl NodeGraphViewState {
     }
 
     fn fit_view(&mut self, project: &Project) {
-        self.canvas
-            .camera
-            .fit_nodes(&project.graph.nodes, self.canvas.viewport.w, self.canvas.viewport.h);
+        self.canvas.fit(&project.graph.nodes);
         self.record_viewport_dirty();
     }
 
@@ -2643,9 +2670,7 @@ impl NodeGraphViewState {
         if let Some(id) = self.selected_node_id().map(str::to_owned)
             && let Some(node) = project.graph.nodes.iter().find(|n| n.id == id)
         {
-            self.canvas
-                .camera
-                .center_on(node, self.canvas.viewport.w, self.canvas.viewport.h, true);
+            self.canvas.center(node, self.canvas.viewport.w, self.canvas.viewport.h);
             self.record_viewport_dirty();
         }
     }
@@ -3482,6 +3507,7 @@ pub(crate) mod tests {
             &projects,
             true,
             true,
+            &mut Vec::new(),
         );
         let seq1 = view.drafts[&draft_id].edit_seq;
         view.toast = Some(GraphToast {
@@ -3500,6 +3526,7 @@ pub(crate) mod tests {
             &projects,
             true,
             true,
+            &mut Vec::new(),
         );
         let seq2 = view.drafts[&draft_id].edit_seq;
         assert_ne!(seq1, seq2);
