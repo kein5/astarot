@@ -174,7 +174,7 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## Stop all
 
-"Stop all" is in the bottom bar, in the control panel and in the VR log, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
+"Stop all" is in the bottom bar and in the control panel, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
 
 It stops the routes, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
@@ -391,7 +391,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## すべて停止
 
-「すべて停止」はボトムバー、操作パネル、VRログにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
+「すべて停止」はボトムバーと操作パネルにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
 
 経路、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
 

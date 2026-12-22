@@ -134,7 +134,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-020: Adopt trunk-based development on main and ship releases from release/X.Y branches](adr-020-trunk-based-development.md) — Use main for integration and release/X.Y for releases. The develop transition has ended.
 
-[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log.
+[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log. ADR-027 changed what it says about the VR UI.
 
 [ADR-022: Make a graph of the routes the main window of the desktop app](adr-022-route-graph-main-window.md) — The main window shows a workflow as a graph, and settings open from it.
 
@@ -145,6 +145,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 [ADR-025: Start a new install with sending to VRChat's chatbox off](adr-025-chatbox-sending-starts-off.md) — A new install sends nothing to the chatbox until the user turns it on.
 
 [ADR-026: Draw the AI's avatar with Bevy in a separate process](adr-026-bevy-avatar-renderer.md) — The avatar runs in its own process and shows on the PC screen only.
+
+[ADR-027: Remove the VR UI until it is rebuilt to fit the node graph](adr-027-remove-vr-ui-until-rebuilt.md) — The app has no VR UI for now. The captions in SteamVR stay.
 
 ## Relocation (2026-11-18)
 
@@ -211,6 +213,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -339,7 +342,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-020: mainを本線とするトランクベース開発へ移行しrelease/X.Yブランチからリリースを出す](adr-020-trunk-based-development.md) — 統合にはmain、公開にはrelease/X.Yを使います。developからの移行は終わりました。
 
-[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。
+[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。VR UI についての決定は ADR-027 で変えました。
 
 [ADR-022: デスクトップのメインウィンドウを経路のグラフにする](adr-022-route-graph-main-window.md) — 主画面はワークフローをグラフで表示し、設定はそこから開きます。
 
@@ -350,6 +353,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-025: 新しいインストールでは、VRChatのチャットボックスへの送信をオフで始める](adr-025-chatbox-sending-starts-off.md) — 新しいインストールでは、利用者がオンにするまでチャットボックスへ何も送りません。
 
 [ADR-026: AIの姿は、別のプロセスのBevyで描く](adr-026-bevy-avatar-renderer.md) — 姿は専用のプロセスで動き、PCの画面にだけ出ます。
+
+[ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-027-remove-vr-ui-until-rebuilt.md) — いまのアプリにVR UIはありません。SteamVRの字幕は残ります。
 
 ## 配置の移行（2026-11-18）
 

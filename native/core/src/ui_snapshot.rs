@@ -1,9 +1,8 @@
 //! What the app's windows show of the core's state, read in one piece and numbered (#1352).
 //!
-//! The former Tauri shell drew seven windows. The tray, the control panel, the hexagram and Quick
-//! Chat show a few settings (the theme, the UI language and size, the hexagram's switch, edge and
-//! monitor, the saved phrases, how Quick Chat sends) and whether the core is ready; the settings
-//! window shows every setting. Before #1352 each window got them its own way: the main window
+//! The former Tauri shell drew seven windows. The tray, the control panel and Quick Chat show a few
+//! settings (the theme, the UI language and size, the saved phrases, how Quick Chat sends) and
+//! whether the core is ready; the settings window shows every setting. Before #1352 each window got them its own way: the main window
 //! reported what it had heard, each start-up read `config.json`, and the settings window read every
 //! line the core sent. Now the core is the one source:
 //!
@@ -17,9 +16,6 @@
 //! ([`Options::first_generation`](crate::Options::first_generation)). A window that read a
 //! snapshot at a generation skips the changes up to it and takes the ones after it, which may
 //! repeat what it read but never go back.
-//!
-//! Before the core runs, the shell reads the same typed slices from the saved file
-//! ([`Slices::saved`], through [`BootstrapConfig`](crate::config::bootstrap::BootstrapConfig)).
 
 use crate::config::Config;
 use crate::config::bootstrap::{SavedWindow, Theme, WindowGeometry};
@@ -66,15 +62,6 @@ pub struct Windows {
     pub settings: Option<WindowGeometry>,
 }
 
-impl Windows {
-    pub fn of(&self, window: SavedWindow) -> Option<WindowGeometry> {
-        match window {
-            SavedWindow::Main => self.main,
-            SavedWindow::Settings => self.settings,
-        }
-    }
-}
-
 /// Whether the core is ready.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Status {
@@ -101,33 +88,12 @@ impl Default for Appearance {
     }
 }
 
-/// The tray companion's hexagram (#355) and the control panel's saved phrases (#445).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What the tray companion's control panel shows: the saved phrases (#445).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Companion {
-    /// `TRAY_COMPANION_HEXAGRAM`: the hexagram is on.
-    pub hexagram: bool,
-    /// `TRAY_COMPANION_EDGE`: `right`, `left`, `top` or `bottom`.
-    pub edge: String,
-    /// `TRAY_COMPANION_MONITOR`: the system's name for the monitor; empty for the primary one.
-    pub monitor: String,
-    /// `TRAY_COMPANION_WHEEL_HINT_SHOWN` (#536).
-    pub wheel_hint_shown: bool,
-    /// `TRAY_COMPANION_POSITION`: `start`, `center` or `end` along the edge (#1502).
-    pub position: String,
-    /// `TRAY_COMPANION_ROTATION`: how far the hexagram was turned, in points (0 to 5, #1502).
-    pub rotation: u8,
     /// The saved phrases with words in them, in their order, while their experimental feature is
     /// on; none while it is off.
     pub saved_phrases: Vec<SavedPhrase>,
-}
-
-impl Default for Companion {
-    fn default() -> Self {
-        Self {
-            hexagram: false, edge: DEFAULT_EDGE.into(), monitor: String::new(), wheel_hint_shown: false, position: DEFAULT_POSITION.into(),
-            rotation: 0, saved_phrases: Vec::new(),
-        }
-    }
 }
 
 /// A saved phrase the control panel offers: its slot, and its words on one line.
@@ -215,7 +181,7 @@ pub struct UiLine {
     pub text: String,
     pub status: u16,
     pub endpoint: Option<String>,
-    /// The request's origin, repeated (`settings`, `vr_panel`); `None` for the main window's and
+    /// The request's origin, repeated (`settings`); `None` for the main window's and
     /// for a notification.
     pub origin: Option<String>,
 }
@@ -223,15 +189,10 @@ pub struct UiLine {
 const DEFAULT_LANGUAGE: &str = "en";
 const DEFAULT_UI_SCALING: i64 = 100;
 const DEFAULT_FONT: &str = "Yu Gothic UI";
-const DEFAULT_EDGE: &str = "right";
-const EDGES: [&str; 4] = ["right", "left", "top", "bottom"];
-const DEFAULT_POSITION: &str = "center";
-const POSITIONS: [&str; 3] = ["start", "center", "end"];
 /// The sizes the windows take (`UI_SCALING`, in percent).
 const UI_SCALING_RANGE: std::ops::RangeInclusive<i64> = 40..=200;
 const MAX_LANGUAGE: usize = 16;
 const MAX_FONT: usize = 256;
-const MAX_MONITOR: usize = 256;
 /// What the control panel shows of a phrase.
 pub const SAVED_PHRASE_LABEL_MAX_CHARS: usize = 80;
 const NO_ENTER: &str = "show_and_disable_enter_key";
@@ -264,11 +225,7 @@ impl Slices {
             .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
         let ui_scaling = get("UI_SCALING").and_then(|value| value.as_i64()).filter(|size| UI_SCALING_RANGE.contains(size)).unwrap_or(DEFAULT_UI_SCALING);
         let font_family = text("FONT_FAMILY").filter(|font| !font.trim().is_empty() && plain_text(font, MAX_FONT)).unwrap_or_else(|| DEFAULT_FONT.into());
-        let theme = get("THEME").and_then(|value| serde_json::from_value::<Theme>(value).ok()).filter(Theme::is_valid);
-        let edge = text("TRAY_COMPANION_EDGE").filter(|edge| EDGES.contains(&edge.as_str())).unwrap_or_else(|| DEFAULT_EDGE.into());
-        let monitor = text("TRAY_COMPANION_MONITOR").filter(|name| plain_text(name, MAX_MONITOR)).unwrap_or_default();
-        let position = text("TRAY_COMPANION_POSITION").filter(|place| POSITIONS.contains(&place.as_str())).unwrap_or_else(|| DEFAULT_POSITION.into());
-        let rotation = get("TRAY_COMPANION_ROTATION").and_then(|value| value.as_u64()).filter(|turns| *turns < 6).map_or(0, |turns| turns as u8);
+        let theme = get("THEME").as_ref().and_then(Theme::saved);
         let phrases_on = get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(SAVED_PHRASES_FEATURE)?.as_bool()) == Some(true);
         let saved = get("SAVED_PHRASES");
         let saved_phrases = if phrases_on {
@@ -296,15 +253,7 @@ impl Slices {
         Self {
             status: Status { ready },
             appearance: Appearance { language, ui_scaling, font_family, theme },
-            companion: Companion {
-                hexagram: flag("TRAY_COMPANION_HEXAGRAM", false),
-                edge,
-                monitor,
-                wheel_hint_shown: flag("TRAY_COMPANION_WHEEL_HINT_SHOWN", false),
-                position,
-                rotation,
-                saved_phrases,
-            },
+            companion: Companion { saved_phrases },
             quick_chat: QuickChat {
                 enter_to_send: text("SEND_MESSAGE_BUTTON_TYPE").is_none_or(|kind| kind != NO_ENTER),
                 clear_on_send: flag("AUTO_CLEAR_MESSAGE_BOX", true),
@@ -314,12 +263,6 @@ impl Slices {
                 settings: get(SavedWindow::Settings.key()).as_ref().and_then(crate::config::bootstrap::geometry),
             },
         }
-    }
-
-    /// The slices of the settings saved in a file's text, before the core runs: not ready. Text
-    /// that is not a JSON object gives every default.
-    pub fn saved(saved: &Map<String, Value>) -> Self {
-        Self::read(false, |name| saved.get(name).cloned())
     }
 
     /// Which slices differ between `self` and `other`.
@@ -425,13 +368,15 @@ mod tests {
         pairs.as_object().unwrap().clone()
     }
 
+    fn slices_of(settings: &Map<String, Value>) -> Slices {
+        Slices::read(false, |name| settings.get(name).cloned())
+    }
+
     #[test]
     fn a_saved_file_reads_as_the_core_reads_its_settings() {
-        let slices = Slices::saved(&values(json!({
+        let slices = slices_of(&values(json!({
             "UI_LANGUAGE": "ja", "UI_SCALING": 125, "FONT_FAMILY": "Noto Sans JP",
             "THEME": { "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
-            "TRAY_COMPANION_HEXAGRAM": true, "TRAY_COMPANION_EDGE": "left", "TRAY_COMPANION_MONITOR": "\\\\.\\DISPLAY2",
-            "TRAY_COMPANION_WHEEL_HINT_SHOWN": true, "TRAY_COMPANION_POSITION": "end", "TRAY_COMPANION_ROTATION": 4,
             "SEND_MESSAGE_BUTTON_TYPE": "show_and_disable_enter_key", "AUTO_CLEAR_MESSAGE_BOX": false,
         })));
         assert!(!slices.status.ready);
@@ -439,21 +384,16 @@ mod tests {
         assert_eq!(slices.appearance.ui_scaling, 125);
         assert_eq!(slices.appearance.font_family, "Noto Sans JP");
         assert_eq!(slices.appearance.theme.as_ref().map(|theme| theme.preset.as_str()), Some("midnight"));
-        assert_eq!(slices.companion, Companion {
-            hexagram: true, edge: "left".into(), monitor: "\\\\.\\DISPLAY2".into(), wheel_hint_shown: true, position: "end".into(),
-            rotation: 4, saved_phrases: vec![],
-        });
+        assert_eq!(slices.companion, Companion { saved_phrases: vec![] });
         assert_eq!(slices.quick_chat, QuickChat { enter_to_send: false, clear_on_send: false });
     }
 
     #[test]
     fn a_value_of_another_shape_gives_the_default() {
-        assert_eq!(Slices::saved(&Map::new()), Slices::default());
-        let odd = Slices::saved(&values(json!({
+        assert_eq!(slices_of(&Map::new()), Slices::default());
+        let odd = slices_of(&values(json!({
             "UI_LANGUAGE": "en\"; alert(1)", "UI_SCALING": 999, "FONT_FAMILY": "a\nb",
             "THEME": { "preset": "bad preset", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
-            "TRAY_COMPANION_HEXAGRAM": "yes", "TRAY_COMPANION_EDGE": "middle", "TRAY_COMPANION_MONITOR": "a\nb",
-            "TRAY_COMPANION_POSITION": "middle", "TRAY_COMPANION_ROTATION": 6,
             "SEND_MESSAGE_BUTTON_TYPE": 3, "AUTO_CLEAR_MESSAGE_BOX": "no",
         })));
         assert_eq!(odd, Slices::default());
@@ -465,9 +405,9 @@ mod tests {
             "saved_phrase_1": { "text": "こんにちは" }, "saved_phrase_2": { "text": "  " },
             "saved_phrase_3": { "text": format!("a  b\tc {}", "x".repeat(100)) },
         });
-        let off = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": false } })));
+        let off = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": false } })));
         assert!(off.companion.saved_phrases.is_empty());
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         let labels: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.clone())).collect();
         assert!(on.companion.saved_phrases.iter().all(|phrase| !phrase.audio));
         assert_eq!(labels[0], ("saved_phrase_1", "こんにちは".to_string()));
@@ -490,7 +430,7 @@ mod tests {
             "saved_phrase_3": { "text": "", "audio": audio("saved_phrase_4", "x.wav") },
             "saved_phrase_5": { "text": "またね", "audio": { "file": "../../etc/passwd" } },
         });
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         let shown: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.as_str(), phrase.audio)).collect();
         assert_eq!(shown, vec![
             ("saved_phrase_1", "こんにちは", true),
@@ -500,7 +440,7 @@ mod tests {
         // A recording whose words were cleared from the phrase afterwards: shown by them.
         let recorded = json!({ "saved_phrase_6": { "text": "", "audio": {
             "file": "saved_phrase_6-0123456789abcdef.wav", "source": "recording", "text": "おつかれさま", "converted": true, "ms": 900 } } });
-        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": recorded, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let on = slices_of(&values(json!({ "SAVED_PHRASES": recorded, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         assert_eq!(on.companion.saved_phrases.iter().map(|phrase| (phrase.label.as_str(), phrase.audio)).collect::<Vec<_>>(), vec![("おつかれさま", true)]);
     }
 

@@ -6,11 +6,10 @@
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
 use super::{
-    AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
+    talk_ai, voice_settings, AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use crate::languages;
 use crate::net_policy::valid_saved_api_url;
-use crate::voice_settings;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -107,7 +106,7 @@ pub fn is_valid_rvc_block(ms: u32) -> bool {
 }
 
 /// The output volumes of the speech and of the converted voice, in percent (#1835, decision 2 (a)
-/// of 2026-12-04): small, medium (the voice as it is made) and large, as the VR panel offers them.
+/// of 2026-12-04): small, medium (the voice as it is made) and large.
 pub const OUTPUT_VOLUMES: [u16; 3] = [50, astarot_audio_routing::volume::UNITY, 200];
 
 /// `TTS_OUTPUT_VOLUME` and `RVC_OUTPUT_VOLUME`: one of [`OUTPUT_VOLUMES`].
@@ -162,36 +161,6 @@ fn overlay_log(name: &'static str) -> Check {
                     new.insert(key.clone(), float(v));
                 }
                 "display_duration" | "fadeout_duration" if is_int(v) => {
-                    new.insert(key.clone(), v.clone());
-                }
-                _ => {}
-            }
-        }
-        Some(Value::Object(new))
-    })
-}
-
-/// The VR UI windows, moved by hand in VR (`_validate_overlay_vr_window`). Missing keys keep
-/// their value; unknown keys refuse the whole value.
-fn overlay_vr_window(name: &'static str) -> Check {
-    validated(move |value, ctx| {
-        let value = value.as_object()?;
-        let current = ctx.get(name);
-        let mut new = current.as_object()?.clone();
-        if value.keys().any(|k| !new.contains_key(k)) {
-            return None;
-        }
-        for (key, v) in value {
-            match key.as_str() {
-                "tracker" if matches!(v.as_str(), Some("HMD" | "LeftHand" | "RightHand" | "Playspace")) => {
-                    new.insert(key.clone(), v.clone());
-                }
-                "x_pos" | "y_pos" | "z_pos" | "x_rotation" | "y_rotation" | "z_rotation" | "opacity" | "ui_scaling"
-                    if v.is_number() =>
-                {
-                    new.insert(key.clone(), float(v));
-                }
-                "display_duration" | "fadeout_duration" | "width" | "height" if is_int(v) => {
                     new.insert(key.clone(), v.clone());
                 }
                 _ => {}
@@ -802,9 +771,8 @@ fn hotkeys() -> Check {
 /// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
 /// `saved_phrases` is #445, `talk_ai_proxy` the talk AI's proxy conversation (#1563), and
 /// `avatar_parameters` the avatar link (#382). A feature that graduates leaves both lists, and a
-/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here: the
-/// tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
-/// `TRAY_COMPANION_HEXAGRAM`. Talk AI uses a new id (`talk_ai_conversation`, #2197) so a legacy
+/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here.
+/// Talk AI uses a new id (`talk_ai_conversation`, #2197) so a legacy
 /// `talk_ai` value cannot opt anyone in. Consent is still required for each start. A saved id that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
@@ -970,8 +938,6 @@ pub fn keys() -> Vec<Key> {
         readonly("COMPUTE_MODE"),
         readonly("SELECTABLE_COMPUTE_DEVICE_LIST"),
         readonly("SEND_MESSAGE_BUTTON_TYPE_LIST"),
-        readonly("TRAY_COMPANION_EDGE_LIST"),
-        readonly("TRAY_COMPANION_POSITION_LIST"),
         runtime("ENABLE_TRANSLATION", b()),
         runtime("ENABLE_TRANSCRIPTION_SEND", b()),
         runtime("ENABLE_TRANSCRIPTION_RECEIVE", b()),
@@ -1029,29 +995,29 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini")))),
         // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
         // service's own (none for the model, which a start then asks for).
-        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_model))),
-        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
-        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
-        key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
+        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_voice))),
+        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_instructions))),
+        key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_local_url))),
         // Whether the user's own server takes pictures of the screen (#388): off until the user says
         // its model takes images, as Qwen3-Omni does.
         key("TALK_AI_LOCAL_VISION", b()),
         // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
         // names, their note about their situation, the engine and its model, and the limits.
-        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
-        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_note))),
+        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| talk_ai::valid_proxy_names(v))),
+        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_note))),
         key("TALK_AI_PROXY_BACKEND", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "local")))),
-        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_model))),
-        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_local_url))),
+        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_model))),
+        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_proxy_local_url))),
         key("TALK_AI_PROXY_OPTIONS", validated(|v, ctx| {
-            crate::controller::talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
+            talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
         })),
         // The version of the first-run notice the user acknowledged; 0 for none yet.
         key("TALK_AI_PROXY_NOTICE_ACK", int_in(0, 1_000)),
         // The AI's avatar on the screen (#977): whether it shows during a conversation, the user's
         // VRM file, the corner it stands in and its height as a share of the screen's.
         key("TALK_AI_AVATAR_OVERLAY", b()),
-        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_avatar_model))),
+        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_avatar_model))),
         key("TALK_AI_AVATAR_CORNER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("bottom_right" | "bottom_left")))),
         key("TALK_AI_AVATAR_SIZE", int_in(20, 80)),
         // What the settings menu and the main switches show (#554). It changes no feature.
@@ -1064,27 +1030,6 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The tray companion's hexagram of 0.8.x (#355; src-tauri/src/companion.rs in v0.8.0): a
-        // handle hidden at a screen edge that brought the main switches out. The tray icon and the
-        // control panel are there in every run; only the hexagram has a switch. Off by default.
-        // Saved at once, since 0.8.x read it from config.json at launch before the core answered.
-        // It was the experimental feature `tray_companion`; a saved one is carried over
-        // (`Config::migrate_tray_companion`).
-        immediate("TRAY_COMPANION_HEXAGRAM", b()),
-        // The screen edge the tray companion's hexagram hides at.
-        key("TRAY_COMPANION_EDGE", one_of("TRAY_COMPANION_EDGE_LIST")),
-        // The monitor it shows on, by the system's name for it; empty for the primary monitor.
-        key("TRAY_COMPANION_MONITOR", managed(Ty::Str, false, |v, _| {
-            v.as_str().is_some_and(|s| s.chars().count() <= 256 && !s.chars().any(char::is_control))
-        })),
-        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
-        key("TRAY_COMPANION_WHEEL_HINT_SHOWN", b()),
-        // Where along its edge the hexagram is: a quarter of the way, halfway or three quarters
-        // (#1502, decision 9).
-        key("TRAY_COMPANION_POSITION", one_of("TRAY_COMPANION_POSITION_LIST")),
-        // How far the hexagram was turned, in points (0 to 5, 60° each), so that it comes out as
-        // the user left it (#1502, decision 7).
-        key("TRAY_COMPANION_ROTATION", managed(Ty::Int, false, |v, _| v.as_i64().is_some_and(|v| (0..6).contains(&v)))),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
             v.as_i64().is_some_and(|v| v >= 0 && v <= ctx.get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0))
         })),
@@ -1110,8 +1055,6 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_DESKTOP_SETTINGS", overlay_desktop()),
         key("OVERLAY_DESKTOP_PLACEMENT", overlay_desktop_placement()),
         key("IO_FLOW_OVERLAY_SETTINGS", io_flow_overlay()),
-        key("OVERLAY_VR_PANEL_SETTINGS", overlay_vr_window("OVERLAY_VR_PANEL_SETTINGS")),
-        key("OVERLAY_VR_LAUNCHER_SETTINGS", overlay_vr_window("OVERLAY_VR_LAUNCHER_SETTINGS")),
         key("SEND_MESSAGE_FORMAT_PARTS", message_format()),
         key("RECEIVED_MESSAGE_FORMAT_PARTS", message_format()),
         key("VOICE_SETTINGS", validated(tts_settings)),
@@ -1148,11 +1091,6 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_SMALL_LOG", b()),
         key("OVERLAY_LARGE_LOG", b()),
         key("OVERLAY_DESKTOP", b()),
-        key("OVERLAY_VR_PANEL", b()),
-        key("OVERLAY_VR_PANEL_LOCKED", b()),
-        key("OVERLAY_VR_PANEL_FONT_SIZE", plain(Ty::Int)),
-        key("OVERLAY_VR_LAUNCHER_AUTO_HIDE", b()),
-        key("OVERLAY_VR_TOOLTIP", b()),
         // Core only: the subtitles' font family on this system; "" is automatic (no font is bundled).
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
@@ -1160,7 +1098,7 @@ pub fn keys() -> Vec<Key> {
         // nothing leaves for VRChat from settings that say nothing about it. A saved value is
         // read as it is, so someone who had it on keeps it on.
         key("SEND_MESSAGE_TO_VRC", b()),
-        // The VR panel's route switches (#1077): which outputs take their input, and whether with
+        // The route switches (#1077): which outputs take their input, and whether with
         // the translation. Every route starts on and translated, as before it had a switch.
         key("ROUTE_SWITCHES", route_switches()),
         key("SEND_RECEIVED_MESSAGE_TO_VRC", b()),
@@ -1275,14 +1213,14 @@ fn obs_numeric(name: &'static str) -> Check {
 /// packaged font first (decision of 2026-12-07).
 pub const FONT_FAMILY_DEFAULT: &str = "Yu Gothic UI";
 
-pub fn defaults(env: &Environment) -> Map<String, Value> {
+/// Every setting's default. `weights` are the local translation's weights the settings may name: the
+/// built-in ones, then the engine entries the user added (`user:<id>`).
+pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
     let engines = languages::translation_engines();
     let transcription_engines = languages::transcription_engines();
     let compute = Value::Array(env.compute_devices.clone());
     // A device that needs the app started again is not in use yet.
     let compute_mode = if env.compute_devices.iter().any(|d| d["device"] == "cuda" && d["restart_required"] != true) { "cuda" } else { "cpu" };
-    // The built-in weights, then the engine entries the user added (`user:<id>`).
-    let weights = crate::controller::translation::weight_ids(env);
     let weight_dict: Map<String, Value> = weights.iter().map(|w| (w.clone(), json!(false))).collect();
     let engine_status: Map<String, Value> = engines.iter().map(|e| (e.clone(), json!(false))).collect();
     let transcription_status: Map<String, Value> = transcription_engines.iter().map(|e| (e.clone(), json!(false))).collect();
@@ -1322,8 +1260,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("COMPUTE_MODE", json!(compute_mode)),
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
         ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(["show", "hide", "show_and_disable_enter_key"])),
-        ("TRAY_COMPANION_EDGE_LIST", json!(["right", "left", "top", "bottom"])),
-        ("TRAY_COMPANION_POSITION_LIST", json!(["start", "center", "end"])),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),
@@ -1387,7 +1323,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_PROXY_MODEL", json!("")),
         // Ollama's OpenAI-compatible API on this PC; LM Studio listens on port 1234.
         ("TALK_AI_PROXY_LOCAL_URL", json!("http://127.0.0.1:11434/v1")),
-        ("TALK_AI_PROXY_OPTIONS", crate::controller::talk_ai::proxy_options_default()),
+        ("TALK_AI_PROXY_OPTIONS", talk_ai::proxy_options_default()),
         ("TALK_AI_PROXY_NOTICE_ACK", json!(0)),
         ("TALK_AI_AVATAR_OVERLAY", json!(false)),
         ("TALK_AI_AVATAR_MODEL", json!("")),
@@ -1400,12 +1336,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
-        ("TRAY_COMPANION_HEXAGRAM", json!(false)),
-        ("TRAY_COMPANION_EDGE", json!("right")),
-        ("TRAY_COMPANION_MONITOR", json!("")),
-        ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),
-        ("TRAY_COMPANION_POSITION", json!("center")),
-        ("TRAY_COMPANION_ROTATION", json!(0)),
         ("SPEAKER_THRESHOLD", json!(300)),
         ("SPEAKER_AUTOMATIC_THRESHOLD", json!(false)),
         ("SPEAKER_RECORD_TIMEOUT", json!(3)),
@@ -1429,12 +1359,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_DESKTOP_SETTINGS", json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 })),
         ("OVERLAY_DESKTOP_PLACEMENT", json!({ "x": null, "y": null })),
         ("IO_FLOW_OVERLAY_SETTINGS", json!({ "desktop": false, "count": 1 })),
-        ("OVERLAY_VR_PANEL_SETTINGS", json!({
-            "width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509,
-            "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138,
-            "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace",
-        })),
-        ("OVERLAY_VR_LAUNCHER_SETTINGS", default_launcher()),
         ("SEND_MESSAGE_FORMAT_PARTS", format_parts.clone()),
         ("RECEIVED_MESSAGE_FORMAT_PARTS", format_parts),
         ("VOICE_SETTINGS", voice),
@@ -1457,11 +1381,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
         ("OVERLAY_DESKTOP", json!(false)),
-        ("OVERLAY_VR_PANEL", json!(false)),
-        ("OVERLAY_VR_PANEL_LOCKED", json!(false)),
-        ("OVERLAY_VR_PANEL_FONT_SIZE", json!(17)),
-        ("OVERLAY_VR_LAUNCHER_AUTO_HIDE", json!(true)),
-        ("OVERLAY_VR_TOOLTIP", json!(true)),
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(false)),
@@ -1545,15 +1464,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OCR_PORTAL_RESTORE_TOKEN", json!("")),
     ];
     entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
-}
-
-/// Where "reset the launcher" puts the wrist band (`DEFAULT_OVERLAY_VR_LAUNCHER_SETTINGS`).
-pub fn default_launcher() -> Value {
-    json!({
-        "x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063,
-        "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646,
-        "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand",
-    })
 }
 
 #[cfg(test)]

@@ -136,21 +136,14 @@ transparency/transparent rounded corners are therefore unavailable in this mode;
 the opacity preference may fade content against the window background instead.
 Windows and other rendering paths retain their configured transparency.
 
-The tray companion's hexagram, the desktop captions and Talk AI's avatar have windows of their
-own, and these stay transparent in this mode. While WebKit draws without the GPU
+The desktop captions and Talk AI's avatar have windows of their own, and these stay transparent in
+this mode. While WebKit draws without the GPU
 (`WEBKIT_DISABLE_DMABUF_RENDERER` set to anything but `0`, as the launcher sets it on NVIDIA
 systems), WebKitGTK 2.54 clears the whole frame to the page's background and then draws only the
 parts that changed. On a transparent page the clear wipes everything else, so the window keeps only
-its last change: the hexagram showed a rectangle of its card and lost its disc. WebKitGTK 2.52 does
-not do this, and an opaque page hides it. In that case the hexagram's page changes a layer as large
-as the window on every frame while the hexagram is out, so that every frame draws the whole page.
-The layer shows nothing (`src-tauri/src/whole_repaint.rs`, `src-ui/logics/common/wholeRepaint.ts`),
-and the startup log has the line `Tray companion hexagram repaints whole: WebKitGTK draws without
-the GPU`. On 2026-12-11, on CachyOS with an NVIDIA GPU and WebKitGTK 2.54.4 in a nested KWin, the
-app used about 10% of one CPU core while the hexagram was out, against about 1% while it was in.
-The desktop captions are not covered yet and lose their lines in the same way on 2.54. The avatar
-draws its whole canvas on every frame, and a test page drawn that way kept its picture; the avatar
-itself was not checked.
+its last change. WebKitGTK 2.52 does not do this, and an opaque page hides it. The desktop captions
+lose their lines in this way on 2.54. The avatar draws its whole canvas on every frame, and a test
+page drawn that way kept its picture; the avatar itself was not checked.
 
 The image carries the WebKitGTK of the machine that builds it. Release images from the Ubuntu
 24.04 workflow carry 2.52 (2.52.6 in 0.8.0), so the fault above does not reach them; a local build
@@ -282,7 +275,7 @@ linuxdeployは`libpipewire-0.3.so.0`をホストに任せます。除外の一�
 
 NVIDIA向けのフォールバックが有効なときは、メインのウィンドウも不透明にします。元の透明なウィンドウは最初のWebDriverの撮影の試験には通っていましたが、このホストでは通常の起動とホバーのときに中身が消えました。条件をそろえて比べると、透明をやめるだけで表示が戻りました。そのため、このモードではデスクトップが透けて見える表示と透明な角丸を使えません。代わりに「透明度」の設定がウィンドウの背景に対して中身を薄くすることがあります。Windowsとほかの描画の経路では設定した透明度を保ちます。
 
-トレイのコンパニオンの六芒星、デスクトップの字幕、おしゃべりAIのアバターは、それぞれ自分のウィンドウを持ち、このモードでも透明のままです。WebKitがGPUを使わずに描く間（`WEBKIT_DISABLE_DMABUF_RENDERER`が`0`以外。NVIDIAのシステムでは起動スクリプトがそう設定します）、WebKitGTK 2.54はフレーム全体をページの背景で消してから、変わった部分だけを描きます。透明なページでは、この消去でほかの部分がすべて消えるので、ウィンドウには最後の変化だけが残ります。六芒星ではカードの四角だけが見え、円が消えました。WebKitGTK 2.52はこうならず、不透明なページではこれが見えません。この場合、六芒星が出ている間、六芒星のページはウィンドウと同じ大きさの層を毎フレーム変え、毎フレームでページ全体を描かせます。層は何も見せません（`src-tauri/src/whole_repaint.rs`、`src-ui/logics/common/wholeRepaint.ts`）。起動の記録には`Tray companion hexagram repaints whole: WebKitGTK draws without the GPU`の行が出ます。2026-12-11に、NVIDIAのGPUを積んだCachyOSで、入れ子のKWinの中でWebKitGTK 2.54.4を使ったとき、アプリは六芒星が出ている間はCPUの1コアの約10%を使い、引っ込んでいる間は約1%でした。デスクトップの字幕はまだ対象外で、2.54では同じように行が消えます。アバターは毎フレームでキャンバス全体を描きます。そう描く試験用のページは絵を保ちましたが、アバターそのものは確かめていません。
+デスクトップの字幕とおしゃべりAIのアバターは、それぞれ自分のウィンドウを持ち、このモードでも透明のままです。WebKitがGPUを使わずに描く間（`WEBKIT_DISABLE_DMABUF_RENDERER`が`0`以外。NVIDIAのシステムでは起動スクリプトがそう設定します）、WebKitGTK 2.54はフレーム全体をページの背景で消してから、変わった部分だけを描きます。透明なページでは、この消去でほかの部分がすべて消えるので、ウィンドウには最後の変化だけが残ります。WebKitGTK 2.52はこうならず、不透明なページではこれが見えません。2.54では、デスクトップの字幕の行がこのように消えます。アバターは毎フレームでキャンバス全体を描きます。そう描く試験用のページは絵を保ちましたが、アバターそのものは確かめていません。
 
 イメージには、ビルドしたPCのWebKitGTKが入ります。Ubuntu 24.04のワークフローで作るリリースのイメージには2.52が入る（0.8.0では2.52.6）ので、上の不具合は起きません。CachyOSで手元でビルドしたものには、2026-12-11の時点で2.54.4が入っていました。
 

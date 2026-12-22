@@ -103,8 +103,6 @@ pub mod sections {
     pub const VR_CAPTIONS: &str = "vr_captions";
     /// Whether SteamVR starts the app.
     pub const VR_STEAMVR: &str = "vr_steamvr";
-    /// The VR UI and its launcher.
-    pub const VR_PANEL: &str = "vr_panel";
     /// What the captions show, and voice typing.
     pub const VR_COMMON: &str = "vr_common";
     /// Where each caption overlay of the headset stands and how it looks.
@@ -694,29 +692,6 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::vr::steamvr_auto_launch::LABEL,
             Some(config_page::vr::steamvr_auto_launch::DESC),
             &[config_page::vr::SECTION_LABEL_STEAMVR],
-        )
-    },
-    SettingEntry {
-        advanced: true,
-        ..entry(
-            "vr.overlay_vr_panel",
-            PageId::Vr,
-            sections::VR_PANEL,
-            config_page::vr::vr_panel::LABEL,
-            Some(config_page::vr::vr_panel::DESC),
-            &[config_page::vr::SECTION_LABEL_VR_PANEL],
-        )
-    },
-    SettingEntry {
-        advanced: true,
-        under: Some("vr.overlay_vr_panel"),
-        ..entry(
-            "vr.reset_launcher",
-            PageId::Vr,
-            sections::VR_PANEL,
-            config_page::vr::vr_panel::reset_launcher::LABEL,
-            Some(config_page::vr::vr_panel::reset_launcher::DESC),
-            &[],
         )
     },
     SettingEntry {

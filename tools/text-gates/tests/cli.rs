@@ -55,7 +55,7 @@ fn i18n_scans_native_sources_without_a_browser_checkout() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     };
-    for name in ["app", "i18n", "overlay", "platform", "segal-cpui", "ui", "ui-vr"] {
+    for name in ["app", "i18n", "overlay", "platform", "segal-cpui", "ui"] {
         write(&format!("native/{name}/src/lib.rs"), "");
     }
     write("locales/en.yml", "title: Settings\n");

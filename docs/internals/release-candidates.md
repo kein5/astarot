@@ -11,20 +11,22 @@ flowchart TD
     topic["Topic branch"] -->|"PR and required checks"| main[("main")]
 
     main -->|"Cut at the first beta"| release["release/X.Y"]
-    main -.->|"Fixes and patches<br>git cherry-pick -x via PR"| release
+    main -->|"Before each version bump up to X.Y.0<br>merge all of main via PR"| release
+    main -.->|"Patches to a published version<br>git cherry-pick -x via PR"| release
+    release -.->|"Fixes made on release/X.Y first<br>back to main via PR"| main
     release -->|"Set version to X.Y.Z-beta.N<br>PR with candidate checks"| betaBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     betaBuild --> betaDraft["Prepare the draft<br>Release: verified draft"]
     betaDraft --> betaPublish["A person checks and publishes<br>pre-release vX.Y.Z-beta.N"]
-    betaPublish -->|"Change freeze on release/X.Y only<br>main stays open"| release
+    betaPublish -->|"Next beta or the stable release"| release
 
     release -->|"After checking telemetry<br>set version to X.Y.Z via PR"| stableBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
-    stablePublish --> matrix["Update the support matrix and records<br>PR into main"]
+    stablePublish --> matrix["Update the support matrix, records and README<br>PR into main"]
     matrix --> main
 ```
 
-Betas, stable releases and patches all ship from short-lived `release/X.Y` branches cut from `main` at the first beta of each minor series (ADR-020). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. The beta change freeze applies only to `release/X.Y`, so `main` stays open for ongoing work ([Change freeze during the beta period](#change-freeze-during-the-beta-period)). Patches to a published version use the same `release/X.Y` branch ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
+Betas, stable releases and patches all ship from short-lived `release/X.Y` branches cut from `main` at the first beta of each minor series (ADR-020). Changes land on `main` first. Before each beta and before the stable release, all of `main` is merged into `release/X.Y` through a pull request, and `main` stays open for ongoing work the whole time ([Bring main into the release branch](#bring-main-into-the-release-branch)). Patches to a published version use the same `release/X.Y` branch, but take only the fix from `main` ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
 
 When you change the release flow, update this diagram in the same PR. The diagram of the contribution flow is in [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests).
 
@@ -37,14 +39,28 @@ When you change the release flow, update this diagram in the same PR. The diagra
 
 If the branch is not `release/X.Y`, or if the version's `X.Y` series does not match the branch, no draft is made. The channel is decided from the version format (`-beta.N` vs `X.Y.Z`), and the app decides its own channel the same way. `release/*` branches are protected and change only through pull requests that pass the required checks, including the Linux and Windows candidate builds. Running "Release: automatic draft" by hand on `release/X.Y` builds the candidates at the branch tip and prepares the draft ([Make the draft](#make-the-draft)). There is no back-merge pull request into `develop`. Each `release/X.Y` branch is kept while `X.Y` is the latest published stable series (including while the next series is in beta) and deleted after the next series' stable release is published ([After publishing](#after-publishing)).
 
-### Change freeze during the beta period
+### Bring main into the release branch
 
-From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `release/X.Y` until the stable release (`X.Y.0`) is published, the only changes that may merge into `release/X.Y` are fixes for problems found in the betas and release-preparation changes (version bumps, `CHANGELOG.md` sections and release notes). The rule keeps the difference between what the betas checked and the stable release small, while leaving `main` open for ongoing development.
+The betas (`X.Y.0-beta.N`) and the stable release (`X.Y.0`) ship what is on `main` (decision of 2026-12-22). Merge all of `main` into `release/X.Y` before each version bump. Apart from that merge, only release preparation (version bumps, `CHANGELOG.md` sections and release notes) goes into `release/X.Y`, unless one of the two exceptions below applies. New features, improvements and refactoring keep merging into `main` during the beta period, so whatever is on `main` at the next merge ships in the next version. Keep unfinished work disconnected from the screens that ship ([ADR-020](../adr/adr-020-trunk-based-development.md), D5).
 
-- The fixes that count are fixes for bugs found while checking the betas or in telemetry, fixes to building or packaging the release files, and corrections to known issues or wording.
-- Work on new features, improvements and refactoring for later versions continues to merge into `main` as usual; it is not cherry-picked to `release/X.Y`.
-- After a fix lands on `main`, cherry-pick it onto `release/X.Y` via a pull request and publish the next beta (`X.Y.0-beta.(N+1)`) when needed.
-- Once `X.Y.0` is published, `release/X.Y` takes patches (`X.Y.Z`) for bugs in that published series through the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version), until the next minor series' stable release ships.
+1. Check that `main` has every change made on `release/X.Y`. This lists the commits that are only on `release/X.Y`:
+
+   ```sh
+   git fetch origin
+   git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
+   ```
+
+   Version bumps and other release preparation may stay in the list. So may a change that went to `main` in a pull request of its own before an earlier merge of `main`; compare its contents. Take anything else back to `main` first (exception 1).
+2. Cut a working branch from `origin/release/X.Y`, for example `chore/merge-main-into-release-X.Y`, and run `git merge --no-ff origin/main` on it. When files conflict, take `main`'s version, but keep the version number and the release preparation of `release/X.Y`.
+3. Run `git diff origin/main HEAD` and check that only the version number and release preparation differ.
+4. Open a pull request into `release/X.Y`. In its description, list the pull requests it brings in (`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`) and the files that need a code owner review. Merge it with a merge commit, then bump the version in a separate pull request ([Build the candidates](#build-the-candidates)).
+
+The merge before the stable release can bring in changes that no beta has carried. List those pull requests separately in its description, and check them on a real PC before publishing ([Decide whether to publish](#decide-whether-to-publish)). If one of them needs a wider check than that, publish another beta first.
+
+There are two exceptions. When you use one, say so in the pull request, with the reason.
+
+1. **A change goes into `release/X.Y` first.** This is allowed for a change that the version in preparation needs, such as a fix for a problem found while checking its candidates or the previous beta. Take the change to `main` before the next merge of `main`, or that merge can conflict with it or drop it. Either merge `release/X.Y` into `main` through a pull request, or put the same commits on `main` in a pull request of their own.
+2. **Only selected changes come from `main`.** This is for when `main` holds work that must not ship in the version. Leave `main` out, and take only the changes the version needs onto `release/X.Y` with `git cherry-pick -x`. Patches (`X.Y.Z`) to a published version always work this way, with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version), until the next minor series' stable release ships.
 
 ### Urgent fixes to a published version
 
@@ -105,7 +121,7 @@ A successful candidate build does not mean that everything about the release fil
 ### Environments it runs on
 
 - The Linux release files are built on GitHub-hosted Ubuntu 24.04. Other distributions need to be checked separately. Even with the AppImage, the user's system needs the kernel and glibc, the GPU drivers, PipeWire and the audio command-line tools. The bundled audio helper needs Linux 6.9 or later ([AppImage](appimage.md#acceptance-and-limits)).
-- On Linux desktops, only KDE Plasma (Wayland) has been checked. The VR UI on Linux and chat reading from the headset view have been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
+- On Linux desktops, only KDE Plasma (Wayland) has been checked. Chat reading from the headset view on Linux has been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
 - The Linux release files are for x64 ([README](../readmes/README.ja.md)).
 - Checking the licenses of the dependencies included statically at run time, and checking the licenses and the software bill of materials (SBOM) of the native and Rust parts, are conditions to finish before publishing. The build does not check them ([AppImage](appimage.md#acceptance-and-limits)).
 
@@ -387,6 +403,31 @@ After publishing a stable release, bring the user-facing [Platform support](../.
 
 When a beta is published, the user-facing pages do not change, because they show the scope of the stable release. When a beta is checked on a real PC, add it only to "Records on real PCs" in the evidence list (as with the 0.5.0-beta.5 record).
 
+## Update the README after publishing
+
+The README ([English](../../README.md) and [Japanese](../readmes/README.ja.md)) describes the latest stable version only (decision of 2026-12-22). It does not mention what a beta or `main` has changed. A mistake about the current stable version can be fixed at any time.
+
+GitHub shows the README on `main` as the front page of the repository. Prepare the changes for a stable release in a PR into `main`, and merge it after the version is published, like the support matrix above. The two updates can share a PR. For a patch, do this only when the patch changes something the README says.
+
+1. Compare both README files with the release notes and with the app: the first steps, the features, the settings locations and UI text they quote, the known limitations and the images.
+2. Remove what only an earlier version has, and marks such as "(0.8.0 only)" that no longer apply.
+3. Retake the images in `docs/readmes/images/` that show an older screen, in both languages.
+4. After merging, open the front page of the repository and check the text and images.
+
+### README changes for 0.10.0
+
+The README describes 0.9.0 until 0.10.0 is published. Make the changes below in the README's PR for 0.10.0, and remove this list in the same PR. The review of 2026-12-22 found them by comparing the README with 0.10.0-beta.2, so check each one again against the release.
+
+| No. | Place in the README | What to change |
+|---|---|---|
+| R-1 | "Talk AI (0.8.0 only)" | Talk AI is back in 0.10.0, so remove "(0.8.0 only)". Its settings page appears only after you turn on "Talk AI" under "Settings" → "Experimental"; add that step. The known limitations of beta.2 say that screen sharing is not available on Windows. |
+| R-2 | "Linux desktop" in the folded section | 0.10.0 also supports global shortcuts on Wayland, through the desktop portal. Replace the two sentences about 0.9.0 and 0.8.0. |
+| R-3 | Step 3 of "Getting started" | A new install starts with sending to VRChat off. Add the step that turns on "Settings" → "VRChat" → "Send message to VRChat". The first steps also changed: create a workflow from a template, apply it and start it. |
+| R-4 | The whole README | Describe the workflows built on a node graph, which the main window opens on, and the plugins. The README mentions neither. |
+| R-5 | The desktop image at the top (`translation-en.webp`, `translation-ja.webp`) | The image shows a screen of the Tauri app marked "v0.7.0". Retake it in 0.10.0 together with the other screenshots. The image next to it (`vr-io-flow-*.webp`) shows a VR screen that only 0.8.0 has; replace or remove it. |
+
+Reading a native Wayland window for chat reading, under "Known limitations", is still marked "Only in 0.8.0". It was not back in beta.2. Remove the passage if 0.10.0 does not have it either.
+
 ## After publishing
 
 Because releases ship from `release/X.Y` branches under trunk-based development (ADR-020), there is no back-merge pull request from `main` into `develop`.
@@ -401,7 +442,7 @@ When a serious bug is found in a published version, stop delivering it to users 
 
 - Published releases and tags are not deleted or moved.
 - Do not build a mechanism that automatically moves users who already updated to the faulty version back to the previous version (automatic downgrade). A normal update through `AppUpdater` only considers versions newer than the current one, so even with delivery pointed back at the previous version, installations that already updated wait for the fix (`X.Y.(Z+1)`).
-- For the time being there is no staged rollout (delivery to a percentage of users). Releases rely on the change freeze during the beta period, the pre-release checks on real PCs and in telemetry, and this stop of delivery followed by releasing the fix (roll forward).
+- For the time being there is no staged rollout (delivery to a percentage of users). Releases rely on the betas, the pre-release checks on real PCs and in telemetry, and this stop of delivery followed by releasing the fix (roll forward).
 
 Stop delivery in this order.
 
@@ -439,7 +480,7 @@ Stop delivery in this order.
 
 4. After the fix (or a revert of the change that caused the problem) is in `main`, release the fix according to whether a newer minor beta (`X'.Y'.0-beta.N`) is already published:
    - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Without a matching CPUI entry, CPUI users install it by hand (step 3).
-   - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, cherry-pick the fix onto `release/X'.Y'` and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
+   - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, bring the fix onto `release/X'.Y'` ([Bring main into the release branch](#bring-main-into-the-release-branch)) and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
 
 ## WebView2 on Windows and network access during installation
 
@@ -496,20 +537,22 @@ flowchart TD
     topic["トピックブランチ"] -->|"PR・必須のチェック"| main[("main")]
 
     main -->|"最初のベータで切る"| release["release/X.Y"]
-    main -.->|"修正とパッチ<br>git cherry-pick -x を PR で"| release
+    main -->|"X.Y.0までの版上げの前に毎回<br>mainの全体をPRでマージ"| release
+    main -.->|"公開済みの版へのパッチ<br>git cherry-pick -xをPRで"| release
+    release -.->|"release/X.Yへ先に入れた修正<br>PRでmainへ戻す"| main
     release -->|"版を X.Y.Z-beta.N に<br>候補チェック付き PR"| betaBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     betaBuild --> betaDraft["下書きを準備<br>Release: verified draft"]
     betaDraft --> betaPublish["人が確かめて公開<br>プレリリース vX.Y.Z-beta.N"]
-    betaPublish -->|"変更凍結は release/X.Y だけ<br>main は止めない"| release
+    betaPublish -->|"次のベータ版か正式版へ"| release
 
     release -->|"テレメトリ確認後に<br>版を X.Y.Z へ PR"| stableBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
-    stablePublish --> matrix["対応環境の表と検証の記録を更新<br>main への PR"]
+    stablePublish --> matrix["対応環境の表、検証の記録、READMEを更新<br>main への PR"]
     matrix --> main
 ```
 
-ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。修正はまず`main`へ入れ、PRで`release/X.Y`へcherry-pickします。ベータ期間の変更凍結は`release/X.Y`だけに適用するため、`main`の開発は止まりません（[ベータ期間の変更凍結](#ベータ期間の変更凍結)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出します（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
+ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。変更はまず`main`へ入れます。ベータ版と正式版を出す前には毎回、`main`の全体をPRで`release/X.Y`へ取り込みます。その間も`main`の開発は止めません（[mainをリリースブランチへ取り込む](#mainをリリースブランチへ取り込む)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出しますが、`main`から取り込むのは修正だけです（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
 
 リリースの流れを変えたときは、この図も同じPRで直します。参加の流れの図は[CONTRIBUTING.md](../../CONTRIBUTING.md#プルリクエスト)にあります。
 
@@ -522,14 +565,28 @@ flowchart TD
 
 ブランチが`release/X.Y`でない場合や、版の`X.Y`系統がブランチと一致しない場合、下書きは作成しません。チャンネルは版の形式（`-beta.N`か`X.Y.Z`か）で判定し、アプリ内のチャンネル判定も同じ基準です。`release/*`ブランチは保護されており、LinuxとWindowsの候補ビルドを含む必須チェックに通ったPRでしか変更できません。`release/X.Y`で「Release: automatic draft」を手動実行すると、先頭コミットの候補を作成して下書きまで準備します（[下書きを作る](#下書きを作る)）。`develop`への戻しPRはありません。各`release/X.Y`ブランチは`X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します（[公開したあと](#公開したあと)）。
 
-### ベータ期間の変更凍結
+### mainをリリースブランチへ取り込む
 
-ある系統（`X.Y`）の最初のベータ版（`X.Y.0-beta.1`）で`release/X.Y`を切ってから正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y`へマージしてよいのはベータ版で見つかった問題の修正とリリース準備の変更（版番号の更新、`CHANGELOG.md`の節、リリースノート）だけです。ベータ版で確かめた中身と正式版の差を小さく保ちつつ、`main`の開発は止めないための決まりです。
+ベータ版（`X.Y.0-beta.N`）と正式版（`X.Y.0`）は`main`の中身で出します（2026-12-22の決定）。版上げの前に毎回、`main`の全体を`release/X.Y`へマージします。この取り込みのほかに`release/X.Y`へ入れるのはリリース準備の変更（版番号の更新、`CHANGELOG.md`の節、リリースノート）だけです。例外は下の2つです。新機能や改善、リファクタリングはベータ期間中も`main`へ統合し続けるので、次に取り込むときに`main`にあるものはすべて次の版に入ります。未完成の作業は配布する画面から切り離しておきます（[ADR-020](../adr/adr-020-trunk-based-development.md)のD5）。
 
-- 対象に含める修正は、ベータ版の動作確認やテレメトリで見つかった不具合の修正、配布物のビルドやパッケージの修正、既知の問題や文言の訂正です。
-- 次の版に向けた新機能や改善、リファクタリングは通常どおり`main`へ統合し続け、`release/X.Y`へはcherry-pickしません。
-- 修正を`main`へ統合したら、PRで`release/X.Y`へcherry-pickし、必要に応じて次のベータ版（`X.Y.0-beta.(N+1)`）を公開します。
-- `X.Y.0`を公開したあとも、次のマイナー系統の正式版を公開するまでのパッチ（`X.Y.Z`）は、公開済みの系統の不具合を[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で`release/X.Y`へ入れます。
+1. `release/X.Y`で加えた変更がすべて`main`にもあることを確かめます。次のコマンドは`release/X.Y`にしかないコミットを並べます。
+
+   ```sh
+   git fetch origin
+   git log --no-merges --oneline --cherry-pick --right-only origin/main...origin/release/X.Y
+   ```
+
+   版上げなどのリリース準備のコミットは残っていて構いません。前に`main`を取り込むより先に、別のPRで`main`へ入れた変更も残ることがあるので、中身を見比べます。それ以外のコミットがあれば、先に`main`へ戻します（例外の1）。
+2. `origin/release/X.Y`から作業ブランチ（例：`chore/merge-main-into-release-X.Y`）を切り、そこで`git merge --no-ff origin/main`を実行します。競合したファイルは`main`の内容にします。ただし、版番号とリリース準備の変更は`release/X.Y`のものを残します。
+3. `git diff origin/main HEAD`で、違いが版番号とリリース準備の変更だけであることを確かめます。
+4. `release/X.Y`へのPRを出します。本文には、取り込むPRの一覧（`git log --first-parent --merges --format=%s origin/release/X.Y..origin/main`）と、コードオーナーのレビューが要るファイルを書きます。マージコミットで統合したあと、版上げは別のPRで行います（[候補を作る](#候補を作る)）。
+
+正式版の前の取り込みには、どのベータ版にも入っていない変更が含まれることがあります。そのPRは本文で分けて挙げ、公開の前に実機で確かめます（[公開の条件](#公開の条件)）。それより広く確かめる必要がある変更があれば、先にもう1つベータ版を出します。
+
+例外は次の2つです。使うときはPRにそのことと理由を書きます。
+
+1. **変更を先に`release/X.Y`へ入れる。** 準備中の版に要る変更に限ります。たとえば、その版の候補や前のベータ版を確かめていて見つかった問題の修正です。次に`main`を取り込むより前に、その変更を`main`にも入れます。入れないまま取り込むと、競合したり、その変更が消えたりすることがあります。入れ方は、`release/X.Y`をPRで`main`へマージするか、同じコミットを別のPRで`main`へ入れるかのどちらかです。
+2. **`main`から選んだ変更だけを取り込む。** その版で出してはいけない作業が`main`にあるときの方法です。`main`は取り込まず、その版に要る変更だけを`git cherry-pick -x`で`release/X.Y`へ入れます。公開済みの版へのパッチ（`X.Y.Z`）は、次のマイナー系統の正式版を公開するまで、いつもこの方法です。手順は[公開済みの版を急いで直す](#公開済みの版を急いで直す)にあります。
 
 ### 公開済みの版を急いで直す
 
@@ -590,7 +647,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 動く環境
 
 - Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#受け入れ試験と制限)）。
-- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。LinuxのVR UIと、ヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
+- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。Linuxでのヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
 - Linuxの配布物はx64向けです（[README](../readmes/README.ja.md)）。
 - 実行時に静的に入る依存のライセンスの確認と、ネイティブとRustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#受け入れ試験と制限)）。
 
@@ -872,6 +929,31 @@ done
 
 ベータ版を公開したときは、利用者向けのページは変えません。ページは正式版の範囲を示すためです。ベータ版を実機で確かめたときは、根拠の一覧の「実機の記録」にだけ足します（0.5.0-beta.5の記録と同じ扱いです）。
 
+## 公開したあとにREADMEを更新する
+
+README（[英語](../../README.md)と[日本語](../readmes/README.ja.md)）には最新の正式版のことだけを書きます（2026-12-22の決定）。ベータ版や`main`で変わったことは書きません。いまの正式版についての誤りはいつ直しても構いません。
+
+GitHubは`main`のREADMEをリポジトリの入口に表示します。正式版に合わせた変更は`main`へのPRで用意し、上の対応環境の表と同じように、版を公開したあとにマージします。2つの更新を1つのPRにまとめても構いません。パッチ版では、READMEに書いてあることが変わるときだけ更新します。
+
+1. 日英のREADMEをリリースノートとアプリに照らして確かめます。見るのは、最初の手順、機能、引用している設定の場所と画面の文言、利用上の制限、画像です。
+2. 前の版にしかない説明と、合わなくなった「（0.8.0のみ）」などの印を消します。
+3. `docs/readmes/images/`の画像のうち、古い画面が写っているものを日英とも撮り直します。
+4. マージしたあとにリポジトリの入口のページを開き、文章と画像を確かめます。
+
+### 0.10.0で直すREADMEの項目
+
+0.10.0を公開するまで、READMEには0.9.0のことを書いておきます。下の項目は0.10.0に合わせたREADMEのPRで直し、この一覧も同じPRで消します。2026-12-22の棚卸しでREADMEを0.10.0-beta.2と比べて見つけたものなので、公開する版でもう一度確かめます。
+
+| 番号 | READMEの場所 | 直すこと |
+|---|---|---|
+| R-1 | 「おしゃべりAI（0.8.0のみ）」 | 0.10.0でおしゃべりAIが戻るので「（0.8.0のみ）」を消します。設定のページは「設定」→「実験的機能」で「おしゃべりAI」をオンにするまで出ないので、その手順を足します。beta.2の既知の制限には、Windowsでは画面の共有を使えないとあります。 |
+| R-2 | 折りたたみの中の「Linux対応」 | 0.10.0のグローバルショートカットは、デスクトップのポータルを通してWaylandでも使えます。0.9.0と0.8.0についての2つの文を書き直します。 |
+| R-3 | 「使い始めるには」の手順3 | 新しくインストールすると、VRChatへの送信はオフで始まります。「設定」→「VRChat」→「VRChatにメッセージを送信する」をオンにする手順を足します。最初の手順も変わり、テンプレートからワークフローを作り、適用してから開始します。 |
+| R-4 | README全体 | メイン画面を開くと出るノードグラフのワークフローと、プラグインの説明を足します。READMEにはどちらも書いてありません。 |
+| R-5 | 先頭のデスクトップの画像（`translation-en.webp`、`translation-ja.webp`） | 「v0.7.0」と表示されたTauri版の画面が写っています。ほかの画面写真と一緒に0.10.0で撮り直します。隣の画像（`vr-io-flow-*.webp`）は0.8.0にしかないVRの画面なので、差し替えるか外します。 |
+
+「利用上の制限」には、Waylandネイティブのウィンドウをチャット読み取りで読む方法が「0.8.0に限り」と書いてあります。この機能はbeta.2には戻っていません。0.10.0にもなければ、この説明を消します。
+
 ## 公開したあと
 
 トランクベース開発では`release/X.Y`ブランチからリリースを出すため（ADR-020）、`main`から`develop`への戻しPRはありません。
@@ -886,7 +968,7 @@ done
 
 - 公開済みのリリースとタグは消したり動かしたりしません。
 - すでに問題のある版へ更新した利用者を自動で前の版へ戻す仕組み（自動ダウングレード）は作りません。`AppUpdater`の通常更新は現在より新しい版だけを候補にするため、配信先を前の版へ戻しても、すでに更新した環境では修正版（`X.Y.(Z+1)`）を待つ形になります。
-- 段階公開（割合配信）の仕組みは当面設けず、ベータ期間の変更凍結、公開前の実機とテレメトリの確認、およびこの配信停止と修正版の出し直し（ロールフォワード）で運用します。
+- 段階公開（割合配信）の仕組みは当面設けず、ベータ版での確認、公開前の実機とテレメトリの確認、およびこの配信停止と修正版の出し直し（ロールフォワード）で運用します。
 
 配信の停止は次の順で進めます。
 
@@ -924,7 +1006,7 @@ done
 
 4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されているかに応じて修正版を出します。
    - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。対応するCPUI用の項目がない場合は、CPUI版の利用者が手動で更新します（3）。
-   - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正をcherry-pickして次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
+   - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正を取り込んで（[mainをリリースブランチへ取り込む](#mainをリリースブランチへ取り込む)）次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
 
 ## WindowsのWebView2とインストール時の通信
 

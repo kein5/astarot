@@ -71,7 +71,7 @@ pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 17] = [
 ];
 
 /// Notifications that are never written to the log.
-pub const UNLOGGED_ENDPOINTS: [&str; 4] = ["/run/vr_panel_pointer", "/run/realtime_caption", "/run/word_filter", "/run/io_trace"];
+pub const UNLOGGED_ENDPOINTS: [&str; 3] = ["/run/realtime_caption", "/run/word_filter", "/run/io_trace"];
 
 /// States the UI asks for every 0.5 to 2 s (the flow panel's route map and GPU memory only
 /// while it is shown).

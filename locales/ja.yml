@@ -212,7 +212,6 @@ common_error:
         avatar_overlay_close_failed: "AIの姿のウィンドウを閉じられませんでした。ASTAROTを再起動すると消えます。"
         avatar_overlay_no_monitor: "AIの姿を表示する画面が見つかりません。ディスプレイがつながっているか確かめてください。"
         avatar_overlay_unsupported: "このデスクトップではAIの姿を表示できません。"
-        vr_panel_open_failed: "VRパネルのウィンドウを開けませんでした。設定でVRパネルをいったんオフにしてからオンにしてください。"
     request_404: "この操作は利用できません。ASTAROTを再起動してもう一度お試しください。"
     request_423: "別の処理が続いているため、操作できませんでした。処理が終わってからもう一度お試しください。"
     request_send_failed: "要求を送信できませんでした。表示されている値を確認してもう一度お試しください。繰り返し起きる場合はASTAROTを再起動してください。"
@@ -267,8 +266,7 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "おしゃべりAIの設定の値を受け付けませんでした。接続先のアドレスは、お使いのPCかLANの中のws://かwss://のアドレスにしてください。"
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "選択した音声認識エンジンを起動できませんでした。エンジンの設定を確認してから、文字起こしをもう一度オンにしてください。"
-    OVERLAY_RUNTIME_FAILED: "VRオーバーレイの描画または画面の取り込みに失敗したため、表示を止めました。SteamVRとVR画面の状態を確かめてから、もう一度オンにしてください。"
-    OVERLAY_VR_PANEL_UNSUPPORTED: "この環境ではVR UIを使えません。字幕オーバーレイには影響しません。"
+    OVERLAY_RUNTIME_FAILED: "VRオーバーレイの描画に失敗したため、表示を止めました。SteamVRの状態を確かめてから、もう一度オンにしてください。"
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "SteamVRと一緒に起動するかどうかは、SteamVRが動いている間だけ変えられます。"
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVRが変更を受け付けませんでした。スイッチはSteamVRのいまの設定を表示しています。"
     OVERLAY_FONT_NOT_FOUND: "その書体はお使いのPCに入っていません。字幕は前の書体のままです。"
@@ -811,45 +809,9 @@ config_page:
                 label: "Accent"
                 desc: "主なボタン、使用中の項目、オンの状態、キーボードのフォーカスの色合いです。明るさはテーマが決めます。"
             accent_near_states: "このAccentは警告やエラーの色に近いため、オンの状態と見分けにくくなります。"
-        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
-        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        # The system tray, where the app lives in every run (#355).
         tray_section_label: "システムトレイ"
         tray_section_desc: "ASTAROTはトレイに常駐します。メイン画面を開かずにトレイで始まり、メイン画面を閉じてもトレイに残ります。コントロールパネルとメイン画面は、トレイのアイコンから開けます。"
-        hexagram_section_label: "六芒星のオーバーレイ"
-        tray_companion_hexagram:
-            label: "六芒星を画面の端に出す"
-            desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。三角形を押すとその機能が切り替わり、載せると名前が出ます。ホイールか、外側の輪の両端の矢印で回します。中心を押すとコントロールパネルが開きます。"
-            unsupported: "このデスクトップ（ネイティブのWaylandのセッション）では、ASTAROTが画面の端のマウスを見られないので、六芒星は出てきません。X11かXWaylandが必要です。トレイのアイコンとコントロールパネルはいつもどおり使えます。"
-        tray_companion_edge:
-            label: "六芒星を隠す画面の端"
-            desc: "マウスをこの端の、六芒星を置いた場所に近づけると出てきます。"
-            right: "右"
-            left: "左"
-            top: "上"
-            bottom: "下"
-        tray_companion_monitor:
-            label: "六芒星を出すモニター"
-            desc: "モニターが複数あるときに選びます。選んだモニターを外している間は、メインのモニターに出します。"
-            primary: "メインのモニター（既定）"
-            display: "ディスプレイ {{number}}（{{width}}×{{height}}）"
-            is_primary: "（メイン）"
-            missing: "接続されていないモニター（前に選んだもの）"
-            unknown: "前に選んだモニター（一覧を読み取れません）"
-        # Where along its edge the hexagram is (#1502): named from the top of a side edge, or from
-        # the left of a top or bottom edge.
-        tray_companion_position:
-            label: "端に沿った位置"
-            desc: "ゲームのボタンやウィンドウの端と重ならない場所に動かします。"
-            start_side: "上寄り"
-            end_side: "下寄り"
-            start_along: "左寄り"
-            end_along: "右寄り"
-            center: "真ん中（既定）"
-        # Shows where the hexagram is: it comes out there for 2 seconds (#1502).
-        tray_companion_peek:
-            label: "六芒星の場所"
-            desc: "置いた場所に六芒星を2秒間出します。"
-            action: "位置を確かめる"
 
     translation:
         setup_title: "モデルと処理デバイス"
@@ -1211,14 +1173,6 @@ config_page:
         desktop_overlay_opacity:
             label: "字幕の背景の濃さ"
             desc: "0%にすると背景の板が消えて、縁取りのある文字だけになります。"
-        # The VR UI (#1077, decision 9 (a)): on this page again, out of the experimental features.
-        section_label_vr_panel: "VR UI（VRの中の操作パネル）"
-        vr_panel:
-            label: "VR UIを表示する"
-            desc: "VRの中に手首のランチャーとウィンドウを出します。機能と経路の切り替えや、ログ・言語・設定の操作をVRの中でできます。字幕のオーバーレイとは別に使えます。"
-            reset_launcher:
-                label: "ランチャーの位置と大きさを初期に戻す"
-                desc: "VRの中でランチャーが見つからなくなったときに使います。左手の手首に初期の位置と大きさで戻ります。"
         voice_typing_mode:
             label: "音声タイピングモード"
             desc: "文字起こしされたテキストをアクティブな入力欄へと自動的に貼り付けます。\n※クリップボードを使います。LinuxではX11／XWaylandのウィンドウ（Protonで動くVRChatなど）に貼り付けます。入力デバイスの操作を許可するか、デスクトップが最初に確認することがあります。"
@@ -1455,9 +1409,9 @@ config_page:
             desc: "定型文を送るホットキーは、その文のそばで設定します。"
             action: "ホットキーを設定"
 
-    # 定型文（#445）: 8つの枠。それぞれをホットキーか六芒星のオーバーレイのパネルから送る。
+    # 定型文（#445）: 8つの枠。それぞれをホットキーかコントロールパネルから送る。
     saved_phrases:
-        lead: "登録した文を、ホットキーか六芒星のオーバーレイのパネルから、入力して送るときと同じように送ります。"
+        lead: "登録した文を、ホットキーかコントロールパネルから、入力して送るときと同じように送ります。"
         lead_details: "翻訳、チャットボックスへの送信、読み上げは、メイン画面から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、読み上げの代わりにその音を、声質変換（RVC）を通さずにそのまま流します。読み上げと同じく、テキスト読み上げがオンの間だけ流します。文がなくファイルだけの定型文は、音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します。テキスト読み上げがボイスチェンジャーを通す設定なら、変換した声を残します。録る間は何も流しません。"
         section_label: "文とホットキー"
         # 枠の2つの行は番号で呼び、欄ごとに違う名前にする。
@@ -1594,7 +1548,6 @@ config_page:
                     characters: "名前に使えるのは、英字、数字、_、-、.、/だけです。"
                     slash: "名前の最初と最後に/は使えません。/を2つ続けることもできません。"
                     taken: "この名前はほかの値が使っています。値ごとに別の名前にしてください。"
-            # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -1740,207 +1693,12 @@ config_page:
     notifications:
         opened_folder: "フォルダを開きました。"
 
+# The desktop's pages use these. The group keeps the name of the VR UI they were first written for.
 vr_panel:
-    window_log: "ログ"
-    window_language: "言語"
-    window_settings: "VR設定"
-    # #1314 (V-4): the launcher's button that lists the language, inputs and outputs, and VR settings windows.
-    window_more: "ほかのウィンドウ"
-    recall_log: "呼び戻す"
-    anchor_playspace: "空間"
-    anchor_left_hand: "左手"
-    anchor_right_hand: "右手"
-    anchor_head: "頭"
-    lock: "ロック"
-    locked: "ロック中"
-    launcher: "ランチャー"
-    launcher_hand: "ランチャーを付ける手"
-    launcher_auto_hide: "手首を見たときだけ表示"
-    tooltip_enabled: "操作の吹き出し"
-    tooltip_enabled_desc: "ボタンを指したときに操作名と状態を表示します"
-    locked_by_config_page: "設定を閉じると操作できます"
-    # 前提が足りない機能のボタン。吹き出しは2行に収める (高さ104pxを超えると出せない)
-    switch_blocked:
-        state: "未準備"
-        translation_model: "翻訳モデルが未取得です。PCの設定「翻訳」で取得してください。"
-        translation_unavailable: "この翻訳モデルはまだ取得できません。ほかの翻訳エンジンを選んでください。"
-        translation_downloading: "翻訳モデルを取得中です。終わるとオンにできます。"
-        # #1314 (V-5): the desktop's switch opens the first-run setup, which prepares the models (#1225).
-        asr_engine: "PCの設定「音声認識（ASR）」でエンジンを選んでください。"
-        asr_models: "PCのメイン画面でこのスイッチを押すと、モデルを準備できます。"
-        ocr_models: "モデルが未取得です。PCの設定「チャット読み取り（OCR）」で取得してください。"
-        ocr_language: "この言語は未対応です。PCの設定「チャット読み取り（OCR）」で変えてください。"
-        # #1314 (V-4): the launcher's text to speech switch; tts_output_device (M-2) when its output
-        # device is the first thing missing.
-        tts_source: "読み上げる内容を、PCの設定「テキスト読み上げ（TTS）」で選んでください。"
-        tts_output_device: "出力デバイスを、PCの設定「テキスト読み上げ（TTS）」で選んでください。"
-        tts_model: "読み上げのモデルを、PCの設定「テキスト読み上げ（TTS）」で取得してください。"
-        # #1971: safe mode keeps the switch off; state_budget is its state in place of state.
-        state_budget: "メモリ不足のおそれ"
-        resource_budget: "メモリ不足を防ぐため止めています。PCの設定「高度な設定」で安全モードを切れます。"
-    # #1314 (V-1): the microphone button's tooltip while its open waits (#1300). A tooltip taller than
-    # 104 px is never shown in VR, so each of these fits two lines (VrTooltipText.test.ts).
-    mic_wait:
-        windows: "マイクの許可を待っています。デスクトップで許可してください。"
-        linux: "マイクが開くのを待っています。接続とほかのアプリを確かめてください。"
-    log_opacity: "ログの不透明度"
     mic_threshold: "マイクの感度"
     speaker_threshold: "スピーカーの感度"
-    automatic: "自動"
-    # #1371: VR設定の窓で、設定がメインのウィンドウのページになるとき (ブラウザー) だけ出す。ページは翻訳と文字起こしを止める。
-    # アプリの設定のウィンドウは何も止めないので (#1236)、アプリでは出さない
-    paused_while_settings: "設定中は翻訳と文字起こしを止めています。設定を閉じると再開します。"
-    overlay_small_log: "字幕（一行）"
-    overlay_large_log: "字幕（複数行）"
-    # #1077: 経路のウィンドウ。経路は入力の見出しの下に出力の行として並び、出力の前の小さなスイッチが翻訳
-    routes:
-        window: "経路"
-        stop_all: "全部止める"
-        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
-        # (#554), which only choose what is shown.
-        presets: "経路をまとめて切り替え"
-        preset_names:
-            translation: "翻訳の経路"
-            nonverbal: "無言の経路"
-            voice_changer: "ボイチェンの経路"
-            accessibility: "字幕の経路"
-        send: "送る"
-        receive: "受け取る"
-        pair_name: "{{side}}言語は{{from}}から{{to}}。押すと言語を変えます"
-        inputs:
-            voice: "自分の声"
-            chat: "自分のチャット"
-            others_voice: "周りの声"
-            others_chat: "周りのチャットボックス"
-        steps:
-            voice: "音声認識"
-            others_voice: "音声認識"
-            others_chat: "画像認識"
-        outputs:
-            rvc: "RVC"
-            chatbox: "チャット表示"
-            tts: "読み上げ"
-            caption: "字幕"
-        path: "{{input}} → {{output}}"
-        path_recognized: "{{input}} → {{step}} → {{output}}"
-        translate_name: "{{route}}の翻訳"
-        # 周りの声とチャットボックスの読み上げ。コアがまだ読み上げない
-        unavailable: "未対応"
-        # The output volumes of text to speech and the voice changer (#1837): small, medium, large.
-        volume:
-            title: "音量"
-            name: "{{output}}の音量"
-            outputs:
-                tts: "読み上げ"
-                rvc: "RVC"
-            levels:
-                small: "小"
-                medium: "中"
-                large: "大"
-    tooltip:
-        translate: "翻訳"
-        microphone: "マイク入力"
-        listen: "聞き取り"
-        chat_detect: "チャット読み取り（OCR）"
-        # #1314 (V-4): the text to speech switch and the stop.
-        tts: "テキスト読み上げ（TTS）"
-        stop_group: "停止"
-        stop_idle: "止めるものなし"
-        stop_help: "押すと読み上げと待ち行列を止めます"
-        stop_idle_help: "読み上げている間に押せます"
-        functions_group: "機能のオン／オフ"
-        windows_group: "ウィンドウ"
-        controls_group: "ログの操作"
-        # #1314 (V-3): a switch's state in the tooltip, in the UI's words.
-        state_on: "オン"
-        state_off: "オフ"
-        config_open: "設定中"
-        busy_help: "反映が終わるまでお待ちください"
-        enable: "押すとオンにします"
-        disable: "押すとオフにします"
-        open: "表示中"
-        hidden: "非表示"
-        lost: "視界の外"
-        holding: "長押し中"
-        holding_help: "そのまま押し続けると呼び戻します"
-        click_recall: "押すと呼び戻します"
-        log_open_help: "押すと開きます · 長押しで呼び戻す"
-        log_close_help: "押すと閉じます · 長押しで呼び戻す"
-        close_view: "押すと閉じます"
-        open_view: "押すと開きます"
-        anchor: "固定先"
-        position: "位置操作"
-        current: "現在"
-        choose_anchor: "押すと固定先を変更します"
-        recall_help: "呼び戻し後は空間に固定されます"
-        unlocked: "移動可能"
-        lock_help: "押すとロックします（掴んで動かせなくなります）"
-        unlock_help: "押すとロックを解除します"
-        font: "文字サイズ"
-        smaller: "文字を小さく"
-        larger: "文字を大きく"
-        font_limit: "変更できる範囲は14〜28です"
-        font_current: "現在: {{size}}（原文）"
-        font_help: "訳文の大きさも合わせて変わります"
-        opacity_help: "背景だけが変わります。押すごとに100 → 80 → 60 → 40 → 100%"
-    settings:
-        processing: "処理設定"
-        changing: "変更を反映中…"
-        changing_short: "反映中…"
-        auto_device: "自動選択がオンです。オフにすると変更できます。"
-        fonts_unavailable: "フォント一覧を取得できません。PCの設定を確認してください。"
-        devices_unavailable: "利用できる処理デバイスがありません。PCの設定を確認してください。"
-        types_unavailable: "利用できる処理タイプがありません。デバイスを確認してください。"
-        prepare_model: "モデル未準備。PCの設定でダウンロードしてください。"
-        unavailable: "利用できません。PCの設定を確認してください。"
-        speaker_values: "録音の上限 {{record}}秒 · 区切り {{phrase}}秒 · 待機 {{max}}件"
-        ui_log: "VR UIのログウィンドウ"
-        subtitle_overlay: "字幕オーバーレイ（一行・複数行）"
-        decrease: "{{label}}を減らす"
-        increase: "{{label}}を増やす"
-        volume_check: "音量を確認"
-        collapse: "閉じる"
-        expand: "開く"
-        # #1397: この窓を閉じるだけ。アプリでは何も止めていない (#1236)。ブラウザーで設定のページが機能を再開するのは
-        # ページも閉じたときだけで、それは上の帯が伝える
-        close: "設定を閉じる"
     language:
         preset_number: "プリセット{{n}}"
-        swap: "入れ替え"
-        swap_name: "あなたの言語と相手の1番を入れ替える"
-        required: "必須"
-        min_reason: "相手の言語は最低1つ必要です"
-        remove: "相手の{{n}}番、{{language}}（{{country}}）を外す"
-        change_target: "相手の{{n}}番を変更"
-        add: "言語を追加"
-        add_title: "相手の言語を追加"
-        edit_your: "あなたの言語を変更"
-        all_languages: "すべての言語から選ぶ"
-        jump_navigation: "言語名の頭文字で移動"
-        jump_to: "{{group}}の先頭へ移動"
-        jump_other: "その他"
-        saved: "保存済み候補"
-        letters_title: "言語の頭文字を選ぶ"
-        letter_title: "{{letter}}の言語"
-        selected: "選択中"
-        selected_slots: "相手{{n}}番"
-        available: "利用できるエンジン"
-        unavailable: "利用できないエンジン"
-        unavailable_hint: "この言語や現在の設定では利用できません。必要な設定をPC側で確認できます。"
-        same_reason: "あなたと相手に同じ言語があるため、{{engine}}のみ利用できます。国が違う場合も同じです。"
-        full: "3 / 3選択中"
-        success: "変更を反映しました"
-        external: "プリセット{{n}}に切替"
-        sync: "言語の設定を同期しています…"
-        error: "反映できませんでした。もう一度選んでください。"
-        same_short: "同じ言語"
-        duplicate: "重複あり"
-        selected_count: "相手の言語は{{n}} / 3枠選択中です"
-        unconfirmed: "応答を確認できません。設定の同期を待っています。"
-        settings_updated: "言語設定が変更されたため、主画面に戻りました。"
-        pc_retry: "変更を受け付けられませんでした。現在の言語設定を確認し、もう一度選んでください。"
-        sync_error: "設定を同期できません。再取得してから変更してください。"
-        retry_sync: "言語設定を再取得"
 
 realtime:
   title: "リアルタイム字幕"
@@ -3533,8 +3291,6 @@ io_flow:
     edge_on: "オン"
     edge_off: "オフ"
     with_translation: "訳文も表示"
-    running_plan: "{{name}}　{{count}}件が動作中"
-    processing_chat: "手入力のチャットを処理中"
     file_options: "ファイルにも保存"
     file_mic: "マイク"
     file_chat: "手入力"
@@ -3554,12 +3310,10 @@ io_flow:
     file_start: "選んだ出力の保存を開始"
     file_stop: "保存を停止"
     file_incomplete: "保存に関する警告があります。「入力と出力」を確認してください。"
-    file_partial: "保存中　「入力と出力」で警告を確認してください"
     file_finishing: "{{n}}回目の保存処理中です。保存先を取り外さないでください。"
     file_finished: "{{n}}回目の保存が終わりました。"
     file_live: "保存中"
     file_error: "保存を開始できません。フォルダーと適用中のワークフローを確認してください。"
-    file_gap_and_location: "デスクトップで保存の警告と保存先を確認してください。"
     language_preset: "言語プリセット"
     edit_in_graph: "ワークフローの作成と編集は経路グラフで行います。"
     open_in_graph: "グラフで開く"
@@ -3739,10 +3493,9 @@ io_flow:
         off: "送らない"
         superseded: "新しい発言に置き換え"
         failed: "失敗"
-    vr_window: "入力と出力"
     settings:
         desktop: "入力と出力をデスクトップに表示"
-        desktop_description: "直近の入力が届いた先と、かかった時間を字幕の窓に表示します。VRではVRパネルの「入力と出力」から見られます。"
+        desktop_description: "直近の入力が届いた先と、かかった時間を字幕の窓に表示します。"
         count: "デスクトップに表示する入力の数"
         count_value: "{{count}} 件"
 virtual_mic:
@@ -3951,22 +3704,9 @@ companion:
     state_idle: "すべてオフ"
     "on": "オン"
     "off": "オフ"
-    # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
+    # A switch whose main switch is greyed out: pressing it shows why in the main window.
     unavailable: "未準備"
-    # A hexagram label of such a switch (#1500): pressing it brings ASTAROT forward, which says why.
-    unavailable_press: "準備が必要です。押すとASTAROTが開きます。"
-    # A hexagram label pressed, until the main window answers (#536).
-    switching: "切り替え中…"
-    # A hexagram label whose request could not be sent to the main window (#536).
-    failed: "切り替えられませんでした"
-    # The hexagram's name while switches turned away beyond the edge are on (#1502).
-    hidden_on: "ASTAROT。向こう側でオン: {{names}}"
     list_separator: "、"
-    # An end of the hexagram's ring, which turns it a point towards the next switch (#1502).
-    turn_to: "{{name}}へ回す"
-    turn_to_on: "{{name}}へ回す（オン）"
-    # Said for a moment the first time the hexagram ever comes out (#536).
-    wheel_hint: "ホイールで回すと、ほかの3つが出ます"
     open_main: "ASTAROTを開く"
     # The settings window (#1236).
     open_settings: "設定を開く"
@@ -3974,7 +3714,6 @@ companion:
     close: "パネルを閉じる"
     # トレイのメニューの「終了」と同じく、アプリを終える（#1538）。
     quit: "ASTAROTを終了"
-    handle: "コントロールパネルを開く"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
     saved_phrase_send: "定型文{{number}}を送る: {{text}}"
@@ -3988,11 +3727,6 @@ companion:
     menu_main: "ASTAROTを開く"
     menu_settings: "設定を開く"
     menu_quit: "終了"
-    # The same words as the setting on the Appearance page.
-    menu_monitor: "六芒星を出すモニター"
-    menu_monitor_primary: "メインのモニター"
-    menu_monitor_display: "ディスプレイ"
-    menu_monitor_missing: "接続されていないモニター"
     # 開いているおしゃべりAIの対話を終えるトレイメニューの項目。対話が開いている間だけある（#1501）。
     menu_talk_ai_stop: "おしゃべりAIを終える"
     # The tray menu's item while a proxy conversation is on (#1565).
@@ -4017,9 +3751,6 @@ companion:
             yielded: "控えています"
             muted: "ミュート中"
             rate_limited: "上限で休み中"
-    common:
-        title: "共通の設定"
-        edge: "隠す端"
 
 # Talk AI (#388, ADR-018): its settings page, there only while the experimental feature is on, and
 # the band above the pages while it sends. Kept outside config_page, so the settings search does not
@@ -4551,15 +4282,14 @@ talk_ai:
     errors_local:
         talk_unreachable: "vLLM-Omniのサーバーが起動しているか確かめてください。アドレスから応答がありませんでした。そのうえで、サーバーのアドレスを確かめてください。"
 
-# ASTAROTがPCをどれだけ使っているか（#1924）。メインウィンドウの左の列の下の表示とその内訳、VRパネルの
-# ウィンドウ、六芒星の共通の設定で使う。上限は、メモリの大きさからVRChatとほかのアプリに残す分（変えなければ
-# 4 GB）を引いた量で、安全モードの上限と同じもの。
+# ASTAROTがPCをどれだけ使っているか（#1924）。メインウィンドウの左の列の下の表示とその内訳で
+# 使う。上限は、メモリの大きさからVRChatとほかのアプリに残す分（変えなければ4 GB）を引いた量で、
+# 安全モードの上限と同じもの。
 resource_usage:
     title: "ASTAROTの使用量"
     # 表示のツールチップ。押すと何が起きるか。
     open: "ASTAROTの使用量の内訳を見る"
-    vr_window: "PCの使用量"
-    # 表示と六芒星で、数字に付ける短い名前。
+    # 表示で、数字に付ける短い名前。
     short:
         vram: "VRAM"
         ram: "RAM"
@@ -4618,7 +4348,7 @@ resource_forecast:
         heavy: "重い"
     with_chat_reading: "チャット読み取りと同時に使うと、CPUの負荷が2つを足した分より大きくなることがあります（計測では最大85%増）。"
 
-# CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
+# CPUIのアプリの画面（native/ui）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
     safeguard:
@@ -4745,7 +4475,7 @@ cpui:
             ready: "準備できています。コントロールパネルで「チャット読み取り（OCR）」をオンにしてください。"
             capture_unavailable: "このセッションではウィンドウを取り込めません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
             shared_window_ended: "共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。この画面からはまだウィンドウを共有できません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
-        # CPUI版の定型文・実験的機能の説明（六芒星オーバーレイやメイン画面はない）。
+        # CPUI版の定型文・実験的機能の説明（メイン画面はない）。
         saved_phrases:
             lead: "登録した文を、ホットキーかコントロールパネルから、入力した文と同じように送ります。"
             lead_details: "翻訳、チャットボックスへの送信、読み上げは、コントロールパネルや入力の小窓から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、テキスト読み上げがオンの間、読み上げの代わりにその音を声質変換（RVC）を通さず流します。文がなくファイルだけの定型文は音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します（ボイスチェンジャーを通す設定なら変換した声を残します）。録る間は音を流しません。"
@@ -5085,30 +4815,6 @@ cpui:
         mic_start_failed: "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
         mic_stop_unconfirmed: "マイク認識の停止を確認できませんでした"
         mute_sync_disabled: "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
-    # VRパネルの経路のウィンドウ（native/ui-vr/src/routes.rs）。
-    vr_routes:
-        title: "経路（VR パネル）"
-        running: "動作中"
-        all_off: "すべてオフ"
-        stop_all: "すべて停止"
-        preset_conversation: "会話"
-        preset_captions_only: "字幕のみ"
-        preset_speech_only: "読み上げのみ"
-        preset_voice_changer: "声質変換"
-        locked: "デスクトップ側の設定画面が開いているため切替ロック中（「すべて停止」のみ有効）"
-        send: "送信（自分の声）"
-        send_chatbox: "チャットボックスへ送信"
-        send_translate: "送信前に翻訳"
-        send_tts: "読み上げ（TTS）"
-        send_rvc: "声質変換（RVC）"
-        receive: "受信（相手の声）"
-        receive_caption: "字幕を表示"
-        receive_translate: "受信を翻訳"
-        volumes: "TTS 音量: {{tts}}% / RVC 音量: {{rvc}}%"
-        summary: "CPUI Offscreen → PanelSurface | 停止回数: {{stops}} | TTS: {{tts}} / RVC: {{rvc}}"
-        # summary の {{tts}} と {{rvc}}。
-        state_on: "ON"
-        state_off: "OFF"
     # リソースと安全モードの予算グラフページ（native/ui/src/resources_page.rs）。
     resources:
         section_safe_mode: "安全モードと予算"

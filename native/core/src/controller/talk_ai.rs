@@ -21,13 +21,11 @@ mod proxy_engine;
 mod screen;
 mod review;
 pub use review::{Candidate, OscTarget, ReviewView};
+pub use crate::config::talk_ai::{ProxyOptions, valid_avatar_model};
 #[cfg(target_os = "linux")]
 pub use astarot_ocr_runtime::capture::portal::SharedWindowCapture;
 pub use astarot_ocr_runtime::image::BgrImage;
-pub use proxy::ProxyOptions;
 pub(crate) use proxy::{OPENAI_BASE as PROXY_OPENAI_BASE, ProxySlot};
-pub(crate) use proxy::{options as proxy_options, options_default as proxy_options_default};
-pub(crate) use proxy::{valid_local_url as valid_proxy_local_url, valid_model as valid_proxy_model, valid_names as valid_proxy_names, valid_note as valid_proxy_note};
 pub use screen::{Reader as ScreenReader, ScreenFactory, open_native_screen};
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -61,69 +59,6 @@ const GEMINI: Provider = Provider {
     id: "gemini",
     name: "Gemini Live",
 };
-
-/// A model name as Gemini Live takes it (`models/` and a name of letters, digits and `.-_`), or
-/// empty for none yet (#1504). It is the user's: the app ships no default (PR #1504, Decisions
-/// needed 1).
-pub(crate) fn valid_model(model: &str) -> bool {
-    let name = model.strip_prefix("models/").unwrap_or(model);
-    model.is_empty()
-        || (name.len() <= 128
-            && !name.is_empty()
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
-}
-
-/// A voice by the service's name for it, or empty for the service's own (#1504).
-pub(crate) fn valid_voice(voice: &str) -> bool {
-    voice.len() <= 64 && voice.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-}
-
-/// Short instructions for the AI, on a few lines (#1504).
-pub(crate) const INSTRUCTIONS_MAX_CHARS: usize = 1000;
-pub(crate) fn valid_instructions(text: &str) -> bool {
-    text.chars().count() <= INSTRUCTIONS_MAX_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
-}
-
-/// The longest path of the avatar's VRM file, in characters.
-pub(crate) const AVATAR_MODEL_MAX_CHARS: usize = 1024;
-/// The avatar's VRM file (#977): empty for none, or a path on the user's PC that ends in `.vrm`, on
-/// one line. The file is read only by the avatar's window, when it opens; whether it exists then is
-/// not checked here.
-pub fn valid_avatar_model(path: &str) -> bool {
-    if path.is_empty() {
-        return true;
-    }
-    let network = matches!(path.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]);
-    !network
-        && !path.contains("://")
-        && path.chars().count() <= AVATAR_MODEL_MAX_CHARS
-        && !path.chars().any(char::is_control)
-        && path.trim() == path
-        && path.len() > 4
-        && path.get(path.len() - 4..).is_some_and(|end| end.eq_ignore_ascii_case(".vrm"))
-}
-
-/// Validate a local endpoint without resolving names. The web transport repeats the LAN check
-/// at connection time for plaintext connections.
-pub(crate) fn valid_local_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let requires_ip = scheme == "wss";
-    let scheme = match scheme {
-        "ws" => "http",
-        "wss" => "https",
-        _ => return false,
-    };
-    let http = format!("{scheme}://{rest}");
-    if rest.contains(['?', '#']) || crate::net_policy::validate_api_url(&http, false).is_err() {
-        return false;
-    }
-    astarot_translation::http::Url::parse(&http).is_ok_and(|url| {
-        crate::net_policy::is_local_host(&url.host)
-            && (!requires_ip || url.host.parse::<std::net::IpAddr>().is_ok())
-    })
-}
 
 #[derive(Default)]
 pub(super) struct Session {

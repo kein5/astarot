@@ -7,8 +7,7 @@
 //!
 //! The other values were read by the Tauri shell of 0.8.x (`src-tauri/src/` in v0.8.0), and nothing
 //! in the app asks for them: where the settings window went, the theme a window painted first
-//! (`startup_theme.rs`), whether the tray companion's hexagram was there from the start
-//! (`companion.rs`), and the typed slices its windows showed until a run of the core gave them
+//! (`startup_theme.rs`), and the typed slices its windows showed until a run of the core gave them
 //! (`ui_state.rs`, #1352).
 //!
 //! [`Config`](super::Config) is not used here: it reads the key store, takes the file's lock,
@@ -18,20 +17,12 @@
 //! stops the app from starting. Each value keeps the rule its reader has always had; the checks
 //! of [`schema`](super::schema) run once the core opens the settings.
 
-use crate::ui_snapshot::Slices;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
 /// The settings file, in the settings folder.
 pub const FILE: &str = "config.json";
-
-/// The tray companion's hexagram (#355; [`schema`](super::schema)).
-pub const HEXAGRAM_SETTING: &str = "TRAY_COMPANION_HEXAGRAM";
-/// Where a file saved while the tray companion was experimental keeps the hexagram: its id in
-/// `EXPERIMENTAL_FEATURES`. The core carries it over to [`HEXAGRAM_SETTING`] when it loads the
-/// file; until it saves the file again, the launch reads it here.
-pub const RETIRED_TRAY_COMPANION_FEATURE: &str = "tray_companion";
 
 /// A window that keeps a place of its own in `config.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +78,11 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 impl Theme {
+    /// The theme a saved `THEME` holds, when it is one [`Theme::is_valid`] allows.
+    pub(crate) fn saved(value: &Value) -> Option<Theme> {
+        Theme::deserialize(value).ok().filter(Theme::is_valid)
+    }
+
     /// A preset's name of up to 64 letters, digits, `_` and `-`, and two `#rrggbb` colours. Its
     /// JSON is then a plain JavaScript literal, which a page's start-up script may carry.
     pub fn is_valid(&self) -> bool {
@@ -101,8 +97,9 @@ impl Theme {
 /// What `config.json` held of the pre-start settings when it was read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BootstrapConfig {
-    /// The windows' typed slices, as the core's snapshot gives them, not ready.
-    ui: Slices,
+    main_window: Option<WindowGeometry>,
+    settings_window: Option<WindowGeometry>,
+    theme: Option<Theme>,
     translation_compute_device: Option<String>,
 }
 
@@ -117,16 +114,11 @@ impl BootstrapConfig {
     /// file gives.
     pub fn parse(text: &str) -> Self {
         let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(text) else { return Self::default() };
-        let mut ui = Slices::saved(&saved);
-        ui.companion.hexagram = match saved.get(HEXAGRAM_SETTING) {
-            Some(setting) => setting.as_bool() == Some(true),
-            None => {
-                saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(RETIRED_TRAY_COMPANION_FEATURE)).and_then(Value::as_bool)
-                    == Some(true)
-            }
-        };
+        let place = |window: SavedWindow| saved.get(window.key()).and_then(geometry);
         Self {
-            ui,
+            main_window: place(SavedWindow::Main),
+            settings_window: place(SavedWindow::Settings),
+            theme: saved.get("THEME").and_then(Theme::saved),
             translation_compute_device: saved
                 .get("SELECTED_TRANSLATION_COMPUTE_DEVICE")
                 .and_then(|device| device.get("device"))
@@ -140,19 +132,15 @@ impl BootstrapConfig {
     /// string of one), and for a size that is not above zero, as the core's own check keeps the
     /// value it had.
     pub fn window_geometry(&self, window: SavedWindow) -> Option<WindowGeometry> {
-        self.ui.windows.of(window)
+        match window {
+            SavedWindow::Main => self.main_window,
+            SavedWindow::Settings => self.settings_window,
+        }
     }
 
     /// The saved theme, when it is one [`Theme::is_valid`] allows.
     pub fn theme(&self) -> Option<&Theme> {
-        self.ui.appearance.theme.as_ref()
-    }
-
-    /// Whether the tray companion's hexagram was on when the settings were last saved. Only a
-    /// saved `true` counts, so a missing or broken file starts without it. A file with the setting
-    /// goes by it; one saved while the tray companion was experimental goes by that feature's value.
-    pub fn hexagram(&self) -> bool {
-        self.ui.companion.hexagram
+        self.theme.as_ref()
     }
 
     /// The device the saved settings run the local translation on (`cpu`, `cuda`, `directml`),
@@ -210,7 +198,6 @@ mod tests {
         assert_eq!(first.window_geometry(SavedWindow::Main), None);
         assert_eq!(first.window_geometry(SavedWindow::Settings), None);
         assert_eq!(first.theme(), None);
-        assert!(!first.hexagram());
         assert_eq!(first.translation_compute_device(), None);
     }
 
@@ -247,13 +234,11 @@ mod tests {
             devices: None,
             websocket_token: Some("token".into()),
         };
-        let defaults = schema::defaults(&env);
+        let defaults = schema::defaults(&env, &[]);
         for window in [SavedWindow::Main, SavedWindow::Settings] {
             let default = BootstrapConfig::parse(&json!({ window.key(): defaults[window.key()] }).to_string());
             assert_eq!(default.window_geometry(window), Some(BUILT_IN_GEOMETRY), "{window:?}");
         }
-        assert_eq!(defaults[HEXAGRAM_SETTING], json!(false));
-        assert!(!schema::EXPERIMENTAL_FEATURE_IDS.contains(&RETIRED_TRAY_COMPANION_FEATURE));
     }
 
     #[test]
@@ -279,41 +264,6 @@ mod tests {
         assert!(!theme_of(&long, "#000000", "#ffffff").is_valid());
         assert!(theme_of(&long[..64], "#000000", "#ffffff").is_valid());
         assert!(theme_of("Dark-2_x", "#000000", "#ffffff").is_valid());
-    }
-
-    #[test]
-    fn only_a_saved_true_turns_the_hexagram_on() {
-        let on = |text: &str| BootstrapConfig::parse(text).hexagram();
-        assert!(on(r#"{"TRAY_COMPANION_HEXAGRAM": true}"#));
-        for text in [
-            r#"{"TRAY_COMPANION_HEXAGRAM": false}"#,
-            r#"{"TRAY_COMPANION_HEXAGRAM": "true"}"#,
-            r#"{"TRAY_COMPANION_HEXAGRAM": null}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {"other": true}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": ["tray_companion"]}"#,
-            r#"{"tray_companion": true}"#,
-            r#"{}"#,
-            "not json",
-            "",
-        ] {
-            assert!(!on(text), "{text}");
-        }
-    }
-
-    /// #355: the first launch after the update reads a file saved while the tray companion was
-    /// experimental. Whoever had it on gets the hexagram; the setting, once saved, decides.
-    #[test]
-    fn a_file_saved_while_it_was_experimental_keeps_the_hexagram_as_it_was() {
-        let on = |text: &str| BootstrapConfig::parse(text).hexagram();
-        assert!(on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": true, "talk_ai": false}}"#));
-        assert!(!on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
-        assert!(!on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": "true"}}"#));
-        assert!(!on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": 1}}"#));
-        // The setting is there: the old value no longer counts, either way.
-        assert!(!on(r#"{"TRAY_COMPANION_HEXAGRAM": false, "EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
-        assert!(on(r#"{"TRAY_COMPANION_HEXAGRAM": true, "EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
-        assert!(!on(r#"{"TRAY_COMPANION_HEXAGRAM": null, "EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
     }
 
     #[test]
