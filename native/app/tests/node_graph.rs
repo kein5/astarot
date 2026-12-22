@@ -1741,6 +1741,38 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
 }
 
 #[test]
+fn an_ended_core_does_not_keep_the_graph_redrawing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+
+    run.realtime.shutdown();
+    let deadline = Instant::now() + TIMEOUT;
+    while run.realtime.link().exit_code().is_none() {
+        assert!(Instant::now() < deadline, "the link did not hear the core's end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Half a second of frames first: the notice of the end slides in.
+    let mut now = Instant::now();
+    let mut idle = ctx.frame(&mut target, &mut app);
+    for _ in 0..30 {
+        now += Duration::from_millis(16);
+        ctx.input.time = Some(now);
+        idle = ctx.frame(&mut target, &mut app);
+    }
+    let wait = idle.wake.map(|at| at.saturating_duration_since(now));
+    assert!(
+        !idle.repaint && wait.is_none_or(|wait| wait >= Duration::from_millis(500)),
+        "nothing changes after the core ended, but the next frame is due in {wait:?} (at once: {})",
+        idle.repaint,
+    );
+}
+
+#[test]
 fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
