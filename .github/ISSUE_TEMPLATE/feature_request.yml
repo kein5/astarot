@@ -27,7 +27,11 @@ body:
         - TTS (speech.cpp)
         - Speech recognition / 音声認識
         - Translation / 翻訳
-        - Voice conversion (RVC / Seed-VC)
+        - Voice changer (RVC) / ボイスチェンジャー
+        - Chat reading (OCR) / チャット読み取り
+        - Talk AI / おしゃべりAI
+        - Workflows, node graph / ワークフロー・ノードグラフ
+        - Plugins / プラグイン
         - VRChat (OSC, chatbox, virtual microphone)
         - Model downloads / モデルの取得
         - Shortcuts, quick chat / ショートカット・入力の小窓

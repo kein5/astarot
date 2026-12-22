@@ -20,14 +20,17 @@ use cpui::{
 use segal_cpui::SegalTheme;
 
 use super::card_frame::{
-    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, PORT_OVERHANG,
-    PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y, card_height,
+    CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout, CardStatusTone,
+    DISCLOSURE_X, DISCLOSURE_Y, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    card_disclosure, card_height,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
     LinkReleaseFilter, NodeCardState, display_kind_name, kind_visual, port_display_label,
     port_kind_color,
 };
+use super::inspector::InspectorAction;
+use super::node_settings::{CardSettings, RowsUse};
 use super::search::{NodeLane, NodeMeta};
 
 /// Share of the free canvas that Fit View fills, as in ComfyUI.
@@ -100,8 +103,10 @@ pub fn node_card_size(kind: &str) -> (f32, f32) {
     (CARD_WIDTH, card_height(in_ports.len(), out_ports.len()))
 }
 
-fn size_of_node(node: &GraphNode) -> (f32, f32) {
-    (node.card_width() as f32, node_card_size(&node.kind).1)
+/// The card of `node` in graph space, `opened` px taller while it shows its settings.
+fn card_rect(node: &GraphNode, opened: f32) -> Rect {
+    let height = node_card_size(&node.kind).1 + opened;
+    Rect::new(node.xy[0] as f32, node.xy[1] as f32, node.card_width() as f32, height)
 }
 
 /// Returns the exact graph-space center `(gx, gy)` of port `(dir, port_id)` on `node`.
@@ -168,21 +173,22 @@ impl Camera {
     /// The camera that shows all variable-height nodes in the middle of `view`, the part of the
     /// viewport no panel covers, in viewport-local coordinates.
     pub fn fitting(nodes: &[GraphNode], view: Rect) -> Self {
-        if nodes.is_empty() || view.w <= 1.0 || view.h <= 1.0 {
+        Self::fitting_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view)
+    }
+
+    fn fitting_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect) -> Self {
+        if cards.len() == 0 || view.w <= 1.0 || view.h <= 1.0 {
             return Self::default();
         }
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
-        for n in nodes {
-            let (nw, nh) = size_of_node(n);
-            let x = n.xy[0] as f32;
-            let y = n.xy[1] as f32;
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x + nw);
-            max_y = max_y.max(y + nh);
+        for card in cards {
+            min_x = min_x.min(card.x);
+            min_y = min_y.min(card.y);
+            max_x = max_x.max(card.x + card.w);
+            max_y = max_y.max(card.y + card.h);
         }
         let fit_w = FIT_SHARE * view.w / (max_x - min_x).max(FIT_MIN_SPAN);
         let fit_h = FIT_SHARE * view.h / (max_y - min_y).max(FIT_MIN_SPAN);
@@ -214,31 +220,32 @@ impl Camera {
     /// Centers the camera on `node` using its variable card height. When `ensure_readable` is true
     /// and zoom is below 80%, restores zoom to 100% (Report C §2).
     pub fn center_on(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32, ensure_readable: bool) {
+        self.center_on_card(card_rect(node, 0.0), viewport_w, viewport_h, ensure_readable);
+    }
+
+    fn center_on_card(&mut self, card: Rect, viewport_w: f32, viewport_h: f32, ensure_readable: bool) {
         if ensure_readable && self.zoom < 0.80 {
             self.zoom = 1.0;
         }
-        let (nw, nh) = size_of_node(node);
-        let cx = node.xy[0] as f32 + nw * 0.5;
-        let cy = node.xy[1] as f32 + nh * 0.5;
+        let cx = card.x + card.w * 0.5;
+        let cy = card.y + card.h * 0.5;
         self.pan_x = (viewport_w * 0.5 - cx * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
         self.pan_y = (viewport_h * 0.5 - cy * self.zoom).clamp(-PAN_LIMIT, PAN_LIMIT);
-    }
-
-    /// Pans minimally only if `node` lies outside the padded viewport (keyboard navigation).
-    pub fn reveal_node(&mut self, node: &GraphNode, viewport_w: f32, viewport_h: f32) {
-        self.reveal_node_in_bounds(node, Rect::new(0.0, 0.0, viewport_w, viewport_h));
     }
 
     /// Pans by the minimum delta needed so `node` is unobstructed inside `visible_local`
     /// (in viewport-local coordinates). Leaves the camera untouched if already visible.
     pub fn reveal_node_in_bounds(&mut self, node: &GraphNode, visible_local: Rect) -> bool {
+        self.reveal_card(card_rect(node, 0.0), visible_local)
+    }
+
+    fn reveal_card(&mut self, card: Rect, visible_local: Rect) -> bool {
         if visible_local.w <= 1.0 || visible_local.h <= 1.0 {
             return false;
         }
-        let (nw, nh) = size_of_node(node);
-        let (x0, y0) = self.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-        let x1 = x0 + nw * self.zoom;
-        let y1 = y0 + nh * self.zoom;
+        let (x0, y0) = self.graph_to_local(card.x, card.y);
+        let x1 = x0 + card.w * self.zoom;
+        let y1 = y0 + card.h * self.zoom;
         let pad_x = 24.0_f32.min((visible_local.w - (x1 - x0)).max(0.0) * 0.5);
         let pad_y = 24.0_f32.min((visible_local.h - (y1 - y0)).max(0.0) * 0.5);
         let min_x = visible_local.x + pad_x;
@@ -365,6 +372,8 @@ pub enum CanvasEvent {
     EmptyDoubleClick { xy: [i32; 2] },
     StartKeyboardWire(String),
     CameraChanged,
+    /// A setting of the workflow changed on a card: the same edit as in the detail panel.
+    Setting(InspectorAction),
     OpenSearch,
     ZoomIn,
     ZoomOut,
@@ -398,6 +407,8 @@ pub struct GraphCanvas {
     /// a wire there never reaches the graph under them. The wheel and a pinch zoom as beside them.
     pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
+    /// How much taller each card is that shows its settings, by the id of its node.
+    pub(super) opened: HashMap<String, f32>,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
     pending_focus: Option<String>,
@@ -427,6 +438,30 @@ impl GraphCanvas {
             animate_active_edges: true,
             ..Self::default()
         }
+    }
+
+    pub(super) fn card(&self, node: &GraphNode) -> Rect {
+        card_rect(node, self.opened.get(&node.id).copied().unwrap_or(0.0))
+    }
+
+    /// The camera that shows every card in `view`, with the settings of the opened ones.
+    pub(super) fn fitting(&self, nodes: &[GraphNode], view: Rect) -> Camera {
+        Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
+    }
+
+    /// Fits every card in the viewport.
+    pub(super) fn fit(&mut self, nodes: &[GraphNode]) {
+        self.camera = self.fitting(nodes, Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h));
+    }
+
+    /// Centers the card of `node` at a readable zoom in `(w, h)`.
+    pub(super) fn center(&mut self, node: &GraphNode, w: f32, h: f32) {
+        self.camera.center_on_card(self.card(node), w, h, true);
+    }
+
+    /// Moves the view as little as shows the card of `node` in `visible`. Answers whether it moved.
+    pub(super) fn reveal(&mut self, node: &GraphNode, visible: Rect) -> bool {
+        self.camera.reveal_card(self.card(node), visible)
     }
 
     pub fn request_focus_node(&mut self, id: String) {
@@ -611,6 +646,7 @@ impl GraphCanvas {
         can_edit_graph: bool,
         vertical_mode: bool,
         emergency_stopped: bool,
+        mut settings: CardSettings<'_>,
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
         // Ensure roving Tab stop always points to an existing node.
@@ -810,6 +846,12 @@ impl GraphCanvas {
                 let vh = self.viewport.h.max(bg_resp.rect().h);
 
                 let mut node_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
+                // An opened card reaches over the cards below it, so it is drawn after them.
+                let mut cards: Vec<&NodeMeta> = catalog.iter().collect();
+                if settings.state.any_open() {
+                    cards.sort_by_key(|meta| settings.state.drawn_last(&meta.id));
+                }
+                let mut used = RowsUse::default();
 
                 ui.stack()
                     .fill()
@@ -817,7 +859,7 @@ impl GraphCanvas {
                     .scale(camera.zoom)
                     .translate(camera.pan_x, camera.pan_y)
                     .children(|ui| {
-                        for meta in catalog {
+                        for meta in cards {
                             let Some(node) = nodes_by_id.get(meta.id.as_str()).copied() else {
                                 continue;
                             };
@@ -825,13 +867,13 @@ impl GraphCanvas {
                             let is_multi = self.multi_selected.contains(&meta.id);
                             let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
                             let is_pending_focus = self.pending_focus.as_deref() == Some(meta.id.as_str());
-                            let (nw, nh) = size_of_node(node);
+                            let card = self.card(node);
 
                             // Viewport culling using exact variable card height.
                             if vw > 1.0 && vh > 1.0 && !is_selected && !is_roving && !is_pending_focus {
-                                let (lx, ly) = camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-                                let sw = nw * camera.zoom;
-                                let sh = nh * camera.zoom;
+                                let (lx, ly) = camera.graph_to_local(card.x, card.y);
+                                let sw = card.w * camera.zoom;
+                                let sh = card.h * camera.zoom;
                                 if lx + sw < -CULL_MARGIN
                                     || ly + sh < -CULL_MARGIN
                                     || lx > vw + CULL_MARGIN
@@ -841,12 +883,16 @@ impl GraphCanvas {
                                 }
                             }
 
-                            let resp = ui.key(("ng-node", meta.id.as_str()), |ui| {
+                            let mut actions = Vec::new();
+                            let (resp, rows, toggled) = ui.key(("ng-node", meta.id.as_str()), |ui| {
                                 render_node_widget(
                                     ui,
                                     theme,
+                                    project,
                                     node,
                                     meta,
+                                    &mut settings,
+                                    &mut actions,
                                     is_selected,
                                     is_multi,
                                     is_roving,
@@ -860,6 +906,25 @@ impl GraphCanvas {
                             if is_pending_focus {
                                 ui.focus(&resp);
                                 self.pending_focus = None;
+                            }
+                            events.extend(actions.into_iter().map(CanvasEvent::Setting));
+                            used.hovered |= rows.hovered;
+                            if rows.focused {
+                                self.roving_focus_id = Some(meta.id.clone());
+                            }
+                            if rows.leave {
+                                self.request_focus_node(meta.id.clone());
+                            }
+                            if toggled {
+                                self.roving_focus_id = Some(meta.id.clone());
+                                let opened = settings.state.toggle_open(&meta.id);
+                                self.opened = settings.state.heights(catalog, theme);
+                                // The view stays as it is. The keyboard goes on into the settings,
+                                // so the card comes into view as with every move of the focus.
+                                if opened && rows.keyed {
+                                    events.push(CanvasEvent::FocusNode(meta.id.clone()));
+                                }
+                                ui.request_repaint();
                             }
                             node_resps.push((meta.id.clone(), resp));
                         }
@@ -902,8 +967,12 @@ impl GraphCanvas {
                 // Layer 3: Inline rename text_input overlay positioned over the edited card's title.
                 self.render_inline_rename(ui, &nodes_by_id, can_edit_graph, &mut events);
 
+                // The list of a field opens over the graph. What is done there is not for the graph.
+                let covered = settings.state.any_open() && self.drag.is_none() && self.inline_rename.is_none()
+                    && !(used.hovered || bg_resp.hovered() || node_resps.iter().any(|(_, resp)| resp.hovered()));
                 self.handle_interactions(
                     ui,
+                    covered,
                     &bg_resp,
                     &node_resps,
                     &nodes_by_id,
@@ -1096,6 +1165,7 @@ impl GraphCanvas {
     fn handle_interactions(
         &mut self,
         ui: &mut Ui<'_>,
+        covered: bool,
         bg_resp: &Response,
         node_resps: &[(String, Response)],
         nodes_by_id: &HashMap<&str, &GraphNode>,
@@ -1115,7 +1185,7 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_panel = pointer.is_some_and(|(x, y)| {
+        let pointer_over_panel = covered || pointer.is_some_and(|(x, y)| {
             [self.notice_rect, self.overlay_rect].into_iter().flatten().any(|r| r.contains(x, y))
         });
         let tools_rect = self.tools_rect;
@@ -1545,10 +1615,10 @@ impl GraphCanvas {
                         self.drag = None;
                         self.multi_selected.clear();
                         for node in nodes_by_id.values() {
-                            let (nw, nh) = size_of_node(node);
-                            let (nx0, ny0) = self.camera.graph_to_local(node.xy[0] as f32, node.xy[1] as f32);
-                            let nx1 = nx0 + nw * self.camera.zoom;
-                            let ny1 = ny0 + nh * self.camera.zoom;
+                            let card = self.card(node);
+                            let (nx0, ny0) = self.camera.graph_to_local(card.x, card.y);
+                            let nx1 = nx0 + card.w * self.camera.zoom;
+                            let ny1 = ny0 + card.h * self.camera.zoom;
                             if nx1 >= rx0 && nx0 <= rx1 && ny1 >= ry0 && ny0 <= ry1 {
                                 self.multi_selected.insert(node.id.clone());
                             }
@@ -1627,15 +1697,6 @@ impl GraphCanvas {
     }
 }
 
-/// Finds the nearest compatible target port within `max_radius` (graph px), sorted by distance.
-pub fn find_nearest_compatible_port(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(nodes_by_id, wire, max_radius, None)
-}
-
 /// Finds the nearest visible compatible target port within `max_radius` (graph px),
 /// skipping candidates outside `viewport` or under one of `covers`.
 fn find_nearest_compatible_port_visible(
@@ -1645,20 +1706,6 @@ fn find_nearest_compatible_port_visible(
     camera: Camera,
     viewport: Rect,
     covers: &[Option<Rect>],
-) -> Option<(String, String)> {
-    find_nearest_compatible_port_inner(
-        nodes_by_id,
-        wire,
-        max_radius,
-        Some((camera, viewport, covers)),
-    )
-}
-
-fn find_nearest_compatible_port_inner(
-    nodes_by_id: &HashMap<&str, &GraphNode>,
-    wire: &WireDragState,
-    max_radius: f32,
-    visibility: Option<(Camera, Rect, &[Option<Rect>])>,
 ) -> Option<(String, String)> {
     let target_dir = match wire.from_dir {
         PortDirection::Out => PortDirection::In,
@@ -1681,15 +1728,13 @@ fn find_nearest_compatible_port_inner(
             let (lx, ly) = port_center_at(node.card_width() as f32, target_dir, idx);
             let gx = node.xy[0] as f32 + lx;
             let gy = node.xy[1] as f32 + ly;
-            if let Some((camera, viewport, covers)) = visibility {
-                let (vx, vy) = camera.graph_to_local(gx, gy);
-                let wx = viewport.x + vx;
-                let wy = viewport.y + vy;
-                if !viewport.contains(wx, wy)
-                    || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
-                {
-                    continue;
-                }
+            let (vx, vy) = camera.graph_to_local(gx, gy);
+            let wx = viewport.x + vx;
+            let wy = viewport.y + vy;
+            if !viewport.contains(wx, wy)
+                || covers.iter().flatten().any(|cover| cover.contains(wx, wy))
+            {
+                continue;
             }
             let dist = (wire.current_graph.0 - gx).hypot(wire.current_graph.1 - gy);
             if dist <= max_radius && best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
@@ -1719,19 +1764,18 @@ pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     .to_string()
 }
 
-/// Port color from screen rules (Audio = teal, Text = purple).
-pub fn port_color(kind: PortKind, theme: &SegalTheme) -> Color {
-    port_kind_color(kind, theme)
-}
-
 /// Draws a single variable-height 3-tier node as its own focusable CPUI widget inside the
-/// transformed graph container.
+/// transformed graph container, and its settings while it is open. Answers the response of the
+/// card, how its settings were used, and whether the chevron was pressed.
 #[allow(clippy::too_many_arguments)]
 fn render_node_widget(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
+    project: &Project,
     node: &GraphNode,
     meta: &NodeMeta,
+    settings: &mut CardSettings<'_>,
+    actions: &mut Vec<InspectorAction>,
     selected: bool,
     multi_selected: bool,
     roving_tab_stop: bool,
@@ -1740,7 +1784,7 @@ fn render_node_widget(
     connected_out: &BTreeSet<(&str, &str)>,
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
-) -> Response {
+) -> (Response, RowsUse, bool) {
     let width = node.card_width() as f32;
     let aria = node_aria_label(meta, selected);
     let (in_specs, out_specs) = ports_for_kind(&node.kind);
@@ -1809,7 +1853,15 @@ fn render_node_widget(
         None
     };
     let level = meta.level;
-    let (tone, status_line) = meta.face();
+    let has_settings = !settings.state.ids(meta).is_empty();
+    let open = has_settings && settings.state.is_open(&meta.id);
+    let rows = if open { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
+    let layout = CardSettingsLayout::new(theme);
+    let problem = settings.state.first_problem(&rows);
+    let (tone, status_line) = match &problem {
+        Some(problem) => (CardStatusTone::Warning, problem.as_str()),
+        None => meta.face(),
+    };
     let card_state = meta.card_state;
     let toggle_on = meta.enabled;
     let feedback = CardFeedback::sample(ui, selected, toggle_on);
@@ -1825,14 +1877,19 @@ fn render_node_widget(
         theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
     }
 
+    let fields = if open { settings.state.fields(meta) } else { Vec::new() };
+    let settings_h = layout.height(&fields);
+    let full_h = card_h + settings_h;
     let mut result = None;
-    ui.column()
+    let mut used = RowsUse::default();
+    let mut toggled = false;
+    ui.stack()
         .absolute()
         .left(node.xy[0] as f32 - PORT_OVERHANG)
         .top(node.xy[1] as f32)
         .children(|ui| {
             let mut canvas = ui
-                .canvas(width + 2. * PORT_OVERHANG, card_h)
+                .canvas(width + 2. * PORT_OVERHANG, full_h)
                 .aria_role(Role::Button)
                 .aria_label(&aria)
                 .rounded(theme.radii.control);
@@ -1888,6 +1945,7 @@ fn render_node_widget(
                     level_meter: level,
                     in_ports: &in_ports,
                     out_ports: &out_ports,
+                    settings: open.then_some(settings_h),
                 };
                 paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| super::card_frame::draw_kind_icon(p, icon_glyph, center, color));
                 // The 24 px middle tier can carry one line even when port labels
@@ -1896,7 +1954,7 @@ fn render_node_widget(
                     let font = cpui::Font::ui(size.min(20.));
                     let text = super::card_frame::fit_text_width(p, font, status_line, width - 38.);
                     let color = match spec.status_tone {
-                        super::card_frame::CardStatusTone::Warning => theme_copy.palette.state_warning,
+                        CardStatusTone::Warning => theme_copy.palette.state_warning,
                         _ => theme_copy.palette.secondary_text,
                     };
                     p.text(font, (PORT_OVERHANG + 26., 56.), &text, color);
@@ -1906,10 +1964,34 @@ fn render_node_widget(
                 ui.tooltip(&resp, format!("{aria}\n{}", ng::RESIZE_HINT));
             }
             result = Some(resp);
+            if has_settings {
+                let name = if open { ng::settings::HIDE } else { ng::settings::SHOW };
+                let name = name.message().arg("name", meta.title.as_str()).to_string();
+                ui.column().absolute().left(PORT_OVERHANG + DISCLOSURE_X).top(DISCLOSURE_Y).children(|ui| {
+                    let (chevron, pressed) = card_disclosure(ui, theme, open, &name, show_detail, roving_tab_stop);
+                    toggled = pressed;
+                    used.keyed = pressed && !chevron.clicked();
+                    used.hovered = chevron.hovered();
+                    used.focused = chevron.focused();
+                    if active_wire.is_none() && !chevron.pressed() && (chevron.hovered() || chevron.focused()) {
+                        ui.tooltip(&chevron, &name);
+                    }
+                });
+            }
+            if open {
+                ui.column().absolute().left(PORT_OVERHANG + CardSettingsLayout::INSET).top(card_h).children(|ui| {
+                    ui.with_theme(layout.field_theme(ui.theme()), |ui| {
+                        let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop, actions);
+                        used.hovered |= seen.hovered;
+                        used.focused |= seen.focused;
+                        used.leave = seen.leave;
+                    });
+                });
+            }
         });
     let response = result.expect("node widget rendered");
-    CardFeedback::observe_hover(ui, response.hovered());
-    response
+    CardFeedback::observe_hover(ui, response.hovered() || used.hovered);
+    (response, used, toggled)
 }
 
 /// Precomputed edge geometry in graph space using exact per-port positions.
@@ -2157,6 +2239,7 @@ fn paint_temp_wire(
 
 #[cfg(test)]
 mod tests {
+    use super::super::node_settings::NodeSettings;
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
@@ -2191,7 +2274,8 @@ mod tests {
         };
         let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
         assert!(cam.reveal_node_in_bounds(&node, bounds));
-        let (nw, nh) = size_of_node(&node);
+        let card = card_rect(&node, 0.0);
+        let (nw, nh) = (card.w, card.h);
         let (x0, y0) = cam.graph_to_local(50_000.0, 50_000.0);
         assert!(x0 >= 0.0 && x0 + nw * cam.zoom <= 800.0 + 1.0, "far node x0={x0} outside viewport");
         assert!(y0 >= 0.0 && y0 + nh * cam.zoom <= 600.0 + 1.0, "far node y0={y0} outside viewport");
@@ -2208,9 +2292,9 @@ mod tests {
     /// The screen area of `nodes` in viewport-local coordinates: left, top, right and bottom.
     fn shown_area(camera: Camera, nodes: &[GraphNode]) -> [f32; 4] {
         nodes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[l, t, r, b], n| {
-            let (w, h) = size_of_node(n);
-            let (x, y) = camera.graph_to_local(n.xy[0] as f32, n.xy[1] as f32);
-            [l.min(x), t.min(y), r.max(x + w * camera.zoom), b.max(y + h * camera.zoom)]
+            let card = card_rect(n, 0.0);
+            let (x, y) = camera.graph_to_local(card.x, card.y);
+            [l.min(x), t.min(y), r.max(x + card.w * camera.zoom), b.max(y + card.h * camera.zoom)]
         })
     }
 
@@ -2242,7 +2326,7 @@ mod tests {
         let far = [node("a", [-20_000, 0]), node("b", [20_000, 0])];
         let camera = Camera::fitting(&far, Rect::new(0., 0., 800., 600.));
         near(camera.zoom, ZOOM_MIN);
-        near(camera.local_to_graph(400., 300.).0, size_of_node(&far[0]).0 / 2.);
+        near(camera.local_to_graph(400., 300.).0, card_rect(&far[0], 0.0).w / 2.);
         assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
         assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
     }
@@ -2304,6 +2388,28 @@ mod tests {
     }
 
     #[test]
+    fn fitting_centering_and_revealing_count_the_settings_of_an_opened_card() {
+        let project = sample_project();
+        let mut canvas = GraphCanvas { viewport: Rect::new(0.0, 0.0, 1000.0, 600.0), ..Default::default() };
+        let node = project.graph.nodes.iter().find(|node| node.kind == "core.output").unwrap();
+        let ends = |canvas: &GraphCanvas| {
+            let card = canvas.card(node);
+            (canvas.camera.graph_to_local(card.x, card.y).1, canvas.camera.graph_to_local(card.x, card.y + card.h).1)
+        };
+        canvas.opened.insert(node.id.clone(), 2_000.0);
+        canvas.fit(&project.graph.nodes);
+        assert!(ends(&canvas).0 >= 0.0 && ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
+        canvas.opened.insert(node.id.clone(), 72.0);
+        canvas.camera = Camera::default();
+        canvas.center(node, 1000.0, 600.0);
+        assert!(((ends(&canvas).0 + ends(&canvas).1) * 0.5 - 300.0).abs() < 0.5, "{:?}", ends(&canvas));
+        canvas.camera.pan_y += 600.0 - ends(&canvas).0 - 118.0;
+        assert!(ends(&canvas).1 > 600.0, "only the settings are out of view");
+        assert!(canvas.reveal(node, Rect::new(0.0, 0.0, 1000.0, 600.0)));
+        assert!(ends(&canvas).1 <= 600.0, "{:?}", ends(&canvas));
+    }
+
+    #[test]
     fn vertical_mode_updates_viewport_commits_active_drag_and_opens_search_on_slash() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let mut project = sample_project();
@@ -2315,14 +2421,15 @@ mod tests {
             project: Project,
             catalog: Vec<NodeMeta>,
             theme: SegalTheme,
+            settings: NodeSettings,
             events: Vec<CanvasEvent>,
         }
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false));
+                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false, CardSettings { state: &mut self.settings, can_edit: true, unlocked: true }));
             }
         }
-        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, events: Vec::new() };
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default(), events: Vec::new() };
         // Simulate an active node drag carried over from wide mode before resizing to vertical mode.
         host.canvas.drag = Some(DragGesture::Node {
             id: "in.mic".into(),
@@ -2369,16 +2476,18 @@ mod tests {
             project: Project,
             catalog: Vec<NodeMeta>,
             theme: SegalTheme,
+            settings: NodeSettings,
         }
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 // Offset the canvas viewport away from (0, 0) just like the real top bar does.
                 ui.column().fill().pt(120.0).pl(80.0).children(|ui| {
-                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false);
+                    let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                    let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false, settings);
                 });
             }
         }
-        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme };
+        let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default() };
         let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut target = Offscreen::new(900.0, 640.0, 1.0).unwrap();

@@ -9,8 +9,6 @@
 //!   the commands run to their end within a time limit (#1348).
 //! - [`telemetry`]: the two usage events, `app_started` and `error`, each at most once a day, with
 //!   no identifier of the user or the PC (`src-python/models/telemetry/`).
-//! - [`watchdog`]: the timer that stops the backend when the UI stops feeding it
-//!   (`src-python/models/watchdog/`).
 //!
 //! Nothing here logs text, audio, paths or the bodies it sends or receives.
 
@@ -21,4 +19,3 @@ pub mod telemetry;
 #[cfg(test)]
 mod testing;
 mod url;
-pub mod watchdog;

@@ -125,6 +125,7 @@ gh pr view <number> --json headRefOid,mergeable,mergeStateStatus
 
 Also check that `headRefOid` from the last command is the same SHA as the one used in the first. If it differs, a push came in while you were checking, so start again from the beginning. `mergeable` and `mergeStateStatus` are `UNKNOWN` until GitHub has finished computing them, so in that case wait a while and read them again.
 
+- Right before you merge, run the command in item 4 of section 4 again on the head you are about to merge. If it prints a file, stop: the code owner merges this pull request ("Who decides to merge" below). GitHub may let you merge it all the same, so a merge button that works is not an approval.
 - Merge with a merge commit (`gh pr merge <number> --merge`). Do not use squash or rebase.
 - If main moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
 
@@ -143,17 +144,17 @@ Who decides to merge depends on the files the pull request changes.
 
 | Files the pull request changes | Who decides to merge | Record of approval |
 |---|---|---|
-| At least one file listed in `.github/CODEOWNERS` | The code owner | Approval in a GitHub review, which the ruleset requires |
+| At least one file listed in `.github/CODEOWNERS` | The code owner | Approval in a GitHub review. For a pull request opened from the code owner's own account, the code owner's own merge |
 | Only other files | The worker entrusted with merging | An instruction in the chat |
 
 `.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses and the catalog of models the app recommends downloading. The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`) and the repository's front page (the root `README.md` and `docs/readmes/`) are not in the list (decisions of 2026-12-09). Other files named README, such as `docs/release-notes/README.md`, follow the entry for their folder. The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
 
 Handle a pull request that changes code owner files as follows.
 
-- Do not merge until the code owner has approved it on GitHub and the conditions for merging above are met. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's approval.
+- Do not merge until the code owner has approved it on GitHub and the conditions for merging above are met. The ruleset enforces this for a pull request from another account, such as Dependabot's. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's approval.
 - A push after the approval removes the approval. Get it approved again.
 - Do not use an operation that merges past the ruleset (`gh pr merge --admin`, or merging in the web interface while ignoring the rules). Only the code owner does that.
-- When the account that opened the pull request is the code owner's, GitHub does not request a review, and that account cannot approve it either. In that case the code owner merges past the ruleset. The worker says in the description and in the report that the pull request needs a code owner review, and stops.
+- When the account that opened the pull request is the code owner's, GitHub does not request a review, and that account cannot approve it either. GitHub then takes the rule as met: the ruleset passed #2491 and #2535 with no approval. Nothing on GitHub stops a merge by mistake, so these steps have to. The worker says in the description and in the report that the pull request needs a code owner review, does not merge it, and stops. The code owner merges it.
 
 Handle a pull request that changes only other files as follows.
 
@@ -177,7 +178,7 @@ Follow these rules for the order.
 
 ## 8. Hotfixes
 
-When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
+When you fix a bug in a published version while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`. A fix for an active beta needs no backport: it reaches `release/X.Y` when main is merged into it before the next beta or the stable release. The exceptions are in "Bring main into the release branch" in the same document.
 
 1. First merge the fix through a pull request to main, as usual.
 2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist yet for a series that predates `release/*` branches, create `release/X.Y` from its published tag, push it, and merge a pull request into `release/X.Y` that cherry-picks the `release/*` workflow and release-tooling commits from `main` before cutting the hotfix branch (for `0.8`, `docs/internals/release-candidates.md` starts from `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).

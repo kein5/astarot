@@ -1,4 +1,4 @@
-//! The frame of the settings, drawn off screen: the menu of sixteen pages, the search, the uses,
+//! The frame of the settings, drawn off screen: the menu of the pages, the search, the uses,
 //! the folds, the keyboard, and the layout at the window's sizes and the UI's scales.
 //!
 //! The frame is hosted here by a small app with made-up page content, as any window would host
@@ -56,7 +56,7 @@ fn absent_sections() -> Vec<&'static str> {
     absent
 }
 
-/// Picks "Everything" and turns Talk AI and saved phrases on, so the menu has all sixteen pages.
+/// Picks "Everything" and turns Talk AI and saved phrases on, so the menu has every page.
 fn show_every_page(config: &Config) {
     config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
     config.write_json(keys::EXPERIMENTAL_FEATURES, json!({ "saved_phrases": true, "talk_ai_conversation": true })).expect("features");

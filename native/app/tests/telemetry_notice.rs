@@ -107,7 +107,6 @@ fn start(dir: &std::path::Path) -> Arc<CoreLink> {
         devices: None,
         websocket_token: None,
     });
-    options.watchdog = None;
     options.services = services();
     let link = CoreLink::start(options, Hooks::default());
     assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");

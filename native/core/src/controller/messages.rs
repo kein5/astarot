@@ -42,7 +42,7 @@ use crate::config::{MessageFormat, Setting, TabSlots, keys};
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/internals/core-integration.md`).
+/// `docs/records/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -197,6 +197,17 @@ impl Spec {
             ("mic", "SEND") => Some("mic_chatbox"),
             ("chat", "SEND") => Some("chat_chatbox"),
             _ => None,
+        }
+    }
+
+    /// Where the direction's text comes from, for the settings a workflow gives each source.
+    pub(crate) fn source(&self) -> plan::node_values::TextSource {
+        use plan::node_values::TextSource;
+        match self.kind {
+            "mic" => TextSource::Mic,
+            "speaker" => TextSource::Speaker,
+            "ocr" => TextSource::Ocr,
+            _ => TextSource::Chat,
         }
     }
 
@@ -534,7 +545,7 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs();
+        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs(spec.source());
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
@@ -590,7 +601,7 @@ impl Snapshot {
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/records/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub interval: Option<(Instant, Instant)>,

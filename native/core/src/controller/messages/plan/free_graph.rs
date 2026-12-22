@@ -1361,12 +1361,6 @@ impl FreeGraph {
         forward.intersection(&backward).cloned().collect()
     }
 
-    /// Returns true if any enabled node of `source_kind` has an enabled path to any enabled node
-    /// of `sink_kind`.
-    pub fn has_enabled_kind_path(&self, source_kind: &str, sink_kind: &str) -> bool {
-        !self.nodes_between_kinds(&[source_kind], &[sink_kind], true).is_empty()
-    }
-
     /// Nodes on upstream paths for a canonical recording: every node along the path (including user-added
     /// intermediate nodes like `core.glossary`) must be enabled, except canonical `upstream_chain`
     /// nodes are only blocked by an explicit `enabled: false` (independent of `mic_chatbox.on`),

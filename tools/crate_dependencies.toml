@@ -35,8 +35,8 @@ role_ja = "管理対象の音源のpw-loopbackを動かし、作ったスレッ�
 id = "screen_capture"
 path = "native/screen-capture"
 kind = "helper"
-role = "Copies the newest frame of the window shared through the ScreenCast portal into a file, for chat reading (Linux)"
-role_ja = "ScreenCastのポータルで共有したウィンドウの最新のフレームを、チャットの読み取りのためにファイルへ写す（Linux）"
+role = "Copies the newest frame of the window or monitor shared through the ScreenCast portal into a file, for screen sharing in Talk AI on Wayland (Linux)"
+role_ja = "ScreenCastのポータルで共有したウィンドウかモニターの最新のフレームを、WaylandでおしゃべりAIが画面を共有するためにファイルへ写す（Linux）"
 
 [[link]]
 from = "astarot-audio-routing"
@@ -51,7 +51,13 @@ label = "starts"
 label_ja = "起動する"
 
 [[link]]
-from = "astarot-ocr-runtime"
+from = "astarot-platform"
 to = "screen_capture"
 label = "starts"
 label_ja = "起動する"
+
+[[link]]
+from = "astarot-ocr-runtime"
+to = "screen_capture"
+label = "reads its frames"
+label_ja = "フレームを読む"

@@ -1,10 +1,10 @@
 //! Opens links in the user's browser, and only the links the app is meant to show.
 //!
 //! The app never hands the system a URL it has not checked: every link goes through
-//! [`UrlScope`], the same allow and deny lists as the Tauri shell's
-//! `src-tauri/capabilities/vrct_capability.json` (second security audit SEC-02), matched the same
-//! way (`glob::Pattern::matches`, denials first). Only `https` links pass; nothing here starts a
-//! program, opens a file or follows another scheme.
+//! [`UrlScope`], the allow and deny lists of `data/url_scope.json` (second security audit SEC-02).
+//! They come from the Tauri shell of 0.8.x (`src-tauri/capabilities/vrct_capability.json` in
+//! v0.8.0) and are matched the same way (`glob::Pattern::matches`, denials first). Only `https`
+//! links pass; nothing here starts a program, opens a file or follows another scheme.
 
 use std::sync::Mutex;
 
@@ -212,7 +212,7 @@ mod tests {
             "https://www.apache.org/licenses/LICENSE-2.0",
             "https://amehau.com/?page_id=225",
             "https://ついなちゃん.com/voicevox_terms/",
-            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約",
             "https://vb-audio.com/Cable/",
             // The licenses of the DirectML runtime's two packages, as its setup's review lists them.
             "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4/License",

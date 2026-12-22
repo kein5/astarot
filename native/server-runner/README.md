@@ -1,5 +1,36 @@
 # astarot-server-runner
 
+[日本語版](#astarot-server-runner日本語版)
+
+This Rust crate holds the parts shared by the server processes the app owns. Both the speech.cpp server (`native/speech-server`) and the llama.cpp server that runs the LLMs for translation (`native/llama-server`) use it. It was split from `native/speech-server` in #1478.
+
+Because the two servers share these parts, they choose the same GPU and start in the same way.
+
+## What is in it
+
+| Part | Contents |
+|---|---|
+| `http` | An HTTP/1.1 client that sends only to the numeric loopback address (`127.0.0.1`). One deadline covers the connection, the headers and the body, and another thread can cancel the request. The body appears neither in the log nor in errors |
+| `command`, `Environment` | The environment for starting the servers and the commands that list their devices. If the caller passes an environment, the process starts with that alone. Otherwise it starts with this process's environment (inside an AppImage, restored to the host's). Both add `NO_COLOR=1` and connect nothing to standard input |
+| `State` | The state of a server (`stopped`, `preparing`, `ready`, `stopping`, `failed`). The names are the ones of the Python version |
+| `devices` | The rules for devices: the GPU names the settings accept (`Vulkan0` to `Vulkan99`), the devices that cannot be used for computation (software rendering, and Vulkan on top of Direct3D 12), and the GPU that `auto` and `gpu` mean (of the discrete GPUs, the one with the most memory; of two equal ones, the one listed first) |
+
+`native/speech-server` re-exports the parts that appear in its own API, `State`, `Environment` and the rules for devices, so that they can also be used from their earlier places (`server::State`, `devices`, `settings::is_named_gpu`).
+
+## Tests
+
+```sh
+cargo test --locked --manifest-path native/server-runner/Cargo.toml
+# or
+python tools/dev.py check --scope rust
+```
+
+The client's tests check the limit on the body, the deadline and cancellation against a small server on the loopback. The rules for devices are checked with sample lines of `speech devices --json`. No server executable and no GPU are used.
+
+---
+
+# astarot-server-runner（日本語版）
+
 アプリが所有するサーバーのプロセスが共通に使う部品の Rust クレートです。speech.cpp のサーバー（`native/speech-server`）と、翻訳の LLM を動かす llama.cpp のサーバー（`native/llama-server`）の両方が使います。#1478 で `native/speech-server` から分けました。
 
 2つのサーバーが同じ GPU を選び、同じように起動するのは、この部品を共有しているからです。

@@ -67,7 +67,7 @@ jobs:
       # not given (decision 89) and, heard through the managed microphone, keeps speech audible
       # while it suppresses the direct voice; a conversion on the managed route captures its
       # microphone and plays into the managed VC input (decision 11;
-      # docs/internals/core-integration.md).
+      # docs/records/core-integration.md).
       # libclang: the crate binds libpipewire-0.3.
       - name: Voice gate helper and managed conversion devices on a private PipeWire graph
         if: runner.os == 'Linux'
@@ -97,8 +97,8 @@ jobs:
       # The core on the same kind of graph, with its own voice platform and the real
       # astarot-voice-gate (#746): typed chat is heard once on the managed microphone, and a stop,
       # a mute, the switch and a failed speech server silence it; a conversion plays into the
-      # managed VC input (decision 11). Until 0.6.0 the app's window checked the speech in
-      # tests/platform/test_native_voice.py, with the Python backend's PipeWire parts.
+      # managed VC input (decision 11). Until 0.6.0 a test of the app's window checked the speech
+      # with the Python backend's PipeWire parts (tests/platform/test_native_voice.py in v0.5.2).
       # Each job caches the root Cargo workspace's target/ (#1353) with what it builds.
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

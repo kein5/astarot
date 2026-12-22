@@ -960,8 +960,6 @@ pub fn keys() -> Vec<Key> {
         readonly("SELECTABLE_RELEASE_CHANNEL_LIST"),
         readonly("MAX_MIC_THRESHOLD"),
         readonly("MAX_SPEAKER_THRESHOLD"),
-        readonly("WATCHDOG_TIMEOUT"),
-        readonly("WATCHDOG_INTERVAL"),
         readonly("SELECTABLE_TAB_NO_LIST"),
         readonly("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST"),
         readonly("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST"),
@@ -1066,11 +1064,11 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
-        // screen edge that brings the main switches out. The tray icon and the control panel are
-        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
-        // the app reads it from config.json at launch before the core answers. It was the
-        // experimental feature `tray_companion`; a saved one is carried over
+        // The tray companion's hexagram of 0.8.x (#355; src-tauri/src/companion.rs in v0.8.0): a
+        // handle hidden at a screen edge that brought the main switches out. The tray icon and the
+        // control panel are there in every run; only the hexagram has a switch. Off by default.
+        // Saved at once, since 0.8.x read it from config.json at launch before the core answered.
+        // It was the experimental feature `tray_companion`; a saved one is carried over
         // (`Config::migrate_tray_companion`).
         immediate("TRAY_COMPANION_HEXAGRAM", b()),
         // The screen edge the tray companion's hexagram hides at.
@@ -1314,8 +1312,6 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTABLE_RELEASE_CHANNEL_LIST", json!(["stable", "beta"])),
         ("MAX_MIC_THRESHOLD", json!(2000)),
         ("MAX_SPEAKER_THRESHOLD", json!(2000)),
-        ("WATCHDOG_TIMEOUT", json!(60)),
-        ("WATCHDOG_INTERVAL", json!(20)),
         ("SELECTABLE_TAB_NO_LIST", json!(TABS)),
         ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", json!(TARGET_SLOTS)),
         ("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(weights)),

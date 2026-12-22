@@ -1048,7 +1048,7 @@ impl Ending {
 }
 
 /// The shortest speech the detection model of a server counts, in ms (decision 85 of
-/// `docs/internals/core-integration.md`): Python's VAD took 64 ms; speech.cpp's default is
+/// `docs/records/core-integration.md`): Python's VAD took 64 ms; speech.cpp's default is
 /// 250 ms, which left short replies unrecognised.
 pub const MIN_SPEECH_MS: u32 = 64;
 

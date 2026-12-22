@@ -136,6 +136,16 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log.
 
+[ADR-022: Make a graph of the routes the main window of the desktop app](adr-022-route-graph-main-window.md) — The main window shows a workflow as a graph, and settings open from it.
+
+[ADR-023: Run programs the user registers as plugins, and give them only final text](adr-023-final-text-plugins.md) — Plugins run in their own process and get only finished text.
+
+[ADR-024: Edit saved workflows from the command line with a developer tool that works on files and is not shipped](adr-024-offline-graph-cli.md) — `astarot-graph` changes saved workflow files, and the packages leave it out.
+
+[ADR-025: Start a new install with sending to VRChat's chatbox off](adr-025-chatbox-sending-starts-off.md) — A new install sends nothing to the chatbox until the user turns it on.
+
+[ADR-026: Draw the AI's avatar with Bevy in a separate process](adr-026-bevy-avatar-renderer.md) — The avatar runs in its own process and shows on the PC screen only.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -196,6 +206,11 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [019](adr-019-voicevox-core-tts-runtime-exception.md) | Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012) | 2026-11-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [020](adr-020-trunk-based-development.md) | Adopt trunk-based development on main and ship releases from release/X.Y branches | 2026-12-05 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [021](adr-021-native-ui-on-cpui.md) | Move the desktop and VR UI from React in a WebView to native Rust on CPUI | 2026-12-09 | 採用 | 一部 | 有効 | Rust の中核 |
+| [022](adr-022-route-graph-main-window.md) | Make a graph of the routes the main window of the desktop app | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
+| [023](adr-023-final-text-plugins.md) | Run programs the user registers as plugins, and give them only final text | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [024](adr-024-offline-graph-cli.md) | Edit saved workflows from the command line with a developer tool that works on files and is not shipped | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [025](adr-025-chatbox-sending-starts-off.md) | Start a new install with sending to VRChat's chatbox off | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -325,6 +340,16 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-020: mainを本線とするトランクベース開発へ移行しrelease/X.Yブランチからリリースを出す](adr-020-trunk-based-development.md) — 統合にはmain、公開にはrelease/X.Yを使います。developからの移行は終わりました。
 
 [ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。
+
+[ADR-022: デスクトップのメインウィンドウを経路のグラフにする](adr-022-route-graph-main-window.md) — 主画面はワークフローをグラフで表示し、設定はそこから開きます。
+
+[ADR-023: 利用者が登録したプログラムをプラグインとして動かし、確定した文だけを渡す](adr-023-final-text-plugins.md) — プラグインは専用のプロセスで動き、確定した文だけを受け取ります。
+
+[ADR-024: 保存したワークフローを、配布しない開発用の道具で、ファイルのままコマンドラインから編集する](adr-024-offline-graph-cli.md) — `astarot-graph`は保存したワークフローのファイルを変える道具で、配布物には入れません。
+
+[ADR-025: 新しいインストールでは、VRChatのチャットボックスへの送信をオフで始める](adr-025-chatbox-sending-starts-off.md) — 新しいインストールでは、利用者がオンにするまでチャットボックスへ何も送りません。
+
+[ADR-026: AIの姿は、別のプロセスのBevyで描く](adr-026-bevy-avatar-renderer.md) — 姿は専用のプロセスで動き、PCの画面にだけ出ます。
 
 ## 配置の移行（2026-11-18）
 

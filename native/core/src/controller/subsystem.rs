@@ -269,8 +269,6 @@ impl Core {
             output: _,
             // What the parts are made with.
             services: _,
-            // `Core::close` stops it, after the shutdown.
-            watchdog: _,
             // The shutdown's own flag and guards.
             shutdown_requested: _,
             opening: _,

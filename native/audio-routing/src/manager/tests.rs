@@ -1,5 +1,5 @@
-//! Ports of [`src-python/test/test_device_manager.py`] and
-//! `tests/voice/test_device_reconciliation.py`.
+//! Ported from the Python backend's [`src-python/test/test_device_manager.py`] and
+//! `tests/voice/test_device_reconciliation.py` (v0.5.2).
 //!
 //! [`src-python/test/test_device_manager.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_device_manager.py
 

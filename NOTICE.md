@@ -1,8 +1,13 @@
 # NOTICE
 
+ASTAROT was called VRCT-VOX up to 0.4.x. The old name stays below where the
+text is about those versions, and in names of repositories and files. A path
+that starts with `_internal/` is inside the release packages. The other paths
+are in the [source repository](https://github.com/kein5/astarot).
+
 ## Optional voice integration in this fork
 
-VRCT-VOX is an independent fork of VRCT. Original VRCT copyright and MIT
+ASTAROT is an independent fork of VRCT. Original VRCT copyright and MIT
 license notices are retained in `LICENSE`. The upstream chat-bubble model was
 removed in 0.2.0 (see below); **fork binary distributions exclude all OCR
 weights** while retaining their attribution documents.
@@ -13,24 +18,66 @@ for the CPU and Vulkan. Linux builds
 carry its CPU build and its Vulkan build of the same release side by side, each
 with the same notices. RVC voice conversion is the fork's own
 reimplementation (`native/rvc-runtime`, MIT), shipped as `astarot-rvc-worker`; its
-Rust dependencies are listed with the app's (see "Rust crates in VRCT-VOX
+Rust dependencies are listed with the app's (see "Rust crates in ASTAROT
 builds" below). The ONNX Runtime the worker runs on (Microsoft's NuGet
 packages), the NVIDIA CUDA and cuDNN libraries (NVIDIA's PyPI wheels) and the
 HuBERT and RMVPE weights it uses are not bundled: the app fetches them from
-their providers after the user's consent (see "RVC base models" below). Voice recordings and additional TTS/ASR/VC model weights are not
-bundled. Mia2026 is validation-only. The Seed-VC integration
+their providers after the user's consent (see "RVC base models" below). Voice
+recordings and TTS/ASR/VC model weights are not bundled either; "Downloadable
+models" below lists what the app can download. Mia2026 is validation-only. The Seed-VC integration
 (`integrations/seed_vc/`, files marked GPL-3.0-only) was carried by builds up
 to 0.4.x and left the repository with the Python backend in 0.6.0. Engine dependencies
-and weights have their own licenses. See [voice licensing](docs/internals/licensing.md) for component
+and weights have their own licenses. See [voice licensing](https://github.com/kein5/astarot/blob/main/docs/internals/licensing.md) for component
 boundaries, original sources, and unresolved binary distribution obligations.
 Do not infer the complete stack's license from the main MIT license alone.
 
 Upstream VRCT's `translator_engines` extension (Google, Bing and Papago web
-translation) is licensed for official VRCT distributions only. VRCT-VOX does
+translation) is licensed for official VRCT distributions only. ASTAROT does
 not include it, so those web translators are not offered; DeepL and the LLM
 providers remain, and from 0.5.0 the official Google Cloud Translation and
 NAVER Papago APIs, used with the user's own key. The distribution policy rejects it in any build. For local
-translation see "Downloadable CTranslate2 translation weights" below.
+translation see "Downloadable models" below.
+
+## Downloadable models
+
+No model is in the release packages. The app downloads a model from its
+provider only after the user has seen the license, the size and the source and
+has agreed. This table is the reference for the licenses of those models; other
+documents follow it. The exact files, revisions, sizes and SHA-256 are in the
+catalog (`native/model-catalog`, `native/ops/data/`). The reviews are in the
+[license register](https://github.com/kein5/astarot/blob/main/docs/internals/licensing.md) and, for speech.cpp's models,
+in [`licenses/speechcpp-models/NOTICE.md`](https://github.com/kein5/astarot/blob/main/licenses/speechcpp-models/NOTICE.md).
+
+The GGUF files are conversions by sakasegawa, published on Hugging Face under
+the license of the original model.
+
+| Used for | Model | Made by | License |
+|---|---|---|---|
+| Speech recognition | Qwen3-ASR 0.6B and 1.7B (GGUF) | Qwen | Apache-2.0 |
+| Speech recognition | ReazonSpeech v2 (GGUF) | Reazon Research | Apache-2.0 |
+| Speech recognition | Kanaria v1.0 (GGUF) | Parakeet Inc., fine-tuned from ReazonSpeech k2 v2 | Apache-2.0. Its encoder uses ModernBERT-Ja-70M (MIT, Copyright (c) 2025 SB Intuitions) |
+| Speech recognition | Parakeet TDT-CTC 0.6B ja and Parakeet TDT 0.6B v3 (GGUF) | NVIDIA | CC BY 4.0 |
+| Speech recognition | Parakeet TDT-CTC 0.6B ja Dialogue (GGUF) | DeNA, fine-tuned from NVIDIA's Parakeet ja | CC BY 4.0 |
+| Speech recognition | Haas-ja v1.0 and v1.5 (GGUF) | Third Intelligence | Apache-2.0. The files of v1.5 also hold the speaker network ReDimNet2-B6 |
+| Speech recognition | Nemotron 3.5 Transcribe 30B-A4B (GGUF) | NVIDIA | OpenMDW-1.1 |
+| Speech recognition | Cohere Transcribe 2.0 and 2.0 Nano (GGUF) | Cohere Labs | Apache-2.0 |
+| Finding speech in audio | Silero VAD v6.2 (GGUF) | Silero Team | MIT |
+| Telling speakers apart | Nemotron 3 Diarization (GGUF) | NVIDIA | OpenMDW-1.1 |
+| Text to speech | Irodori-TTS v4.1 Small, v4.1 Small MF, v5 Small and v5 Small MF (GGUF) | Aratako | MIT (model and codec) and Apache-2.0 (the base of the codec) |
+| Text to speech | Irodori-TTS v5 Small PDD4 and PDD2 (GGUF) | DeNA, from Aratako's Irodori-TTS v5 Small | MIT (model, codec and decoders) and Apache-2.0 (the base of the codec) |
+| Text to speech | Irodori-TTS v4 Large (GGUF) | Aratako | Gemma Terms of Use with the Gemma Prohibited Use Policy (its text encoder comes from Google's T5Gemma 2), MIT and Apache-2.0. The terms also bind the person who uses the model |
+| Text to speech | Qwen3-TTS 12Hz 0.6B and 1.7B CustomVoice (GGUF) | Qwen | Apache-2.0 |
+| Text to speech | VOICEVOX voice models | VOICEVOX and each character's rights holder | See "VOICEVOX CORE for in-app TTS" below |
+| Voice conversion | Saisho Utane, RVC v2 | Saisho Utane | CC BY 4.0 |
+| Voice conversion | HuBERT and RMVPE | See "RVC base models" below | See "RVC base models" below |
+| Translation | M2M100 418M (default) and 1.2B, int8 ONNX by this project | Meta AI | MIT |
+| Translation | NLLB-200 distilled 600M and 1.3B, int8 ONNX by this project | Meta AI | CC-BY-NC-4.0 (non-commercial) |
+| Chat reading | PP-OCRv6 small, and PP-OCRv5 mobile for Korean, Cyrillic, Thai, Arabic and Devanagari (ONNX) | PaddlePaddle | Apache-2.0 |
+| Chat reading | `vrct-vox-chatbox-detector` | This project, trained from Megvii's YOLOX weights (Apache-2.0) | MIT |
+
+A model under a non-commercial license is never the default. The Irodori-TTS
+model cards also forbid imitating a voice without consent and misleading
+synthetic speech.
 
 ## Removed: VRCT's chat-bubble detection model
 
@@ -42,40 +89,40 @@ commits and in [upstream VRCT](https://github.com/misyaguziya/VRCT). That
 agreement allows a fork to run the model while working on VRCT itself, and not
 to ship it in a fork's own release.
 
-VRCT-VOX never shipped or ran the model, and is no longer a fork that works on
-VRCT, so the file was removed in 0.2.0. VRCT-VOX's own detector, trained
+The project never shipped or ran the model, and is no longer a fork that works on
+VRCT, so the file was removed in 0.2.0. ASTAROT's own detector, trained
 separately and published under MIT, is downloaded only with the user's consent
 (see the OCR section below and `docs/ocr_model_license.md` for the background).
 
-## Third-party OCR model weights (upstream VRCT; not in VRCT-VOX builds)
+## Third-party OCR model weights (upstream VRCT; not in ASTAROT builds)
 
-Upstream VRCT bundles these weights in its own builds. VRCT-VOX builds exclude
+Upstream VRCT bundles these weights in its own builds. ASTAROT builds exclude
 them, as stated above; the table is kept for attribution.
 
 | Component | Version | License |
 |---|---|---|
 | YOLOX `yolox_tiny.pth` (COCO-pretrained base of the model above; not shipped, used only at training time) | 0.1.1rc0 | Apache-2.0 |
 | RapidOCR (code and YAML config only; its bundled PP-OCR weights are stripped from builds) | 3.9.2 | Apache-2.0 |
-| PaddleOCR PP-OCRv6 small det/rec and PP-OCRv5 mobile script recognisers (official ONNX exports by PaddlePaddle on Hugging Face; not shipped, downloaded only after the user agrees in Settings → Chat reading (OCR)) | pinned revisions in the model download catalog (`native/model-catalog/src/entries.rs`; up to 0.4.x `src-python/models/model_downloads/catalog.py`) | Apache-2.0 |
+| PaddleOCR PP-OCRv6 small det/rec and PP-OCRv5 mobile script recognisers (chat reading downloads PaddlePaddle's official ONNX exports after consent; see "Downloadable models") | pinned revisions in `native/model-catalog/src/entries.rs` | Apache-2.0 |
 
-VRCT-VOX's own chat-bubble detector, `vrct_vox_chatbox_yolox_tiny.onnx`, is a
-separate model: a YOLOX-Tiny trained from VRCT-VOX's own frames with
+ASTAROT's own chat-bubble detector, `vrct_vox_chatbox_yolox_tiny.onnx`, is a
+separate model: a YOLOX-Tiny trained from the project's own frames with
 `tools/chatbox_lab` from Megvii's COCO weights (Apache-2.0), published under
 MIT at [kein5/vrct-vox-chatbox-detector](https://huggingface.co/kein5/vrct-vox-chatbox-detector).
 It is not derived from the upstream model or its outputs. It is not shipped either; it is downloaded only after the
 user agrees in Settings → Chat reading (OCR) (catalog entry `vrct-vox-chatbox-detector`).
 
-## Bundled Silero VAD model
+## Silero VAD model in earlier versions
 
-The microphone and speaker transcription finds speech with the Silero VAD v5
+Up to 0.4.x, transcription found speech with the Silero VAD v5
 model (MIT, Silero Team), as split into two ONNX graphs by faster-whisper (MIT,
-SYSTRAN). Builds up to 0.4.x ship those two files (about 1.2 MB in all) and
-their license texts in `licenses/silero-vad/`, which also lists their sizes,
+SYSTRAN). Those builds shipped the two files (about 1.2 MB in all) and
+their license texts in `licenses/silero-vad/`, which also listed their sizes,
 SHA-256 and sources. From 0.5.0 the speech recognition runs in Rust, which does
 not use these files, so the builds carry neither the files nor their texts. The
 repository kept both until 0.6.0 removed them with the Python backend; the
 0.4.x tags hold them. Voice activity detection on speech.cpp uses the Silero
-VAD GGUF of the model download catalog, downloaded after consent.
+VAD listed under "Downloadable models".
 
 ## Outfit typeface (ASTAROT brand)
 
@@ -145,7 +192,7 @@ SOFTWARE.
 
 ## Whisper weights from earlier versions
 
-VRCT-VOX no longer uses or downloads Whisper weights. Local speech
+ASTAROT no longer uses or downloads Whisper weights. Local speech
 recognition runs on speech.cpp, with models that are downloaded only after
 consent from the model download catalog. Earlier versions downloaded Whisper
 weights into `weights/whisper/` after checkbox consent. Those models derive
@@ -154,35 +201,17 @@ from [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE)
 large-v3), Zoont (large-v3-turbo-int8), and deepdml (large-v3-turbo).
 Version 0.6.0 removed the Old Whisper models page.
 
-## Downloadable speech recognition models (speech.cpp)
+## CTranslate2 translation weights in earlier versions
 
-The speech recognition models are not shipped. Each file is downloaded from a
-pinned Hugging Face revision only after the user agrees in Settings → Speech
-recognition (ASR). The catalog offers every file that the bundled speech.cpp
-lists for Qwen3-ASR 0.6B and 1.7B (Qwen, Apache-2.0), ReazonSpeech v2 (Reazon
-Research, Apache-2.0), Parakeet TDT-CTC 0.6B ja and Parakeet TDT 0.6B v3
-(NVIDIA, CC BY 4.0), Haas-ja v1.0 and v1.5 (Third Intelligence, Apache-2.0),
-Nemotron 3.5 Transcribe 30B-A4B (NVIDIA, OpenMDW-1.1), Parakeet
-TDT-CTC 0.6B ja Dialogue (DeNA, CC BY 4.0), Cohere Transcribe 2.0 and
-2.0 Nano (Cohere Labs, Apache-2.0), and Kanaria v1.0 (Parakeet Inc., Apache-2.0),
-all converted to GGUF by sakasegawa.
-Parakeet Inc. fine-tuned ReazonSpeech k2 v2 and exported it
-to ONNX for Kanaria. Its encoder uses ModernBERT-Ja-70M (MIT, Copyright
-(c) 2025 SB Intuitions). sakasegawa also quantized the model.
-`licenses/speechcpp-models/NOTICE.md` lists the sources, revisions
-and the license review.
-
-## Downloadable CTranslate2 translation weights
-
-None of these weights ship with VRCT-VOX. Up to 0.4 the app downloaded the
+None of these weights ever shipped with the app. Up to 0.4 the app downloaded the
 selected one from Hugging Face into `weights/ctranslate2/`. Since 0.5.0 the
 builds contain no CTranslate2: the app neither downloads nor reads these
 weights, and removes those earlier versions downloaded after start-up. Local
 translation now runs on ONNX Runtime (`native/translate-onnx`, see "Rust crates
-in VRCT-VOX builds" below); its ONNX conversions of M2M100 418M and 1.2B and
-NLLB-200 distilled 600M and 1.3B are offered through the consented model catalog
-(see that section). The setting keeps the values
-in the table, which now select the ONNX conversion of the same model, and
+in ASTAROT builds" below), with the ONNX conversions under "Downloadable
+models" above. The setting keeps the values in the table, which now select the
+ONNX conversion of the same model. There is none for NLLB-200 3.3B, so a saved
+choice of it goes back to the default.
 Settings → Translation shows the license next to each model.
 
 | Weight (setting value) | Downloaded from | Upstream model | License |
@@ -221,7 +250,7 @@ Earlier versions made `nllb-200-distilled-600M-ct2-int8` the default.
 Configurations saved by those versions keep it, and the app shows a one-time
 notice about its license.
 
-This table and the OCR table above cover **model weights** only. Since 0.5.0
+The tables above cover **model weights** only. Since 0.5.0
 the builds contain no Python: the Python packages in `pyproject.toml` (resolved
 in `uv.lock`) are used only by the development tools and the tests, and carry
 their own licenses.
@@ -255,7 +284,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## Rust crates in VRCT-VOX builds
+## Rust crates in ASTAROT builds
 
 The application, the RVC worker (`astarot-rvc-worker`) and the VOICEVOX worker
 (`astarot-voicevox-worker`) are built from Rust crates. From 0.9.0-beta.1 the
@@ -277,7 +306,7 @@ also contains the backend core and the crates it uses (`native/core`,
 `native/ui`, `native/ui-vr`, `native/overlay`, `native/platform`, `native/i18n`,
 `native/error-codes`, `native/llama-server`, `native/model-catalog`,
 `native/net-transport`, `native/server-runner`, `native/talk-ai` and
-`native/voicevox`); they are VRCT-VOX's own
+`native/voicevox`); they are ASTAROT's own
 code under `LICENSE`, and the list marks them so.
 
 The CPUI app depends on TRIMASEL's conversion interface and platform support.
@@ -338,13 +367,12 @@ license, which the user is responsible for. A model under a non-commercial licen
 never the default and downloads only after the user has also ticked a separate
 acknowledgement that names its license and allows only non-commercial use; the
 backend refuses the download without it. Selecting an NLLB-200 model keeps its
-own license confirmation. The planned entries are recorded in
-`docs/internals/licensing.md`.
+own license confirmation.
 
 A decoder-only translation LLM such as TranslateGemma runs on llama.cpp's
 `llama-server` (ADR-015), which is not bundled either. The app offers its
-release b12125 from llama.cpp's GitHub releases (`ggml-org/llama.cpp`), a
-Vulkan build and a CPU build for Windows and Linux on x86-64, fetched only
+release b12125 from llama.cpp's GitHub releases (`ggml-org/llama.cpp`), the
+Vulkan build for Windows and Linux on x86-64, which also runs on the CPU, fetched only
 after the user's consent and pinned by size and SHA-256, and keeps the server
 and the libraries it loads in the settings folder (`vc_runtimes/llamacpp-*`).
 llama.cpp and ggml are under the MIT license (Copyright (c) 2023-2026 The ggml
@@ -372,7 +400,7 @@ Unicode-3.0, CC0-1.0 and similar). The Tauri app through 0.8.x also used
 `cssparser`, `selectors` and `dwrote` under the Mozilla Public License 2.0.
 Where a crate offers a choice that includes a copyleft license,
 such as `self_cell` (Apache-2.0 OR GPL-2.0-only) in the CPUI app, ASTAROT uses
-it under the permissive one. VRCT-VOX does not modify them. The source code of every listed crate, these included, is on
+it under the permissive one. ASTAROT does not modify them. The source code of every listed crate, these included, is on
 crates.io at the version listed (`https://crates.io/crates/<crate>/<version>`),
 except for [Segal for CPUI](#segal-for-cpui), the TRIMASEL crates and `sudachi`. ASTAROT takes
 `sudachi` (sudachi.rs, Apache-2.0, Works Applications)
@@ -392,7 +420,7 @@ that is, the Community Data License Agreement – Permissive, Version 2.0
 A few crates publish no license text in their package. For those, the texts
 come from the crate's own repository or from the license's canonical text, as
 recorded with their sources in
-[`licenses/rust/supplements.json`](licenses/rust/supplements.json).
+[`licenses/rust/supplements.json`](https://github.com/kein5/astarot/blob/main/licenses/rust/supplements.json).
 
 The CPUI app uses AccessKit (`accesskit` and its platform crates, MIT OR
 Apache-2.0, `accesskit_winit` Apache-2.0) for screen readers. AccessKit's
@@ -410,16 +438,16 @@ BSD-3-Clause) and from mecab-unidic-NEologd (Toshinori Sato, Apache-2.0). The
 dictionary ships in `_internal/build/sudachi/` with the distribution's `LEGAL`
 and `LICENSE-2.0.txt`, which carry these notices. Builds include the full
 edition, which `tools/sudachi_dictionary.py` fetches from the official release
-at a pinned version, size and SHA-256 (`docs/internals/core-integration.md`,
+at a pinned version, size and SHA-256 (`docs/records/core-integration.md`,
 item 3; issue #924).
 
 ## RVC base models
 
-RVC voice conversion uses two base models that VRCT-VOX does not ship. After
+RVC voice conversion uses two base models that ASTAROT does not ship. After
 the user agrees on the RVC runtime setup screen, the app fetches them from
 [lj1995/VoiceConversionWebUI](https://huggingface.co/lj1995/VoiceConversionWebUI)
 at a pinned revision and checks their sizes and SHA-256
-([record](docs/records/rvc-base-artifacts.proposal.json)). That repository
+([record](https://github.com/kein5/astarot/blob/main/docs/records/rvc-base-artifacts.proposal.json)). That repository
 marks them MIT.
 
 | Model | Files | Upstream |
@@ -432,10 +460,10 @@ marks them MIT.
 In-app VOICEVOX (ADR-019) runs VOICEVOX CORE in the fork's own worker,
 `astarot-voicevox-worker` (`native/voicevox`, MIT), which the Windows and Linux
 release packages ship; its Rust dependencies are listed with the app's (see
-"Rust crates in VRCT-VOX builds" above). VOICEVOX's own files are not bundled.
+"Rust crates in ASTAROT builds" above). VOICEVOX's own files are not bundled.
 After the user agrees in Settings, the app fetches them from their GitHub
 releases at pinned versions and checks their sizes and SHA-256
-([model downloads](docs/internals/model-downloads.md)):
+([model downloads](https://github.com/kein5/astarot/blob/main/docs/internals/model-downloads.md)):
 
 | Component | Version | License or terms |
 |---|---|---|
@@ -443,8 +471,8 @@ releases at pinned versions and checks their sizes and SHA-256
 | [voicevox_onnxruntime](https://github.com/VOICEVOX/onnxruntime-builder) (the DirectML build on Windows, the CPU build on Linux) | 1.17.3 | VOICEVOX ONNX Runtime 利用規約 (a credit is required; decompiling and reverse engineering are forbidden), kept beside it as `voicevox_onnxruntime-TERMS.txt` with its third-party notices |
 | Open JTalk system dictionary ([r9y9/open_jtalk](https://github.com/r9y9/open_jtalk)) | 1.11 (release v1.11.1) | BSD-3-Clause; its `COPYING` is kept beside it as `open_jtalk_dic-COPYING` |
 | Voice model `0.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | [VOICEVOX 音声モデル 利用規約](https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt) and each character's own terms: [四国めたん and ずんだもん](https://zunko.jp/con_ongen_kiyaku.html), [春日部つむぎ](https://tsumugi-official.studio.site/rule), [雨晴はう](https://amehau.com/?page_id=225) |
-| Voice models `6.vvm`, `7.vvm`, `15.vvm`, `16.vvm`, `17.vvm`, `18.vvm` and `20.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and each character's own terms: [No.7](https://voiceseven.com/#j0200) (`6.vvm`), [後鬼](https://ついなちゃん.com/voicevox_terms/) (`7.vvm`, `16.vvm`), [青山龍星](https://www.virvoxproject.com/voicevoxの利用規約), [もち子さん](https://vtubermochio.wixsite.com/mochizora/利用規約) and [小夜/SAYO](https://316soramegu.wixsite.com/sayo-official/guideline) with more styles of ずんだもん (`15.vvm`), [Voidoll](https://blog.nicovideo.jp/niconews/224589.html) (`17.vvm`), [ぞん子](https://zonko.zone-energy.jp/guideline) and 中部つるぎ (`18.vvm`, the latter under the terms of ずんだもん), [ユーレイちゃん](https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/) (`20.vvm`) |
-| Voice models `1.vvm`, `2.vvm`, `3.vvm`, `4.vvm`, `5.vvm`, `8.vvm`, `9.vvm`, `10.vvm`, `11.vvm`, `12.vvm`, `13.vvm`, `14.vvm`, `19.vvm`, `21.vvm`, `22.vvm`, `23.vvm`, `24.vvm` and `25.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and the own terms of the characters they add: [冥鳴ひまり](https://meimeihimari.wixsite.com/himari/terms-of-use), [九州そら, 中国うさぎ, 東北ずん子, 東北きりたん, 東北イタコ and あんこもん](https://zunko.jp/con_ongen_kiyaku.html), [波音リツ](https://www.canon-voice.com/terms/), [玄野武宏, 白上虎太郎, 雀松朱司, 麒ヶ島宗麟 and 黒沢冴白](https://www.virvoxproject.com/voicevoxの利用規約), [剣崎雌雄](https://frontier.creatia.cc/fanclubs/413/posts/4507), [WhiteCUL](https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline) (a copy of 2025-01-16 on the Internet Archive; its site no longer serves the page), [ちび式じい](https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4), [櫻歌ミコ](https://voicevox35miko.studio.site/rule), [ナースロボ＿タイプＴ](https://www.krnr.top/rules), [†聖騎士 紅桜†](https://commons.nicovideo.jp/material/nc296132), [春歌ナナ](https://nanahira.jp/haruka_nana/guideline.html), [猫使アル and 猫使ビィ](https://nekotukarb.wixsite.com/nekonohako/利用規約), [栗田まろん](https://aivoice.jp/character/maron/), [あいえるたん](https://www.infiniteloop.co.jp/special/iltan/terms/), [満別花丸](https://100hanamaru.wixsite.com/manbetsu-hanamaru/rule), [琴詠ニア](https://commons.nicovideo.jp/works/nc315435), [離途](https://litmus9.com/voicebank), [夜語トバリ and 暁記ミタマ](https://yogataritobari.studio.site/#rules), [里石ユカ](https://satoishiyuka.wixsite.com/satoishi/kiyaku), [ブイブイ・コバコ](https://vv-cobaco.com/terms). They also hold more styles of 四国めたん, ずんだもん, 九州そら and the characters above | <!-- writing-exempt: the character's name as its terms write it -->
+| Voice models `6.vvm`, `7.vvm`, `15.vvm`, `16.vvm`, `17.vvm`, `18.vvm` and `20.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and each character's own terms: [No.7](https://voiceseven.com/#j0200) (`6.vvm`), [後鬼](https://ついなちゃん.com/voicevox_terms/) (`7.vvm`, `16.vvm`), [青山龍星](https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約) (a copy of 2026-10-08 on the Internet Archive; the site was down for maintenance on 2026-12-23), [もち子さん](https://vtubermochio.wixsite.com/mochizora/利用規約) and [小夜/SAYO](https://316soramegu.wixsite.com/sayo-official/guideline) with more styles of ずんだもん (`15.vvm`), [Voidoll](https://blog.nicovideo.jp/niconews/224589.html) (`17.vvm`), [ぞん子](https://zonko.zone-energy.jp/guideline) and 中部つるぎ (`18.vvm`, the latter under the terms of ずんだもん), [ユーレイちゃん](https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/) (`20.vvm`) |
+| Voice models `1.vvm`, `2.vvm`, `3.vvm`, `4.vvm`, `5.vvm`, `8.vvm`, `9.vvm`, `10.vvm`, `11.vvm`, `12.vvm`, `13.vvm`, `14.vvm`, `19.vvm`, `21.vvm`, `22.vvm`, `23.vvm`, `24.vvm` and `25.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and the own terms of the characters they add: [冥鳴ひまり](https://meimeihimari.wixsite.com/himari/terms-of-use), [九州そら, 中国うさぎ, 東北ずん子, 東北きりたん, 東北イタコ and あんこもん](https://zunko.jp/con_ongen_kiyaku.html), [波音リツ](https://www.canon-voice.com/terms/), [玄野武宏, 白上虎太郎, 雀松朱司, 麒ヶ島宗麟 and 黒沢冴白](https://web.archive.org/web/20261008172306/https://www.virvoxproject.com/voicevoxの利用規約) (the same copy as for 青山龍星), [剣崎雌雄](https://frontier.creatia.cc/fanclubs/413/posts/4507), [WhiteCUL](https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline) (a copy of 2025-01-16 on the Internet Archive; its site no longer serves the page), [ちび式じい](https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4), [櫻歌ミコ](https://voicevox35miko.studio.site/rule), [ナースロボ＿タイプＴ](https://www.krnr.top/rules), [†聖騎士 紅桜†](https://commons.nicovideo.jp/material/nc296132), [春歌ナナ](https://nanahira.jp/haruka_nana/guideline.html), [猫使アル and 猫使ビィ](https://nekotukarb.wixsite.com/nekonohako/利用規約), [栗田まろん](https://aivoice.jp/character/maron/), [あいえるたん](https://www.infiniteloop.co.jp/special/iltan/terms/), [満別花丸](https://100hanamaru.wixsite.com/manbetsu-hanamaru/rule), [琴詠ニア](https://commons.nicovideo.jp/works/nc315435), [離途](https://litmus9.com/voicebank), [夜語トバリ and 暁記ミタマ](https://yogataritobari.studio.site/#rules), [里石ユカ](https://satoishiyuka.wixsite.com/satoishi/kiyaku), [ブイブイ・コバコ](https://vv-cobaco.com/terms). They also hold more styles of 四国めたん, ずんだもん, 九州そら and the characters above | <!-- writing-exempt: the character's name as its terms write it -->
 
 <!-- writing-exempt-start: the credits exactly as the voices' terms write them -->
 Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう,
@@ -484,7 +512,7 @@ NSIS 3.13 (Nullsoft Scriptable Install System), the archive the Tauri project
 redistributes (`tauri-apps/binary-releases`, the one the Tauri CLI downloads
 for its own NSIS installers), and the `nsis_tauri_utils` 0.5.3 plugin (MIT OR
 Apache-2.0, the Tauri project), each pinned by size and SHA-256 in
-[`tools/nsis/nsis-tools.json`](tools/nsis/nsis-tools.json). The setup
+[`tools/nsis/nsis-tools.json`](https://github.com/kein5/astarot/blob/main/tools/nsis/nsis-tools.json). The setup
 executable and the uninstaller it writes contain NSIS's installer stub and
 plug-ins (zlib/libpng license) and its LZMA decompressor (Common Public License
 1.0, with the authors' exception for code linked to it). ASTAROT does not modify
@@ -502,7 +530,14 @@ with 7-Zip, even if the application download fails. The Windows application
 ZIP also includes these texts in `_internal/licenses/nscurl/` (the `../nscurl/`
 directory relative to the installed copy of this NOTICE).
 The retained source copies are in
-[`distribution/nsis/licenses/nscurl/`](distribution/nsis/licenses/nscurl/).
+[`distribution/nsis/licenses/nscurl/`](https://github.com/kein5/astarot/tree/main/distribution/nsis/licenses/nscurl).
+
+## AppImage launcher and libraries
+
+The AppImage also carries the AppImage runtime, the launcher files that
+linuxdeploy adds and a copy of libpipewire for a PC that has none. Their
+notices are inside the image in `usr/share/licenses/astarot-appimage/` and in
+[`licenses/appimage/NOTICE.md`](https://github.com/kein5/astarot/blob/main/licenses/appimage/NOTICE.md).
 
 ## LGPL and GPL components in VRCT-VOX builds
 

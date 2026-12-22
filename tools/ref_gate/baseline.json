@@ -104,11 +104,6 @@
     "removed UI tree|src-tauri": 8,
     "removed UI tree|src-ui": 4
   },
-  "docs/internals/local-setup-linux.md": {
-    "missing path|tests/platform/test_native_backend.py": 2,
-    "missing path|tools/voice_cli.py": 2,
-    "missing path|tools/voice_route.py": 2
-  },
   "docs/internals/model-downloads.md": {
     "removed UI tree|src-ui": 8
   },
@@ -173,25 +168,6 @@
     "removed UI tree|src-ui": 34,
     "removed npm command|npm run typecheck": 2,
     "retired app UI|React": 22
-  },
-  "native/core/README.md": {
-    "missing path|native/core/reference/dump_reference.py": 1,
-    "missing path|tests/platform/test_native_voice.py": 1
-  },
-  "native/ocr-runtime/README.md": {
-    "missing path|native/ocr-runtime/reference/dump_cv_cases.py": 1,
-    "missing path|native/ocr-runtime/reference/dump_pipeline_cases.py": 1,
-    "missing path|native/ocr-runtime/reference/dump_reference.py": 1,
-    "missing path|native/ocr-runtime/reference/setup_reference.py": 1
-  },
-  "native/rvc-runtime/README.md": {
-    "missing path|tests/platform/test_native_rvc_worker.py": 1
-  },
-  "native/tts/README.md": {
-    "missing path|tests/voice/test_tts.py": 1
-  },
-  "native/vr-overlay/README.md": {
-    "removed UI tree|src-tauri": 1
   },
   "skills/e2e/SKILL.md": {
     "missing path|docs/README.ja.md": 1,

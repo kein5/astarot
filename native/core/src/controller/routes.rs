@@ -1,5 +1,5 @@
 //! The endpoints, in the order of Python's `mapping` ([`mainloop.py`]). An endpoint whose feature
-//! is not wired yet is not listed and answers 404; `docs/internals/core-integration.md` keeps
+//! is not wired yet is not listed and answers 404; `docs/records/core-integration.md` keeps
 //! the list of what is left.
 //!
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
@@ -557,10 +557,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Turned on and off with the OSC link (`adapters::osc`, #559).
     b.get("/get/data/osc_query", OPEN, keys::OSC_QUERY);
     b.switch("notification_vrc_sfx", keys::NOTIFICATION_VRC_SFX, true);
-    b.with("/run/feed_watchdog", OPEN, |core, _| {
-        core.feed_watchdog();
-        ok_true()
-    });
 
     // Each wired area adds its endpoints here, in its own module. The settings window, opened after
     // the start-up, reads what the start-up told the main window through the core's snapshot

@@ -1,6 +1,6 @@
 //! ASTAROT Dark Studio tokens for CPUI.
 //!
-//! Values derive from `DESIGN.md` and `src-ui/views/app/_index_css/variables.css`:
+//! Values derive from `DESIGN.md` and 0.8.x's `src-ui/views/app/_index_css/variables.css`:
 //! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
 //! other themes are derived from two colors in [`crate::themes`].
 //!
@@ -554,7 +554,7 @@ impl SegalTheme {
             // control radius. A dialog gets `radii.dialog` from its own scoped theme.
             radius_lg: self.radii.control,
             // `DESIGN.md` "Components": a button and a field are 40 px high, and the compact
-            // ones beside a field 32 px (`packages/segal/src/Button.css.ts`, `Field.css.ts`).
+            // ones beside a field 32 px, as in the browser kit of 0.8.x.
             control_height_sm: even(32.0),
             control_height: even(40.0),
             control_height_lg: even(40.0),

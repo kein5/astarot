@@ -386,7 +386,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
             theme,
             &mut shown,
             "",
-            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true },
+            SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), at_row_end: true, ..SwitchOptions::default() },
         );
         land(ui, page, row.id, &response, disabled);
         pressed = response.changed();
@@ -513,11 +513,6 @@ pub struct Sliders {
 impl Sliders {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Whether the slider is held now, or was in the last frame.
-    pub fn is_held(&self, id: &str) -> bool {
-        self.held.contains_key(id)
     }
 
     /// The value the slider holds while it is held, before it is let go.
