@@ -103,7 +103,7 @@ To refer to an item from elsewhere in the description, write its number, as in ã
 ## 6. CI and the conditions for merging
 
 - Look at the checks with `gh pr checks <number>`. Right after a push, the checks may not be listed yet.
-- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill. `code-owner-label` is the exception: it fails until the code owner adds the label ("Who decides to merge" below).
+- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill. `code-owner-label` is the exception while its error is "Waiting for a code owner": it fails until the code owner adds the label ("Who decides to merge" below). Look for the cause of any other error, as with the other checks.
 - Read every CodeRabbit and human review comment. Fix what each one points out, or reply on its thread with why not, and resolve the conversation ("CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`). The `main` and `release/*` rulesets require every conversation to be resolved before merging.
 
 Merge only after you have confirmed these five things (decision of 2026-12-02).
