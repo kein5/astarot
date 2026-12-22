@@ -1,0 +1,510 @@
+//! The log page in the whole app: from the sidebar to its rows, over a core that sends the lines.
+
+mod support;
+
+use std::sync::Arc;
+
+use astarot_core::backend::Options as CoreOptions;
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_core::controller::Core;
+use astarot_core::errors::{ErrorReply, UiErrorCode};
+use astarot_i18n::keys::{io_flow, node_graph as ng};
+use astarot_i18n::tr;
+use astarot_overlay::OverlayError;
+use astarot_platform::Platform;
+use astarot_ui::{RealtimeController, SettingsApp};
+use cpui::accesskit::Role;
+use cpui::{Key, Offscreen};
+use ng::log as words;
+use segal_cpui::{FontConfig, FontStrategy};
+use serde_json::{Value, json};
+use support::{Stage, TIMEOUT};
+
+struct Run {
+    _dir: tempfile::TempDir,
+    realtime: Arc<RealtimeController>,
+}
+
+impl Run {
+    fn start(scale: u32) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Nothing leaves the process, and no window opens over the page.
+        let settings = json!({
+            "FIRST_RUN_SETUP_AUTO_OPEN": false,
+            "OSC_QUERY": false,
+            "CHECK_SOFTWARE_UPDATES": false,
+            "SEND_MESSAGE_TO_VRC": false,
+            "UI_SCALING": scale,
+        });
+        std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+        let mut options = CoreOptions::new(Environment {
+            version: "0.10.0-test".to_owned(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        options.services.secret_store = Arc::new(|_| MemoryStore::new());
+        options.services.ops.telemetry_forced_off = Arc::new(|| true);
+        options.services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+        options.services.vr.steamvr_install = None;
+        options.services.gpu_memory = Arc::new(|| Ok(Vec::new()));
+        options.services.machine_memory = Arc::new(Default::default);
+        let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
+        assert!(realtime.wait_ready(TIMEOUT), "the core did not finish its start-up");
+        Self { _dir: dir, realtime }
+    }
+
+    fn core(&self) -> &Arc<Core> {
+        self.realtime.backend().core()
+    }
+
+    fn stage(&self, width: f32, height: f32) -> Stage<SettingsApp> {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the repository");
+        let strategy = FontStrategy::discover_bundled_in(&[repo]);
+        assert!(strategy.font_file_path().is_some(), "missing bundled Japanese font");
+        let fonts = FontConfig { strategy, ..FontConfig::default() };
+        let app = SettingsApp::new(self.realtime.config(), Platform::noop("0.10.0-test", true), fonts.clone())
+            .with_graph_workspace(true)
+            .with_realtime(Arc::clone(&self.realtime))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let theme = app.theme().to_cpui_theme();
+        let mut stage = Stage::new(app, theme, width, height);
+        stage.target = Offscreen::with_fonts(width, height, 1.0, &fonts.to_cpui_font_set()).expect("offscreen");
+        stage.frames(4);
+        stage
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.realtime.shutdown();
+    }
+}
+
+fn said(core: &Core, text: &str, translation: &str) {
+    core.run(200, "/run/transcription_send_mic_message", json!({ "original": { "message": text }, "translations": [{ "message": translation }] }));
+}
+
+fn heard(core: &Core, text: &str) {
+    core.run(200, "/run/transcription_receive_speaker_message", json!({ "original": { "message": text }, "translations": [] }));
+}
+
+fn typed(core: &Core, id: &str, text: &str, outputs: Value) {
+    core.run(200, "/run/io_trace", json!({
+        "id": id, "input": "chat", "text": text, "translation": "", "origin": "send",
+        "stages": { "deliver": 12 }, "outputs": outputs,
+    }));
+}
+
+/// One realtime line of the microphone or of Listening, from its final text to its outcome.
+fn line(core: &Core, source: &str, item: usize, text: &str, translation: &str, outputs: Value, outcome: (&str, Value)) {
+    let row = |state: &str| json!({
+        "source": source, "generation": 1, "namespace": "c", "item_id": item.to_string(), "start_order": item,
+        "connection_revision": 1, "revision": 1, "state": state, "text": text, "translations": [], "speakers": [],
+    });
+    let caption = |more: Value| {
+        let mut row = row("final");
+        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        core.run(200, "/run/realtime_caption", row);
+    };
+    caption(json!({}));
+    if outputs.is_object() {
+        core.run(200, "/run/io_trace", json!({
+            "id": format!("c:{item}"), "input": "voice", "text": text, "translation": translation, "origin": "final",
+            "stages": { "wait": 2, "translate": 184, "deliver": 9 }, "outputs": outputs,
+        }));
+    }
+    if !translation.is_empty() {
+        caption(json!({ "state": "translated", "original": { "message": text }, "translations": [{ "message": translation }] }));
+    }
+    if !outcome.0.is_empty() {
+        caption(json!({ "state": "outcome", "outcome": outcome.0, "reason": outcome.1 }));
+    }
+}
+
+/// An evening in VRChat, with every kind of entry and every kind of result.
+fn evening(core: &Core) {
+    let sent = json!({ "chatbox": { "state": "sent", "at_ms": 201 } });
+    let spoken = json!({ "chatbox": { "state": "sent", "at_ms": 214 }, "speech": { "state": "playing", "at_ms": 640, "synthesis_ms": 388 } });
+    let ok = || ("delivered", Value::Null);
+    line(core, "speaker", 1, "Hey, is this your first time in this world?", "ねえ、このワールドは初めて？", Value::Null, ok());
+    line(core, "mic", 2, "はい、初めてです", "Yes, it's my first time", spoken.clone(), ok());
+    line(core, "mic", 3, "友だちに教えてもらいました", "A friend told me about it", spoken, ok());
+    line(core, "speaker", 4, "Nice! The view from the top of the tower is great. Want me to show you around?", "いいね！塔の上からの眺めが最高だよ。案内しようか？", Value::Null, ok());
+    line(core, "mic", 5, "えっと", "", Value::Null, ("not_delivered", json!("quiet")));
+    core.run(200, "/run/transcription_ocr_message", json!({
+        "original": { "message": "gonna grab a drink, brb" }, "translations": [{ "message": "飲み物を取ってくる、すぐ戻るね" }], "source": "ocr",
+    }));
+    typed(core, "m-1", "いってらっしゃい", sent.clone());
+    line(core, "mic", 6, "そのアバター、どこで見つけたんですか？ すごく似合っていますね。色も好きです。今度同じお店を見に行ってみようと思います", "Where did you find that avatar? It really suits you. I like the colors too. I'm thinking of checking out the same shop sometime", sent.clone(), ok());
+    core.run(200, "/run/audio_device_switched", json!({ "source": "mic", "old_device": { "name": "USB マイク" }, "new_device": { "name": "ヘッドセット" } }));
+    line(core, "mic", 7, "聞こえますか", "", json!({ "chatbox": { "state": "superseded", "at_ms": null } }), ("not_delivered", json!("superseded")));
+    line(core, "mic", 8, "もしもし", "Hello?", json!({ "chatbox": { "state": "failed", "at_ms": null } }), ok());
+    line(core, "speaker", 9, "Yep, loud and clear", "うん、よく聞こえるよ", Value::Null, ok());
+    line(core, "mic", 10, "よかった", "", Value::Null, ("", Value::Null));
+}
+
+/// The names of the rows in view, without their times.
+fn rows(stage: &Stage<SettingsApp>) -> Vec<String> {
+    let clock = |label: &str| label.len() > 8 && label.as_bytes()[2] == b':' && label.as_bytes()[5] == b':';
+    stage.labels(Role::Button).into_iter().filter(|label| clock(label)).map(|label| label[10..].to_owned()).collect()
+}
+
+fn row(stage: &Stage<SettingsApp>, words: &str) -> String {
+    stage.labels(Role::Button).into_iter().find(|label| label.contains(words)).unwrap_or_else(|| panic!("no row says {words}"))
+}
+
+fn open(stage: &mut Stage<SettingsApp>) {
+    stage.click(Role::Button, &ng::sidebar::LOG.to_string());
+}
+
+/// A toggle's or a button's name on screen, whatever its role.
+fn press(stage: &mut Stage<SettingsApp>, name: &str) {
+    let role = stage
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .find(|(_, n)| n.label() == Some(name) && n.role() != Role::Label)
+        .unwrap_or_else(|| panic!("nothing is named {name}"))
+        .1
+        .role();
+    stage.click(role, name);
+}
+
+fn shot(stage: &Stage<SettingsApp>, name: &str) {
+    let Ok(dir) = std::env::var("ASTAROT_GRAPH_SHOT_DIR") else { return };
+    let snap = stage.target.snapshot();
+    let pixels = snap.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 0xff]).collect();
+    let picture = image::RgbaImage::from_raw(snap.width, snap.height, pixels).expect("a picture");
+    picture.save(std::path::Path::new(&dir).join(name)).expect("the picture is written");
+}
+
+/// Whether the row that has the keyboard shows it: its left edge is another color than its inside.
+fn ringed(stage: &Stage<SettingsApp>) -> bool {
+    let (role, name) = stage.focused().expect("something has the keyboard");
+    let row = stage.node(role, &name).bounds().expect("the row's place");
+    let snap = stage.target.snapshot();
+    let at = |x: f64| snap.pixels[(f64::midpoint(row.y0, row.y1) as u32 * snap.width + (row.x0 + x) as u32) as usize] & 0xff_ffff;
+    at(1.) != at(5.)
+}
+
+#[test]
+fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_by_kind() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    assert!(stage.says(&words::EMPTY.to_string()));
+    shot(&stage, "log-empty.png");
+    stage.click(Role::Button, &ng::BACK_TO_GRAPH.to_string());
+
+    // The page is closed while these come.
+    said(run.core(), "おはよう", "Good morning");
+    heard(run.core(), "Hello there");
+    typed(run.core(), "m-1", "よろしく", json!({ "chatbox": { "state": "sent", "at_ms": 30 } }));
+    run.core().notify_error(
+        "/run/message_output_error",
+        ErrorReply::new(UiErrorCode::MessageOutputFailed, json!({ "id": null, "source": "mic", "output": "websocket" })),
+    );
+    stage.frames(3);
+    open(&mut stage);
+    let listed = rows(&stage);
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    assert_eq!(listed[0], "マイク  おはよう  Good morning");
+    assert_eq!(listed[1], "聞き取り  Hello there  ");
+    assert_eq!(listed[2], "手入力  よろしく    送信済み");
+    assert!(listed[3].starts_with("通知  "));
+    assert!(stage.says("4件"));
+    shot(&stage, "log-few.png");
+
+    press(&mut stage, &io_flow::FILE_MIC.to_string());
+    assert_eq!(rows(&stage), ["マイク  おはよう  Good morning"]);
+    assert!(stage.says("1件"));
+    press(&mut stage, &io_flow::FILE_SPEAKER.to_string());
+    assert_eq!(rows(&stage).len(), 2, "a second kind is added to the first");
+    shot(&stage, "log-filtered.png");
+    press(&mut stage, &io_flow::FILE_MIC.to_string());
+    assert_eq!(rows(&stage), ["聞き取り  Hello there  "]);
+    press(&mut stage, &io_flow::FILE_SPEAKER.to_string());
+    assert_eq!(rows(&stage).len(), 4, "with no kind chosen, all are listed");
+    press(&mut stage, &io_flow::FILE_OCR.to_string());
+    assert!(rows(&stage).is_empty());
+    assert!(stage.says("記録はまだありません（チャット読み取り）"));
+    press(&mut stage, &words::ALL.to_string());
+    assert_eq!(rows(&stage).len(), 4);
+}
+
+#[test]
+fn a_row_opens_and_closes_without_the_pointer_and_escape_goes_back_one_step_at_a_time() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    evening(run.core());
+    open(&mut stage);
+    shot(&stage, "log-evening.png");
+    assert!(row(&stage, "よかった").ends_with("処理中…"));
+    // Tab enters the list at its newest row, and the arrows go on from there.
+    let newest = row(&stage, "USB マイク");
+    stage.tab_to(Role::Button, &newest);
+    for _ in 0..4 {
+        stage.key(Key::Up);
+    }
+    let failed = row(&stage, "聞こえますか");
+    assert_eq!(stage.focused(), Some((Role::Button, failed.clone())));
+    stage.key(Key::Enter);
+    assert!(stage.says("新しいメッセージを先に送ったため送信しませんでした"));
+    assert!(!stage.says(&io_flow::state::SUPERSEDED.to_string()), "the reason is said once");
+    shot(&stage, "log-details-reason.png");
+    stage.key(Key::Home);
+    assert_eq!(stage.focused().unwrap().1, row(&stage, "first time in this world"));
+    shot(&stage, "log-focus.png");
+    stage.key(Key::Escape);
+    assert!(!stage.says(&words::CLOSE_DETAILS.to_string()), "the first Escape closes the details");
+    assert_eq!(stage.focused().unwrap().1, row(&stage, "first time in this world"), "and leaves the keyboard where it is");
+    assert!(stage.says(&words::TITLE.to_string()));
+    stage.key(Key::Escape);
+    assert!(!stage.says(&words::AT_LATEST.to_string()), "the second leaves the page");
+    assert_eq!(stage.focused(), Some((Role::Button, ng::sidebar::LOG.to_string())));
+
+    open(&mut stage);
+    let long = row(&stage, "そのアバター");
+    stage.click(Role::Button, &long);
+    assert!(stage.says("I'm thinking of checking out the same shop sometime"));
+    assert!(stage.says("201 ms"), "when it was sent");
+    assert_eq!(stage.node(Role::Button, &words::TIME_HINT.to_string()).description().unwrap().lines().last(), Some("出力へ渡す 9 ms"));
+    shot(&stage, "log-details.png");
+}
+
+#[test]
+fn the_row_the_keyboard_is_on_is_marked_after_every_key_even_when_it_was_out_of_view() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    for n in 1..=60 {
+        said(run.core(), &format!("{n}番目"), "");
+    }
+    stage.frames(6);
+    stage.tab_to(Role::Button, &row(&stage, "  60番目"));
+    assert!(ringed(&stage), "Tab");
+    for (key, name) in [
+        (Key::Up, "  59番目"),
+        (Key::Home, "  1番目"),
+        (Key::End, "  60番目"),
+        (Key::PageUp, "  50番目"),
+        (Key::PageUp, "  40番目"),
+        (Key::PageUp, "  30番目"),
+        (Key::PageDown, "  40番目"),
+        (Key::Enter, "  40番目"),
+        (Key::Enter, "  40番目"),
+        (Key::Space, "  40番目"),
+        (Key::Escape, "  40番目"),
+        (Key::Down, "  41番目"),
+    ] {
+        stage.key(key);
+        stage.frames(3);
+        assert_eq!(stage.focused(), Some((Role::Button, row(&stage, name))), "{key:?}");
+        assert!(ringed(&stage), "{key:?} to {name}");
+    }
+}
+
+#[test]
+fn a_row_with_the_keyboard_keeps_it_while_new_entries_come() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    for n in 1..=40 {
+        said(run.core(), &format!("{n}番目"), "");
+    }
+    stage.frames(6);
+    let newest = row(&stage, "  40番目");
+    stage.tab_to(Role::Button, &newest);
+    let place = stage.node(Role::Button, &newest).bounds();
+    for n in 41..=70 {
+        said(run.core(), &format!("{n}番目"), "");
+        stage.frames(2);
+    }
+    assert_eq!(stage.focused(), Some((Role::Button, newest.clone())));
+    assert_eq!(stage.node(Role::Button, &newest).bounds(), place, "what the user is at stays put");
+    assert!(ringed(&stage));
+    let new = tr!(words::LATEST_NEW, count = 30).to_string();
+    assert!(stage.says(&new), "the way to the end says how many came: {:?}", stage.labels(Role::Button));
+    shot(&stage, "log-new.png");
+    stage.key(Key::Down);
+    assert_eq!(stage.focused().unwrap().1, row(&stage, "  41番目"));
+    stage.click(Role::Button, &new);
+    assert!(rows(&stage).last().unwrap().contains("  70番目"));
+    assert!(!stage.says("新着"));
+}
+
+#[test]
+fn an_open_entry_that_gives_way_leaves_the_page_as_if_it_was_closed() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    said(run.core(), "最初の一言", "");
+    stage.frames(4);
+    let first = row(&stage, "最初の一言");
+    stage.click(Role::Button, &first);
+    assert!(stage.says(&words::CLOSE_DETAILS.to_string()));
+    for n in 1..=astarot_ui::io_log::KEEP {
+        said(run.core(), &format!("{n}番目"), "");
+        if n % 50 == 0 {
+            stage.frames(1);
+        }
+    }
+    stage.frames(4);
+    assert!(stage.says(&tr!(words::COUNT, count = astarot_ui::io_log::KEEP).to_string()));
+    assert!(!stage.says("最初の一言") && !stage.says(&words::CLOSE_DETAILS.to_string()));
+    stage.key(Key::Escape);
+    assert_eq!(stage.focused(), Some((Role::Button, ng::sidebar::LOG.to_string())), "Escape has only the page to leave");
+}
+
+/// The bounds of the buttons of the sidebar's pages, from the top.
+fn page_buttons(stage: &Stage<SettingsApp>) -> [cpui::accesskit::Rect; 3] {
+    [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::COMMON_SETTINGS]
+        .map(|key| stage.node(Role::Button, &key.to_string()).bounds().expect("bounds"))
+}
+
+#[test]
+fn the_sidebar_keeps_its_page_buttons_in_one_column_on_every_page_and_in_both_widths() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for scale in [100, 200] {
+        let run = Run::start(scale);
+        let mut stage = run.stage(1280.0, 720.0);
+        let wide = page_buttons(&stage);
+        for pair in wide.windows(2) {
+            assert!(pair[0].x0 == pair[1].x0 && pair[0].x1 == pair[1].x1, "one column: {wide:?}");
+            assert!(pair[0].height() == pair[1].height() && pair[0].y1 < pair[1].y0, "one above the other: {wide:?}");
+        }
+        for (page, name) in [(ng::sidebar::LOG, "log"), (ng::sidebar::RESOURCES, "resources")] {
+            stage.click(Role::Button, &page.to_string());
+            assert!(stage.says(&ng::BACK_TO_GRAPH.to_string()));
+            assert_eq!(page_buttons(&stage), wide, "{name} at {scale}%");
+            stage.click(Role::Button, &ng::sidebar::COLLAPSE.to_string());
+            assert_eq!(page_buttons(&stage), wide, "{name} at {scale}%, folded");
+            shot(&stage, &format!("sidebar-{name}-{scale}-folded.png"));
+            stage.click(Role::Button, &ng::sidebar::EXPAND.to_string());
+            stage.click(Role::Button, &ng::BACK_TO_GRAPH.to_string());
+        }
+    }
+}
+
+#[test]
+fn the_list_follows_new_entries_until_the_reader_goes_back_or_opens_one() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    let say = |stage: &mut Stage<SettingsApp>, n: usize| {
+        said(run.core(), &format!("{n}番目"), "");
+        stage.frames(4);
+    };
+    for n in 1..=60 {
+        said(run.core(), &format!("{n}番目"), "");
+    }
+    open(&mut stage);
+    let sees = |stage: &Stage<SettingsApp>, n: usize| rows(stage).iter().any(|row| row.contains(&format!("  {n}番目")));
+    assert!(sees(&stage, 60) && !sees(&stage, 1), "the page opens at the newest entry");
+    said(run.core(), "61番目", "");
+    for _ in 0..6 {
+        stage.frames(1);
+        assert!(!stage.says("新着"), "an entry that is followed is not said to be new");
+    }
+    assert!(sees(&stage, 61));
+
+    let top = row(&stage, "  61番目");
+    stage.tab_to(Role::Button, &top);
+    stage.key(Key::Home);
+    assert!(sees(&stage, 1));
+    say(&mut stage, 62);
+    assert!(sees(&stage, 1) && !sees(&stage, 62), "a new entry does not take the reader away");
+    shot(&stage, "log-back.png");
+    stage.click(Role::Button, &tr!(words::LATEST_NEW, count = 1).to_string());
+    assert!(sees(&stage, 62));
+
+    // An open entry stays where it is read.
+    let read = row(&stage, "  60番目");
+    stage.click(Role::Button, &read);
+    let place = stage.node(Role::Button, &read).bounds().unwrap();
+    for n in 63..=70 {
+        say(&mut stage, n);
+    }
+    assert_eq!(stage.node(Role::Button, &read).bounds().unwrap(), place);
+    // A second press closes it, and pressing twice in one breath leaves it as it was.
+    stage.click(Role::Button, &read);
+    assert!(!stage.says(&words::CLOSE_DETAILS.to_string()));
+    stage.click(Role::Button, &read);
+    stage.click(Role::Button, &read);
+    assert!(!stage.says(&words::CLOSE_DETAILS.to_string()));
+}
+
+#[test]
+fn every_part_of_the_page_stays_inside_it_at_each_size_and_language() {
+    for (name, lang, width, height, scale) in [
+        ("1280-200", "ja", 1280., 720., 200),
+        ("1280-en", "en", 1280., 720., 100),
+        ("1280-en-200", "en", 1280., 720., 200),
+        ("800", "ja", 800., 600., 100),
+        ("640", "ja", 640., 720., 100),
+        ("640-200", "ja", 640., 720., 200),
+        ("400", "ja", 400., 400., 100),
+        ("400-200", "ja", 400., 400., 200),
+        ("1920", "ja", 1920., 1080., 100),
+    ] {
+        let _lang = astarot_i18n::testing::use_language(lang);
+        let run = Run::start(scale);
+        let mut stage = run.stage(width, height);
+        open(&mut stage);
+        shot(&stage, &format!("log-{name}-empty.png"));
+        evening(run.core());
+        stage.frames(4);
+        // The device switch opens a notice over the corner.
+        press(&mut stage, "OK");
+        stage.frames(30);
+        shot(&stage, &format!("log-{name}.png"));
+        let page = stage.ctx.accessibility();
+        let title = page.nodes.iter().find(|(_, n)| n.label() == Some(&words::TITLE.to_string()) && n.role() != Role::Button)
+            .and_then(|(_, n)| n.bounds()).expect("the title");
+        let tools: Vec<_> = [words::ALL, io_flow::FILE_MIC, io_flow::FILE_CHAT, io_flow::FILE_SPEAKER, io_flow::FILE_OCR, ng::NOTIFICATIONS, words::LATEST]
+            .iter()
+            .map(|key| {
+                let name = key.to_string();
+                page.nodes.iter().find(|(_, n)| n.label() == Some(&name) && n.role() != Role::Label && n.bounds().is_some_and(|b| b.x0 >= title.x0 - 9.))
+                    .and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{name} at {width}x{height}, {scale}%"))
+            })
+            .collect();
+        for tool in &tools {
+            assert!(tool.x1 <= f64::from(width) - 12. && tool.y0 >= title.y0 - 24. && tool.y1 <= f64::from(height), "{name}: {tool:?}");
+        }
+        let lines: Vec<_> = stage.labels(Role::Button).into_iter().filter(|l| l.as_bytes().get(2) == Some(&b':'))
+            .map(|l| stage.node(Role::Button, &l).bounds().unwrap()).collect();
+        assert!(!lines.is_empty(), "{name}: no row is in view");
+        let below = tools.iter().map(|tool| tool.y1).fold(0., f64::max);
+        for line in &lines {
+            assert!(line.x0 >= title.x0 - 12. && line.x1 <= f64::from(width) - 12., "{name}: {line:?}");
+        }
+        assert!(lines.last().unwrap().y1 > below, "{name}: the newest row is in view");
+        if height >= 600. {
+            let failed = row(&stage, "もしもし");
+            stage.click(Role::Button, &failed);
+            shot(&stage, &format!("log-{name}-details.png"));
+            stage.key(Key::End);
+            stage.key(Key::Enter);
+            // Its details open below the end of the list, which moves up to show them.
+            let told = stage.ctx.accessibility().nodes.into_iter()
+                .filter(|(_, n)| n.role() != Role::Button && n.value().or(n.label()).is_some_and(|text| text.contains("USB")))
+                .filter_map(|(_, n)| n.bounds()).map(|b| b.y1).fold(0., f64::max);
+            assert!(told > below && told <= f64::from(height) - 64., "{name}: the details end at {told}");
+        }
+    }
+}

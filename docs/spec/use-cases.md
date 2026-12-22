@@ -34,6 +34,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-24 | See how much of the PC the app uses | — |
 | UC-25 | See what turning a feature on would add | — |
 | UC-26 | Decide where each input goes with a workflow | — |
+| UC-27 | Look back at what went in and out (log page) | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -300,6 +301,14 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 - When it goes wrong: A wire that the rules do not allow is refused with the reason. If the stop before a switch cannot be confirmed, or the workflow changed in the meantime, nothing is applied.
 - Related: [Workflows](workflows.md) for each operation, CT-26 and CT-35 in [Contracts](contracts.md), `native/ui/src/node_graph.rs`, `native/core/src/controller/messages/plan/`.
 
+## UC-27 Look back at what went in and out (log page)
+
+- Trigger: The user presses "Log" at the bottom left of the main window's sidebar.
+- Main flow: One list shows the entries in order of time, with the newest at the end. The kinds are mic input, typed messages, Listening, Chat reading and notifications. A row shows the time, the kind, the text, its translation and, for the user's own messages, what became of them (sent, spoken, not sent and so on). In a narrow window a row shows one text: the original of the user's own messages, and the translation of what others said and wrote. The result is then an icon. The buttons above the list choose the kinds it shows; several can be on at once, and with none on it shows all of them. Pressing a row opens the full text, every translation, the reason a message was not sent and when it reached the chatbox and text to speech. The info icon after those times tells how long each stage took. The list follows new entries while its end is in view. It stays put while the user has scrolled back, has an entry open or is on a row with the keyboard. The button at the right end above the list then has a dot when entries have arrived, and goes to the latest one. The page only displays: it changes no setting and sends nothing.
+- Records: The window records entries from the time the app starts, whether the page is open or not. It keeps the latest 500 in memory and clears them when the app quits. They are not written to logs or files, and are not included in telemetry. This is separate from the message log file ("Auto save message logs"). The text of a typed message comes from `/run/io_trace`, so it is cut at 200 characters and has only the first translation. So is a realtime microphone line whose captions are not shown. A line of real-time recognition becomes an entry when it is final, not while someone is still speaking. The conversation of Talk AI, its proxy replies included, is not recorded here.
+- When it goes wrong: A message without a result after 60 seconds, for example because the core stopped or its speech was dropped before it started, shows "Unknown". "Sent" means that the message left the app: VRChat does not answer. A typed message, or a line of a recorder, whose translation ran out of GPU memory is not listed; the notification about it is. Where the message went is known only for the user's own messages. Captions, OBS and the other outputs are not listed, because the trace does not cover them.
+- Related: `/run/realtime_caption`, `/run/transcription_send_mic_message`, `/run/transcription_receive_speaker_message`, `/run/transcription_ocr_message`, `/run/io_trace`, `/run/word_filter`, UC-16, `native/ui/src/io_log.rs`, `native/ui/src/node_graph/log_page.rs`.
+
 ---
 
 # ユースケース（日本語版）
@@ -336,6 +345,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 | UC-24 | アプリがPCをどれだけ使っているかを見る | — |
 | UC-25 | 機能をオンにしたときに増える量を見る | — |
 | UC-26 | ワークフローで入力ごとの行き先を決める | — |
+| UC-27 | 入出力の記録を見返す（ログのページ） | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -601,3 +611,11 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 - 主な流れ: ノードをつなぎ、使うものをオンにし、保存して適用する。チャットボックスとおしゃべりAIは、初めてオンにするときに確認を求める。そのあと音声認識などの機能を始めると、結果は適用中のワークフローがつないだ先にだけ流れる。「すべて停止」で全部を一度に止める。
 - うまくいかないとき: 決まりに合わない線は、理由を出して断る。切り替える前の停止を確認できないとき、途中でワークフローが変わったときは、何も適用しない。
 - 関係: 操作ごとの説明は[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)、[契約](contracts.md)のCT-26とCT-35、`native/ui/src/node_graph.rs`、`native/core/src/controller/messages/plan/`。
+
+## UC-27 入出力の記録を見返す（ログのページ）
+
+- きっかけ: メインウィンドウのサイドバーの左下で「ログ」を押す。
+- 主な流れ: 1つの一覧に、記録を時刻順に並べる。いちばん新しいものが末尾になる。種類はマイク、手入力、聞き取り、チャット読み取り、通知の5つ。行には時刻、種類、原文、訳文を出し、自分のメッセージには結果（送信済み、読み上げ、送信せずなど）も出す。狭いウィンドウでは1行に1つの文だけを出す。自分のメッセージは原文、相手の発言は訳文になり、結果はアイコンで示す。一覧の上のボタンで、出す種類を選ぶ。同時に複数を選べ、どれも選んでいなければ全部を出す。行を押すと、全文、すべての訳文、送信しなかった理由、チャットボックスと読み上げに届いた時間が開く。時間の後ろの情報アイコンを指すと、各段階にかかった時間が分かる。末尾が見えている間は、一覧が新しい記録に付いていく。さかのぼって読んでいる間、行を開いている間、キーボードで行を選んでいる間は動かさない。その間に記録が届くと、一覧の右上のボタンに点が付く。押すと最新の記録へ移る。表示するだけで、設定は変えず、何も送信しない。
+- 記録の扱い: ページを開いていなくても、アプリの起動時からウィンドウが記録する。メモリに直近の500件を持ち、アプリを終了すると消える。ログやファイルに書かず、テレメトリーにも載せない。会話ログのファイル（「会話ログを自動的に保存する」）とは別のものである。手入力の文は`/run/io_trace`から取るため、200字で切れ、訳文は最初の1つだけになる。字幕を出さないリアルタイムのマイクの行も同じである。リアルタイムの音声認識の行は、話している途中では記録せず、確定したときに記録する。おしゃべりAIの会話は、代理会話の答えも含めて記録しない。
+- うまくいかないとき: 中核が止まったときや、読み上げが始まる前に取り消されたときなど、60秒たっても結果が届かないメッセージには「結果不明」と出す。「送信済み」はアプリから送ったことを示す。VRChatは応答を返さない。翻訳がGPUのメモリ不足で失敗した手入力の文と、録音から認識した行は一覧に出ず、その通知だけが出る。届いた先が分かるのは自分のメッセージだけである。字幕やOBSなどほかの出力は`/run/io_trace`に含まれないため、出さない。
+- 関係: `/run/realtime_caption`、`/run/transcription_send_mic_message`、`/run/transcription_receive_speaker_message`、`/run/transcription_ocr_message`、`/run/io_trace`、`/run/word_filter`、UC-16、`native/ui/src/io_log.rs`、`native/ui/src/node_graph/log_page.rs`。

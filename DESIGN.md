@@ -272,6 +272,16 @@ Keep the controls in place when routes or warnings appear. Keep confirmation, im
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall, and an estimate from a measurement. Shape and hatching tell them apart as well as color.
 
+### Log
+
+One list shows what went in and out in order of time, with the newest at the end. Each kind has an icon: mic input, typed messages, Listening, Chat reading and notifications. The same icons above the list choose the kinds it shows.
+
+A row stays one line high. A result that arrives later fills the space kept for it and moves nothing. A result has a color and a sign only when it needs attention. Pressing a row opens the full text, the reason and the times below it.
+
+The text the user reads stands out: the original of their own messages, and the translation of what others said. A narrow window keeps that text and drops the other. It shows the result as an icon.
+
+The list follows new entries while its end is in view. It stays put while the user has scrolled back, has an entry open or is on a row with the keyboard. A dot on the button that goes to the latest entry then says that more have arrived.
+
 ### Settings menu
 
 The settings menu is a rail 208px wide. In a window of 800px or less, scaled with the UI size, it is a 56px rail of icons that widens over the page while the pointer or keyboard focus is on it. The icons do not move when it widens. Small windows scroll and drop no controls.
@@ -744,6 +754,16 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 GPUの計測値と上限はリソースのページに置きます。字幕のプレビューを始められないときは、その理由をグラフにも出します。
 
 測れなかったことと、測って足りなかったことを区別します。見込みと実測も区別し、色に加えて形と斜線でも見分けられるようにします。
+
+### ログ
+
+入力と出力の記録を1つの一覧に時刻順で並べ、いちばん新しいものを末尾に置きます。マイク、手入力、聞き取り、チャット読み取り、通知にはそれぞれアイコンがあります。一覧の上に同じアイコンのボタンを並べ、出す種類を選べるようにします。
+
+行の高さは1行分のまま変えません。結果はあとから届いても、空けておいた場所に入るので何も動きません。結果に色と印を付けるのは、利用者に見てほしいときだけです。行を押すと、全文、理由、時間がその下に開きます。
+
+利用者が読む文を目立たせます。自分のメッセージは原文、相手の発言は訳文です。狭いウィンドウではその文だけを残し、結果はアイコンで示します。
+
+末尾が見えているあいだは、一覧が新しい記録に付いていきます。さかのぼって読んでいるとき、行を開いているとき、キーボードで行を選んでいるときは動かしません。そのあいだに届いた記録は、最新の記録へ移るボタンに点を付けて知らせます。
 
 ### 設定のメニュー
 

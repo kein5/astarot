@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
+mod log_page;
 pub mod node_settings;
 mod plugin;
 pub mod search;

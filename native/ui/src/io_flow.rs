@@ -156,6 +156,35 @@ impl Trace {
         })
     }
 
+    /// The message's id in the core. A realtime final's is its connection and its item.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn input(&self) -> Input {
+        self.input
+    }
+
+    /// The text said or typed, cut by the core.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Where the times are counted from, in words.
+    pub(crate) fn origin_words(&self) -> Option<String> {
+        self.origin.as_deref().and_then(|origin| errors::key_in("io_flow.origin", origin)).map(|key| key.to_string())
+    }
+
+    /// What the core says of the chatbox: "sent", "off", "superseded" or "failed".
+    pub(crate) fn chatbox_state(&self) -> Option<&str> {
+        self.chatbox.as_ref().map(|output| output.state.as_str())
+    }
+
+    /// What the core says of the speech: "queued", "playing", "not_spoken" or "failed".
+    pub(crate) fn speech_state(&self) -> Option<&str> {
+        self.speech.as_ref().map(|output| output.state.as_str())
+    }
+
     /// The stages measured, as consecutive parts from the origin: which, its start, its length.
     fn segments(&self) -> Vec<(&'static str, u64, u64)> {
         let mut at = 0;
@@ -190,14 +219,49 @@ impl Trace {
         [stages, self.chatbox_at(), speech].into_iter().flatten().max()
     }
 
+    /// When the message reached each output it reached, from the origin.
+    pub(crate) fn arrivals(&self) -> Vec<FlowRow> {
+        let speech = self.speech_at().map(|(at, ..)| at);
+        [(text::output_short::CHATBOX, self.chatbox_at()), (text::output_short::SPEECH, speech)]
+            .into_iter()
+            .filter_map(|(label, at)| Some(FlowRow { label: label.to_string(), value: format_ms(Some(at?)) }))
+            .collect()
+    }
+
+    /// The outputs the message did not reach, which say why.
+    pub(crate) fn not_reached(&self) -> Vec<FlowRow> {
+        [(text::output_short::CHATBOX, &self.chatbox), (text::output_short::SPEECH, &self.speech)]
+            .into_iter()
+            .filter_map(|(label, output)| {
+                let state = output.as_ref().map(|output| output.state.as_str()).filter(|state| NOT_REACHED.contains(state))?;
+                Some(FlowRow { label: label.to_string(), value: word("io_flow.state", state) })
+            })
+            .collect()
+    }
+
+    /// What took the time until the outputs were reached.
+    pub(crate) fn parts(&self) -> Vec<FlowRow> {
+        let mut parts = self.stages();
+        if let Some((_, synthesis, conversion)) = self.speech_at() {
+            for (label, ms) in [(text::SYNTHESIS, synthesis), (text::CONVERSION_GUIDE, conversion)] {
+                parts.extend(ms.map(|ms| FlowRow { label: label.to_string(), value: format_ms(Some(ms)) }));
+            }
+        }
+        parts
+    }
+
+    /// The time of each stage before the outputs, in the order they happened.
+    fn stages(&self) -> Vec<FlowRow> {
+        self.segments()
+            .into_iter()
+            .map(|(stage, _, ms)| FlowRow { label: word("io_flow.stage", stage), value: format_ms(Some(ms)) })
+            .collect()
+    }
+
     /// The times of the message: the stages one after another, then each output's arrival, then
     /// the outputs it did not reach, which say why.
     pub fn rows(&self) -> Vec<FlowRow> {
-        let mut rows: Vec<FlowRow> = self
-            .segments()
-            .into_iter()
-            .map(|(stage, _, ms)| FlowRow { label: word("io_flow.stage", stage), value: format_ms(Some(ms)) })
-            .collect();
+        let mut rows = self.stages();
         if let Some(at) = self.chatbox_at() {
             rows.push(FlowRow { label: text::output_short::CHATBOX.to_string(), value: format_ms(Some(at)) });
         }
@@ -210,11 +274,7 @@ impl Trace {
                 rows.push(FlowRow { label: text::CONVERSION_GUIDE.to_string(), value: format_ms(Some(conversion)) });
             }
         }
-        for (label, output) in [(text::output_short::CHATBOX, &self.chatbox), (text::output_short::SPEECH, &self.speech)] {
-            if let Some(state) = output.as_ref().map(|output| output.state.as_str()).filter(|state| NOT_REACHED.contains(state)) {
-                rows.push(FlowRow { label: label.to_string(), value: word("io_flow.state", state) });
-            }
-        }
+        rows.extend(self.not_reached());
         rows
     }
 }
@@ -351,7 +411,7 @@ fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
         used,
         unused,
         latest: latest.filter(|trace| !trace.text.is_empty()).map(|trace| tr!(text::LATEST_TEXT, text = &trace.text).to_string()),
-        origin: latest.and_then(|trace| trace.origin.as_deref()).and_then(|origin| errors::key_in("io_flow.origin", origin)).map(|key| key.to_string()),
+        origin: latest.and_then(Trace::origin_words),
         rows: latest.map(Trace::rows).unwrap_or_default(),
         total: latest.and_then(Trace::total).map(|total| format_ms(Some(total))),
         median: (totals.len() > 1).then(|| tr!(text::MEDIAN, count = totals.len(), value = format_ms(median(&totals))).to_string()),

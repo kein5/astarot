@@ -2558,6 +2558,7 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
+        self.node_graph.hear_log(link);
         for notice in self.notices.take_history() {
             self.node_graph.notify(notice);
         }
