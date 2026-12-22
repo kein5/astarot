@@ -54,6 +54,7 @@ pub(super) struct RunState {
     pub(super) short: Option<String>,
 }
 
+use super::list_tools::{ListTools, place_among_all, tool_buttons};
 use super::rail::{self, Column, Shown, Words};
 use crate::drawn_button::drawn_button;
 use cpui::accesskit::Role;
@@ -97,6 +98,7 @@ pub(super) struct Sidebar {
     pub(super) unconfirmed: bool,
     pub(super) offline: bool,
     rows: Rows,
+    pub(super) tools: ListTools,
     pub(super) collapsed: bool,
     pub(super) running: Option<Project>,
     prompt: Option<Prompt>,
@@ -166,8 +168,11 @@ const LIST_GUTTER: f32 = 14.;
 /// The room between the icon of the workflows and their heading.
 const HEADING_GAP: f32 = 8.;
 
-/// The room right of the button that adds a workflow, which puts the plus over the switches.
-const PLUS_INSET: f32 = 17.;
+/// The room right of the last button over the list, which puts its icon over the switches.
+const TOOLS_INSET: f32 = 17.;
+
+/// The room between the two buttons of the heading.
+const TOOLS_GAP: f32 = 2.;
 
 /// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
 /// bar grows with the UI, and never goes below its own size.
@@ -306,32 +311,41 @@ impl NodeGraphViewState {
                 if by_hand {
                     let label = if compact { words::EXPAND } else { words::COLLAPSE }.to_string();
                     let say = Words { name: &label, description: "", hint: &label };
-                    column.show(ui, |ui| {
-                        if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
-                            self.sidebar.refocus = compact;
-                            actions.push(NodeGraphAction::Collapse(!compact));
+                    ui.row().w_fill().pr(if compact { 0. } else { TOOLS_INSET }).gap(HEADING_GAP).items_center().children(|ui| {
+                        let wide = ui.column();
+                        (if compact { wide.w_fill() } else { wide.w(column.end()) }).children(|ui| column.show(ui, |ui| {
+                            if icon_button(ui, t, column, IconName::Sidebar, say, false, true).clicked() && !blocked {
+                                self.sidebar.refocus = compact;
+                                actions.push(NodeGraphAction::Collapse(!compact));
+                            }
+                        }));
+                        if !compact {
+                            self.sidebar.tools.search(ui, t, column, blocked);
                         }
                     });
                 }
-                let data = self.row_states(cx);
+                let mut data = self.row_states(cx);
                 let shown = self.shown_workflow(cx.projects, &data);
+                if !compact {
+                    data.retain(|row| self.sidebar.tools.finds(&row.name));
+                }
                 let navigation = |ui: &mut Ui<'_>| {
                     if compact {
                         column.show(ui, |ui| {
                             self.rail_list(ui, t, column, &shown, blocked);
-                            self.plus(ui, cx, Some(column), blocked);
+                            self.plus(ui, cx, column, blocked);
                         });
                         if !tight {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        // The icon stands in the column, as in the rail, and the plus ends over the
+                        // The icon stands in the column, as in the rail, and the last button over the
                         // switches of the rows.
-                        ui.row().w_fill().pr(PLUS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
+                        ui.row().w_fill().pr(TOOLS_INSET).gap(HEADING_GAP).items_center().children(|ui| {
                             column.heading_icon(ui, t, self.sidebar.page.shows_workflows(), shown.mark);
                             let size = if tight { t.typography.description.max(12.) } else { ui.theme().font_size };
                             let name = words::WORKFLOWS.to_string();
-                            let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + ui.theme().control_height_sm + PLUS_INSET;
+                            let taken = column.heading_icon_end(ui) + 2. * HEADING_GAP + 2. * column.heading_side(ui) + TOOLS_GAP + TOOLS_INSET;
                             let fits = ui.font_system().measure(cpui::Font::ui(size), &name).ceil() <= width - padding - taken;
                             ui.text(if scale > 1.4 || !fits { words::LIST.to_string() } else { name })
                                 .text_size(size)
@@ -341,9 +355,17 @@ impl NodeGraphViewState {
                                 self.sidebar.rows.0.focus_row(self.current_plan_id);
                                 self.sidebar.refocus = false;
                             }
-                            self.plus(ui, cx, None, blocked);
+                            ui.row().gap(TOOLS_GAP).children(|ui| {
+                                self.plus(ui, cx, column, blocked);
+                                self.sidebar.tools.fold(ui, t, column, blocked);
+                            });
                         });
-                        if tight {
+                        if self.sidebar.tools.folded() {
+                            if !tight {
+                                ui.column().h_fill().children(|_| {});
+                            }
+                            self.list_notes(ui, cx, blocked, actions);
+                        } else if tight {
                             ui.column()
                                 .w_fill()
                                 .h(if created && scale >= 1.5 { 84. } else { 104. } * scale)
@@ -579,17 +601,18 @@ impl NodeGraphViewState {
         self.sidebar.return_plus = true;
     }
 
-    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, rail: Option<Column>, blocked: bool) {
+    /// The button that adds a workflow: one of the `column` in the rail, one of the heading otherwise.
+    fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, blocked: bool) {
         let empty = cx.projects.saved.is_empty() && self.unsaved_order.is_empty()
             && self.missing_draft_ids(cx.projects).is_empty()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
-        let add = if let Some(column) = rail {
+        let add = if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
             icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy)
         } else {
-            ui.with_theme(icon_buttons(ui.theme(), icon_side(cx.theme)), |ui| {
+            ui.with_theme(tool_buttons(ui, cx.theme, column), |ui| {
                 ui.button("")
                     .icon(IconName::Plus)
                     .icon_only()
@@ -607,6 +630,7 @@ impl NodeGraphViewState {
             self.sidebar.return_plus = false;
         }
         if add.clicked() && !blocked && !cx.projects.busy {
+            self.sidebar.tools.show_all();
             self.open_templates();
         }
     }
@@ -785,6 +809,10 @@ impl NodeGraphViewState {
         let beside = !self.sidebar.compact;
         let edge = pane_inset(t);
         self.sidebar.rows.0.align_marks(beside.then(|| Column::new(t, edge).center()));
+        if data.is_empty() && beside {
+            ListTools::show_none(ui, t, Column::new(t, edge).end());
+            return self.list_notes(ui, cx, blocked, actions);
+        }
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
         let event = self.sidebar.rows.0.show_with_faces(
@@ -803,15 +831,30 @@ impl NodeGraphViewState {
             },
             |index| ItemFace { mark: Some(data[index].mark), unsaved: data[index].unsaved, ..ItemFace::default() },
         );
-        if !blocked && let Some(event) = event {
+        if !blocked && let Some(mut event) = event {
+            if let ItemEvent::Move { id, to } = &mut event
+                && beside
+                && self.sidebar.tools.narrows()
+            {
+                let saved: Vec<_> = projects.saved.iter().map(|p| p.id).collect();
+                let shown: Vec<_> = data.iter().map(|row| row.id).collect();
+                *to = place_among_all(&saved, &shown, *id, *to);
+            }
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
         }
+        self.list_notes(ui, cx, blocked, actions);
+    }
+
+    /// What there is to say about the list, under it: also while it is folded.
+    fn list_notes(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        let (t, projects) = (cx.theme, cx.projects);
+        let edge = if self.sidebar.compact { 0. } else { pane_inset(t) };
         let undo = self.sidebar.undo;
         if self.sidebar.message.is_none() && !undo && projects.problems.is_empty() {
             return;
         }
-        ui.column().w_fill().pr(if beside { edge } else { 0. }).gap(4.).children(|ui| {
+        ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
             if let Some(key) = self.sidebar.message {
                 status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
             }

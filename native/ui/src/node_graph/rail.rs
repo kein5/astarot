@@ -41,6 +41,11 @@ impl Column {
         self.left + self.side / 2.
     }
 
+    /// The right edge of the buttons, from the same place.
+    pub fn end(self) -> f32 {
+        self.left + self.side
+    }
+
     pub fn show(self, ui: &mut Ui<'_>, buttons: impl FnOnce(&mut Ui<'_>)) {
         // At a large UI size it starts a little over the open sidebar's padding.
         ui.column().w_fill().ml(self.left.max(0.)).offset(self.left.min(0.), 0.).gap(GAP).children(buttons);
@@ -105,7 +110,7 @@ impl Column {
         });
     }
 
-    fn heading_side(self, ui: &Ui<'_>) -> f32 {
+    pub fn heading_side(self, ui: &Ui<'_>) -> f32 {
         self.side.min(ui.theme().control_height_sm)
     }
 
@@ -232,7 +237,7 @@ pub(super) fn paint_setup(painter: &mut Painter<'_>, theme: &SegalTheme, icon: f
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::setup_progress::{SetupInputs, SetupProgress, StepStatus, evaluate};
     use cpui::accesskit::{Node, Role};
@@ -241,13 +246,13 @@ mod tests {
     use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
     use std::time::Duration;
 
-    struct Stage {
-        view: NodeGraphView,
-        projects: Projects,
-        audience: LiveAudienceSummary,
-        theme: SegalTheme,
-        size: (f32, f32),
-        done: Vec<NodeGraphAction>,
+    pub(in crate::node_graph) struct Stage {
+        pub view: NodeGraphView,
+        pub projects: Projects,
+        pub audience: LiveAudienceSummary,
+        pub theme: SegalTheme,
+        pub size: (f32, f32),
+        pub done: Vec<NodeGraphAction>,
     }
 
     impl App for Stage {
@@ -266,10 +271,10 @@ mod tests {
     }
 
     /// The workspace with its sidebar folded, and what has been drawn of it.
-    struct Shown(Stage, Context, Offscreen, Instant);
+    pub(in crate::node_graph) struct Shown(pub Stage, pub Context, Offscreen, Instant);
 
     impl Shown {
-        fn new(size: (f32, f32), scale: i64) -> Self {
+        pub fn new(size: (f32, f32), scale: i64) -> Self {
             let theme = SegalTheme::dark_studio().with_ui_scaling(scale).with_reduced_motion(true);
             let mut view = NodeGraphView::new();
             view.sidebar.collapsed = true;
@@ -282,7 +287,7 @@ mod tests {
             shown
         }
 
-        fn frames(&mut self, count: usize) {
+        pub fn frames(&mut self, count: usize) {
             for _ in 0..count {
                 self.3 += Duration::from_millis(400);
                 self.1.input.time = Some(self.3);
@@ -290,18 +295,18 @@ mod tests {
             }
         }
 
-        fn button(&self, key: astarot_i18n::Key) -> Option<Node> {
+        pub fn button(&self, key: astarot_i18n::Key) -> Option<Node> {
             let name = key.to_string();
             let nodes = self.1.accessibility().nodes;
             nodes.into_iter().map(|(_, n)| n).find(|n| n.role() == Role::Button && n.label() == Some(&name))
         }
 
-        fn place(&self, key: astarot_i18n::Key) -> Rect {
+        pub fn place(&self, key: astarot_i18n::Key) -> Rect {
             let r = self.button(key).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("no {key}"));
             Rect::new(r.x0 as f32, r.y0 as f32, r.width() as f32, r.height() as f32)
         }
 
-        fn click(&mut self, key: astarot_i18n::Key) {
+        pub fn click(&mut self, key: astarot_i18n::Key) {
             let r = self.place(key);
             self.1.input.pointer = Some((r.x + r.w / 2., r.y + r.h / 2.));
             (self.1.input.pressed, self.1.input.down) = (true, true);
@@ -314,7 +319,7 @@ mod tests {
         }
 
         /// The words of the hint that opens on the button.
-        fn hint(&mut self, key: astarot_i18n::Key) -> (String, Rect) {
+        pub fn hint(&mut self, key: astarot_i18n::Key) -> (String, Rect) {
             let r = self.place(key);
             self.1.input.pointer = Some((r.x + r.w / 2., r.y + r.h / 2.));
             self.frames(4);
@@ -327,7 +332,7 @@ mod tests {
             (text, Rect::new(at.x0 as f32, at.y0 as f32, at.width() as f32, at.height() as f32))
         }
 
-        fn pixel(&self, x: f32, y: f32) -> [u8; 3] {
+        pub fn pixel(&self, x: f32, y: f32) -> [u8; 3] {
             let shot = self.2.snapshot();
             let argb = shot.pixels[y as usize * shot.width as usize + x as usize];
             [16, 8, 0].map(|shift| (argb >> shift) as u8)
