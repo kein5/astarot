@@ -775,11 +775,11 @@ impl Config {
                 }
                 if k.name == "DIRECT_VOICE_SETTINGS" {
                     // Readable by 0.4 while the new choices are unchanged.
-                    return Some((k.name.to_string(), crate::voice_settings::file_direct(&value)));
+                    return Some((k.name.to_string(), super::voice_settings::file_direct(&value)));
                 }
                 if k.name == "VOICE_SETTINGS" {
                     // Readable by 0.5 while the new engine readings are unchanged.
-                    let mut voice = crate::voice_settings::file_voice(&value);
+                    let mut voice = super::voice_settings::file_voice(&value);
                     if let (Some(fields), Some(saved)) = (voice.as_object_mut(), state.file.saved.get(k.name).and_then(Value::as_object)) {
                         fields.extend(saved.iter().filter(|(k, _)| Self::sampling_override(k)).map(|(k, v)| (k.clone(), v.clone())));
                     }

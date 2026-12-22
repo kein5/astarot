@@ -17,7 +17,6 @@
 //! stops the app from starting. Each value keeps the rule its reader has always had; the checks
 //! of [`schema`](super::schema) run once the core opens the settings.
 
-use crate::ui_snapshot::Slices;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -79,6 +78,11 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 impl Theme {
+    /// The theme a saved `THEME` holds, when it is one [`Theme::is_valid`] allows.
+    pub(crate) fn saved(value: &Value) -> Option<Theme> {
+        Theme::deserialize(value).ok().filter(Theme::is_valid)
+    }
+
     /// A preset's name of up to 64 letters, digits, `_` and `-`, and two `#rrggbb` colours. Its
     /// JSON is then a plain JavaScript literal, which a page's start-up script may carry.
     pub fn is_valid(&self) -> bool {
@@ -93,8 +97,9 @@ impl Theme {
 /// What `config.json` held of the pre-start settings when it was read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BootstrapConfig {
-    /// The windows' typed slices, as the core's snapshot gives them, not ready.
-    ui: Slices,
+    main_window: Option<WindowGeometry>,
+    settings_window: Option<WindowGeometry>,
+    theme: Option<Theme>,
     translation_compute_device: Option<String>,
 }
 
@@ -109,8 +114,11 @@ impl BootstrapConfig {
     /// file gives.
     pub fn parse(text: &str) -> Self {
         let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(text) else { return Self::default() };
+        let place = |window: SavedWindow| saved.get(window.key()).and_then(geometry);
         Self {
-            ui: Slices::saved(&saved),
+            main_window: place(SavedWindow::Main),
+            settings_window: place(SavedWindow::Settings),
+            theme: saved.get("THEME").and_then(Theme::saved),
             translation_compute_device: saved
                 .get("SELECTED_TRANSLATION_COMPUTE_DEVICE")
                 .and_then(|device| device.get("device"))
@@ -124,12 +132,15 @@ impl BootstrapConfig {
     /// string of one), and for a size that is not above zero, as the core's own check keeps the
     /// value it had.
     pub fn window_geometry(&self, window: SavedWindow) -> Option<WindowGeometry> {
-        self.ui.windows.of(window)
+        match window {
+            SavedWindow::Main => self.main_window,
+            SavedWindow::Settings => self.settings_window,
+        }
     }
 
     /// The saved theme, when it is one [`Theme::is_valid`] allows.
     pub fn theme(&self) -> Option<&Theme> {
-        self.ui.appearance.theme.as_ref()
+        self.theme.as_ref()
     }
 
     /// The device the saved settings run the local translation on (`cpu`, `cuda`, `directml`),
@@ -223,7 +234,7 @@ mod tests {
             devices: None,
             websocket_token: Some("token".into()),
         };
-        let defaults = schema::defaults(&env);
+        let defaults = schema::defaults(&env, &[]);
         for window in [SavedWindow::Main, SavedWindow::Settings] {
             let default = BootstrapConfig::parse(&json!({ window.key(): defaults[window.key()] }).to_string());
             assert_eq!(default.window_geometry(window), Some(BUILT_IN_GEOMETRY), "{window:?}");

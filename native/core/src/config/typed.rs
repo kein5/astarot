@@ -27,9 +27,9 @@
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
 //! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
-//! the talk AI's controller, and its names a list of names. The direct voice settings are
+//! [`talk_ai`](super::talk_ai), and its names a list of names. The direct voice settings are
 //! [`DirectSettings`] and the realtime recognition settings [`RealtimeAsrSettings`], each beside
-//! its check in `voice_settings`. The translation settings of [`translation`](super::translation)
+//! its check in [`voice_settings`](super::voice_settings). The translation settings of [`translation`](super::translation)
 //! are each tab's engine and languages ([`TabEngines`], [`YourLanguages`], [`TargetLanguages`]) and
 //! the local translation's device ([`ComputeDevice`]). The services' keys, translation's
 //! ([`AuthKeys`]) and recognition's ([`TranscriptionKeys`]), are of one type
@@ -42,8 +42,8 @@ use super::{
     AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
-use crate::controller::talk_ai::ProxyOptions;
-use crate::voice_settings::{DirectSettings, RealtimeAsrSettings};
+use super::talk_ai::ProxyOptions;
+use super::voice_settings::{DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -791,7 +791,8 @@ mod tests {
 
     #[test]
     fn every_default_is_of_its_handles_type() {
-        let defaults = schema::defaults(&environment());
+        let env = environment();
+        let defaults = schema::defaults(&env, &crate::controller::translation::weight_ids(&env));
         let wrong: Vec<&str> = default_types(&defaults).into_iter().filter(|(_, ok)| !ok).map(|(key, _)| key).collect();
         assert!(wrong.is_empty(), "{wrong:?}");
     }
@@ -989,7 +990,7 @@ mod tests {
 
     #[test]
     fn the_direct_voice_settings_read_field_by_field_and_keep_their_numbers_as_written() {
-        use crate::voice_settings::DirectMode;
+        use crate::config::voice_settings::DirectMode;
         let dir = tempfile::tempdir().unwrap();
         let mut env = environment();
         env.state_dir = dir.path().to_path_buf();
@@ -1177,7 +1178,7 @@ mod tests {
 
     #[test]
     fn the_realtime_settings_read_field_by_field_and_write_the_form_their_check_keeps() {
-        use crate::voice_settings::{RealtimeServer, normalize_realtime};
+        use crate::config::voice_settings::{RealtimeServer, normalize_realtime};
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());
 

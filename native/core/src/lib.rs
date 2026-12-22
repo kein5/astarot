@@ -32,6 +32,7 @@ pub mod languages;
 mod local_time;
 pub mod log;
 pub mod net_policy;
+mod open_settings;
 pub mod plugin;
 pub mod process_usage;
 pub mod protocol;
@@ -39,8 +40,8 @@ pub mod resources;
 pub mod shipped_libraries;
 pub mod storage;
 pub mod ui_snapshot;
-pub mod voice_settings;
 
+pub use config::voice_settings;
 pub use backend::{Backend, Options, STARTUP_FAILED_EXIT, STARTUP_LIMIT, STARTUP_TIMEOUT_EXIT, Sink};
 /// The VR overlay crate, for the tests' fake SteamVR ([`vr_overlay::runtime::fake::FakeVr`]).
 pub use astarot_vr_overlay as vr_overlay;
