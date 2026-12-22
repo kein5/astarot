@@ -1,6 +1,6 @@
 # astarot-vr-overlay
 
-SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の一行ログ（小）と複数行ログ（大）、VR パネル（ログウィンドウ、ランチャー、一時ウィンドウ）を表示します。Issue #282 の範囲で、`src-python/models/overlay/` を置き換えます。中核（`native/core`）がこのクレートを使い、アプリのプロセスの中で動きます。
+SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の一行ログ（小）と複数行ログ（大）、VR パネル（ログウィンドウ、ランチャー、一時ウィンドウ）を表示します。由来は Python のバックエンドの `src-python/models/overlay/` で、Issue #282 で移しました。中核（`native/core`）がこのクレートを使い、アプリのプロセスの中で動きます。
 
 ## Python 版との対応
 

@@ -70,7 +70,7 @@ To find what to read for a change, start from the table in [`AGENTS.md`](../AGEN
 | Voice conversion | [Execution providers](records/rvc-execution-providers-2026-11-20.md), [lower latency](records/rvc-low-latency-2026-11-20.md), [pinned base models](records/rvc-base-artifacts.proposal.json) |
 | Speech recognition and speakers | [Speaker diarization](records/speaker-diarization-2026-11-13.md), [pinned speech.cpp bundle](records/speechcpp-bundle-report.md), [stopping the speech server on Windows](records/speech-server-stop-windows-2026-12-03.md) |
 | Translation | [Local translation on the GPU](records/local-translation-gpu-2026-11-18.md), [TranslateGemma](records/translategemma.md), [LLM runtime](records/translation-llm-runtime-plan.md), [web translators](records/web-translators-research.md) |
-| Runtimes and the UI's base | [Inference runtimes](records/inference-runtime-comparison.md), [three UI bases](records/ui-base-prototypes-2026-12-05.md) |
+| Runtimes and the UI's base | [Inference runtimes](records/inference-runtime-comparison.md), [three UI bases](records/ui-base-prototypes-2026-12-05.md), [the README's measurements](records/readme-performance-2026-12-13.md) |
 | The CPUI app's screens | [Controls left after the switch](records/cpui-feature-gaps-2026-12-15.md), [where searchable settings belong](records/sidebar-settings-2026-12-20.md) |
 | Windows | [Field tests](records/windows-field-tests.md), [voice features](records/windows-voice-report.md), [changes not yet checked](records/windows-pending-checks.md), [a single package](records/single-package.md) |
 | Names | [Display name](records/astarot-rename-inventory.md), [repository](records/repository-rename.md) |
@@ -151,7 +151,7 @@ Add it to the table of its folder here. A document without a row or a link from 
 | 声質変換 | [推論の実行方式](records/rvc-execution-providers-2026-11-20.md)、[低遅延化](records/rvc-low-latency-2026-11-20.md)、[固定した基礎モデル](records/rvc-base-artifacts.proposal.json) |
 | 音声認識と話者 | [話者分離](records/speaker-diarization-2026-11-13.md)、[固定したspeech.cpp](records/speechcpp-bundle-report.md)、[Windowsでの音声サーバーの停止](records/speech-server-stop-windows-2026-12-03.md) |
 | 翻訳 | [ローカル翻訳のGPU](records/local-translation-gpu-2026-11-18.md)、[TranslateGemma](records/translategemma.md)、[LLMの実行基盤](records/translation-llm-runtime-plan.md)、[ウェブ翻訳](records/web-translators-research.md) |
-| ランタイムと画面の基盤 | [推論ランタイム](records/inference-runtime-comparison.md)、[画面の基盤3つの試作](records/ui-base-prototypes-2026-12-05.md) |
+| ランタイムと画面の基盤 | [推論ランタイム](records/inference-runtime-comparison.md)、[画面の基盤3つの試作](records/ui-base-prototypes-2026-12-05.md)、[READMEの測定値](records/readme-performance-2026-12-13.md) |
 | CPUI版の画面 | [移行後に残った操作](records/cpui-feature-gaps-2026-12-15.md)、[検索できる設定の配置](records/sidebar-settings-2026-12-20.md) |
 | Windows | [実機試験](records/windows-field-tests.md)、[音声機能](records/windows-voice-report.md)、[未確認の変更](records/windows-pending-checks.md)、[配布物の一本化](records/single-package.md) |
 | 名前 | [表示名](records/astarot-rename-inventory.md)、[リポジトリ名](records/repository-rename.md) |

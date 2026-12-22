@@ -1,6 +1,6 @@
 //! Representative VR panel screen: Routes window (`VrRoutesPanel`).
 //!
-//! Mirrors the structure and product invariants of `src-ui/views/vr/VrRoutesWindow.tsx`:
+//! Keeps the structure and product invariants of 0.8.x's `src-ui/views/vr/VrRoutesWindow.tsx`:
 //! - Minimum typography size is 16 logical px (`DESIGN.md` VR panel typography scale).
 //! - "すべて停止" (Stop all) is the first, widest action and is never locked even when desktop
 //!   settings lock other route switches (`PRODUCT.md`).
@@ -11,7 +11,7 @@ use astarot_i18n::{Key, tr};
 use cpui::{App, Appearance, FontWeight, Rect, Ui};
 use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, status_readout};
 
-/// Route presets matching `src-ui/views/vr/VrRoutesWindow.tsx`.
+/// The route presets of 0.8.x's routes window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VrRoutePreset {
     Conversation,

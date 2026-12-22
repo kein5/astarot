@@ -1,6 +1,6 @@
-//! Ports of `tests/voice/test_managed_microphone.py`, and the move of the route to its ASTAROT
-//! names (ADR-014, 2.8). Only `systemctl` and the graph are substitutes; files are real, in a
-//! scratch directory.
+//! Ported from the Python backend's `tests/voice/test_managed_microphone.py` (v0.5.2), and the move
+//! of the route to its ASTAROT names (ADR-014, 2.8). Only `systemctl` and the graph are
+//! substitutes; files are real, in a scratch directory.
 
 use crate::code::Code;
 use std::collections::{BTreeMap, BTreeSet};

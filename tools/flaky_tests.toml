@@ -67,6 +67,22 @@ state = "fixed"
 fixed = 2026-11-28
 pull_request = 1416
 
+# Both tests listened for UDP packets with a short receive timeout (50 and 200 ms) and received
+# again after each one. On Windows, a packet that arrives as a receive times out is lost, and each
+# test waited for a packet that is sent once: 7 failures of the first since 2026-12-05 and 5 of the
+# second since 2026-12-07, all on Windows. #2589 receives without blocking instead.
+[[tests]]
+test = "native/adapters/tests/osc.rs::on_windows_services_are_announced_again_for_a_vrchat_started_later"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
+
+[[tests]]
+test = "native/core/tests/voice.rs::the_avatar_hears_speech_while_it_is_heard"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2589
+
 [[tests]]
 test = "native/core/tests/translation_llama.rs::a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back"
 state = "fixed"
@@ -254,6 +270,26 @@ test = "native/core/tests/voice.rs::the_managed_route_follows_the_os_gate_on_lin
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2526
+
+# Both failed on Windows only. In one of the first test's seven failures and two of the second's
+# three, the conversion had ended by itself: on this route it ends when a block of audio is older
+# than 160 ms or a second one waits. The logs do not say what stopped. On Linux, with the test or
+# its worker stopped for 0.2 to 0.8 s, 140 of 180 runs failed the same way. In the first test's
+# other six, the managed route was left before it had confirmed the mute, as in #2526. With #2578
+# the audio stands still while the conversion does, and the route is left once muted: 0 of 180 runs
+# failed. The second's failure of 2026-12-17 was another one, fixed in #2418. A worker stopped for
+# more than 1 s still ends the conversion. Nothing was run repeatedly on Windows.
+[[tests]]
+test = "native/core/tests/voice.rs::a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_conversion"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2578
+
+[[tests]]
+test = "native/core/tests/voice.rs::a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2578
 
 # Two tests waited up to 5 s for a setting to reach `config.json`, though the core saves most
 # settings 2 s after the last change. Each failed at that wait twice on Windows, from 2026-12-09 to

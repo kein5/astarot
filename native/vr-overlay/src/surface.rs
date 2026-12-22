@@ -4,14 +4,15 @@
 //! The core runs in the app's process, so the app hands the page over here directly (#1491):
 //! nothing is looked up by name, written to a file or sent through a socket.
 //!
-//! On Windows the page lives in the app's window "ASTAROT VR Panel", parked off-screen. The app
-//! gives that window's handle to `WindowSurface::attach` when it makes the window, and takes it
-//! back with `WindowSurface::detach` before it destroys it. The window is photographed with
-//! `PrintWindow`, and the mouse goes to its WebView2 input window (`Chrome_RenderWidgetHostHWND`)
-//! with `PostMessageW`, so the system's cursor does not move. On Linux the app
-//! (`src-tauri/src/vr_panel_surface.rs`) renders the page off-screen; it hands each repaint to a
-//! [`PageHandoff`], and the sizes and the mouse come back to it as [`PageCommand`]s, which it turns
-//! into GDK events on its main thread.
+//! The app (`native/app/src/vr_panel.rs`, `native/ui-vr/src/host.rs`) renders the page off-screen on
+//! every OS. It hands each repaint to a [`PageHandoff`], and the sizes and the mouse come back to it
+//! as [`PageCommand`]s.
+//!
+//! `WindowSurface` is for a page in a window of the app, as the Tauri app of 0.8.x had on Windows: a
+//! window parked off-screen, whose handle the app gives to `WindowSurface::attach` when it makes the
+//! window and takes back with `WindowSurface::detach` before it destroys it. The window is
+//! photographed with `PrintWindow`, and the mouse goes to its WebView2 input window
+//! (`Chrome_RenderWidgetHostHWND`) with `PostMessageW`, so the system's cursor does not move.
 //!
 //! [`window_capture.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/window_capture.py
 //! [`window_capture_linux.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/overlay/window_capture_linux.py

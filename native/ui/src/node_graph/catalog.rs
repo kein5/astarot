@@ -293,11 +293,12 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             }
         }
         "core.translate" => {
+            let tab = project.preset_of_node(node);
             if !translation_enabled(node, project) {
-                return tr!(ng::summary::TRANSLATE_OFF, tab = project.tab.as_str()).to_string();
+                return tr!(ng::summary::TRANSLATE_OFF, tab = tab).to_string();
             }
-            let langs = project.languages();
-            let engine = project.active_engine();
+            let langs = project.languages_at(node, tab);
+            let engine = project.engine_of(tab);
             if langs.trim().is_empty() {
                 engine.to_owned()
             } else {

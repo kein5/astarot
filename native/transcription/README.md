@@ -1,6 +1,6 @@
 # astarot-transcription
 
-音声認識の Rust クレートです。Issue #278 の範囲で、Python の `src-python/models/transcription/` と、[`model.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py) の録音の部分（`_AudioDeviceSession`）を置き換えます。中核（`native/core`）がこのクレートをエンドポイントにつなぎます（`controller::transcription` と `controller::realtime_asr`）。
+音声認識の Rust クレートです。由来は Python のバックエンドの `src-python/models/transcription/` と、[`model.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py) の録音の部分（`_AudioDeviceSession`）で、Issue #278 で移しました。中核（`native/core`）がこのクレートをエンドポイントにつなぎます（`controller::transcription` と `controller::realtime_asr`）。
 
 ## 内容
 

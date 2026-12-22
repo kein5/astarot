@@ -1,11 +1,11 @@
 //! The frame of the settings: the menu of pages, the search, the uses and the page shown.
 //!
-//! It is what the Tauri UI's `ConfigPage` is: sixteen pages in four groups ([`pages`]), a search
-//! over the settings ([`search`]), the uses that choose which pages the menu shows ([`usage`]),
-//! and the page open now with its folds. It knows no window: [`SettingsFrame::show`] draws into
-//! the space it is given, so the same frame serves a settings window of its own and a page of
-//! another window. What hosts it brings the title bar, the way out and anything said about
-//! saving.
+//! It took the form of the `ConfigPage` of 0.8.x's Tauri UI: the pages in their groups
+//! ([`pages`]), a search over the settings ([`search`]), the uses that choose which pages
+//! the menu shows ([`usage`]), and the page open now with its folds. It knows no window:
+//! [`SettingsFrame::show`] draws into the space it is given, so the same frame serves a settings
+//! window of its own and a page of another window. What hosts it brings the title bar, the way out
+//! and anything said about saving.
 //!
 //! # State
 //!
