@@ -5322,7 +5322,7 @@ node_graph:
     state_read_only: "読み取り専用"
     state_stopped: "停止中"
     capturing: "収音中"
-    mic_idle: "収音停止中"
+    mic_idle: "収音していません"
     open_start: "音声認識 → 開始"
     outside_capture: "ノード外で収音中"
     template_hint: "まずテンプレートを選びます。原文の字幕だけならチャットの読み取りと翻訳は不要です。"
