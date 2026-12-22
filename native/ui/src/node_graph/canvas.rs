@@ -1788,7 +1788,7 @@ fn render_node_widget(
     let level = meta.level;
     let has_settings = !settings.state.ids(meta).is_empty();
     let open = has_settings && settings.state.is_open(&meta.id);
-    let rows = if open { settings.state.of(meta, project, settings.can_edit, settings.converting) } else { Vec::new() };
+    let rows = if open { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
     let layout = CardSettingsLayout::new(theme);
     let problem = settings.state.first_problem(&rows);
     let (tone, status_line) = match &problem {
@@ -2257,7 +2257,7 @@ mod tests {
         }
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false, CardSettings { state: &mut self.settings, can_edit: true, converting: false }));
+                self.events.extend(self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, true, false, CardSettings { state: &mut self.settings, can_edit: true, unlocked: true }));
             }
         }
         let mut host = Host { canvas: GraphCanvas::default(), project, catalog, theme, settings: NodeSettings::default(), events: Vec::new() };
@@ -2313,7 +2313,7 @@ mod tests {
             fn ui(&mut self, ui: &mut Ui<'_>) {
                 // Offset the canvas viewport away from (0, 0) just like the real top bar does.
                 ui.column().fill().pt(120.0).pl(80.0).children(|ui| {
-                    let settings = CardSettings { state: &mut self.settings, can_edit: true, converting: false };
+                    let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
                     let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false, settings);
                 });
             }

@@ -5,12 +5,14 @@ use super::*;
 use astarot_audio_routing::graph::OutputOption;
 use astarot_audio_routing::manager::DeviceBackend;
 use astarot_audio_routing::platform::AudioPlatform;
+use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::virtual_mic::CableDevices;
 use astarot_i18n::keys::config_page::device as device_text;
 use astarot_i18n::keys::cpui::settings::tts as tts_text;
 use astarot_i18n::keys::voice as voice_text;
 use astarot_ui::node_graph::canvas::Camera;
+use astarot_ui::settings_frame::PageId;
 use cpui::accesskit::{Node, Toggled};
 use cpui::Shortcut;
 use serde_json::Value;
@@ -179,6 +181,42 @@ impl Desk {
         self.app.node_graph().current_project(&self.library)
     }
 
+    /// The node in the workflow shown.
+    fn node(&self, id: &str) -> GraphNode {
+        self.project().graph.nodes.into_iter().find(|node| node.id == id).expect("the node")
+    }
+
+    /// The device a microphone node holds: its name, or `None` for the default one.
+    fn microphone(&self, id: &str) -> Option<Option<String>> {
+        self.node(id).capture_choice().map(|device| (!device.auto).then_some(device.name))
+    }
+
+    /// Opens a workflow from the list at the side.
+    fn show_workflow(&mut self, name: &str) {
+        self.until("the workflow is listed", |desk| desk.workflow(name).is_some());
+        let at = Self::center(&self.workflow(name).unwrap());
+        self.click(at);
+        self.frames(3);
+    }
+
+    fn workflow(&self, name: &str) -> Option<Node> {
+        self.ctx.accessibility().nodes.iter().find(|(_, n)| n.bounds().is_some() && n.role() == Role::Button && n.label().is_some_and(|label| label.contains(name)))
+            .map(|(_, n)| n.clone())
+    }
+
+    /// The step up of a number field on a card.
+    fn step_up(&mut self, field: &str) {
+        let node = self.get(Role::SpinButton, field);
+        self.click((node.bounds().unwrap().x1 as f32 + 18.0 * self.camera().zoom, Self::center(&node).1));
+    }
+
+    /// Selects all in the field with the keyboard, for the next text to replace it.
+    fn select_all(&mut self) {
+        self.ctx.input.push_shortcut(Shortcut::command('a'));
+        self.frame();
+        self.ctx.input.shortcuts.clear();
+    }
+
     /// The place of a point of the card of `node`, in card px, in the window.
     fn on_card(&self, node: &str, x: f32, y: f32) -> (f32, f32) {
         let project = self.project();
@@ -258,10 +296,8 @@ fn the_fields_of_a_graph_drawn_small_take_presses_and_open_their_list_at_full_si
     assert!(before.zoom < LOD_DETAIL_THRESHOLD, "the default workflow opens small here: {}", before.zoom);
     desk.open_as_it_is(RVC);
     desk.open_as_it_is(OUTPUT);
-    let pitch = desk.get(Role::SpinButton, &field(RVC, ng::settings::PITCH));
-    let bounds = pitch.bounds().unwrap();
-    desk.click((bounds.x1 as f32 + 18.0 * before.zoom, Desk::center(&pitch).1));
-    desk.until("the pitch is saved", |desk| desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"] == json!(1));
+    desk.step_up(&field(RVC, ng::settings::PITCH));
+    desk.until("the node holds the pitch", |desk| desk.node("rvc.self").own_pitch() == Some(1));
 
     let device = field(OUTPUT, voice_text::OUTPUT_DEVICE);
     desk.until("the outputs are listed", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
@@ -270,7 +306,7 @@ fn the_fields_of_a_graph_drawn_small_take_presses_and_open_their_list_at_full_si
     let option = desk.get(Role::ListBoxOption, "Monitor").bounds().unwrap();
     assert!(option.y1 - option.y0 >= 24.0, "{option:?}");
     desk.click_on(Role::ListBoxOption, "Monitor");
-    desk.until("the output is saved", |desk| desk.config("VOICE_SETTINGS")["output_device"] == json!("out-b"));
+    assert_eq!(desk.node("out.audio").output_choice(), Some(("out-b", "Monitor")));
     assert_eq!(desk.camera(), before);
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
     desk.done();
@@ -325,20 +361,19 @@ fn a_press_in_a_field_neither_moves_the_card_nor_opens_the_panel() {
 }
 
 #[test]
-fn a_stepper_saves_one_change_that_the_panel_shows_and_the_panel_changes_the_card() {
+fn a_stepper_makes_one_edit_that_the_panel_shows_and_the_panel_changes_the_card() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
-    let pitch = |desk: &Desk| desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"].clone();
+    let pitch = |desk: &Desk| desk.node("rvc.self").own_pitch();
+    desk.edit_a_copy();
     desk.open(RVC);
     let (on_card, in_panel) = (field(RVC, ng::settings::PITCH), ng::settings::PITCH.to_string());
-    assert_eq!(shown(&desk, Role::SpinButton, &on_card), "0");
-    let node = desk.get(Role::SpinButton, &on_card);
-    let plus = (node.bounds().unwrap().x1 as f32 + 18.0, Desk::center(&node).1);
-    desk.click(plus);
-    desk.click(plus);
+    assert_eq!((shown(&desk, Role::SpinButton, &on_card).as_str(), pitch(&desk)), ("0", None));
+    desk.step_up(&on_card);
+    desk.step_up(&on_card);
     assert_eq!(shown(&desk, Role::SpinButton, &on_card), "2");
-    assert_ne!(pitch(&desk), json!(2), "steps are held for a moment, to be saved together");
-    desk.until("the pitch is saved", |desk| pitch(desk) == json!(2));
+    assert_eq!(pitch(&desk), None, "steps are held for a moment, to be one edit");
+    desk.until("the node holds the pitch", |desk| pitch(desk) == Some(2));
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
 
     let body = desk.on_card("rvc.self", 100.0, 100.0);
@@ -348,15 +383,43 @@ fn a_stepper_saves_one_change_that_the_panel_shows_and_the_panel_changes_the_car
 
     // The same value from the panel, typed.
     desk.click_on(Role::SpinButton, &in_panel);
-    desk.ctx.input.push_shortcut(Shortcut::command('a'));
-    desk.frame();
-    desk.ctx.input.shortcuts.clear();
+    desk.select_all();
     desk.typed("-5");
     desk.key(Key::Enter);
-    desk.until("the panel's pitch is saved", |desk| pitch(desk) == json!(-5));
+    assert_eq!(pitch(&desk), Some(-5));
     assert_eq!(shown(&desk, Role::SpinButton, &on_card), "-5", "the card shows the value of the panel");
-    // Nothing of the workflow changed.
-    assert_eq!(desk.app.node_graph().current_plan_id(), 0);
+    // Nothing of the common settings changed, and each change is one step back.
+    assert_eq!(desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"], json!(0));
+    desk.key(Key::Escape);
+    let graph = desk.on_card("rvc.self", 30.0, 60.0);
+    desk.click(graph);
+    for held in [Some(2), None] {
+        desk.key(Key::Undo);
+        assert_eq!(pitch(&desk), held);
+    }
+    desk.done();
+}
+
+#[test]
+fn a_change_in_the_default_workflow_goes_on_in_a_copy_with_the_card_open() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    desk.open(RVC);
+    let pitch = field(RVC, ng::settings::PITCH);
+    desk.click_on(Role::SpinButton, &pitch);
+    desk.select_all();
+    desk.typed("3");
+    let before = desk.camera();
+    desk.until("the copy holds the pitch", |desk| desk.app.node_graph().current_plan_id() != 0);
+    let copy = desk.app.node_graph().current_plan_id();
+    assert_eq!((desk.node("rvc.self").own_pitch(), desk.camera()), (Some(3), before));
+    // The field keeps the keyboard, and what comes next is of the same copy.
+    assert_eq!(focused_label(&desk.ctx), pitch);
+    desk.key(Key::Up);
+    desk.until("the next step", |desk| desk.node("rvc.self").own_pitch() == Some(4));
+    assert_eq!(desk.app.node_graph().current_plan_id(), copy);
+    assert_eq!(desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"], json!(0), "the common settings stay");
+    assert!(desk.run.realtime.backend().core().saved_projects().is_empty(), "nothing is saved before Save");
     desk.done();
 }
 
@@ -369,16 +432,14 @@ fn enter_in_a_number_field_shows_the_number_that_was_taken() {
     desk.click_on(Role::SpinButton, &pitch);
     // Words, nothing, and a number out of range: the field does not keep showing them.
     for (typed, held) in [("99", "24"), ("abc", "24"), ("", "24"), ("-7.6", "-8"), ("3", "3")] {
-        desk.ctx.input.push_shortcut(Shortcut::command('a'));
-        desk.frame();
-        desk.ctx.input.shortcuts.clear();
+        desk.select_all();
         if typed.is_empty() { desk.key(Key::Backspace) } else { desk.typed(typed) }
         assert_eq!(desk.get(Role::SpinButton, &pitch).value(), Some(typed));
         desk.key(Key::Enter);
         desk.frames(2);
         assert_eq!(desk.get(Role::SpinButton, &pitch).value(), Some(held), "{typed:?}");
     }
-    desk.until("the last number is saved", |desk| desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"] == json!(3));
+    assert_eq!(desk.node("rvc.self").own_pitch(), Some(3));
     // The field still has the keyboard.
     desk.key(Key::Up);
     assert_eq!(shown(&desk, Role::SpinButton, &pitch), "4");
@@ -386,15 +447,14 @@ fn enter_in_a_number_field_shows_the_number_that_was_taken() {
 }
 
 #[test]
-fn a_device_chosen_on_the_card_is_the_saved_one_and_the_panels() {
+fn a_device_chosen_on_the_card_is_the_nodes_and_the_panels() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
     desk.open(MIC);
     let device = field(MIC, device_text::LABEL_DEVICE);
     desk.click_on(Role::Switch, &field(MIC, device_text::LABEL_AUTO_SELECT));
     desk.until("the device can be chosen", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
-    assert_eq!(desk.config("AUTO_MIC_SELECT"), json!(false));
-    assert_eq!(shown(&desk, Role::ComboBox, &device), "Mic A");
+    assert_eq!((shown(&desk, Role::ComboBox, &device).as_str(), desk.microphone("in.mic")), ("Mic A", Some(Some("Mic A".into()))));
 
     // Its list opens over the graph. The wheel there is the list's, not the zoom's.
     desk.click_on(Role::ComboBox, &device);
@@ -410,51 +470,44 @@ fn a_device_chosen_on_the_card_is_the_saved_one_and_the_panels() {
     assert_eq!(desk.camera(), camera);
     save_offscreen_png(&desk.target, "accordion-list-open.png");
     desk.click(Desk::center(&other));
-    desk.until("the device is saved", |desk| desk.config("SELECTED_MIC_DEVICE") == json!("Mic B"));
+    assert_eq!(desk.microphone("in.mic"), Some(Some("Mic B".into())));
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed, "a press in the list is not one on the graph");
-    desk.until("the card shows it", |desk| shown(desk, Role::ComboBox, &device) == "Mic B");
+    assert_eq!(shown(&desk, Role::ComboBox, &device), "Mic B");
 
     let body = desk.on_card("in.mic", 100.0, 100.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &device_text::LABEL_DEVICE.to_string()), "Mic B");
-    // Back to the core's choice, from the panel.
+    // Back to the default device, from the panel.
     desk.click_on(Role::Switch, &device_text::LABEL_AUTO_SELECT.to_string());
-    desk.until("the choice is the core's again", |desk| desk.config("AUTO_MIC_SELECT") == json!(true));
-    desk.until("the card shows it", |desk| on(desk, &field(MIC, device_text::LABEL_AUTO_SELECT)) && desk.get(Role::ComboBox, &device).is_disabled());
+    assert_eq!(desk.microphone("in.mic"), Some(None));
+    assert!(on(&desk, &field(MIC, device_text::LABEL_AUTO_SELECT)) && desk.get(Role::ComboBox, &device).is_disabled());
+    // The common settings hold what they held.
+    assert_eq!((desk.config("AUTO_MIC_SELECT"), desk.config("SELECTED_MIC_DEVICE")), (json!(true), json!("Mic A")));
+    // The node follows them again.
+    save_offscreen_png(&desk.target, "accordion-own-device-panel.png");
+    desk.click_on(Role::Button, &ng::settings::USE_COMMON.to_string());
+    assert_eq!(desk.microphone("in.mic"), None);
+    assert!(desk.find(Role::Button, &ng::settings::USE_COMMON.to_string()).is_none());
     desk.done();
 }
 
 #[test]
-fn an_output_chosen_on_the_card_is_the_saved_one() {
+fn a_text_is_taken_with_enter_kept_with_its_problem_and_dropped_with_escape() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
-    desk.open(OUTPUT);
-    let device = field(OUTPUT, voice_text::OUTPUT_DEVICE);
-    desk.until("the outputs are listed", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
-    desk.click_on(Role::ComboBox, &device);
-    desk.frames(20);
-    desk.click_on(Role::ListBoxOption, "Monitor");
-    desk.until("the output is saved", |desk| desk.config("VOICE_SETTINGS")["output_device"] == json!("out-b"));
-    assert_eq!(shown(&desk, Role::ComboBox, &device), "Monitor");
-    desk.done();
-}
-
-#[test]
-fn a_text_is_saved_with_enter_kept_with_its_problem_and_dropped_with_escape() {
-    let _lang = astarot_i18n::testing::use_language("ja");
-    let mut desk = Desk::new();
-    let saved = |desk: &Desk| desk.config("VOICE_SETTINGS")["japanese_voice"].as_str().unwrap_or_default().to_owned();
+    let held = |desk: &Desk| desk.node("tts.self").own_voice().map(str::to_owned);
+    desk.edit_a_copy();
     desk.open(TTS);
     let voice = field(TTS, ng::settings::VOICE);
-    let first = saved(&desk);
     desk.click_on(Role::TextInput, &voice);
+    desk.select_all();
     desk.typed("reader-1");
     desk.frames(60);
-    assert_eq!(saved(&desk), first, "a text is not saved while it is typed");
+    assert_eq!(held(&desk), None, "a text is not taken while it is typed");
     desk.key(Key::Enter);
-    desk.until("the voice is saved", |desk| saved(desk) == "reader-1");
+    assert_eq!(held(&desk).as_deref(), Some("reader-1"));
 
-    // A name the core would refuse stays in the field, with the reason on the card.
+    // A name out of the limits stays in the field, with the reason on the card.
     let long = "x".repeat(129);
     desk.typed(&long);
     desk.key(Key::Enter);
@@ -464,18 +517,103 @@ fn a_text_is_saved_with_enter_kept_with_its_problem_and_dropped_with_escape() {
     save_offscreen_png(&desk.target, "accordion-text-refused.png");
     desk.key(Key::Escape);
     desk.frames(3);
-    assert_eq!(shown(&desk, Role::TextInput, &voice), "reader-1", "Escape brings the saved text back");
+    assert_eq!(shown(&desk, Role::TextInput, &voice), "reader-1", "Escape brings the text of the node back");
     assert_eq!(focused_label(&desk.ctx), voice, "and the field keeps the keyboard");
 
-    // Left with a changed text, the field saves it; emptied, it saves none.
-    desk.ctx.input.push_shortcut(Shortcut::command('a'));
-    desk.frame();
-    desk.ctx.input.shortcuts.clear();
+    // Left with a changed text, the field takes it; emptied, the node reads without a recording.
+    desk.select_all();
     desk.key(Key::Backspace);
     let label = desk.on_card("tts.self", 30.0, 60.0);
     desk.click(label);
-    desk.until("no voice is saved", |desk| saved(desk) != "reader-1");
-    assert_eq!(shown(&desk, Role::TextInput, &voice), "");
+    assert_eq!((held(&desk).as_deref(), shown(&desk, Role::TextInput, &voice).as_str()), (Some("none"), ""));
+    desk.done();
+}
+
+#[test]
+fn two_nodes_of_a_kind_hold_values_of_their_own_through_save_and_reopening() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let common = ["DIRECT_VOICE_SETTINGS", "SELECTED_MIC_DEVICE", "AUTO_MIC_SELECT", "VOICE_SETTINGS"].map(|key| desk.config(key));
+    // A workflow with two voice changers, saved before nodes held values.
+    let mut plan = core.default_project().duplicate("二つの声".into());
+    let second = plan.graph.duplicate_node("rvc.self", [0, 190]).unwrap();
+    plan.graph.rename_node("rvc.self", "低い声").unwrap();
+    plan.graph.rename_node(&second, "高い声").unwrap();
+    let plan = core.save_project(plan).unwrap();
+    desk.show_workflow("二つの声");
+    desk.until("the workflow is shown", |desk| desk.app.node_graph().current_plan_id() == plan.id && desk.find(Role::Button, &show("高い声")).is_some());
+    let pitch = |desk: &Desk, id: &str| desk.node(id).own_pitch();
+    assert_eq!((pitch(&desk, "rvc.self"), pitch(&desk, &second)), (None, None));
+
+    desk.open("低い声");
+    let low = field("低い声", ng::settings::PITCH);
+    desk.click_on(Role::SpinButton, &low);
+    desk.select_all();
+    desk.typed("-4");
+    desk.key(Key::Enter);
+    desk.click_on(Role::Button, &hide("低い声"));
+    desk.open("高い声");
+    let high = field("高い声", ng::settings::PITCH);
+    desk.click_on(Role::SpinButton, &high);
+    desk.select_all();
+    desk.typed("7");
+    // The last number is saved with the press on Save, before it has rested.
+    desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
+    let read = || core.saved_projects().into_iter().find(|saved| saved.id == plan.id).unwrap();
+    desk.until("the workflow is saved", |_| read().revision > plan.revision);
+    let saved = read();
+    let of = |project: &Project, id: &str| project.graph.nodes.iter().find(|node| node.id == id).unwrap().own_pitch();
+    assert_eq!((of(&saved, "rvc.self"), of(&saved, &second)), (Some(-4), Some(7)));
+    assert_eq!(["DIRECT_VOICE_SETTINGS", "SELECTED_MIC_DEVICE", "AUTO_MIC_SELECT", "VOICE_SETTINGS"].map(|key| desk.config(key)), common);
+
+    // Another window over the same files.
+    desk.app = desk.run.build_app();
+    desk.ctx = Context::new(desk.app.theme().to_cpui_theme());
+    desk.ctx.set_window_focused(true);
+    desk.frames(4);
+    desk.show_workflow("二つの声");
+    desk.until("the workflow is shown again", |desk| desk.app.node_graph().current_plan_id() == plan.id && desk.find(Role::Button, &show("高い声")).is_some());
+    for (card, label, held) in [("低い声", &low, "-4"), ("高い声", &high, "7")] {
+        desk.open(card);
+        assert_eq!(shown(&desk, Role::SpinButton, label), held);
+        desk.click_on(Role::Button, &hide(card));
+    }
+    desk.done();
+}
+
+#[test]
+fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    desk.open(MIC);
+    desk.click_on(Role::Switch, &field(MIC, device_text::LABEL_AUTO_SELECT));
+    let device = field(MIC, device_text::LABEL_DEVICE);
+    desk.until("the device can be chosen", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
+    desk.click_on(Role::ComboBox, &device);
+    desk.frames(20);
+    desk.click_on(Role::ListBoxOption, "Mic B");
+    let microphone = |core: &astarot_core::controller::Core| core.audio_devices().saved(astarot_core::controller::audio_devices::Source::Mic).name;
+    assert_eq!(microphone(&core), "Mic A", "a draft changes nothing that runs");
+    desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
+    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some());
+    assert_eq!(microphone(&core), "Mic A", "nor does saving");
+    desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
+    desk.until("the workflow is applied", |_| core.active_project().is_some());
+    desk.until("its microphone counts", |_| microphone(&core) == "Mic B");
+
+    let name = core.active_project().unwrap().name;
+    let notice = astarot_i18n::tr!(ng::settings::PAGE_NOTICE, name = name.as_str(), items = device_text::SECTION_LABEL_MIC.to_string()).to_string();
+    desk.app.open_common_settings();
+    let page = |desk: &mut Desk, page| {
+        desk.app.settings_frame_mut().open_page(page);
+        desk.frames(3);
+        desk.labels().contains(&notice)
+    };
+    assert!(page(&mut desk, PageId::Transcription) && page(&mut desk, PageId::Device));
+    save_offscreen_png(&desk.target, "accordion-page-notice.png");
+    assert!(!page(&mut desk, PageId::Rvc), "the voice changer's values are the common ones");
     desk.done();
 }
 
@@ -556,7 +694,7 @@ fn the_keyboard_opens_a_card_reaches_its_fields_and_comes_back() {
     // The arrows are the field's: they step the value and move to no other card.
     desk.key(Key::Up);
     assert_eq!(shown(&desk, Role::SpinButton, &field(RVC, ng::settings::PITCH)), "1");
-    desk.until("the step is saved", |desk| desk.config("DIRECT_VOICE_SETTINGS")["rvc_pitch"] == json!(1));
+    desk.until("the node holds the step", |desk| desk.node("rvc.self").own_pitch() == Some(1));
     desk.key(Key::Tab);
     // The blend is at its least: its step down takes no keyboard.
     desk.key(Key::Tab);
@@ -640,7 +778,7 @@ fn what_was_typed_stays_in_the_field_while_the_graph_zooms() {
     desk.frames(3);
     assert_eq!(shown(&desk, Role::TextInput, &voice), "reader-2");
     desk.key(Key::Enter);
-    desk.until("the voice is saved", |desk| desk.config("VOICE_SETTINGS")["japanese_voice"] == json!("reader-2"));
+    assert_eq!(desk.node("tts.self").own_voice(), Some("reader-2"));
     desk.done();
 }
 

@@ -22,6 +22,7 @@ use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::controller::messages::plan::node_values::Saved;
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::device as text;
 use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync;
@@ -876,7 +877,8 @@ impl DevicePage {
         }
         let pipewire = lists_pipewire_outputs(config, source);
         let list = DeviceList { listed: &self.devices[source.at()], loading, failed, asked: self.asked };
-        let DeviceChoices { options: devices, selected: selected_key, has_choices, disconnected } = device_choices(config, source, list, auto);
+        let DeviceChoices { options: devices, selected: selected_key, has_choices, disconnected } =
+            device_choices(source, &saved_device(config, source), list, auto, pipewire);
         let list_ready = !loading && !failed;
         let (mut auto_pressed, mut host_chosen, mut device_chosen) = (false, None, None);
         let named = |part: Key| [label.as_str(), part.to_string().as_str()].join(": ");
@@ -1287,7 +1289,7 @@ fn max_threshold(config: &Config, source: Source) -> i64 {
 }
 
 /// Whether the choices of `source` are PipeWire's outputs, which leave out one without an id.
-fn lists_pipewire_outputs(config: &Config, source: Source) -> bool {
+pub(crate) fn lists_pipewire_outputs(config: &Config, source: Source) -> bool {
     source == Source::Speaker && config.environment().platform == astarot_core::config::Platform::Linux
 }
 
@@ -1311,17 +1313,31 @@ pub(crate) struct DeviceChoices {
     pub disconnected: Option<Key>,
 }
 
-/// The devices of `source` as choices, for this page and for the node of the route graph. What is
-/// saved is always among them: a device that is gone keeps its name, and nothing found says so.
-/// `auto` is whether the core chooses the device.
-pub(crate) fn device_choices(config: &Config, source: Source, list: DeviceList<'_>, auto: bool) -> DeviceChoices {
-    let (device_id, device_name): (String, String) = match source {
-        Source::Mic => (config.read(keys::SELECTED_MIC_DEVICE_ID), config.read(keys::SELECTED_MIC_DEVICE)),
-        Source::Speaker => (config.read(keys::SELECTED_SPEAKER_DEVICE_ID), config.read(keys::SELECTED_SPEAKER_DEVICE)),
-    };
+/// The device of `source` as the common settings hold it.
+pub(crate) fn saved_device(config: &Config, source: Source) -> Saved {
+    match source {
+        Source::Mic => Saved {
+            host: config.read(keys::SELECTED_MIC_HOST),
+            name: config.read(keys::SELECTED_MIC_DEVICE),
+            id: config.read(keys::SELECTED_MIC_DEVICE_ID),
+            auto: config.read(keys::AUTO_MIC_SELECT),
+        },
+        Source::Speaker => Saved {
+            host: String::new(),
+            name: config.read(keys::SELECTED_SPEAKER_DEVICE),
+            id: config.read(keys::SELECTED_SPEAKER_DEVICE_ID),
+            auto: config.read(keys::AUTO_SPEAKER_SELECT),
+        },
+    }
+}
+
+/// The devices of `source` as choices, for this page and for the node of the route graph. The
+/// `saved` one is always among them: a device that is gone keeps its name, and nothing found says
+/// so. `auto` is whether the core chooses the device.
+pub(crate) fn device_choices(source: Source, saved: &Saved, list: DeviceList<'_>, auto: bool, pipewire: bool) -> DeviceChoices {
+    let (device_id, device_name) = (saved.id.clone(), saved.name.clone());
     let DeviceList { listed, loading, failed, asked } = list;
     let none_found = if loading { feedback::LOADING } else if failed { feedback::LIST_FAILED } else { text::NONE_FOUND }.to_string();
-    let pipewire = lists_pipewire_outputs(config, source);
     let routing_source = match source {
         Source::Mic => astarot_core::controller::audio_devices::Source::Mic,
         Source::Speaker => astarot_core::controller::audio_devices::Source::Speaker,

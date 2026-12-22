@@ -849,7 +849,47 @@ impl NodeGraphViewState {
     fn ensure_editable_draft(&mut self, projects: &Projects) {
         if self.current_plan_id == 0 {
             self.promote_default_to_draft(projects);
+            self.settings.plan_copied(0, self.current_plan_id);
         }
+    }
+
+    /// Gives the nodes what their settings were changed to, each in the workflow it was changed in:
+    /// a field is also left by going to another one.
+    fn apply_node_edits(&mut self, projects: &Projects) {
+        if projects.busy {
+            return;
+        }
+        let shown = self.current_plan_id;
+        let mut copy = None;
+        for edit in self.settings.take_edits() {
+            let plan = if edit.plan == 0 { copy.unwrap_or(0) } else { edit.plan };
+            // A draft that was thrown away takes its changes along.
+            if plan != 0 && !self.drafts.contains_key(&plan) {
+                continue;
+            }
+            self.current_plan_id = plan;
+            let mut candidate = self.current_project(projects);
+            let node = candidate.graph.nodes.iter_mut().find(|node| node.id == edit.node);
+            let changed = node.is_some_and(|node| match &edit.value {
+                Some(value) => node.set_own(value),
+                None => node.clear_own(),
+            });
+            if changed {
+                self.commit_candidate_edit(candidate, projects);
+            }
+            if plan == 0 && self.current_plan_id != 0 {
+                copy = Some(self.current_plan_id);
+            }
+        }
+        self.current_plan_id = match copy {
+            Some(copy) if shown == 0 => copy,
+            Some(copy) => {
+                // The camera is the one of the workflow shown now.
+                self.unsaved_viewports.remove(&copy);
+                shown
+            }
+            None => shown,
+        };
     }
 
     fn undo_current(&mut self) -> bool {
@@ -910,7 +950,8 @@ impl NodeGraphViewState {
         }
         self.settings.show_plan(self.current_plan_id);
         let typed_before = self.settings.begin();
-        if self.settings.has_changes() {
+        self.apply_node_edits(cx.projects);
+        if self.settings.has_edits() {
             ui.request_repaint();
         }
         let mut defer_history = false;
@@ -936,7 +977,8 @@ impl NodeGraphViewState {
         let project_snapshot = self.current_project(cx.projects);
         let config_summary = &cx.projects.default.config_summary;
         let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
-        let dirty = self.is_dirty(cx.projects);
+        // What is typed into a node's setting is a change to save as well.
+        let dirty = self.is_dirty(cx.projects) || (self.current_plan_id != 0 && self.settings.has_draft());
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
         let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
             && !dirty && Self::is_applied(&project_snapshot, cx.projects);
@@ -1118,7 +1160,7 @@ impl NodeGraphViewState {
                                 CardSettings {
                                     state: &mut self.settings,
                                     can_edit: is_editable_copy && unlocked,
-                                    converting: cx.audience.rvc_live,
+                                    unlocked,
                                 },
                             );
                         });
@@ -1157,7 +1199,7 @@ impl NodeGraphViewState {
                                                 CardSettings {
                                                     state: &mut self.settings,
                                                     can_edit: is_editable_copy && unlocked,
-                                                    converting: cx.audience.rvc_live,
+                                                    unlocked,
                                                 },
                                             );
                                         }
@@ -1234,6 +1276,7 @@ impl NodeGraphViewState {
                     if let Some(ia) = inspector_action {
                         self.apply_inspector_action(ia, cx.projects, &mut actions);
                     }
+                    self.apply_node_edits(cx.projects);
 
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
                     if !focus_drawer && !shallow {
@@ -1746,8 +1789,10 @@ impl NodeGraphViewState {
                             .when(can_save, |b| b.primary()).disabled(!can_save).response();
                         ui.text(&hint).text_size(theme.typography.description);
                         if save.clicked() && can_save {
+                            self.settings.settle();
+                            self.apply_node_edits(cx.projects);
                             actions.push(NodeGraphAction::SaveProject {
-                                draft_id: self.current_plan_id, project: Box::new(current),
+                                draft_id: self.current_plan_id, project: Box::new(self.current_project(cx.projects)),
                             });
                         }
                     } else if !is_applied {
@@ -2759,6 +2804,8 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
             live.remove(&node.id);
         }
     }
+    // Of the nodes of a kind one runs. One that is on with other settings does not.
+    live.retain(|id| project.graph.used_instead(id).is_none());
     live
 }
 
@@ -2799,6 +2846,7 @@ pub(crate) mod tests {
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
     use cpui::{App, Context, Key, Offscreen};
     use cpui::accesskit::Role;
 
@@ -3555,6 +3603,103 @@ pub(crate) mod tests {
         // Switching plan clears transient toast/workspace state.
         view.switch_plan(1, &projects);
         assert!(view.toast.is_none());
+    }
+
+    /// A device that a microphone node holds.
+    fn microphone(name: &str) -> NodeValue {
+        NodeValue::Capture(Saved { host: "PipeWire".into(), name: name.into(), id: format!("pipewire:{name}"), auto: false })
+    }
+
+    #[test]
+    fn a_card_says_what_its_node_holds_and_which_of_two_nodes_runs() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut project = sample_projects().saved.remove(0);
+        project.config_summary.populated = true;
+        project.config_summary.mic_device = "Common".into();
+        project.config_summary.auto_mic_select = false;
+        let second = project.graph.duplicate_node("in.mic", [40, 40]).unwrap();
+        project.graph.set_node_enabled(&second, true).unwrap();
+        project.graph.set_node_enabled("in.mic", true).unwrap();
+        let hold = |project: &mut Project, id: &str, value: NodeValue| {
+            assert!(project.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().set_own(&value));
+        };
+        let summary = |project: &Project, id: &str| {
+            search::build_node_catalog(project).into_iter().find(|card| card.id == id).unwrap()
+        };
+        assert_eq!(summary(&project, "in.mic").summary, "Common");
+        assert!(summary(&project, &second).replaced_by.is_none(), "both follow the common settings: one is as good as the other");
+
+        hold(&mut project, "in.mic", microphone("Desk"));
+        hold(&mut project, "rvc.self", NodeValue::Pitch(-4));
+        hold(&mut project, "out.audio", NodeValue::Output { id: "b".into(), name: "Monitor".into() });
+        assert_eq!(summary(&project, "in.mic").summary, "Desk");
+        assert!(summary(&project, "rvc.self").summary.contains("-4"));
+        assert_eq!(summary(&project, "out.audio").summary, "Monitor");
+        // On the managed route the device waits, and the card names the route.
+        project.config_summary.voice_routing = "managed".into();
+        assert_ne!(summary(&project, "out.audio").summary, "Monitor");
+
+        // Both are on, and only the first is wired.
+        let (first, other) = (summary(&project, "in.mic"), summary(&project, &second));
+        let told = tr!(ng::settings::USES_OTHER, name = format!("{:02} {}", first.number, first.title)).to_string();
+        assert_eq!((first.replaced_by, other.attention), (None, Some(told.clone())));
+        let audience = LiveAudienceSummary { mic_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        assert!(live.contains("in.mic") && !live.contains(&second));
+        let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        let other = cards.iter().find(|card| card.id == second).unwrap();
+        assert!(other.face().1.contains(&told), "{:?}", other.face());
+        // A microphone chosen by the default, where the common settings hold one.
+        hold(&mut project, "in.mic", NodeValue::Capture(Saved { auto: true, ..Saved::default() }));
+        assert_eq!(summary(&project, "in.mic").summary, ng::stage2::SUMMARY_AUTO_DEVICE.to_string());
+        // None chosen: the card asks for it.
+        hold(&mut project, "in.mic", microphone("NoDevice"));
+        assert_eq!(summary(&project, "in.mic").attention, Some(ng::stage2::SUMMARY_DEVICE_UNSET.to_string()));
+    }
+
+    #[test]
+    fn a_nodes_change_goes_to_the_workflow_it_was_made_in() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::default();
+        let pitch = |view: &NodeGraphView, id: u64| {
+            view.drafts[&id].project.graph.nodes.iter().find(|node| node.id == "rvc.self").unwrap().own_pitch()
+        };
+        let edit = |plan: u64, value: Option<NodeValue>| node_settings::NodeEdit { plan, node: "rvc.self".into(), value };
+        view.switch_plan(1, &projects);
+        view.switch_plan(2, &projects);
+        view.settings.hold_edits([edit(1, Some(NodeValue::Pitch(3)))]);
+        projects.busy = true;
+        view.apply_node_edits(&projects);
+        assert_eq!(pitch(&view, 1), None, "not while a workflow is saved or applied");
+        projects.busy = false;
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, pitch(&view, 1), pitch(&view, 2)), (2, Some(3), None));
+        assert!(view.drafts[&1].is_dirty() && !view.drafts[&2].is_dirty());
+        view.settings.hold_edits([edit(1, None)]);
+        view.apply_node_edits(&projects);
+        assert!(!view.drafts[&1].is_dirty(), "following the common settings again leaves nothing behind");
+
+        // Two changes of the default workflow in one frame make one copy, which is then shown.
+        view.switch_plan(0, &projects);
+        view.settings.hold_edits([edit(0, Some(NodeValue::Pitch(3))), edit(0, Some(NodeValue::IndexRate(0.5)))]);
+        view.apply_node_edits(&projects);
+        let copy = view.current_plan_id;
+        assert!(is_unsaved_plan_id(copy));
+        assert_eq!((view.unsaved_order.as_slice(), pitch(&view, copy)), ([copy].as_slice(), Some(3)));
+        assert_eq!(view.drafts[&copy].undo.len(), 2);
+        // The user has gone on to another workflow: it stays the one shown.
+        view.switch_plan(0, &projects);
+        view.switch_plan(2, &projects);
+        view.settings.hold_edits([edit(0, Some(NodeValue::Pitch(-3)))]);
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, view.unsaved_order.len()), (2, 2));
+        assert_eq!(pitch(&view, view.unsaved_order[1]), Some(-3));
+        // A draft that was thrown away takes the change along.
+        view.switch_plan(copy, &projects);
+        view.discard_current_draft(&projects);
+        view.settings.hold_edits([edit(copy, Some(NodeValue::Pitch(9)))]);
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, view.unsaved_order.len()), (0, 1));
     }
 
     #[test]

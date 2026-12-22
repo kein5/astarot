@@ -524,10 +524,10 @@ pub(super) fn show_inspector(
                                     });
                                 }
 
-                                // The rows of the card that are not the workflow's: the card and this
-                                // panel show one value of each.
-                                let own = settings.state.of(meta, project, can_edit, settings.converting);
-                                settings.state.show_in_panel(ui, theme, &rows, meta, &own);
+                                // The rows of the card that are the node's own: the card and this panel
+                                // show one value of each.
+                                let own = settings.state.of(meta, project, can_edit, settings.unlocked);
+                                settings.state.show_in_panel(ui, theme, &rows, meta, &own, settings.unlocked);
 
                                 // 4. File output branches as uniform single-line toggle rows.
                                 if let Some(source_index) = source_index_for_node(&meta.id) {

@@ -1,12 +1,13 @@
 //! The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
 //!
-//! - One list for both places ([`NodeSettings::of`]). Neither place keeps a value: a row shows the
-//!   value where it is kept, so a change made in one shows in the other.
-//! - A setting of the workflow changes through the detail panel's own [`InspectorAction`], and so
-//!   is an edit of the workflow like any other. A setting of the app changes through the endpoint
-//!   its page of the common settings uses, and the core saves it at once.
+//! - One list for both places ([`NodeSettings::of`]). Neither place keeps a value: a row shows what
+//!   the node holds in the workflow ([`NodeValue`]), so a change made in one shows in the other.
+//! - A node without a value of its own follows the common settings, and its row shows theirs. The
+//!   first change gives the node its own.
+//! - Every change is an edit of the workflow like any other: it is undone, saved and applied with
+//!   it. Nothing is sent to the core from here.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
-//!   field or a step sends it once; Escape drops it.
+//!   field or a step takes it once; Escape drops it.
 //! - A node has a row only for what one press can change. A model to download, a permission or the
 //!   terms of a voice stay in the settings that show them.
 
@@ -16,28 +17,24 @@ use std::time::Duration;
 
 use astarot_core::config::{Config, TABS, keys};
 use astarot_core::controller::messages::plan::Project;
+use astarot_core::controller::messages::plan::free_graph::GraphNode;
+use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_i18n::keys::config_page::device as device_text;
 use astarot_i18n::keys::cpui::settings::{translation as feedback, tts as tts_text};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
 use cpui::{Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::card_frame::{CardField, CardSettingsLayout, card_setting_row};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
-use crate::core_link::voice_settings::TtsPatch;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::device_page::{DeviceList, Source, device_choices, device_options};
-use crate::setting_rows::Writes;
+use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::{rvc_page, tts_page};
 
-/// The row of the RVC page's settings among the changes on their way.
-const RVC_ROW: &str = "rvc.settings";
-/// The row of the speech settings among the changes on their way.
-const VOICE_ROW: &str = "tts.voice";
-/// How long a stepped or typed number rests before it is sent: holding a step sends one change.
+/// How long a stepped or typed number rests before it is taken: holding a step is one change.
 const NUMBER_RESTS: Duration = Duration::from_millis(500);
 const PITCH: (f64, f64) = (-24.0, 24.0);
 
@@ -57,8 +54,8 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    /// Whether the setting is part of the workflow. The others are the app's: every workflow
-    /// uses the same value.
+    /// Whether the setting is of the node's route or of the whole workflow. The others are the
+    /// node's own.
     pub fn is_of_workflow(self) -> bool {
         matches!(self, Self::Translate | Self::LanguagePreset)
     }
@@ -102,27 +99,28 @@ pub struct NodeSetting {
     pub disabled: bool,
     /// Why it cannot be changed now.
     pub reason: Option<String>,
-    /// What is wrong with the value, or why the last change was refused.
+    /// What is wrong with the value.
     pub problem: Option<String>,
+    /// Whether the node holds the value itself, and not the common settings.
+    pub own: bool,
 }
 
-/// A device setting as the core keeps it, and the devices to choose from.
+/// The capture of the common settings, and the devices to choose from.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct DeviceValues {
-    pub auto: bool,
-    pub device: String,
-    pub options: Vec<(String, String)>,
-    pub locked: bool,
-    pub reason: Option<String>,
+pub struct CommonCapture {
+    pub saved: Saved,
+    pub listed: Vec<(String, String)>,
+    pub loading: bool,
+    pub failed: bool,
+    asked: bool,
+    pipewire: bool,
 }
 
-/// The settings of the app that nodes show, as the core keeps them now.
+/// The common settings that a node without a value of its own follows.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SharedValues {
-    /// The core takes changes.
-    pub ready: bool,
-    pub mic: DeviceValues,
-    pub speaker: DeviceValues,
+pub struct CommonValues {
+    pub mic: CommonCapture,
+    pub speaker: CommonCapture,
     /// The speech settings (`VOICE_SETTINGS`).
     pub voice: Value,
     /// The output devices, once the core has listed them.
@@ -130,6 +128,15 @@ pub struct SharedValues {
     pub outputs_failed: bool,
     /// The direct voice's settings (`DIRECT_VOICE_SETTINGS`) with RVC's defaults.
     pub direct: Value,
+}
+
+/// A change of a node for the workflow it was made in. `value` is what the node holds from now on;
+/// `None` follows the common settings again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeEdit {
+    pub plan: u64,
+    pub node: String,
+    pub value: Option<NodeValue>,
 }
 
 /// Where a field is drawn.
@@ -140,7 +147,7 @@ struct Place {
     panel: bool,
 }
 
-/// What a field holds that was not sent yet.
+/// What a field holds that the node does not yet.
 #[derive(Clone, Debug, PartialEq)]
 struct Draft {
     place: Place,
@@ -165,13 +172,13 @@ pub(super) struct RowsUse {
 /// The settings of the cards for one frame of the graph.
 pub struct CardSettings<'a> {
     pub state: &'a mut NodeSettings,
-    /// Whether the detail panel takes edits of the workflow.
+    /// Whether the detail panel takes edits of the routes: the default workflow has them read-only.
     pub can_edit: bool,
-    /// Whether the voice conversion runs: its settings wait for its stop.
-    pub converting: bool,
+    /// Whether the nodes take edits now. One in the default workflow makes a copy of it.
+    pub unlocked: bool,
 }
 
-/// The main settings of the nodes over the core's settings, and which cards show them.
+/// The main settings of the nodes over the common settings, and which cards show them.
 #[derive(Default)]
 pub struct NodeSettings {
     /// The opened cards of each workflow. Kept while the app runs.
@@ -179,8 +186,7 @@ pub struct NodeSettings {
     plan: u64,
     /// The card opened or used last: an opened card can reach over its neighbor.
     front: Option<String>,
-    pub values: SharedValues,
-    writes: Writes,
+    pub values: CommonValues,
     /// The lists of the microphones, the speakers and the outputs.
     lists: [DeviceRead; 3],
     push_seq: u64,
@@ -188,10 +194,8 @@ pub struct NodeSettings {
     draft: Option<Draft>,
     /// The field that takes the keyboard again in the next frame ([`Self::focus_again`]).
     refocus: Option<Place>,
-    /// Changes for the core, sent at the start of the next frame.
-    queue: Vec<(SettingId, SettingValue)>,
-    /// The setting changed last among those saved together, which a refusal is about.
-    last_of_row: HashMap<&'static str, SettingId>,
+    /// Changes for the workflows, taken in the same frame ([`Self::take_edits`]).
+    edits: Vec<NodeEdit>,
     /// The node whose settings the detail panel shows.
     panel: Option<String>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
@@ -257,6 +261,16 @@ impl NodeSettings {
     pub(super) fn plan_renumbered(&mut self, from: u64, to: u64) {
         if from != to && let Some(open) = self.open.remove(&from) {
             self.open.insert(to, open);
+        }
+    }
+
+    /// An edit of the default workflow made a copy to hold it. The cards stay as they are.
+    pub(super) fn plan_copied(&mut self, from: u64, to: u64) {
+        if let Some(open) = self.open.get(&from).cloned() {
+            self.open.insert(to, open);
+        }
+        if self.plan == from {
+            self.plan = to;
         }
     }
 
@@ -328,7 +342,7 @@ impl NodeSettings {
         drew.text
     }
 
-    /// Sends what a field holds that will not be drawn again, as if the user had left it.
+    /// Takes what a field holds that will not be drawn again, as if the user had left it.
     fn leave_draft(&mut self) {
         let Some(draft) = self.draft.take() else {
             return;
@@ -337,33 +351,51 @@ impl NodeSettings {
             SettingValue::Text(typed) => tts_page::voice_to_save(&typed).map(SettingValue::Text),
             value => Some(value),
         };
-        self.queue.extend(value.map(|value| (draft.place.id, value)));
+        if let Some(value) = value.and_then(|value| self.node_value(draft.place.id, value)) {
+            self.edits.push(NodeEdit { plan: self.plan, node: draft.place.node, value: Some(value) });
+        }
     }
 
-    /// Whether a change waits for the next frame to be sent.
-    pub(super) fn has_changes(&self) -> bool {
-        !self.queue.is_empty()
+    /// Takes what a field holds before the workflow is saved. What the field refused stays in it.
+    pub(super) fn settle(&mut self) {
+        if self.has_draft() {
+            self.leave_draft();
+        }
     }
 
-    /// Before a frame of the graph: sends what the last frame changed, takes the answers and reads
-    /// the settings. Nothing is asked for until a row that shows it is drawn.
+    /// Whether a field holds a change that the workflow does not have yet.
+    pub(super) fn has_draft(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.problem.is_none())
+    }
+
+    pub(super) fn has_edits(&self) -> bool {
+        !self.edits.is_empty()
+    }
+
+    /// The changes of nodes since the last call, for their workflows.
+    #[doc(hidden)]
+    pub fn take_edits(&mut self) -> Vec<NodeEdit> {
+        std::mem::take(&mut self.edits)
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_edits(&mut self, edits: impl IntoIterator<Item = NodeEdit>) {
+        self.edits.extend(edits);
+    }
+
+    /// Before a frame of the graph: takes the lists of devices and reads the common settings. A
+    /// list is asked for once a row that shows it is drawn.
     pub(crate) fn frame(&mut self, config: &Config, link: Option<&CoreLink>) {
         let ready = link.is_some_and(CoreLink::is_ready);
         if ready != self.was_ready {
             self.was_ready = ready;
-            self.writes = self.writes.disconnected();
             self.lists = Default::default();
             self.push_seq = link.map_or(0, CoreLink::push_seq);
         }
-        let queue = std::mem::take(&mut self.queue);
         if let Some(link) = link.filter(|_| ready) {
-            self.writes.poll(link);
-            for (id, value) in queue {
-                self.send(config, link, id, &value);
-            }
             self.read_lists(link);
         }
-        self.read_values(config, ready);
+        self.read_values(config);
     }
 
     fn read_lists(&mut self, link: &CoreLink) {
@@ -387,81 +419,91 @@ impl NodeSettings {
         }
     }
 
-    fn read_values(&mut self, config: &Config, ready: bool) {
-        let mut voice = config.get("VOICE_SETTINGS");
-        self.writes.apply_patch(VOICE_ROW, &mut voice);
-        let direct = self.writes.latest(RVC_ROW).cloned()
-            .unwrap_or_else(|| rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)));
-        self.values = SharedValues {
-            ready,
-            mic: self.device_values(config, Source::Mic, ready),
-            speaker: self.device_values(config, Source::Speaker, ready),
-            voice,
-            outputs: (!self.lists[2].loading()).then(|| self.lists[2].listed.clone()),
-            outputs_failed: self.lists[2].failed,
-            direct,
+    fn read_values(&mut self, config: &Config) {
+        let capture = |source: Source, list: &DeviceRead| CommonCapture {
+            saved: device_page::saved_device(config, source),
+            listed: list.listed.clone(),
+            loading: list.loading(),
+            failed: list.failed,
+            asked: list.asked,
+            pipewire: device_page::lists_pipewire_outputs(config, source),
+        };
+        let [mic, speaker, outputs] = &self.lists;
+        self.values = CommonValues {
+            mic: capture(Source::Mic, mic),
+            speaker: capture(Source::Speaker, speaker),
+            voice: config.get("VOICE_SETTINGS"),
+            outputs: (!outputs.loading()).then(|| outputs.listed.clone()),
+            outputs_failed: outputs.failed,
+            direct: rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)),
         };
     }
 
-    fn device_values(&self, config: &Config, source: Source, ready: bool) -> DeviceValues {
-        let (saved, list) = match source {
-            Source::Mic => (config.read(keys::AUTO_MIC_SELECT), &self.lists[0]),
-            Source::Speaker => (config.read(keys::AUTO_SPEAKER_SELECT), &self.lists[1]),
-        };
-        let auto = self.writes.switch_value(source.auto_id(), saved);
-        let (loading, failed) = (list.loading(), list.failed);
-        let choices = device_choices(config, source, DeviceList { listed: &list.listed, loading, failed, asked: list.asked }, auto);
-        // While the core chooses, or is asked to, the choice takes no change.
-        let by_core = auto || self.writes.is_pending(source.auto_id());
-        let reason = if loading {
+    fn capture_of(&self, id: SettingId) -> (Source, &CommonCapture) {
+        if matches!(id, SettingId::MicAuto | SettingId::MicDevice) { (Source::Mic, &self.values.mic) } else { (Source::Speaker, &self.values.speaker) }
+    }
+
+    /// What a node holds once `id` is given `value`. `None` for a setting that is not the node's,
+    /// and for a choice that is not listed.
+    fn node_value(&self, id: SettingId, value: SettingValue) -> Option<NodeValue> {
+        let common = &self.capture_of(id).1;
+        Some(match (id, value) {
+            (SettingId::MicAuto | SettingId::SpeakerAuto, SettingValue::Switch(true)) => NodeValue::Capture(Saved { auto: true, ..Saved::default() }),
+            // The device that the common settings hold is the one captured until now, or near it.
+            (SettingId::MicAuto | SettingId::SpeakerAuto, SettingValue::Switch(false)) => NodeValue::Capture(Saved { auto: false, ..common.saved.clone() }),
+            (SettingId::MicDevice | SettingId::SpeakerDevice, SettingValue::Choice(device)) => {
+                let (id, name) = common.listed.iter().find(|(id, _)| *id == device)?.clone();
+                NodeValue::Capture(Saved { host: common.saved.host.clone(), name, id, auto: false })
+            }
+            (SettingId::Voice, SettingValue::Text(name)) => NodeValue::Voice(name),
+            (SettingId::OutputDevice, SettingValue::Choice(device)) => {
+                let listed = self.values.outputs.iter().flatten().find(|(id, _)| *id == device);
+                NodeValue::Output { name: listed.map(|(_, name)| name.clone()).unwrap_or_default(), id: device }
+            }
+            (SettingId::RvcPitch, SettingValue::Number(number)) => NodeValue::Pitch(number.round() as i64),
+            (SettingId::RvcBlend, SettingValue::Number(number)) => NodeValue::IndexRate((number * 100.0).round() / 100.0),
+            _ => return None,
+        })
+    }
+
+    /// The row of the device of a capture: the node's `own` choice, or the common one.
+    fn device_row(&self, row: NodeSetting, own: Option<&Saved>) -> NodeSetting {
+        let (source, common) = self.capture_of(row.id);
+        let CommonCapture { listed, loading, failed, asked, pipewire, .. } = common;
+        let saved = own.unwrap_or(&common.saved);
+        // A node that follows the default beside a device chosen in the common settings.
+        if saved.auto && !common.saved.auto {
+            let options = vec![(String::new(), ng::stage2::SUMMARY_AUTO_DEVICE.to_string())];
+            return NodeSetting {
+                input: SettingInput::Choice { value: String::new(), options },
+                disabled: true,
+                reason: Some(feedback::MANUAL_DEVICE.to_string()),
+                ..row
+            };
+        }
+        // While both follow it, the common settings know the device.
+        let shown = if saved.auto { &common.saved } else { saved };
+        let list = DeviceList { listed, loading: *loading, failed: *failed, asked: *asked };
+        let mut choices = device_choices(source, shown, list, saved.auto, *pipewire);
+        // The list is of the common settings' host: a device of another one is not known to be gone.
+        if source == Source::Mic && shown.host != common.saved.host && !listed.iter().any(|(id, _)| *id == shown.id) {
+            choices.disconnected = None;
+            if let Some(option) = choices.options.iter_mut().find(|(id, _)| *id == shown.id) {
+                option.1.clone_from(&shown.name);
+            }
+        }
+        let reason = if *loading {
             Some(feedback::LOADING)
-        } else if failed {
+        } else if *failed {
             Some(feedback::LIST_FAILED)
         } else {
-            choices.disconnected.or(by_core.then_some(feedback::MANUAL_DEVICE))
+            choices.disconnected.or(saved.auto.then_some(feedback::MANUAL_DEVICE))
         };
-        DeviceValues {
-            auto,
-            device: choices.selected,
-            options: choices.options,
-            locked: !ready || loading || failed || by_core || self.writes.is_pending(source.device_id()) || !choices.has_choices,
+        NodeSetting {
+            input: SettingInput::Choice { value: choices.selected, options: choices.options },
+            disabled: row.disabled || *loading || *failed || saved.auto || !choices.has_choices,
             reason: reason.map(|key| key.to_string()),
-        }
-    }
-
-    /// Sends a change by the endpoint its page of the common settings uses.
-    fn send(&mut self, config: &Config, link: &CoreLink, id: SettingId, value: &SettingValue) {
-        let source = |id| if matches!(id, SettingId::MicAuto | SettingId::MicDevice) { Source::Mic } else { Source::Speaker };
-        match (id, value) {
-            (SettingId::MicAuto | SettingId::SpeakerAuto, SettingValue::Switch(on)) => {
-                let name = if id == SettingId::MicAuto { "auto_mic_select" } else { "auto_speaker_select" };
-                self.writes.send(link, source(id).auto_id(), &endpoint::set_enabled(name, *on), None);
-            }
-            (SettingId::MicDevice | SettingId::SpeakerDevice, SettingValue::Choice(device)) => {
-                let name = if id == SettingId::MicDevice { "selected_mic_device_id" } else { "selected_speaker_device_id" };
-                self.writes.send(link, source(id).device_id(), &endpoint::set_data(name), Some(&json!(device)));
-            }
-            (SettingId::Voice, SettingValue::Text(name)) => self.send_voice(link, id, json!({ "japanese_voice": name })),
-            (SettingId::OutputDevice, SettingValue::Choice(device)) => self.send_voice(link, id, json!({ "output_device": device })),
-            (SettingId::RvcPitch | SettingId::RvcBlend, SettingValue::Number(number)) => {
-                let mut settings = self.writes.latest(RVC_ROW).cloned()
-                    .unwrap_or_else(|| rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)));
-                if id == SettingId::RvcPitch {
-                    settings["rvc_pitch"] = json!(number.round() as i64);
-                } else {
-                    settings["rvc_index_rate"] = json!((number * 100.0).round() / 100.0);
-                }
-                self.last_of_row.insert(RVC_ROW, id);
-                self.writes.send(link, RVC_ROW, &endpoint::set_data("direct_voice_settings"), Some(&settings));
-            }
-            _ => {}
-        }
-    }
-
-    fn send_voice(&mut self, link: &CoreLink, id: SettingId, fields: Value) {
-        if let Some(patch) = TtsPatch::new(fields) {
-            self.last_of_row.insert(VOICE_ROW, id);
-            patch.write(link, &mut self.writes);
+            ..row
         }
     }
 
@@ -480,34 +522,28 @@ impl NodeSettings {
         }
     }
 
-    /// The rows of a node. `can_edit` is whether the panel takes edits of the workflow, and
-    /// `converting` whether the voice conversion runs.
-    pub fn of(&self, meta: &NodeMeta, project: &Project, can_edit: bool, converting: bool) -> Vec<NodeSetting> {
-        self.ids(meta).iter().map(|&id| self.row(id, meta, project, can_edit, converting)).collect()
+    /// The rows of a node. `can_edit` is whether the panel takes edits of the routes, and `unlocked`
+    /// whether the nodes take edits now.
+    pub fn of(&self, meta: &NodeMeta, project: &Project, can_edit: bool, unlocked: bool) -> Vec<NodeSetting> {
+        let node = project.graph.nodes.iter().find(|node| node.id == meta.id);
+        self.ids(meta).iter().map(|&id| self.row(id, meta, project, node, can_edit, unlocked)).collect()
     }
 
-    fn row(&self, id: SettingId, meta: &NodeMeta, project: &Project, can_edit: bool, converting: bool) -> NodeSetting {
+    fn row(&self, id: SettingId, meta: &NodeMeta, project: &Project, node: Option<&GraphNode>, can_edit: bool, unlocked: bool) -> NodeSetting {
         let values = &self.values;
-        let row = |label: String, input: SettingInput| NodeSetting {
-            id, label, hint: None, input, disabled: !values.ready, reason: None, problem: None,
-        };
-        let refused = |row: &str| self.writes.refusal(row).map(str::to_owned);
-        let of_row = |row: &'static str| self.last_of_row.get(row) == Some(&id);
-        let auto = |values: &DeviceValues, source: Source| NodeSetting {
-            problem: refused(source.auto_id()),
-            ..row(device_text::LABEL_AUTO_SELECT.to_string(), SettingInput::Switch(values.auto))
-        };
-        let device = |values: &DeviceValues, source: Source| NodeSetting {
-            disabled: values.locked,
-            reason: values.reason.clone(),
-            problem: refused(source.device_id()),
-            ..row(device_text::LABEL_DEVICE.to_string(), SettingInput::Choice { value: values.device.clone(), options: values.options.clone() })
+        let row = |label: String, own: bool, input: SettingInput| NodeSetting {
+            id, label, hint: None, input, disabled: !unlocked, reason: None, problem: None, own,
         };
         match id {
-            SettingId::MicAuto => auto(&values.mic, Source::Mic),
-            SettingId::MicDevice => device(&values.mic, Source::Mic),
-            SettingId::SpeakerAuto => auto(&values.speaker, Source::Speaker),
-            SettingId::SpeakerDevice => device(&values.speaker, Source::Speaker),
+            SettingId::MicAuto | SettingId::SpeakerAuto => {
+                let own = node.and_then(GraphNode::capture_choice);
+                let auto = own.as_ref().map_or(self.capture_of(id).1.saved.auto, |own| own.auto);
+                row(device_text::LABEL_AUTO_SELECT.to_string(), own.is_some(), SettingInput::Switch(auto))
+            }
+            SettingId::MicDevice | SettingId::SpeakerDevice => {
+                let own = node.and_then(GraphNode::capture_choice);
+                self.device_row(row(device_text::LABEL_DEVICE.to_string(), own.is_some(), SettingInput::Switch(false)), own.as_ref())
+            }
             SettingId::Translate => {
                 let route = meta.route_id.map(|route| project.routes.get(route));
                 let on = route.is_some_and(|route| route.on);
@@ -515,7 +551,7 @@ impl NodeSettings {
                 NodeSetting {
                     disabled: reason.is_some(),
                     reason: reason.map(|key| key.to_string()),
-                    ..row(ng::settings::TRANSLATE.to_string(), SettingInput::Switch(route.is_some_and(|route| route.translate)))
+                    ..row(ng::settings::TRANSLATE.to_string(), true, SettingInput::Switch(route.is_some_and(|route| route.translate)))
                 }
             }
             SettingId::LanguagePreset => {
@@ -523,39 +559,37 @@ impl NodeSettings {
                 NodeSetting {
                     disabled: !can_edit,
                     reason: (!can_edit).then(|| ng::settings::READ_ONLY.to_string()),
-                    ..row(ng::LANGUAGE_TAB.to_string(), SettingInput::Choice { value: project.tab.clone(), options })
+                    ..row(ng::LANGUAGE_TAB.to_string(), true, SettingInput::Choice { value: project.tab.clone(), options })
                 }
             }
-            SettingId::RvcPitch | SettingId::RvcBlend => {
-                let refusal = refused(RVC_ROW).filter(|_| of_row(RVC_ROW));
-                let number = |name: &str| values.direct.get(name).and_then(Value::as_f64).unwrap_or(0.0);
-                let mut row = if id == SettingId::RvcPitch {
-                    let input = SettingInput::Number { value: number("rvc_pitch"), min: PITCH.0, max: PITCH.1, step: 1.0, decimals: 0 };
-                    NodeSetting { hint: Some(ng::settings::PITCH_HINT.to_string()), problem: refusal, ..row(ng::settings::PITCH.to_string(), input) }
-                } else {
-                    let blend = number("rvc_index_rate");
-                    let index = values.direct.get("rvc_index").and_then(Value::as_str).unwrap_or_default();
-                    let missing = (blend > 0.0 && index.is_empty()).then(|| voice_ui::RVC_INDEX_REQUIRED.to_string());
-                    let input = SettingInput::Number { value: blend, min: 0.0, max: 1.0, step: 0.05, decimals: 2 };
-                    NodeSetting { hint: Some(ng::settings::BLEND_HINT.to_string()), problem: refusal.or(missing), ..row(ng::settings::BLEND.to_string(), input) }
-                };
-                if converting {
-                    row.disabled = true;
-                    row.reason = Some(feedback::STOP_CONVERSION.to_string());
+            SettingId::RvcPitch => {
+                let own = node.and_then(GraphNode::own_pitch);
+                let common = || values.direct.get("rvc_pitch").and_then(Value::as_f64).unwrap_or(0.0);
+                let value = own.map_or_else(common, |pitch| pitch as f64);
+                let input = SettingInput::Number { value, min: PITCH.0, max: PITCH.1, step: 1.0, decimals: 0 };
+                NodeSetting { hint: Some(ng::settings::PITCH_HINT.to_string()), ..row(ng::settings::PITCH.to_string(), own.is_some(), input) }
+            }
+            SettingId::RvcBlend => {
+                let own = node.and_then(GraphNode::own_index_rate);
+                let blend = own.or_else(|| values.direct.get("rvc_index_rate").and_then(Value::as_f64)).unwrap_or(0.0);
+                let index = values.direct.get("rvc_index").and_then(Value::as_str).unwrap_or_default();
+                let input = SettingInput::Number { value: blend, min: 0.0, max: 1.0, step: 0.05, decimals: 2 };
+                NodeSetting {
+                    hint: Some(ng::settings::BLEND_HINT.to_string()),
+                    problem: (blend > 0.0 && index.is_empty()).then(|| voice_ui::RVC_INDEX_REQUIRED.to_string()),
+                    ..row(ng::settings::BLEND.to_string(), own.is_some(), input)
                 }
-                row
             }
             SettingId::Voice => {
-                let saved = values.voice.get("japanese_voice").and_then(Value::as_str).unwrap_or_default();
-                let input = SettingInput::Text { value: tts_page::voice_shown(saved).to_owned(), placeholder: voice_ui::VOICE_NONE.to_string() };
-                NodeSetting {
-                    hint: Some(voice_ui::VOICE_LIST_HINT.to_string()),
-                    problem: tts_page::voice_refusal(&self.writes).filter(|_| of_row(VOICE_ROW)),
-                    ..row(ng::settings::VOICE.to_string(), input)
-                }
+                let own = node.and_then(GraphNode::own_voice);
+                let common = values.voice.get("japanese_voice").and_then(Value::as_str).unwrap_or_default();
+                let input = SettingInput::Text { value: tts_page::voice_shown(own.unwrap_or(common)).to_owned(), placeholder: voice_ui::VOICE_NONE.to_string() };
+                NodeSetting { hint: Some(voice_ui::VOICE_LIST_HINT.to_string()), ..row(ng::settings::VOICE.to_string(), own.is_some(), input) }
             }
             SettingId::OutputDevice => {
-                let saved = values.voice.get("output_device").and_then(Value::as_str).unwrap_or_default();
+                let own = node.and_then(GraphNode::output_choice);
+                let common = values.voice.get("output_device").and_then(Value::as_str).unwrap_or_default();
+                let (device, name) = own.unwrap_or((common, ""));
                 let managed = values.voice.get("routing").and_then(Value::as_str) == Some("managed");
                 let listed = values.outputs.as_deref();
                 let reason = if managed {
@@ -565,12 +599,18 @@ impl NodeSettings {
                 } else {
                     listed.is_none().then_some(feedback::LOADING)
                 };
-                let options = tts_page::device_options(listed.unwrap_or_default(), saved, voice_text::SELECT_OUTPUT);
+                let mut options = tts_page::device_options(listed.unwrap_or_default(), device, voice_text::SELECT_OUTPUT);
+                if !device.is_empty() {
+                    // Once a device is chosen, none is no choice: "Use common settings" takes it back.
+                    options.remove(0);
+                    if let Some(option) = options.last_mut().filter(|(id, _)| !name.is_empty() && id == device && !listed.into_iter().flatten().any(|(id, _)| id == device)) {
+                        option.1 = if listed.is_some() { [voice_text::DISCONNECTED.to_string(), name.to_owned()].join(": ") } else { name.to_owned() };
+                    }
+                }
                 NodeSetting {
-                    disabled: !values.ready || reason.is_some(),
+                    disabled: !unlocked || reason.is_some(),
                     reason: reason.map(|key| key.to_string()),
-                    problem: tts_page::voice_refusal(&self.writes).filter(|_| of_row(VOICE_ROW)),
-                    ..row(voice_text::OUTPUT_DEVICE.to_string(), SettingInput::Choice { value: saved.to_owned(), options })
+                    ..row(voice_text::OUTPUT_DEVICE.to_string(), own.is_some(), SettingInput::Choice { value: device.to_owned(), options })
                 }
             }
         }
@@ -586,12 +626,9 @@ impl NodeSettings {
                 _ => continue,
             };
             self.lists[list].wanted = true;
-            if self.values.ready && !self.lists[list].asked {
+            if self.was_ready && !self.lists[list].asked {
                 ui.request_repaint();
             }
-        }
-        if self.writes.has_pending() {
-            ui.request_repaint_after(Duration::from_millis(100));
         }
     }
 
@@ -644,12 +681,21 @@ impl NodeSettings {
             SettingInput::Number { value, decimals, .. } => Some(format!("{value:.decimals$}")),
             SettingInput::Text { value, placeholder } => Some(if value.is_empty() { placeholder } else { value }.clone()),
         };
-        let shared = (!row.id.is_of_workflow()).then(|| ng::settings::SHARED.to_string());
-        [Some(row.label.clone()), shown, self.problem_of(row).or(row.reason.clone()).or(row.hint.clone()), shared]
+        let whose = (!row.id.is_of_workflow()).then(|| self.whose(row.own).to_string());
+        [Some(row.label.clone()), shown, self.problem_of(row).or(row.reason.clone()).or(row.hint.clone()), whose]
             .into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 
-    /// What is wrong with a row: what was typed into it, or what the core refused.
+    /// Whose value a row shows, and what a change of it does.
+    fn whose(&self, own: bool) -> astarot_i18n::Key {
+        match (own, self.plan) {
+            (true, _) => ng::settings::OWN,
+            (false, 0) => ng::settings::COMMON_OF_DEFAULT,
+            (false, _) => ng::settings::COMMON,
+        }
+    }
+
+    /// What is wrong with a row: what was typed into it, or the value it holds.
     fn problem_of(&self, row: &NodeSetting) -> Option<String> {
         let typed = self.draft.as_ref().filter(|draft| draft.place.id == row.id).and_then(|draft| draft.problem.clone());
         typed.or_else(|| row.problem.clone())
@@ -660,10 +706,10 @@ impl NodeSettings {
         rows.iter().find_map(|row| self.problem_of(row))
     }
 
-    /// Draws the rows that no other section of the detail panel has: the settings of the app.
-    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, meta: &NodeMeta, rows: &[NodeSetting]) {
-        let shared: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_workflow()).cloned().collect();
-        if shared.is_empty() {
+    /// Draws the rows that no other section of the detail panel has: the settings of the node's own.
+    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) {
+        let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_workflow()).cloned().collect();
+        if rows.is_empty() {
             return;
         }
         self.drew.panel = true;
@@ -671,30 +717,52 @@ impl NodeSettings {
             self.panel = Some(meta.id.clone());
             self.read_again();
         }
-        self.want_lists(ui, &shared);
+        self.want_lists(ui, &rows);
+        // These rows change the node by its edits, never by an action of the panel.
         let mut actions = Vec::new();
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
-            for (index, row) in shared.iter().enumerate() {
+            if meta.replaced_by.is_some() {
+                status_readout(ui, theme, ReadoutTone::Warning, &ng::settings::ONE_RUNS.to_string());
+            }
+            for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     layout.divider(ui);
                 }
                 let below = row.reason.clone().or_else(|| row.hint.clone());
                 layout.control_row(ui, &row.label, below.as_deref(), |ui| {
-                    ui.column().w(layout.control_col_width).children(|ui| {
+                    let mut show = |ui: &mut Ui<'_>| {
                         self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
-                    });
+                    };
+                    // A switch ends where the other switches of the panel do.
+                    if matches!(row.input, SettingInput::Switch(_)) {
+                        show(ui);
+                    } else {
+                        ui.column().w(layout.control_col_width).children(show);
+                    }
                 });
                 if let Some(problem) = self.problem_of(row) {
                     status_readout(ui, theme, ReadoutTone::Failed, &problem);
                 }
             }
             layout.divider(ui);
-            ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                ui.text(ng::settings::SHARED.to_string())
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-            });
+            if rows.iter().any(|row| row.own) {
+                let follow = layout.action_row(
+                    ui, "follow-common", &ng::settings::OWN_VALUES.to_string(), Some(&ng::settings::OWN_VALUES_HINT.to_string()),
+                    &ng::settings::USE_COMMON.to_string(), None, false, !unlocked,
+                );
+                if follow.clicked() && unlocked {
+                    self.draft = None;
+                    self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
+                    ui.request_repaint();
+                }
+            } else {
+                ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
+                    ui.text(self.whose(false).to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                });
+            }
         });
     }
 
@@ -834,7 +902,7 @@ impl NodeSettings {
         ui.request_repaint();
     }
 
-    /// Sends what a field holds once the user is done with it: Enter, leaving the field, or a
+    /// Takes what a field holds once the user is done with it: Enter, leaving the field, or a
     /// number that rests. A refused text stays in the field with the reason.
     fn finish_draft(&mut self, ui: &mut Ui<'_>, meta: &NodeMeta, place: &Place, row: &NodeSetting, response: &Response, actions: &mut Vec<InspectorAction>) {
         let Some(draft) = self.draft.as_mut().filter(|draft| draft.place == *place) else {
@@ -877,22 +945,20 @@ impl NodeSettings {
         }
     }
 
-    /// Gives a value to a setting: the workflow's by the panel's action, the app's to the core.
+    /// Gives a value to a setting: a route's by the panel's action, the node's own by an edit of it.
     fn give(&mut self, ui: &mut Ui<'_>, meta: &NodeMeta, id: SettingId, value: SettingValue, actions: &mut Vec<InspectorAction>) {
         match (id, value) {
             (SettingId::Translate, SettingValue::Switch(translate)) => {
                 actions.extend(meta.route_id.map(|route| InspectorAction::SetRouteTranslate { route, translate }));
             }
             (SettingId::LanguagePreset, SettingValue::Choice(tab)) => actions.push(InspectorAction::SetLanguageTab(tab)),
-            (id, value) => self.queue.push((id, value)),
+            (id, value) => {
+                if let Some(value) = self.node_value(id, value) {
+                    self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: Some(value) });
+                }
+            }
         }
         ui.request_repaint();
-    }
-
-    /// Takes the changes waiting for the core, for a screen drawn without one.
-    #[doc(hidden)]
-    pub fn take_changes(&mut self) -> Vec<(SettingId, SettingValue)> {
-        std::mem::take(&mut self.queue)
     }
 }
 
@@ -902,6 +968,7 @@ mod tests {
     use super::*;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Environment, Platform};
+    use serde_json::json;
 
     fn config() -> (tempfile::TempDir, std::sync::Arc<Config>) {
         let dir = tempfile::tempdir().unwrap();
@@ -920,7 +987,7 @@ mod tests {
         (dir, config)
     }
 
-    /// The default workflow's nodes over settings the core keeps and takes changes of.
+    /// The default workflow's nodes over the common settings.
     struct Shown {
         settings: NodeSettings,
         project: Project,
@@ -934,7 +1001,6 @@ mod tests {
             let project = Project::from_config(&config);
             let mut settings = NodeSettings::default();
             settings.frame(&config, None);
-            settings.values.ready = true;
             Self { settings, catalog: build_node_catalog(&project), project, _dir }
         }
 
@@ -945,10 +1011,20 @@ mod tests {
             self.catalog.iter().find(|node| node.kind == kind).cloned().unwrap_or(meta)
         }
 
-        fn row(&self, kind: &str, id: SettingId, can_edit: bool, converting: bool) -> NodeSetting {
-            let rows = self.settings.of(&self.meta(kind), &self.project, can_edit, converting);
+        fn row(&self, kind: &str, id: SettingId, can_edit: bool, unlocked: bool) -> NodeSetting {
+            let rows = self.settings.of(&self.meta(kind), &self.project, can_edit, unlocked);
             rows.into_iter().find(|row| row.id == id).unwrap_or_else(|| panic!("{kind} has no {id:?}"))
         }
+    }
+
+    impl Shown {
+        fn own(&mut self, node: &str, value: NodeValue) {
+            assert!(self.project.graph.nodes.iter_mut().find(|n| n.id == node).unwrap().set_own(&value), "{node} {value:?}");
+        }
+    }
+
+    fn device(name: &str, auto: bool) -> Saved {
+        Saved { host: "PipeWire".into(), name: name.into(), id: format!("pipewire:{name}"), auto }
     }
 
     /// A draft of the pitch or the voice on the card of `node`.
@@ -984,36 +1060,35 @@ mod tests {
     fn a_setting_that_takes_no_change_now_says_why() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut shown = Shown::new();
-        let stop = Some(feedback::STOP_CONVERSION.to_string());
-        for id in [SettingId::RvcPitch, SettingId::RvcBlend] {
-            let row = shown.row("core.rvc", id, true, true);
-            assert_eq!((row.disabled, row.reason), (true, stop.clone()));
-            assert_eq!(shown.row("core.rvc", id, true, false).disabled, false);
-        }
         let read_only = Some(ng::settings::READ_ONLY.to_string());
         for id in [SettingId::Translate, SettingId::LanguagePreset] {
-            let row = shown.row("core.translate", id, false, false);
+            let row = shown.row("core.translate", id, false, true);
             assert_eq!((row.disabled, row.reason), (true, read_only.clone()));
-            assert!(!shown.row("core.translate", id, true, false).disabled);
+            assert!(!shown.row("core.translate", id, true, true).disabled);
+        }
+        // The node's own settings can be changed in the default workflow too: a copy takes them.
+        for id in [SettingId::RvcPitch, SettingId::RvcBlend] {
+            assert!(!shown.row("core.rvc", id, false, true).disabled);
+            assert!(shown.row("core.rvc", id, true, false).disabled, "not while the workflows are busy");
         }
         shown.settings.values.outputs = Some(vec![("a".into(), "A".into())]);
-        assert!(!shown.row("core.output", SettingId::OutputDevice, false, false).disabled);
+        assert!(!shown.row("core.output", SettingId::OutputDevice, false, true).disabled);
         shown.settings.values.voice["routing"] = json!("managed");
-        let row = shown.row("core.output", SettingId::OutputDevice, true, false);
+        let row = shown.row("core.output", SettingId::OutputDevice, true, true);
         assert_eq!((row.disabled, row.reason), (true, Some(ng::settings::MANAGED.to_string())));
-        // Without the core nothing of the app can be changed.
-        shown.settings.values.ready = false;
-        assert!(shown.row("core.rvc", SettingId::RvcPitch, true, false).disabled);
-        assert!(shown.row("core.mic", SettingId::MicAuto, true, false).disabled);
+        // A list that is not here yet takes no choice. The switch over it does.
+        let row = shown.row("core.mic", SettingId::MicDevice, true, true);
+        assert_eq!((row.disabled, row.reason), (true, Some(feedback::LOADING.to_string())));
+        assert!(!shown.row("core.mic", SettingId::MicAuto, true, true).disabled);
     }
 
     #[test]
     fn a_blend_without_an_index_is_told_on_its_own_row() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut shown = Shown::new();
-        let problem = |shown: &Shown, id| shown.row("core.rvc", id, true, false).problem;
+        let problem = |shown: &Shown, id| shown.row("core.rvc", id, true, true).problem;
         assert_eq!(problem(&shown, SettingId::RvcBlend), None);
-        shown.settings.values.direct["rvc_index_rate"] = json!(0.5);
+        shown.own("rvc.self", NodeValue::IndexRate(0.5));
         assert_eq!(problem(&shown, SettingId::RvcBlend), Some(voice_ui::RVC_INDEX_REQUIRED.to_string()));
         assert_eq!(problem(&shown, SettingId::RvcPitch), None);
         shown.settings.values.direct["rvc_index"] = json!("/a.index");
@@ -1021,31 +1096,110 @@ mod tests {
     }
 
     #[test]
-    fn what_a_field_held_is_sent_when_the_field_goes_away() {
+    fn a_row_shows_the_common_setting_until_the_node_holds_its_own() {
+        let mut shown = Shown::new();
+        shown.settings.values.direct["rvc_pitch"] = json!(4);
+        shown.settings.values.voice["japanese_voice"] = json!("ryan");
+        shown.settings.values.voice["output_device"] = json!("a");
+        shown.settings.values.outputs = Some(vec![("a".into(), "A".into()), ("b".into(), "B".into())]);
+        let number = |value: f64| SettingInput::Number { value, min: -24.0, max: 24.0, step: 1.0, decimals: 0 };
+        let of = |shown: &Shown, kind: &str, id| { let row = shown.row(kind, id, true, true); (row.input, row.own) };
+        let voice = |value: &str| SettingInput::Text { value: value.into(), placeholder: voice_ui::VOICE_NONE.to_string() };
+        assert_eq!(of(&shown, "core.rvc", SettingId::RvcPitch), (number(4.0), false));
+        assert_eq!(of(&shown, "core.tts", SettingId::Voice), (voice("ryan"), false));
+        let options = vec![("a".to_owned(), "A".to_owned()), ("b".to_owned(), "B".to_owned())];
+        assert_eq!(of(&shown, "core.output", SettingId::OutputDevice), (SettingInput::Choice { value: "a".into(), options: options.clone() }, false));
+
+        shown.own("rvc.self", NodeValue::Pitch(-3));
+        shown.own("tts.self", NodeValue::Voice("none".into()));
+        shown.own("out.audio", NodeValue::Output { id: "b".into(), name: "B".into() });
+        assert_eq!(of(&shown, "core.rvc", SettingId::RvcPitch), (number(-3.0), true));
+        assert!(!shown.row("core.rvc", SettingId::RvcBlend, true, true).own, "each setting is the node's own by itself");
+        assert_eq!(of(&shown, "core.tts", SettingId::Voice), (voice(""), true));
+        assert_eq!(of(&shown, "core.output", SettingId::OutputDevice), (SettingInput::Choice { value: "b".into(), options: options.clone() }, true));
+        // A device that is gone keeps the name it had.
+        shown.own("out.audio", NodeValue::Output { id: "c".into(), name: "Desk".into() });
+        let SettingInput::Choice { value, options } = shown.row("core.output", SettingId::OutputDevice, true, true).input else { panic!("a choice") };
+        assert_eq!((value.as_str(), options.last().unwrap().1.as_str()), ("c", format!("{}: Desk", voice_text::DISCONNECTED).as_str()));
+        // With none chosen the field asks for one.
+        shown.own("out.audio", NodeValue::Output { id: String::new(), name: String::new() });
+        let SettingInput::Choice { options, .. } = shown.row("core.output", SettingId::OutputDevice, true, true).input else { panic!("a choice") };
+        assert_eq!(options[0], (String::new(), voice_text::SELECT_OUTPUT.to_string()));
+    }
+
+    #[test]
+    fn the_device_of_a_microphone_is_the_nodes_and_its_switch_keeps_the_one_in_use() {
+        let mut shown = Shown::new();
+        shown.settings.values.mic = CommonCapture {
+            saved: device("desk", true),
+            listed: ["desk", "headset"].map(|name| (format!("pipewire:{name}"), name.to_owned())).into(),
+            asked: true,
+            ..Default::default()
+        };
+        let auto = |shown: &Shown| { let row = shown.row("core.mic", SettingId::MicAuto, true, true); (row.input == SettingInput::Switch(true), row.own) };
+        let chosen = |shown: &Shown| {
+            let row = shown.row("core.mic", SettingId::MicDevice, true, true);
+            let SettingInput::Choice { value, options } = row.input else { panic!("a choice") };
+            let name = options.into_iter().find(|(id, _)| *id == value).unwrap().1;
+            (name, row.disabled, row.reason)
+        };
+        let manual = Some(feedback::MANUAL_DEVICE.to_string());
+        assert_eq!((auto(&shown), chosen(&shown)), ((true, false), ("desk".into(), true, manual.clone())));
+        // Turned off, the device stays the one that was in use.
+        let off = shown.settings.node_value(SettingId::MicAuto, SettingValue::Switch(false)).unwrap();
+        assert_eq!(off, NodeValue::Capture(device("desk", false)));
+        shown.own("in.mic", off);
+        assert_eq!((auto(&shown), chosen(&shown)), ((false, true), ("desk".into(), false, None)));
+        let other = shown.settings.node_value(SettingId::MicDevice, SettingValue::Choice("pipewire:headset".into())).unwrap();
+        assert_eq!(other, NodeValue::Capture(device("headset", false)));
+        assert_eq!(shown.settings.node_value(SettingId::MicDevice, SettingValue::Choice("pipewire:gone".into())), None);
+        // The node follows the default beside a device chosen in the common settings: which one it
+        // is, those do not know.
+        shown.own("in.mic", NodeValue::Capture(Saved { auto: true, ..Saved::default() }));
+        shown.settings.values.mic.saved.auto = false;
+        assert_eq!((auto(&shown), chosen(&shown)), ((true, true), (ng::stage2::SUMMARY_AUTO_DEVICE.to_string(), true, manual)));
+        // A device of another host is not in the list, and is not said to be gone for it.
+        shown.own("in.mic", NodeValue::Capture(Saved { host: "ALSA".into(), ..device("line", false) }));
+        assert_eq!(chosen(&shown), ("line".into(), false, None));
+        shown.own("in.mic", NodeValue::Capture(device("line", false)));
+        assert_eq!(chosen(&shown), (format!("line · {}", feedback::DISCONNECTED), false, Some(device_text::mic_host_device::DISCONNECTED.to_string())));
+    }
+
+    #[test]
+    fn what_a_field_held_is_taken_when_the_field_goes_away() {
         let pitch = || draft("rvc.self", SettingId::RvcPitch, SettingValue::Number(3.0));
-        let sent = vec![(SettingId::RvcPitch, SettingValue::Number(3.0))];
+        let taken = |plan| vec![NodeEdit { plan, node: "rvc.self".into(), value: Some(NodeValue::Pitch(3)) }];
         // It is drawn no more, as the window became too narrow for the graph.
         let mut settings = NodeSettings { draft: pitch(), ..Default::default() };
         settings.drew.draft = true;
         settings.begin();
-        assert!(!settings.has_changes(), "a field that is still drawn keeps what it holds");
+        assert!(!settings.has_edits(), "a field that is still drawn keeps what it holds");
         settings.begin();
-        assert_eq!(settings.take_changes(), sent);
-        // Its card closes, or another workflow is shown.
+        assert_eq!(settings.take_edits(), taken(0));
+        // Its card closes, or another workflow is shown: the change is of the one it was made in.
         let mut settings = NodeSettings { draft: pitch(), ..Default::default() };
         assert!(settings.toggle_open("in.mic"));
         assert!(!settings.toggle_open("in.mic"));
-        assert!(!settings.has_changes(), "another card closed");
+        assert!(!settings.has_edits(), "another card closed");
         settings.toggle_open("rvc.self");
         settings.toggle_open("rvc.self");
-        assert_eq!(settings.take_changes(), sent);
-        settings.draft = pitch();
+        assert_eq!(settings.take_edits(), taken(0));
         settings.show_plan(4);
-        assert_eq!(settings.take_changes(), sent);
-        // A name the core would refuse is not sent.
+        settings.draft = pitch();
+        settings.show_plan(5);
+        assert_eq!(settings.take_edits(), taken(4));
+        // Saving takes it too.
+        settings.draft = pitch();
+        assert!(settings.has_draft());
+        settings.settle();
+        assert_eq!(settings.take_edits(), taken(5));
+        // A name out of the limits is not taken, and one that was refused stays in its field.
         settings.draft = draft("tts.self", SettingId::Voice, SettingValue::Text("x".repeat(129)));
+        settings.draft.as_mut().unwrap().problem = Some("too long".into());
+        settings.settle();
+        assert!(!settings.has_draft() && settings.draft.is_some());
         settings.begin();
-        assert!(settings.draft.is_none() && !settings.has_changes());
+        assert!(settings.draft.is_none() && !settings.has_edits());
     }
 
     #[test]
@@ -1062,6 +1216,13 @@ mod tests {
         assert!(settings.is_open("in.mic"));
         settings.plan_renumbered(7, 7);
         assert!(settings.is_open("in.mic"));
+        // An edit of the default workflow goes on in its copy.
+        settings.show_plan(0);
+        settings.toggle_open("rvc.self");
+        settings.plan_copied(0, 9);
+        assert!(settings.is_open("rvc.self"));
+        settings.show_plan(0);
+        assert!(settings.is_open("rvc.self"));
     }
 
     #[test]
