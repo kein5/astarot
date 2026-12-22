@@ -11,7 +11,7 @@
 //!
 //! The frame keeps what belongs to it: the page open, the words in the search, which folds are
 //! open, and whether "More pages" shows the pages the uses leave out. Each page's row of the menu
-//! says what the page is set to now ([`summary`]). The uses themselves are
+//! says what the page is set to now ([`mod@summary`]). The uses themselves are
 //! settings (`USAGE_PRESETS`, `USAGE_ENVIRONMENT`), read each frame and written when the user
 //! picks one. Picking a use changes what is shown and nothing else.
 //!
