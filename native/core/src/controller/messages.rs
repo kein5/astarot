@@ -200,6 +200,17 @@ impl Spec {
         }
     }
 
+    /// Where the direction's text comes from, for the settings a workflow gives each source.
+    pub(crate) fn source(&self) -> plan::node_values::TextSource {
+        use plan::node_values::TextSource;
+        match self.kind {
+            "mic" => TextSource::Mic,
+            "speaker" => TextSource::Speaker,
+            "ocr" => TextSource::Ocr,
+            _ => TextSource::Chat,
+        }
+    }
+
     /// The route switch (#1077) of the other party's subtitles on the VR logs: their voice and their
     /// chatbox. The user's own lines on the large log have none.
     pub(crate) fn caption_route(&self) -> Option<&'static str> {
@@ -534,7 +545,7 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs();
+        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available } = core.delivery_inputs(spec.source());
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {

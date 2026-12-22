@@ -14,12 +14,10 @@
 //! 5. **Consistent button & input placement**: row-level standalone buttons and button
 //!    groups sit flush-right inside their Winc row; input widths follow kind constants.
 
-use astarot_core::config::TABS;
 use astarot_core::controller::messages::plan::free_graph::{default_xy, is_safety_guarded_kind};
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
-use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, danger_theme, scaled_switch, status_readout};
@@ -140,20 +138,39 @@ impl<'a> InspectorRowLayout<'a> {
             .gap(self.theme.spacing.small)
             .items_center()
             .children(|ui| {
-                ui.column().w_fill().gap(2.0).children(|ui| {
-                    ui.text(label)
-                        .w_fill()
-                        .text_size(self.theme.typography.body)
-                        .text_color(self.theme.palette.text);
-                    if let Some(sub) = subtitle {
-                        ui.text(sub)
-                            .w_fill()
-                            .text_size(self.theme.typography.description)
-                            .text_color(self.theme.palette.secondary_text);
-                    }
-                });
+                self.words(ui, label, subtitle);
                 control(ui);
             });
+    }
+
+    /// The name of a row with its line of explanation.
+    fn words(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>) {
+        ui.column().w_fill().gap(2.0).children(|ui| {
+            ui.text(label)
+                .w_fill()
+                .text_size(self.theme.typography.body)
+                .text_color(self.theme.palette.text);
+            if let Some(sub) = subtitle {
+                ui.text(sub)
+                    .w_fill()
+                    .text_size(self.theme.typography.description)
+                    .text_color(self.theme.palette.secondary_text);
+            }
+        });
+    }
+
+    /// Whether a control of the full column leaves too little of a panel for the words beside it:
+    /// the panel keeps its width while the text grows.
+    pub fn stacks_in(&self, panel_width: f32) -> bool {
+        panel_width - self.control_col_width - self.theme.spacing.small * 4.0 < self.theme.typography.body * 8.0
+    }
+
+    /// [`control_row`](Self::control_row) with the control under the words, at its right edge.
+    pub fn stacked_row(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>, control: impl FnOnce(&mut Ui<'_>)) {
+        ui.column().w_fill().py(self.theme.spacing.xsmall).gap(self.theme.spacing.xsmall).children(|ui| {
+            self.words(ui, label, subtitle);
+            ui.row().w_fill().justify_end().children(control);
+        });
     }
 
     /// Single-line toggle row with the switch flush to the right control column.
@@ -223,7 +240,6 @@ pub enum InspectorAction {
     DeleteNode(String),
     SetRouteOn { route: &'static str, on: bool },
     SetRouteTranslate { route: &'static str, translate: bool },
-    SetLanguageTab(String),
     SetFileBit { source_index: usize, bit: u8, on: bool },
     ResetNodePosition(String),
     OpenCommonSettingsPage(PageId),
@@ -245,6 +261,7 @@ pub(super) fn show_inspector(
     emergency_stopped: bool,
     focus_first: &mut bool,
     plugins: &mut super::plugin::Panel,
+    settings: super::node_settings::CardSettings<'_>,
 ) -> Option<InspectorAction> {
     let mut action = None;
     let rows = InspectorRowLayout::new(theme, compact);
@@ -486,42 +503,14 @@ pub(super) fn show_inspector(
                                                     translate: translate_on,
                                                 });
                                             }
-
-                                            rows.divider(ui);
-                                            // Language preset segmented group flush right.
-                                            let lang_summary =
-                                                format!("{} · {}", project.languages(), project.active_engine());
-                                            rows.control_row(
-                                                ui,
-                                                &ng::LANGUAGE_TAB.to_string(),
-                                                Some(&lang_summary),
-                                                |ui| {
-                                                    ui.row().gap(4.0).items_center().children(|ui| {
-                                                        for tab in TABS {
-                                                            let mut active = project.tab == tab;
-                                                            let resp = ui.key(("ng-tab", tab), |ui| {
-                                                                ui.toggle(&mut active, tab)
-                                                                    .small()
-                                                                    .outline()
-                                                                    .disabled(!can_edit)
-                                                                    .aria_label(tr!(
-                                                                        preset_text::PRESET_NUMBER,
-                                                                        n = tab
-                                                                    ))
-                                                                    .response()
-                                                            });
-                                                            if resp.changed() && active && can_edit {
-                                                                action = Some(InspectorAction::SetLanguageTab(
-                                                                    tab.to_owned(),
-                                                                ));
-                                                            }
-                                                        }
-                                                    });
-                                                },
-                                            );
                                         }
                                     });
                                 }
+
+                                // The rows of the card that are the node's own: the card and this panel
+                                // show one value of each.
+                                let own = settings.state.of(meta, project, can_edit, settings.unlocked);
+                                settings.state.show_in_panel(ui, theme, &rows, panel_width, meta, &own, settings.unlocked);
 
                                 // 4. File output branches as uniform single-line toggle rows.
                                 if let Some(source_index) = source_index_for_node(&meta.id) {

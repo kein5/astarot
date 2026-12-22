@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
 pub mod inspector;
+pub mod node_settings;
 mod plugin;
 pub mod search;
 mod sidebar;
@@ -30,13 +31,14 @@ use crate::io_flow::Projects;
 use crate::settings_frame::PageId;
 use crate::voice_controls::VoiceState;
 
-use self::canvas::{Camera, CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
+use self::canvas::{CanvasEvent, EdgeKey, GraphCanvas, VERTICAL_BREAKPOINT, ZOOM_STEP};
 use self::card_frame::PortDirection;
 use self::catalog::{
     AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, TemplateDialog,
     TemplateDialogAction, display_kind_name, show_consent_dialog,
 };
 use self::inspector::{InspectorAction, show_inspector};
+use self::node_settings::{CardSettings, NodeSettings};
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -345,6 +347,8 @@ pub struct NodeGraphViewState {
     needs_initial_fit: bool,
     view_state_dirty: bool,
     pub canvas: GraphCanvas,
+    /// The main settings of the nodes, on their cards and in the detail panel.
+    pub settings: NodeSettings,
     /// Currently selected node ID (independent of whether the detail drawer is open, so × / Esc
     /// close the panel while keeping selection, whereas empty-space click clears selection).
     pub selected_node: Option<String>,
@@ -391,6 +395,7 @@ impl Default for NodeGraphViewState {
             needs_initial_fit: true,
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
+            settings: NodeSettings::default(),
             selected_node: None,
             drawer: DetailDrawer::Closed,
             previous_drawer: None,
@@ -450,6 +455,7 @@ impl NodeGraphViewState {
             None
         };
         self.drafts.insert(saved_id, PlanDraft::new_saved(saved));
+        self.settings.plan_renumbered(draft_id, saved_id);
         if self.current_plan_id == draft_id {
             self.current_plan_id = saved_id;
             self.view_state.last_plan_id = saved_id;
@@ -843,7 +849,47 @@ impl NodeGraphViewState {
     fn ensure_editable_draft(&mut self, projects: &Projects) {
         if self.current_plan_id == 0 {
             self.promote_default_to_draft(projects);
+            self.settings.plan_copied(0, self.current_plan_id);
         }
+    }
+
+    /// Gives the nodes what their settings were changed to, each in the workflow it was changed in:
+    /// a field is also left by going to another one.
+    fn apply_node_edits(&mut self, projects: &Projects) {
+        if projects.busy {
+            return;
+        }
+        let shown = self.current_plan_id;
+        let mut copy = None;
+        for edit in self.settings.take_edits() {
+            let plan = if edit.plan == 0 { copy.unwrap_or(0) } else { edit.plan };
+            // A draft that was thrown away takes its changes along.
+            if plan != 0 && !self.drafts.contains_key(&plan) {
+                continue;
+            }
+            self.current_plan_id = plan;
+            let mut candidate = self.current_project(projects);
+            let node = candidate.graph.nodes.iter_mut().find(|node| node.id == edit.node);
+            let changed = node.is_some_and(|node| match &edit.value {
+                Some(value) => node.set_own(value),
+                None => node.clear_own(),
+            });
+            if changed {
+                self.commit_candidate_edit(candidate, projects);
+            }
+            if plan == 0 && self.current_plan_id != 0 {
+                copy = Some(self.current_plan_id);
+            }
+        }
+        self.current_plan_id = match copy {
+            Some(copy) if shown == 0 => copy,
+            Some(copy) => {
+                // The camera is the one of the workflow shown now.
+                self.unsaved_viewports.remove(&copy);
+                shown
+            }
+            None => shown,
+        };
     }
 
     fn undo_current(&mut self) -> bool {
@@ -902,6 +948,12 @@ impl NodeGraphViewState {
         if modal_open || discard_open {
             self.canvas.keyboard_wire = None;
         }
+        self.settings.show_plan(self.current_plan_id);
+        let typed_before = self.settings.begin();
+        self.apply_node_edits(cx.projects);
+        if self.settings.has_edits() {
+            ui.request_repaint();
+        }
         let mut defer_history = false;
         if ui.input().preedit.is_empty() && !discard_open {
             if modal_open && ui.take_key(Key::Escape) {
@@ -915,7 +967,7 @@ impl NodeGraphViewState {
             } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
             {
                 // Tab or a click can move focus to the query in this same input batch.
-                defer_history = matches!(self.drawer, DetailDrawer::Search);
+                defer_history = matches!(self.drawer, DetailDrawer::Search) || typed_before;
                 if !defer_history {
                     self.graph_history_keys(ui);
                 }
@@ -925,7 +977,8 @@ impl NodeGraphViewState {
         let project_snapshot = self.current_project(cx.projects);
         let config_summary = &cx.projects.default.config_summary;
         let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
-        let dirty = self.is_dirty(cx.projects);
+        // What is typed into a node's setting is a change to save as well.
+        let dirty = self.is_dirty(cx.projects) || (self.current_plan_id != 0 && self.settings.has_draft());
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
         let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
             && !dirty && Self::is_applied(&project_snapshot, cx.projects);
@@ -970,6 +1023,7 @@ impl NodeGraphViewState {
         let can_edit_graph =
             project_snapshot.unresolved.is_empty() && unlocked && !modal_open && !discard_open;
 
+        self.canvas.opened = self.settings.heights(&catalog, theme);
         if self.canvas.is_gliding() {
             let now = ui.input().time.unwrap_or_else(Instant::now);
             if self.canvas.advance_glide(now, theme.motion.reduced) {
@@ -981,9 +1035,7 @@ impl NodeGraphViewState {
 
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
-            self.canvas
-                .camera
-                .fit_nodes(&project_snapshot.graph.nodes, self.canvas.viewport.w, self.canvas.viewport.h);
+            self.canvas.fit(&project_snapshot.graph.nodes);
             self.needs_initial_fit = false;
             self.record_viewport_dirty();
         }
@@ -1108,19 +1160,34 @@ impl NodeGraphViewState {
                                 }
                             });
                     } else {
-                        ui.column().fill().children(|ui| {
-                            canvas_events = self.canvas.show(
-                                ui,
-                                theme,
-                                &project_snapshot,
-                                &catalog,
-                                selected_id_owned.as_deref(),
-                                self.view_state.wheel_zoom,
-                                can_edit_graph,
-                                vertical_mode,
-                                false,
-                            );
-                        });
+                        // What floats stands in the order it is declared. While a card shows its settings,
+                        // the view commands and the panel come first, so that the list of a field in it
+                        // opens over them.
+                        let lists_on_top = self.settings.any_open();
+                        let viewport = self.canvas.viewport;
+                        let show_canvas = |view: &mut Self, ui: &mut Ui<'_>, events: &mut Vec<CanvasEvent>| {
+                            ui.column().fill().children(|ui| {
+                                events.extend(view.canvas.show(
+                                    ui,
+                                    theme,
+                                    &project_snapshot,
+                                    &catalog,
+                                    selected_id_owned.as_deref(),
+                                    view.view_state.wheel_zoom,
+                                    can_edit_graph,
+                                    vertical_mode,
+                                    false,
+                                    CardSettings {
+                                        state: &mut view.settings,
+                                        can_edit: is_editable_copy && unlocked,
+                                        unlocked,
+                                    },
+                                ));
+                            });
+                        };
+                        if !lists_on_top {
+                            show_canvas(self, ui, &mut canvas_events);
+                        }
 
                         // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
                         let active_overlay = if drawer_open {
@@ -1162,6 +1229,11 @@ impl NodeGraphViewState {
                                                 self.has_stop_receipt() && displayed_is_active,
                                                 &mut self.focus_inspector_next,
                                                 &mut self.plugins,
+                                                CardSettings {
+                                                    state: &mut self.settings,
+                                                    can_edit: is_editable_copy && unlocked,
+                                                    unlocked,
+                                                },
                                             );
                                         }
                                     }
@@ -1176,9 +1248,15 @@ impl NodeGraphViewState {
                                     }
                                 });
                         }
+                        if lists_on_top {
+                            show_canvas(self, ui, &mut canvas_events);
+                            if self.canvas.viewport != viewport {
+                                ui.request_repaint();
+                            }
+                        }
                     }
 
-                    if defer_history && !self.search.editing_query() {
+                    if defer_history && !self.search.editing_query() && !self.settings.typing() {
                         self.graph_history_keys(ui);
                     }
 
@@ -1230,6 +1308,7 @@ impl NodeGraphViewState {
                         cx.projects,
                         right_drawer,
                         can_edit_graph,
+                        &mut actions,
                     );
                     if let Some(sa) = search_action {
                         self.apply_search_action(sa, &project_snapshot, right_drawer);
@@ -1237,6 +1316,7 @@ impl NodeGraphViewState {
                     if let Some(ia) = inspector_action {
                         self.apply_inspector_action(ia, cx.projects, &mut actions);
                     }
+                    self.apply_node_edits(cx.projects);
 
                     // 5. Bottom bar (Active plan name, status badge, plan name, Discard, Save, Stop all & Apply).
                     if !focus_drawer && !shallow {
@@ -1725,8 +1805,10 @@ impl NodeGraphViewState {
                             .when(can_save, |b| b.primary()).disabled(!can_save).response();
                         ui.text(&hint).text_size(theme.typography.description);
                         if save.clicked() && can_save {
+                            self.settings.settle();
+                            self.apply_node_edits(cx.projects);
                             actions.push(NodeGraphAction::SaveProject {
-                                draft_id: self.current_plan_id, project: Box::new(current),
+                                draft_id: self.current_plan_id, project: Box::new(self.current_project(cx.projects)),
                             });
                         }
                     } else if !is_applied {
@@ -1814,7 +1896,22 @@ impl NodeGraphViewState {
             return;
         };
         let free = self.unobstructed_local_rect(right_drawer);
-        if self.canvas.camera.reveal_node_in_bounds(node, free) {
+        if self.canvas.reveal(node, free) {
+            self.record_viewport_dirty();
+        }
+    }
+
+    /// Minimal pan so `node_id` is in view and clear of an open panel.
+    fn reveal_focused(&mut self, node_id: &str, project: &Project, right_drawer: bool) {
+        let Some(node) = project.graph.nodes.iter().find(|n| n.id == node_id) else {
+            return;
+        };
+        let bounds = if matches!(self.drawer, DetailDrawer::Closed) {
+            Rect::new(0.0, 0.0, self.canvas.viewport.w, self.canvas.viewport.h)
+        } else {
+            self.unobstructed_local_rect(right_drawer)
+        };
+        if self.canvas.reveal(node, bounds) {
             self.record_viewport_dirty();
         }
     }
@@ -1833,6 +1930,7 @@ impl NodeGraphViewState {
         projects: &Projects,
         right_drawer: bool,
         can_edit_graph: bool,
+        actions: &mut Vec<NodeGraphAction>,
     ) {
         for event in events {
             match event {
@@ -1857,17 +1955,9 @@ impl NodeGraphViewState {
                     }
                 }
                 CanvasEvent::FocusNode(id) => {
-                    if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                        let bounds = if matches!(self.drawer, DetailDrawer::Closed) {
-                            Rect::new(0.0, 0.0, self.canvas.viewport.w, self.canvas.viewport.h)
-                        } else {
-                            self.unobstructed_local_rect(right_drawer)
-                        };
-                        if self.canvas.camera.reveal_node_in_bounds(node, bounds) {
-                            self.record_viewport_dirty();
-                        }
-                    }
+                    self.reveal_focused(&id, project, right_drawer);
                 }
+                CanvasEvent::Setting(action) => self.apply_inspector_action(action, projects, actions),
                 CanvasEvent::ResizeNode { id, width } => {
                     if !can_edit_graph { continue; }
                     let mut candidate = self.current_project(projects);
@@ -2503,7 +2593,7 @@ impl NodeGraphViewState {
                 self.focus_inspector_next = true;
                 if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
                     let free = self.unobstructed_local_rect(right_drawer);
-                    self.canvas.camera.center_on(node, free.w.max(200.0), free.h.max(160.0), true);
+                    self.canvas.center(node, free.w.max(200.0), free.h.max(160.0));
                     self.record_viewport_dirty();
                 }
             }
@@ -2575,16 +2665,6 @@ impl NodeGraphViewState {
                         draft.project.sync_graph();
                         draft.push_undo(prev);
                     }
-                }
-            }
-            InspectorAction::SetLanguageTab(tab) => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-                    && draft.project.tab != tab
-                {
-                    let prev = draft.project.clone();
-                    draft.project.tab = tab;
-                    draft.project.sync_graph();
-                    draft.push_undo(prev);
                 }
             }
             InspectorAction::SetFileBit { source_index, bit, on } => {
@@ -2734,7 +2814,7 @@ impl NodeGraphViewState {
             free = self.canvas.viewport;
         }
         let view = Rect::new(0., 0., free.w, free.h);
-        self.canvas.glide_to(Camera::fitting(&project.graph.nodes, view));
+        self.canvas.glide_to(self.canvas.fitting(&project.graph.nodes, view));
         self.record_viewport_dirty();
     }
 
@@ -2742,9 +2822,7 @@ impl NodeGraphViewState {
         if let Some(id) = self.selected_node_id().map(str::to_owned)
             && let Some(node) = project.graph.nodes.iter().find(|n| n.id == id)
         {
-            self.canvas
-                .camera
-                .center_on(node, self.canvas.viewport.w, self.canvas.viewport.h, true);
+            self.canvas.center(node, self.canvas.viewport.w, self.canvas.viewport.h);
             self.record_viewport_dirty();
         }
     }
@@ -2833,6 +2911,8 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
             live.remove(&node.id);
         }
     }
+    // Of the nodes of a kind one runs. One that is on with other settings does not.
+    live.retain(|id| project.used_instead(id).is_none());
     live
 }
 
@@ -2871,8 +2951,10 @@ fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience:
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use super::canvas::Camera;
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+    use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
     use cpui::{App, Context, Key, Offscreen};
     use cpui::accesskit::Role;
 
@@ -3355,6 +3437,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fit_view_makes_room_for_the_settings_of_an_opened_card() {
+        let project = sample_projects().default;
+        let catalog = search::build_node_catalog(&project);
+        let mut view = NodeGraphView::new();
+        view.canvas.viewport = Rect::new(0.0, 0.0, 1200.0, 600.0);
+        for node in ["in.mic", "rvc.self", "out.audio"] {
+            view.settings.toggle_open(node);
+        }
+        view.canvas.opened = view.settings.heights(&catalog, &SegalTheme::dark_studio());
+        assert_eq!(view.canvas.opened.len(), 3);
+        view.fit_view(&project, true);
+        let cards = |canvas: &GraphCanvas| project.graph.nodes.iter().map(|node| {
+            let (card, camera) = (canvas.card(node), canvas.resting_camera());
+            (camera.graph_to_local(card.x, card.y).1, camera.graph_to_local(card.x, card.y + card.h).1)
+        }).fold((f32::MAX, f32::MIN), |all, card| (all.0.min(card.0), all.1.max(card.1)));
+        let (top, bottom) = cards(&view.canvas);
+        assert!(top >= 0.0 && ((top + bottom) / 2.0 - 300.0).abs() < 0.1, "{top} to {bottom} of 600");
+    }
+
+    #[test]
     fn stop_all_works_during_file_busy_and_waits_for_core_confirmation_before_banner() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let mut projects = sample_projects();
@@ -3583,6 +3685,7 @@ pub(crate) mod tests {
             &projects,
             true,
             true,
+            &mut Vec::new(),
         );
         let seq1 = view.drafts[&draft_id].edit_seq;
         view.toast = Some(GraphToast {
@@ -3601,6 +3704,7 @@ pub(crate) mod tests {
             &projects,
             true,
             true,
+            &mut Vec::new(),
         );
         let seq2 = view.drafts[&draft_id].edit_seq;
         assert_ne!(seq1, seq2);
@@ -3629,6 +3733,109 @@ pub(crate) mod tests {
         // Switching plan clears transient toast/workspace state.
         view.switch_plan(1, &projects);
         assert!(view.toast.is_none());
+    }
+
+    /// A device that a microphone node holds.
+    fn microphone(name: &str) -> NodeValue {
+        NodeValue::Capture(Saved { host: "PipeWire".into(), name: name.into(), id: format!("pipewire:{name}"), auto: false })
+    }
+
+    #[test]
+    fn a_card_says_what_its_node_holds_and_which_of_two_nodes_runs() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut project = sample_projects().saved.remove(0);
+        project.config_summary.populated = true;
+        project.config_summary.mic_device = "Common".into();
+        project.config_summary.auto_mic_select = false;
+        let second = project.graph.duplicate_node("in.mic", [40, 40]).unwrap();
+        project.graph.set_node_enabled(&second, true).unwrap();
+        project.graph.set_node_enabled("in.mic", true).unwrap();
+        let hold = |project: &mut Project, id: &str, value: NodeValue| {
+            assert!(project.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().set_own(&value));
+        };
+        let summary = |project: &Project, id: &str| {
+            search::build_node_catalog(project).into_iter().find(|card| card.id == id).unwrap()
+        };
+        assert_eq!(summary(&project, "in.mic").summary, "Common");
+        assert!(summary(&project, &second).replaced_by.is_none(), "both follow the common settings: one is as good as the other");
+
+        hold(&mut project, "in.mic", microphone("Desk"));
+        hold(&mut project, "rvc.self", NodeValue::Pitch(-4));
+        hold(&mut project, "out.audio", NodeValue::Output { id: "b".into(), name: "Monitor".into() });
+        assert_eq!(summary(&project, "in.mic").summary, "Desk");
+        assert!(summary(&project, "rvc.self").summary.contains("-4"));
+        assert_eq!(summary(&project, "out.audio").summary, "Monitor");
+        // On the managed route the device waits, and the card names the route.
+        project.config_summary.voice_routing = "managed".into();
+        assert_ne!(summary(&project, "out.audio").summary, "Monitor");
+
+        // Both are on, and only the first is wired.
+        let (first, other) = (summary(&project, "in.mic"), summary(&project, &second));
+        let told = tr!(ng::settings::USES_OTHER, name = format!("{:02} {}", first.number, first.title)).to_string();
+        assert_eq!((first.replaced_by, other.attention), (None, Some(told.clone())));
+        let audience = LiveAudienceSummary { mic_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        assert!(live.contains("in.mic") && !live.contains(&second));
+        let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        let other = cards.iter().find(|card| card.id == second).unwrap();
+        assert!(other.face().1.contains(&told), "{:?}", other.face());
+        // A copy with nothing connected to it says that first, with what it holds.
+        let copy = project.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
+        hold(&mut project, &copy, NodeValue::Pitch(7));
+        project.graph.set_node_enabled(&copy, true).unwrap();
+        let copy = summary(&project, &copy);
+        assert!(copy.replaced_by.is_some() && copy.status_line.contains(&copy.summary), "{}", copy.status_line);
+        // A microphone chosen by the default, where the common settings hold one.
+        hold(&mut project, "in.mic", NodeValue::Capture(Saved { auto: true, ..Saved::default() }));
+        assert_eq!(summary(&project, "in.mic").summary, ng::stage2::SUMMARY_AUTO_DEVICE.to_string());
+        // None chosen: the card asks for it.
+        hold(&mut project, "in.mic", microphone("NoDevice"));
+        assert_eq!(summary(&project, "in.mic").attention, Some(ng::stage2::SUMMARY_DEVICE_UNSET.to_string()));
+    }
+
+    #[test]
+    fn a_nodes_change_goes_to_the_workflow_it_was_made_in() {
+        let mut projects = sample_projects();
+        let mut view = NodeGraphView::default();
+        let pitch = |view: &NodeGraphView, id: u64| {
+            view.drafts[&id].project.graph.nodes.iter().find(|node| node.id == "rvc.self").unwrap().own_pitch()
+        };
+        let edit = |plan: u64, value: Option<NodeValue>| node_settings::NodeEdit { plan, node: "rvc.self".into(), value };
+        view.switch_plan(1, &projects);
+        view.switch_plan(2, &projects);
+        view.settings.hold_edits([edit(1, Some(NodeValue::Pitch(3)))]);
+        projects.busy = true;
+        view.apply_node_edits(&projects);
+        assert_eq!(pitch(&view, 1), None, "not while a workflow is saved or applied");
+        projects.busy = false;
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, pitch(&view, 1), pitch(&view, 2)), (2, Some(3), None));
+        assert!(view.drafts[&1].is_dirty() && !view.drafts[&2].is_dirty());
+        view.settings.hold_edits([edit(1, None)]);
+        view.apply_node_edits(&projects);
+        assert!(!view.drafts[&1].is_dirty(), "following the common settings again leaves nothing behind");
+
+        // Two changes of the default workflow in one frame make one copy, which is then shown.
+        view.switch_plan(0, &projects);
+        view.settings.hold_edits([edit(0, Some(NodeValue::Pitch(3))), edit(0, Some(NodeValue::IndexRate(0.5)))]);
+        view.apply_node_edits(&projects);
+        let copy = view.current_plan_id;
+        assert!(is_unsaved_plan_id(copy));
+        assert_eq!((view.unsaved_order.as_slice(), pitch(&view, copy)), ([copy].as_slice(), Some(3)));
+        assert_eq!(view.drafts[&copy].undo.len(), 2);
+        // The user has gone on to another workflow: it stays the one shown.
+        view.switch_plan(0, &projects);
+        view.switch_plan(2, &projects);
+        view.settings.hold_edits([edit(0, Some(NodeValue::Pitch(-3)))]);
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, view.unsaved_order.len()), (2, 2));
+        assert_eq!(pitch(&view, view.unsaved_order[1]), Some(-3));
+        // A draft that was thrown away takes the change along.
+        view.switch_plan(copy, &projects);
+        view.discard_current_draft(&projects);
+        view.settings.hold_edits([edit(copy, Some(NodeValue::Pitch(9)))]);
+        view.apply_node_edits(&projects);
+        assert_eq!((view.current_plan_id, view.unsaved_order.len()), (0, 1));
     }
 
     #[test]

@@ -265,7 +265,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         None => core.services().audio.local_playback(),
     };
     let reviewed = data["consent"]["answers"].get("microphone").is_some();
-    let manual = !core.config().read(keys::AUTO_MIC_SELECT);
+    let manual = !core.audio_devices().saved(super::audio_devices::Source::Mic).auto;
     let microphone = if reviewed || manual {
         core.audio_devices().refresh();
         core.audio_devices().review_microphone()
