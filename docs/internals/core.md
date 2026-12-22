@@ -43,7 +43,7 @@ What must be true at each step, and what is rolled back when a step fails, is in
 |---|---|---|
 | Settings: keys, checks, reading older files, saving | `native/core/src/config/` (`schema.rs` defines the keys, `persistence.rs` saves) | [Data formats and persistence](../spec/data-and-persistence.md), [settings keys](../spec/reference/config-keys.md) |
 | API keys, kept in the OS credential store | `native/core/src/config/secrets.rs` | [ADR-013](../adr/adr-013-secret-store.md) |
-| Error codes and their bodies | `native/core/src/errors/` | [Error convention](../spec/error-convention.md), [error codes](../spec/reference/error-codes.md) |
+| Error codes and their bodies | `native/error-codes/src/codes.rs` (the codes), `native/core/src/errors/` (the bodies) | [Error convention](../spec/error-convention.md), [error codes](../spec/reference/error-codes.md) |
 | The order in which locks are taken | `native/core/src/controller/lock_order.rs` | [Read-decide-write atomicity](../spec/atomicity.md) |
 | The path of a message: filters, translation, readings, the chatbox, speech, logs | `native/core/src/controller/messages.rs`, `native/core/src/controller/messages/` | [Realtime path: states and ordering](../spec/realtime-path.md), [Sequences](../spec/sequences.md) |
 | The saved node graph and the plan made from it | `native/core/src/controller/messages/plan.rs`, `native/core/src/controller/messages/plan/`, `native/core/src/config/project_file.rs` | [Data formats and persistence](../spec/data-and-persistence.md), [ADR-021](../adr/adr-021-native-ui-on-cpui.md) |
@@ -51,17 +51,17 @@ What must be true at each step, and what is rolled back when a step fails, is in
 | Logs | `native/core/src/log.rs` | [Cross-cutting behavior](../spec/cross-cutting.md) |
 | What the core reaches outside the process through | `native/core/src/controller/services.rs` | The comments in the file |
 
-`controller/` has one file or folder for each feature. Logs never contain the user's text, audio or API keys, and neither does the output of the tests.
+`controller/` has one file or folder for each feature. The diagnostic logs never contain the user's text, audio or API keys, and neither does the output of the tests. The conversation log holds the text of messages; it is written only while the user has it on (`LOGGER_FEATURE`).
 
 ## Tests
 
-The tests in `native/core/tests/` run the core as the app does, with stand-ins for devices, providers and helper processes (`native/core/tests/common` and `native/test-fakes`). They use no models, no real audio devices and no external network. `python tools/dev.py check --scope rust` runs them with cargo-nextest, each test in its own process, and so does the `core-integration` job in CI. What each file covers is in [`native/core/README.md`](../../native/core/README.md).
+The tests in `native/core/tests/` run the core as the app does, with stand-ins for devices, providers and helper processes (`native/core/tests/common` and `native/test-fakes`). They use no models, no real audio devices and no external network. `python tools/dev.py check --scope rust` runs them with cargo-nextest, each test in its own process, and so does the `core-integration` job in CI. Tests marked `#[ignore]` need something more, such as a private PipeWire or a GPU, and are run on their own. What the main files cover is in [`native/core/README.md`](../../native/core/README.md); for the others, read the comment at the top of the file.
 
 ## Before you change it
 
 - **A new or changed endpoint, settings key or error code**: write the code first, then regenerate the lists with `mise run spec`. The tests compare the lists with the code.
 - **A setting that can no longer be read as before**: provide a migration. The rule is in [Data formats and persistence](../spec/data-and-persistence.md).
-- **A new lock**: give it a level in `lock_order.rs`. Debug builds stop when locks are taken out of order.
+- **A new lock of the core itself**: give it a level in `lock_order.rs`. A lock inside one part of the core is taken after all of those and has no level. Debug builds stop when locks are taken out of order.
 - **Code on the audio or realtime path**: read [Realtime path: states and ordering](../spec/realtime-path.md) first.
 - **A new model or inference engine**: the split between runtimes is in [ADR-012](../adr/adr-012-audio-ai-runtime-consolidation.md).
 
@@ -110,7 +110,7 @@ flowchart LR
 |---|---|---|
 | 設定。キー、検査、古いファイルの読み込み、保存 | `native/core/src/config/`（キーは `schema.rs`、保存は `persistence.rs`） | [データ形式と保存](../spec/data-and-persistence.md)、[設定のキー](../spec/reference/config-keys.md) |
 | OS の資格情報ストアに置く API キー | `native/core/src/config/secrets.rs` | [ADR-013](../adr/adr-013-secret-store.md) |
-| エラーコードと本体の形 | `native/core/src/errors/` | [エラーの規約](../spec/error-convention.md)、[エラーコード](../spec/reference/error-codes.md) |
+| エラーコードと本体の形 | `native/error-codes/src/codes.rs`（コード）、`native/core/src/errors/`（本体） | [エラーの規約](../spec/error-convention.md)、[エラーコード](../spec/reference/error-codes.md) |
 | ロックを取る順番 | `native/core/src/controller/lock_order.rs` | [読み→判断→書き込みの原子性](../spec/atomicity.md) |
 | メッセージの経路。フィルター、翻訳、読み、チャットボックス、読み上げ、ログ | `native/core/src/controller/messages.rs`、`native/core/src/controller/messages/` | [リアルタイム経路の状態と順序](../spec/realtime-path.md)、[シーケンス](../spec/sequences.md) |
 | 保存したノードグラフと、そこから作る計画 | `native/core/src/controller/messages/plan.rs`、`native/core/src/controller/messages/plan/`、`native/core/src/config/project_file.rs` | [データ形式と保存](../spec/data-and-persistence.md)、[ADR-021](../adr/adr-021-native-ui-on-cpui.md) |
@@ -118,16 +118,16 @@ flowchart LR
 | ログ | `native/core/src/log.rs` | [横断的な振る舞い](../spec/cross-cutting.md) |
 | プロセスの外へ出る口 | `native/core/src/controller/services.rs` | ファイルのコメント |
 
-`controller/` には、機能ごとにファイルかフォルダーが1つあります。利用者の文章、音声、API キーは、ログにも試験の出力にも入れません。
+`controller/` には、機能ごとにファイルかフォルダーが1つあります。診断のログと試験の出力には、利用者の文章、音声、API キーを入れません。会話ログにはメッセージの文章が入りますが、書くのは利用者がオンにしている間だけです（`LOGGER_FEATURE`）。
 
 ## 試験
 
-`native/core/tests/` の試験は、アプリと同じ形で中核を動かします。デバイス、プロバイダー、補助のプロセスには代わりのもの（`native/core/tests/common` と `native/test-fakes`）を使います。モデル、本物の音声デバイス、外のネットワークは使いません。`python tools/dev.py check --scope rust` と、CI の `core-integration` のジョブが、cargo-nextest で1つずつ別のプロセスで流します。各ファイルが確かめることは [`native/core/README.md`](../../native/core/README.md) にあります。
+`native/core/tests/` の試験は、アプリと同じ形で中核を動かします。デバイス、プロバイダー、補助のプロセスには代わりのもの（`native/core/tests/common` と `native/test-fakes`）を使います。モデル、本物の音声デバイス、外のネットワークは使いません。`python tools/dev.py check --scope rust` と、CI の `core-integration` のジョブが、cargo-nextest で1つずつ別のプロセスで流します。`#[ignore]` の付いた試験は、専用の PipeWire や GPU などが要るので、別に流します。主なファイルが確かめることは [`native/core/README.md`](../../native/core/README.md) に、ほかのファイルが確かめることは先頭のコメントにあります。
 
 ## 変える前に
 
 - **エンドポイント、設定のキー、エラーコードを足すか変えるとき**：先にコードを書き、`mise run spec` で一覧を作り直します。一覧とコードの一致は試験が確かめます。
 - **設定を前と同じに読めなくするとき**：移行の処理を用意します。決まりは[データ形式と保存](../spec/data-and-persistence.md)にあります。
-- **ロックを足すとき**：`lock_order.rs` で段を決めます。順番を破って取ると、デバッグビルドは止まります。
+- **中核そのもののロックを足すとき**：`lock_order.rs` で段を決めます。1つの部分の中だけで使うロックは、それらのあとに取り、段はありません。順番を破って取ると、デバッグビルドは止まります。
 - **音声やリアルタイムの経路のコード**：先に[リアルタイム経路の状態と順序](../spec/realtime-path.md)を読みます。
 - **新しいモデルや推論エンジン**：ランタイムの分担は [ADR-012](../adr/adr-012-audio-ai-runtime-consolidation.md) にあります。
