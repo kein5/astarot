@@ -1,6 +1,6 @@
 //! Controls for a single line of tools or status information.
 use crate::SegalTheme;
-use cpui::{IconName, Response, Ui};
+use cpui::{IconName, Response, Side, Ui};
 
 /// Collect adjacent commands before opening a single tooltip. A mouse resting
 /// on a command takes precedence over the previous keyboard focus.
@@ -44,6 +44,17 @@ impl IconTools {
         self.record(anchor, response, label, unavailable)
     }
 
+    /// Show a short value, such as a percentage, on the command that resets it. `name` is the
+    /// accessible name and holds the value too, so the name covers the words on screen.
+    pub fn value_command(&mut self, ui: &mut Ui<'_>, value: &str, name: &str, hint: &str) -> Response {
+        let mut style = ui.theme();
+        style.spacing = 0.;
+        let response = ui.with_theme(style, |ui| {
+            ui.button(value).w(style.control_height_sm).small().ghost().aria_label(name).response()
+        });
+        self.record(response, response, hint, None)
+    }
+
     /// Keep a persistent choice visible when keyboard focus moves away.
     pub fn toggle(
         &mut self,
@@ -70,8 +81,14 @@ impl IconTools {
 
     /// Call once after rendering all commands in this group.
     pub fn finish(self, ui: &mut Ui<'_>) {
+        self.finish_beside(ui, Side::Bottom);
+    }
+
+    /// Call instead of [`Self::finish`] to open the hint on `side`, away from the neighbours of
+    /// a command in a column.
+    pub fn finish_beside(self, ui: &mut Ui<'_>, side: Side) {
         if let Some((response, text)) = self.hovered.or(self.focused) {
-            ui.tooltip(&response, text);
+            ui.tooltip_with(&response, text).side(side);
         }
     }
 }

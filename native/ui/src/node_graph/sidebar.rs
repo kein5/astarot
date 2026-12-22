@@ -71,7 +71,6 @@ pub(super) struct Sidebar {
     unread: bool,
     pub(super) notifications_open: bool,
     pub(super) notice_rect: Option<Rect>,
-    zoom_drag: bool,
     stopped_on_press: bool,
     pub(super) focus_bell: bool,
 }
@@ -272,37 +271,6 @@ impl NodeGraphViewState {
         self.sidebar.unread = true;
     }
 
-    fn zoom_controls(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool) {
-        use astarot_core::controller::messages::plan::view_state::{ZOOM_MIN, ZOOM_MAX};
-        let mut value = self.canvas.camera.zoom_percent();
-        let response = ui.row().w((cx.width * 0.18).clamp(142., 252.)).children(|ui| {
-            segal_cpui::percent_slider(ui, cx.theme, &ng::GRAPH_ZOOM.to_string(), &mut value,
-                (ZOOM_MIN * 100.).round() as i32..=(ZOOM_MAX * 100.).round() as i32)
-        });
-        if !blocked && response.changed() {
-            let v = self.canvas.viewport;
-            self.canvas.camera.zoom_at(v.w * 0.5, v.h * 0.5, value as f32 / 100.);
-            self.sidebar.zoom_drag = true;
-            ui.request_repaint();
-        }
-        if self.sidebar.zoom_drag && !response.pressed() {
-            self.sidebar.zoom_drag = false;
-            self.record_viewport_dirty();
-        }
-        let mut tools = segal_cpui::IconTools::default();
-        if tools.command(ui, IconName::Refresh, &ng::RESET_ZOOM.to_string(), None).clicked() && !blocked {
-            self.step_zoom(1. - self.canvas.camera.zoom);
-        }
-        if tools.command(ui, IconName::Expand, &ng::FIT_VIEW.to_string(), None).clicked() && !blocked {
-            let project = self.current_project(cx.projects);
-            self.fit_view(&project);
-            if let Some(id) = self.selected_node_id().map(str::to_owned).or_else(|| self.canvas.roving_focus_id.clone()).or_else(|| project.graph.nodes.first().map(|n| n.id.clone())) {
-                self.canvas.request_focus_node(id);
-            }
-        }
-        tools.finish(ui);
-    }
-
     fn output_mute(ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let voice = cx.voice;
         let muted = voice.muted();
@@ -440,9 +408,6 @@ impl NodeGraphViewState {
                         }
                     });
                     self.sidebar.notice_rect = None;
-                    if graph && self.sidebar.page == Page::Graph && cx.width > super::canvas::VERTICAL_BREAKPOINT {
-                        self.zoom_controls(ui, cx, blocked);
-                    }
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open);
                     if !blocked && std::mem::take(&mut self.sidebar.focus_bell) { ui.focus(&bell); }

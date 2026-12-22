@@ -343,6 +343,7 @@ pub enum CanvasEvent {
     OpenSearch,
     ZoomIn,
     ZoomOut,
+    ResetZoom,
     FitView,
     CenterSelection,
 }
@@ -356,6 +357,9 @@ pub struct GraphCanvas {
     /// Pointer events inside this rectangle belong to the overlay and never pan/zoom the canvas.
     pub overlay_rect: Option<Rect>,
     pub(super) notice_rect: Option<Rect>,
+    /// Window-space rectangle of the view commands floating over the canvas. A press, a wheel turn
+    /// or the end of a wire there never reaches the graph under them.
+    pub(super) tools_rect: Option<Rect>,
     pub(super) input_blocked: bool,
     drag: Option<DragGesture>,
     /// Node that should receive CPUI keyboard focus on the next frame.
@@ -1037,9 +1041,9 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_overlay = self.notice_rect.is_some_and(|r| pointer.is_some_and(|(x,y)| r.contains(x,y))) || self
-            .overlay_rect
-            .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        let pointer_over_overlay = pointer.is_some_and(|(x, y)| {
+            [self.notice_rect, self.overlay_rect, self.tools_rect].into_iter().flatten().any(|r| r.contains(x, y))
+        });
         let pointer_in_viewport =
             !pointer_over_overlay && pointer.is_some_and(|(x, y)| viewport.contains(x, y));
 
