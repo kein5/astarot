@@ -83,7 +83,7 @@ filesystem cannot run the extracted program. Both modes preserve settings/data
 in the [XDG locations](linux-build-pipeline.md#run-and-inspect); the image is not
 the writable model directory. The bundled PipeWire template is under
 `usr/lib/astarot/_internal/config/pipewire/`; managed routing still requires
-the explicit [host setup](local-setup-linux.md). No host audio service is restarted.
+the explicit [host setup](../../site/en/guide/linux-audio.mdx). No host audio service is restarted.
 
 linuxdeploy leaves `libpipewire-0.3.so.0` to the host: its exclusion list keeps audio libraries
 that must match the host's services out of an image. The GUI links it, so on a system without
@@ -159,39 +159,20 @@ build/dev/headless-venv/bin/python -m pytest \
   -c tests/voice/pytest.ini tests/platform/test_appimage.py -q
 ```
 
-For an image of the CPUI app, set `ASTAROT_TEST_CPUI_GUI=1` in place of
-`ASTAROT_TEST_NATIVE_GUI=1`; it needs no tauri-driver. Its test starts the app through the image,
-waits for the startup log to say that the main window is ready, and checks that the X11 window is
-drawn (xdotool and ImageMagick; on a Wayland desktop it runs through XWayland). The rest of this
-paragraph is about the Tauri app's image.
-
-Supply `ASTAROT_TEST_DRIVER` for a different tauri-driver 2.1.0 location. The system
-Python running the display guard needs Gio. Tests copy the actual image to a
-path with spaces and cover native drawing/shutdown and the settings screen, for
-both FUSE and extraction. The
-normal-launch test additionally needs ImageMagick and xdotool. It starts the app
-without WebDriver, idles for five seconds, then captures the actual X11 window
-before and after pointer movement. It checks painted interior coverage and puts
-the pointer back if its last position check still finds it where the test left it. A movement
-between that check and the restore can be overwritten; no inference
-control is clicked. It records
-no physical microphone and uses no inference models. The CI uses Xvfb and tests
+The test starts the app through the image, waits for the startup log to say that the main window
+is ready, and checks that the X11 window is drawn (xdotool and ImageMagick; on a Wayland desktop it
+runs through XWayland). It copies the image to a path with spaces and covers both FUSE and
+extraction. The system Python running the display guard needs Gio. The test records no physical
+microphone and uses no inference models. The CI uses Xvfb and tests
 extraction; it does not claim FUSE or physical audio acceptance on Ubuntu 24.04.
 
-The hexagram test needs ImageMagick, xdotool and GTK 3's GDK bindings for the system Python
-(`/usr/bin/python3`). GDK supplies the primary monitor's work area in the X11 session. It turns the hexagram on at the middle of the right edge, starts the app with
-`WEBKIT_DISABLE_DMABUF_RENDERER=1`, rests the pointer on that edge so that the hexagram comes out
-and opens its card, and captures the hexagram's X11 window 16 times over four seconds. In each
-capture at least 15% of the window's part on the screen must be
-painted; drawn whole it is 28 to 31%. The test finds the fault described above only in an image
-that carries WebKitGTK 2.54 or later. The current AppImage CI job selects CPUI and skips this Tauri test.
-For the historical Tauri workaround, the test required WebKitGTK 2.54 or later. On Xvfb on
-2026-12-11, a local build with the workaround held 31.0% in every capture, a local build without it
-fell from 26.6% to 2.4%, and the 0.8.0 release image held 28.1%. The normal-launch and hexagram
-tests move the real pointer: run them one at a time on a display, and leave the pointer alone
-while they run.
+The tests of the Tauri app's image (tauri-driver, the normal-launch test and the hexagram test)
+were removed when 0.8.x stopped being maintained (2026-12-22). The hexagram test captured the
+hexagram's window 16 times over four seconds and measured how much of it was painted. On Xvfb on
+2026-12-11, a local build with the workaround described above held 31.0% in every capture, a local
+build without it fell from 26.6% to 2.4%, and the 0.8.0 release image held 28.1%.
 
-The WebDriver, normal-launch and hexagram tests pass `VRCT_CONFIG_DIR`, so they remain
+The test passes `ASTAROT_CONFIG_DIR`, so it remains
 independent of an installed app. For manual AppImage tests with isolated `XDG_*`
 directories, also set `ASTAROT_CONFIG_DIR` to `$XDG_CONFIG_HOME/astarot`, preserving
 the same state location. See the [Linux acceptance guide](linux-build-pipeline.md#acceptance-and-exclusions)
@@ -282,7 +263,7 @@ chmod +x ASTAROT-<version>-linux-x64-release.AppImage
 APPIMAGE_EXTRACT_AND_RUN=1 ./ASTAROT-<version>-linux-x64-release.AppImage
 ```
 
-展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#実行と検査)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](local-setup-linux.md)が要ります。ホストの音声のサービスは再起動しません。
+展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#実行と検査)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](../../site/ja/guide/linux-audio.mdx)が要ります。ホストの音声のサービスは再起動しません。
 
 linuxdeployは`libpipewire-0.3.so.0`をホストに任せます。除外の一覧が、ホストのサービスと合わせる必要のある音声のライブラリをイメージに入れないためです。GUIはこれにリンクしているので、PipeWireのないシステムではイメージが起動しませんでした（#1205）。イメージは、ビルドのホストでGUIがリンクしているファイルの写しを`usr/lib/fallback/libpipewire-0.3.so.0/`に持ちます。Cライブラリより先に何も要らないことは、ビルドで確かめます。起動の処理は、ホストのローダーがlibpipewireを見つけられないとき（`ldconfig`のキャッシュにないとき。`ldconfig`がなければ、よく使うライブラリのフォルダーにないとき）だけ、このフォルダーをGUIのライブラリの検索先の最後に足します。PipeWireのあるホストでは今までどおりホストのlibpipewireを使い、それがホストのPipeWireのモジュールを読み込みます。PipeWireがなければアプリは起動しますが、PipeWireを通しては何も鳴りません。アプリが起動するプログラムはホストのライブラリの検索先に戻るので、libpipewireにリンクしている音声の補助も、その環境では起動しません。
 
@@ -308,13 +289,11 @@ build/dev/headless-venv/bin/python -m pytest \
   -c tests/voice/pytest.ini tests/platform/test_appimage.py -q
 ```
 
-CPUIのアプリのイメージでは、`ASTAROT_TEST_NATIVE_GUI=1`の代わりに`ASTAROT_TEST_CPUI_GUI=1`を設定します。tauri-driverは要りません。その試験はイメージを通してアプリを起動し、起動の記録がメインウィンドウの準備ができたと書くのを待って、X11のウィンドウが描かれていることを確かめます（xdotoolとImageMagick。WaylandのデスクトップではXWaylandを通します）。この段落の残りは、Tauriのアプリのイメージのことです。
+この試験はイメージを通してアプリを起動し、起動の記録がメインウィンドウの準備ができたと書くのを待って、X11のウィンドウが描かれていることを確かめます（xdotoolとImageMagick。WaylandのデスクトップではXWaylandを通します）。イメージは空白を含むパスにコピーし、FUSEと展開の両方の方式で確かめます。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
 
-tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終了時にポインターが試験で置いた位置にあれば、元に戻します。位置の確認から復元までの間に動かした場合は、その動きが上書きされることがあります。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
+Tauriのアプリのイメージの試験（tauri-driverを使う試験、通常起動の試験、六芒星の試験）は、0.8.xの保守を終えたときに消しました（2026-12-22）。六芒星の試験は、六芒星のウィンドウを4秒の間に16回撮影し、描かれている割合を測るものでした。2026-12-11にXvfbで試すと、上の回避策を入れた手元のビルドはどの撮影でも31.0%を保ち、回避策のない手元のビルドは26.6%から2.4%に落ち、0.8.0のリリースのイメージは28.1%を保ちました。
 
-旧版の試験記録。六芒星の試験にはImageMagick、xdotool、システムのPython（`/usr/bin/python3`）で使えるGTK 3のGDKバインディングが要ります。X11で主モニターの作業領域をGDKから取得します。この試験は六芒星を右の辺の中央に置いて有効にし、`WEBKIT_DISABLE_DMABUF_RENDERER=1`でアプリを起動して、ポインターをその辺に置きます。六芒星が出てカードを開いたら、六芒星のX11のウィンドウを4秒の間に16回撮影します。どの撮影でも、ウィンドウの画面に出ている部分の15%以上が描かれている必要があります。全体が描かれていれば28〜31%です。この試験が上の不具合を見つけるのは、WebKitGTK 2.54以降を含むイメージだけです。現在のAppImageのCIはCPUIを選ぶため、Tauri用の六芒星試験をスキップします。回避策の動作は、WebKitGTK 2.54以降を含むTauriのイメージで別途確かめます。2026-12-11にXvfbで試すと、回避策を入れた手元のビルドはどの撮影でも31.0%を保ち、回避策のない手元のビルドは26.6%から2.4%に落ち、0.8.0のリリースのイメージは28.1%を保ちました。通常起動の試験と六芒星の試験は、実際のポインターを動かします。1つの画面では1つずつ流し、流している間はポインターを動かさないでください。
-
-WebDriverの試験、通常起動の試験、六芒星の試験は、どれも`VRCT_CONFIG_DIR`を渡すので、インストール済みのアプリとは関係なく動きます。`XDG_*`のフォルダーを分けて手でAppImageを試験するときは、`ASTAROT_CONFIG_DIR`も`$XDG_CONFIG_HOME/astarot`に設定し、状態の保存先を同じに保ちます。二重起動の防止そのものの試験とそれに要るD-Busについては、[Linuxの受け入れ試験の案内](linux-build-pipeline.md#受け入れ試験と除外)を参照してください。
+この試験は`ASTAROT_CONFIG_DIR`を渡すので、インストール済みのアプリとは関係なく動きます。`XDG_*`のフォルダーを分けて手でAppImageを試験するときは、`ASTAROT_CONFIG_DIR`も`$XDG_CONFIG_HOME/astarot`に設定し、状態の保存先を同じに保ちます。二重起動の防止そのものの試験とそれに要るD-Busについては、[Linuxの受け入れ試験の案内](linux-build-pipeline.md#受け入れ試験と除外)を参照してください。
 
 手元のCachyOS（glibc 2.44）でビルドしたものはGLIBC_2.44への参照を含み、古いディストリビューションでは動きません。リリースのイメージは、GitHubがホストするUbuntu 24.04のワークフローで作ります。ほかの対象のPCでは別に試験する必要があります。ホストのカーネルとglibc、GPUのドライバーは、引き続き必要です。音声にはホストのPipeWireと音声のコマンドラインツールが要ります。PipeWireがなくてもアプリは起動しますが、PipeWireを通しては何も鳴りません。アプリが所有する音声のヘルパーには今のところLinux 6.9以降が必要です。AppImageにしても、これらの条件はなくなりません。
 

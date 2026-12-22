@@ -73,6 +73,12 @@ With the bundled server, microphone captions and game audio captions can use dif
 
 After a restart, captions start off.
 
+The first caption can take a while after you turn a switch on, because the model and the GPU are still getting ready. ASTAROT waits up to 120 seconds for the first result.
+
+After that, captions stop if a result takes more than 15 seconds. ASTAROT does not reconnect by itself, so turn the switch on again ([Error messages and codes](../guide/error-messages#captions)).
+
+"Listening" reads the sound that goes to the chosen speakers. While nothing plays, it is treated as silence.
+
 If a switch cannot turn on because the models are missing, or because the model does not recognize the chosen language, a dialog says so where the switch is and offers the fix: getting the recommended models (their size is shown before anything is downloaded), choosing the spoken language from the ones the model recognizes, or, for a model that cannot detect the language, getting Qwen3-ASR. A download starts only after you agree. The dialog can also open the setting itself.
 
 [First-run setup](../guide/first-setup) can also choose and download the recognition model and Silero VAD.

@@ -99,16 +99,6 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertNotIn(" venv ", output)
         self.assertIn("pip sync", output)
 
-    def test_browser_setup_refuses_a_venv_of_another_python(self):
-        (self.root / "mise.toml").write_text('[tools]\npython = "3.14.10"\n', encoding="utf-8")
-        with patch.object(self.dev, "probe", return_value=subprocess.CompletedProcess(
-            [], 0, '{"venv":true,"version":[3,11]}', '')), \
-                patch.object(self.dev, "execute", return_value=0) as execute:
-            code, output = self.call("setup", "--scope", "browser", "--python", sys.executable)
-        self.assertEqual(code, 2)
-        self.assertIn("Python 3.14 virtual environment", output)
-        execute.assert_not_called()
-
     def test_dry_setup_can_be_reviewed_before_tools_are_installed(self):
         with patch.dict(os.environ, {"PATH": ""}):
             code, output = self.call("setup", "--scope", "headless", "--dry-run")
@@ -128,15 +118,13 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertIn("check_python_lock.py", output)
         self.assertLess(output.index("check_python_lock.py"), output.index("export --quiet --frozen"))
 
-    def test_python_setups_install_wheels_only(self):
+    def test_python_setup_installs_wheels_only(self):
         # Building a source distribution would run the package's own scripts; CI installs with
         # --no-build too (tests/voice/test_security_regressions.py).
-        for args in (("--scope", "headless"), ("--scope", "browser"),
-                     ("--scope", "browser", "--python", sys.executable)):
-            code, output = self.call("setup", *args, "--dry-run")
-            self.assertEqual(code, 0, output)
-            install = next(line for line in output.splitlines() if line.startswith("[Python dependencies]"))
-            self.assertIn(" --no-build ", install, args)
+        code, output = self.call("setup", "--scope", "headless", "--dry-run")
+        self.assertEqual(code, 0, output)
+        install = next(line for line in output.splitlines() if line.startswith("[Python dependencies]"))
+        self.assertIn(" --no-build ", install)
 
     def test_setup_cannot_inherit_disabled_hash_verification(self):
         with patch.dict(os.environ, {"UV_NO_VERIFY_HASHES": "1"}):
@@ -511,35 +499,6 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("[hk validate] hk validate", output)
         self.assertNotIn("hk install", output)
-
-    def test_browser_setup_adds_dependencies_to_explicit_existing_python(self):
-        code, output = self.call("setup", "--scope", "browser", "--python",
-            sys.executable, "--dry-run")
-        self.assertEqual(code, 0)
-        self.assertIn("--only-group voice-ui-test", output)
-        self.assertIn("pip install", output)
-        self.assertNotIn("pip sync", output)
-        self.assertNotIn("--no-hashes", output)
-        self.assertIn("check_python_lock.py", output)
-        self.assertNotIn("--with-deps", output)
-
-    def test_browser_setup_refuses_system_interpreter(self):
-        with patch.object(self.dev, "probe", return_value=subprocess.CompletedProcess(
-            [], 0, '{"venv":false,"version":[3,14]}', '')), \
-                patch.object(self.dev, "execute", return_value=0):
-            code, output = self.call("setup", "--scope", "browser", "--python", sys.executable)
-        self.assertEqual(code, 2)
-        self.assertIn("virtual environment", output)
-
-    def test_browser_doctor_selects_browser_environment(self):
-        target = self.root / "build/dev/browser-venv"
-        python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        python.parent.mkdir(parents=True)
-        python.write_text("")
-        with patch.object(self.dev, "probe", return_value=subprocess.CompletedProcess(
-            [], 0, '3.14.10\npytest 9.2.0\nplaywright 1.65.2', '')):
-            code, output = self.call("doctor", "--scope", "browser", "--json")
-        self.assertEqual(code, 0, output)
 
 
     def test_commits_requires_explicit_base_instead_of_scanning_old_history(self):

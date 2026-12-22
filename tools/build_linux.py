@@ -56,8 +56,8 @@ def run(argv, *, cwd=ROOT, env=None):
     subprocess.run(list(map(str, argv)), cwd=cwd, env=env, check=True)
 
 
-# Shipped in _internal/docs for users of the tar.gz, who have no installer to explain the setup.
-SHIPPED_DOCS = ('local-setup-linux.md', 'licensing.md', 'linux-build-pipeline.md')
+# Shipped in _internal/docs. The setup steps for users are in the user guide (site/).
+SHIPPED_DOCS = ('licensing.md', 'linux-build-pipeline.md')
 
 # Both speech.cpp builds ship in one package, each in its own folder of _internal/build
 # (app_resources.SPEECH_BUNDLES): (pinned variant, folder).
