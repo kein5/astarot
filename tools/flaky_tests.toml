@@ -111,6 +111,81 @@ state = "fixed"
 fixed = 2026-12-13
 pull_request = 2220
 
+# The cancel can answer "cancelled" where the test asked for "cancelling", and #1788 takes either.
+# #1788 and #1776 were merged into develop, the branch that pull requests went to at the time.
+[[tests]]
+test = "native/voice-conversion/tests/runtime_setup.rs::one_setup_runs_at_a_time_and_a_cancel_stops_it_where_it_is"
+state = "fixed"
+fixed = 2026-12-03
+pull_request = 1788
+
+# The failure was a resume that the core refused with voice_route_not_ready. #1776 holds the
+# commit that makes this test wait until the mute is confirmed before each resume.
+[[tests]]
+test = "native/core/tests/voice.rs::a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted"
+state = "fixed"
+fixed = 2026-12-03
+pull_request = 1776
+
+# #2009 made the test wait before it pressed the button that removes the word, and 14 jobs that
+# ran with that change failed in the same way. #2012 removes the word with the keyboard, and no
+# job that ran with it failed.
+[[tests]]
+test = "native/app/tests/settings_pages.rs::the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the_engine"
+state = "fixed"
+fixed = 2026-12-09
+pull_request = 2012
+
+# #2048 says that the two tests below had not failed in CI. They had, from 2026-12-06 to
+# 2026-12-09, at the wait of one second for the job to open its body, which #2048 makes longer.
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::cancel_keeps_no_partial_path_and_old_job_cannot_cancel_retry"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2048
+
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::cancel_aborts_a_blocked_body_and_never_publishes"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2048
+
+[[tests]]
+test = "native/core/tests/speech_servers.rs::devices_are_enumerated_lazily_cached_and_refreshed_on_request"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2070
+
+[[tests]]
+test = "native/core/tests/vr_overlay.rs::the_vr_panel_shows_the_page_and_follows_its_requests"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2076
+
+# The failure was a line delivered with no language where Korean was expected. #2220 holds the
+# commit that makes this test wait for a read by the Korean reader before it checks the line.
+[[tests]]
+test = "native/core/tests/ocr.rs::read_lines_reach_the_message_pipeline_and_settings_reach_the_running_reader"
+state = "fixed"
+fixed = 2026-12-13
+pull_request = 2220
+
+# #2332 makes the test wait until the switch takes another press. The 50 jobs that started after
+# it was merged and failed, all on 2026-12-17, ran a main from before it, and no job that ran
+# with it failed. #2411, merged on the same day, then made the test wait for the answer to each
+# press.
+[[tests]]
+test = "native/app/tests/settings_pages.rs::a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are_saved"
+state = "fixed"
+fixed = 2026-12-17
+pull_request = 2332
+
+[[tests]]
+test = "native/core/tests/translation.rs::safe_mode_counts_the_local_model_from_its_load"
+state = "fixed"
+fixed = 2026-12-17
+pull_request = 2419
+
 [[tests]]
 test = "native/core/tests/feature_readiness.rs::readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_marking_valid_ones"
 state = "fixed"
