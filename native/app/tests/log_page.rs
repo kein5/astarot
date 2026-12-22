@@ -184,6 +184,7 @@ fn press(stage: &mut Stage<SettingsApp>, name: &str) {
 
 fn shot(stage: &Stage<SettingsApp>, name: &str) {
     let Ok(dir) = std::env::var("ASTAROT_GRAPH_SHOT_DIR") else { return };
+    std::fs::create_dir_all(&dir).expect("create screenshot dir");
     let snap = stage.target.snapshot();
     let pixels = snap.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 0xff]).collect();
     let picture = image::RgbaImage::from_raw(snap.width, snap.height, pixels).expect("a picture");
@@ -246,6 +247,31 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
 }
 
 #[test]
+fn all_that_comes_while_no_window_is_drawn_is_logged_in_its_order() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    // More than the link to the core keeps, over two turns of the app without a frame.
+    for turn in 0..2 {
+        for i in 0..200 {
+            said(run.core(), &format!("{turn}-{i}"), "");
+        }
+        stage.app.sync_voice();
+    }
+    run.core().notify_error(
+        "/run/message_output_error",
+        ErrorReply::new(UiErrorCode::MessageOutputFailed, json!({ "id": null, "source": "mic", "output": "websocket" })),
+    );
+    said(run.core(), "おはよう", "");
+    stage.app.sync_voice();
+    open(&mut stage);
+    assert!(stage.says("402件"));
+    let listed = rows(&stage);
+    let [.., before, notice, last] = listed.as_slice() else { panic!("{listed:?}") };
+    assert!(before.contains("1-199") && notice.starts_with("通知  ") && last.contains("おはよう"), "{listed:?}");
+}
+
+#[test]
 fn a_row_opens_and_closes_without_the_pointer_and_escape_goes_back_one_step_at_a_time() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = Run::start(100);
@@ -255,9 +281,9 @@ fn a_row_opens_and_closes_without_the_pointer_and_escape_goes_back_one_step_at_a
     shot(&stage, "log-evening.png");
     assert!(row(&stage, "よかった").ends_with("処理中…"));
     // Tab enters the list at its newest row, and the arrows go on from there.
-    let newest = row(&stage, "USB マイク");
+    let newest = row(&stage, "よかった");
     stage.tab_to(Role::Button, &newest);
-    for _ in 0..4 {
+    for _ in 0..3 {
         stage.key(Key::Up);
     }
     let failed = row(&stage, "聞こえますか");
@@ -595,7 +621,7 @@ fn every_part_of_the_page_stays_inside_it_at_each_size_and_language() {
             stage.key(Key::Enter);
             // Its details open below the end of the list, which moves up to show them.
             let told = stage.ctx.accessibility().nodes.into_iter()
-                .filter(|(_, n)| n.role() != Role::Button && n.value().or(n.label()).is_some_and(|text| text.contains("USB")))
+                .filter(|(_, n)| n.role() != Role::Button && n.value().or(n.label()).is_some_and(|text| text.contains("よかった")))
                 .filter_map(|(_, n)| n.bounds()).map(|b| b.y1).fold(0., f64::max);
             assert!(told > below && told <= f64::from(height) - 64., "{name}: the details end at {told}");
         }

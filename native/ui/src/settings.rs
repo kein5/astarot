@@ -2558,10 +2558,8 @@ impl SettingsApp {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
         self.follow_avatar(link);
-        self.node_graph.hear_log(link);
-        for notice in self.notices.take_history() {
-            self.node_graph.notify(notice);
-        }
+        let read = self.notices.seq();
+        self.node_graph.hear(link, read, self.notices.take_history().collect());
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech

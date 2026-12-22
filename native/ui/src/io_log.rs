@@ -319,16 +319,31 @@ impl std::fmt::Debug for IoLog {
 }
 
 impl IoLog {
-    /// Reads what the core sent since the last look. Call it each turn, with the window hidden too.
-    pub fn poll(&mut self, link: &CoreLink) {
-        let pushes = link.pushes_since(self.seq);
-        if pushes.is_empty() {
+    /// Reads what the core sent since the last look, up to its line `read`, and the notices read
+    /// until then, each with the line it came after. Call it each turn, with the window hidden too.
+    pub fn poll(&mut self, link: &CoreLink, read: u64, notices: &[(u64, Notice)]) {
+        let mut pushes = link.pushes_since(self.seq);
+        // The notices of a line that came since are read next time, and so is the line.
+        pushes.retain(|push| push.seq <= read);
+        self.take_all(&pushes, notices);
+    }
+
+    /// Takes the core's lines and the notices in the order they came.
+    fn take_all(&mut self, pushes: &[Push], notices: &[(u64, Notice)]) {
+        if pushes.is_empty() && notices.is_empty() {
             return;
         }
         let at = local_time::now();
-        for push in &pushes {
+        let mut notices = notices.iter().peekable();
+        for push in pushes {
+            while let Some((_, notice)) = notices.next_if(|(after, _)| *after < push.seq) {
+                self.note(notice, at.clone());
+            }
             self.seq = push.seq;
             self.take(push, &at);
+        }
+        for (_, notice) in notices {
+            self.note(notice, at.clone());
         }
     }
 
@@ -481,12 +496,21 @@ impl IoLog {
     fn traced(&mut self, result: &Value, at: &LocalTime) {
         let Some(trace) = Trace::parse(result) else { return };
         if let Some(entry) = self.of_line(trace.id()) {
-            entry.trace = Some(trace);
+            if !entry.trace.as_ref().is_some_and(|kept| trace.is_older_than(kept)) {
+                entry.trace = Some(trace);
+            }
             return;
         }
         let kind = if trace.input() == Input::Voice { Kind::Mic } else { Kind::Typed };
-        let recorded = self.entries.iter_mut().rev().take(LOOK_BACK).find(|entry| {
-            entry.kind == kind && entry.line.is_none() && entry.trace.is_none() && same_text(&entry.text, trace.text())
+        // A realtime line, timed from its final text, has an id. A line held for the user to check
+        // went nowhere, so no trace is of it.
+        let recorder = result["origin"] != "final";
+        let recorded = self.entries.iter_mut().rev().take(LOOK_BACK).filter(|_| recorder).find(|entry| {
+            entry.kind == kind
+                && entry.line.is_none()
+                && entry.trace.is_none()
+                && entry.outcome != Outcome::Withheld(Reason::Held)
+                && same_text(&entry.text, trace.text())
         });
         let line = trace.id().to_owned();
         if let Some(entry) = recorded {
@@ -630,6 +654,54 @@ mod tests {
         assert_eq!(log.entries().len(), 3);
         assert_eq!(log.entries()[2].text, long);
         assert!(log.entries()[2].trace.is_some());
+    }
+
+    #[test]
+    fn a_recorded_line_leaves_the_traces_of_other_lines_alone() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let line = |reason: Value| ("/run/transcription_send_mic_message", json!({ "original": { "message": "はい" }, "translations": [], "delivery_reason": reason }));
+        let sent = || trace("a", "voice", "はい", json!({ "chatbox": { "state": "sent", "at_ms": 5 } }));
+        // One held for the user to check went nowhere, so what was sent is another line.
+        let mut log = IoLog::default();
+        heard(&mut log, &[line(json!("held")), sent()]);
+        assert_eq!((mark(&log, 0), mark(&log, 1)), (Some(("入力欄へ".into(), Tone::Plain)), Some(("送信済み".into(), Tone::Plain))));
+        // So is a realtime line whose captions did not come.
+        let mut log = IoLog::default();
+        let mut realtime = sent();
+        realtime.1["origin"] = json!("final");
+        heard(&mut log, &[line(json!(null)), realtime]);
+        assert_eq!((mark(&log, 0), mark(&log, 1)), (None, Some(("送信済み".into(), Tone::Plain))));
+    }
+
+    #[test]
+    fn speech_that_started_does_not_wait_again() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut log = IoLog::default();
+        let speech = |speech: Value| trace("m-1", "chat", "やあ", json!({ "chatbox": { "state": "off", "at_ms": null }, "speech": speech }));
+        // The core reports the start of the speech from another thread than the end of the message.
+        heard(&mut log, &[speech(json!({ "state": "playing", "at_ms": 900 })), speech(json!({ "state": "queued", "at_ms": null }))]);
+        assert_eq!(mark(&log, 0), Some(("読み上げ".into(), Tone::Plain)));
+        heard(&mut log, &[speech(json!({ "state": "failed", "at_ms": null }))]);
+        assert_eq!(mark(&log, 0), Some(("読み上げ失敗".into(), Tone::Failed)), "what came of it since is told");
+    }
+
+    #[test]
+    fn notices_stand_among_the_lines_in_the_order_they_came() {
+        let mut log = IoLog::default();
+        let line = |seq: u64| Push {
+            seq,
+            endpoint: "/run/transcription_send_mic_message".into(),
+            status: 200,
+            result: json!({ "original": { "message": format!("line {seq}") } }),
+        };
+        let notice = |after: u64| {
+            (after, Notice { tone: NoticeTone::Warning, text: format!("after {after}"), key: "k".into(), sticky: false, replaces: None })
+        };
+        log.take_all(&[line(2), line(4)], &[notice(0), notice(1), notice(2), notice(5)]);
+        log.take_all(&[], &[notice(5)]);
+        log.take_all(&[line(6)], &[]);
+        let texts: Vec<_> = log.entries().iter().map(|entry| entry.text.as_str()).collect();
+        assert_eq!(texts, ["after 0", "after 1", "line 2", "after 2", "line 4", "after 5", "after 5", "line 6"]);
     }
 
     #[test]

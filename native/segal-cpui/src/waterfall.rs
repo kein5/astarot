@@ -122,10 +122,10 @@ impl Waterfall<'_> {
             });
         let under = pointer.filter(|_| chart.hovered()).and_then(|(_, y)| layout.lane(y - chart.rect().y));
         match under.and_then(|lane| self.lanes.get(lane)) {
+            // The keyboard is on the whole chart, wherever the pointer was left.
+            _ if chart.focus_ring() > 0. => ui.tooltip(&chart, details.join("\n")),
             Some(lane) if !lane.detail.is_empty() => ui.tooltip(&chart, lane.detail),
-            Some(_) => {}
-            None if chart.focused() => ui.tooltip(&chart, details.join("\n")),
-            None => {}
+            _ => {}
         }
         chart
     }
@@ -606,7 +606,8 @@ pub fn waterfall_strip(
 mod tests {
     use super::*;
     use cpui::accesskit::Node;
-    use cpui::{App, Context, Offscreen};
+    use cpui::{App, Context, Key, Offscreen};
+    use std::time::{Duration, Instant};
 
     const MS: &dyn Fn(u64) -> String = &|ms| format!("{ms} ms");
 
@@ -805,6 +806,32 @@ mod tests {
         stage.0.input.pointer = None;
         stage.frame();
         assert!(stage.pixels() == still, "nothing of it stays");
+    }
+
+    #[test]
+    fn the_tooltip_is_of_the_lane_under_the_pointer_and_with_the_keyboard_of_all_of_them() {
+        let mut stage = Stage::new(100, 800., lanes());
+        let every = stage.chart().description().unwrap().to_owned();
+        let start = Instant::now();
+        let shown = |stage: &mut Stage, seconds| {
+            stage.0.input.time = Some(start + Duration::from_secs(seconds));
+            stage.frame();
+            stage.0.input.time = Some(start + Duration::from_secs(seconds + 1));
+            stage.frame();
+            let nodes = stage.0.accessibility().nodes;
+            let tip = nodes.iter().find(|(_, node)| node.role() == Role::Tooltip).map(|(_, tip)| tip)?;
+            let words = nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, node)| node.value());
+            tip.value().or(words).map(str::to_owned)
+        };
+        assert_eq!(shown(&mut stage, 0), None);
+        stage.0.input.pointer = Some((500., 60.));
+        let lane = shown(&mut stage, 2).unwrap();
+        assert!(!lane.contains('\n') && every.lines().any(|line| line == lane), "{lane}");
+        // The pointer stays where it was.
+        stage.0.input.keys.push(Key::Tab);
+        stage.0.frame(&mut stage.1, &mut stage.2);
+        stage.0.input.keys.clear();
+        assert_eq!(shown(&mut stage, 4), Some(every));
     }
 
     #[test]

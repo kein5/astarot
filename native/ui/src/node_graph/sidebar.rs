@@ -271,14 +271,17 @@ impl NodeGraphViewState {
             });
     }
 
-    /// Reads what went in and out into the log, whether its page is open or not.
-    pub(crate) fn hear_log(&mut self, link: &crate::core_link::CoreLink) {
-        self.sidebar.log.log.poll(link);
+    /// Reads what went in and out into the log, whether its page is open or not, up to the core's
+    /// line `read`, and takes the notices that came until then, each with the line it came after.
+    pub(crate) fn hear(&mut self, link: &crate::core_link::CoreLink, read: u64, notices: Vec<(u64, crate::notices::Notice)>) {
+        self.sidebar.log.log.poll(link, read, &notices);
+        for (_, notice) in notices {
+            self.notify(notice);
+        }
     }
 
-    pub(crate) fn notify(&mut self, notice: crate::notices::Notice) {
+    fn notify(&mut self, notice: crate::notices::Notice) {
         let now = std::time::Instant::now();
-        self.sidebar.log.log.note(&notice, astarot_core::local_time::now());
         if notice.key == "/run/translation_compute_device_fallback" {
             self.sidebar.fallback_at = Some(now);
         }
