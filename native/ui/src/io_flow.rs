@@ -282,12 +282,6 @@ impl Trace {
         self.speech.as_ref().map(|output| output.state.as_str())
     }
 
-    /// Whether this was reported before `kept`, though it came later. The core reports a message at
-    /// its end and again when its speech starts, from two threads.
-    pub(crate) fn is_older_than(&self, kept: &Self) -> bool {
-        self.speech_state() == Some("queued") && kept.speech_state() == Some("playing")
-    }
-
     /// The stages measured, as consecutive parts from the origin: which, its start, its length.
     fn segments(&self) -> Vec<(Part, u64, u64)> {
         let mut at: u64 = 0;

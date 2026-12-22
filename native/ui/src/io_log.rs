@@ -527,9 +527,7 @@ impl IoLog {
     fn traced(&mut self, result: &Value, at: &LocalTime) {
         let Some(trace) = Trace::parse(result) else { return };
         if let Some(entry) = self.of_line(trace.id()) {
-            if !entry.trace.as_ref().is_some_and(|kept| trace.is_older_than(kept)) {
-                entry.trace = Some(trace);
-            }
+            entry.trace = Some(trace);
             return;
         }
         let kind = match trace.input() {
@@ -693,18 +691,6 @@ mod tests {
         realtime.1["origin"] = json!("final");
         heard(&mut log, &[line(json!(null)), realtime]);
         assert_eq!((mark(&log, 0), mark(&log, 1)), (None, Some(("送信済み".into(), Tone::Plain))));
-    }
-
-    #[test]
-    fn speech_that_started_does_not_wait_again() {
-        let _lang = astarot_i18n::testing::use_language("ja");
-        let mut log = IoLog::default();
-        let speech = |speech: Value| trace("m-1", "chat", "やあ", json!({ "chatbox": { "state": "off", "at_ms": null }, "speech": speech }));
-        // The core reports the start of the speech from another thread than the end of the message.
-        heard(&mut log, &[speech(json!({ "state": "playing", "at_ms": 900 })), speech(json!({ "state": "queued", "at_ms": null }))]);
-        assert_eq!(mark(&log, 0), Some(("読み上げ".into(), Tone::Plain)));
-        heard(&mut log, &[speech(json!({ "state": "failed", "at_ms": null }))]);
-        assert_eq!(mark(&log, 0), Some(("読み上げ失敗".into(), Tone::Failed)), "what came of it since is told");
     }
 
     #[test]

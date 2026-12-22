@@ -243,13 +243,15 @@ impl IoTrace {
 /// The recent traces of the user's own messages, so that speech starting later can add its time to
 /// its message.
 pub(crate) struct IoTraces {
-    emit: Arc<dyn Fn(Value) + Send + Sync>,
+    /// Held from reading a trace until it is sent, so that what was read later is sent later: the
+    /// message's thread and the speech's both send the same trace.
+    emit: Mutex<Arc<dyn Fn(Value) + Send + Sync>>,
     traces: Mutex<VecDeque<Arc<IoTrace>>>,
 }
 
 impl IoTraces {
     pub fn new(emit: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-        Self { emit, traces: Mutex::new(VecDeque::new()) }
+        Self { emit: Mutex::new(emit), traces: Mutex::new(VecDeque::new()) }
     }
 
     pub fn begin(&self, id: &str, source: &'static str, text: &str, origin: &'static str, origin_ns: i64) -> Arc<IoTrace> {
@@ -271,13 +273,9 @@ impl IoTraces {
     }
 
     pub fn publish(&self, trace: &IoTrace) {
-        let payload = {
-            let traces = self.traces.lock().unwrap();
-            trace.inner.lock().unwrap().published = true;
-            drop(traces);
-            trace.to_json()
-        };
-        (self.emit)(payload);
+        let emit = self.emit.lock().unwrap();
+        trace.inner.lock().unwrap().published = true;
+        emit(trace.to_json());
     }
 
     /// The first audio of a message's speech was written (or sent to the conversion). Told are when
@@ -295,11 +293,49 @@ impl IoTraces {
             detail.push(("conversion_ms", json!(conversion)));
         }
         trace.output("speech", "playing", Some(start.written_ns), &detail);
-        let published = trace.inner.lock().unwrap().published;
         drop(traces);
-        if published {
-            (self.emit)(trace.to_json());
+        let emit = self.emit.lock().unwrap();
+        if trace.inner.lock().unwrap().published {
+            emit(trace.to_json());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn the_start_of_speech_is_sent_after_the_end_of_its_message() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (sending, being_sent) = mpsc::channel();
+        let (spoke, spoken) = mpsc::channel();
+        let spoken = Mutex::new(spoken);
+        let kept = Arc::clone(&sent);
+        let traces = IoTraces::new(Arc::new(move |trace| {
+            let playing = trace["outputs"]["speech"]["state"] == "playing";
+            if playing {
+                spoke.send(()).unwrap();
+            } else {
+                sending.send(()).unwrap();
+                // Speech starts now. Where it could be sent first, this waits for that.
+                let _ = spoken.lock().unwrap().recv_timeout(Duration::from_millis(100));
+            }
+            kept.lock().unwrap().push(playing);
+        }));
+        let trace = traces.begin("a", "voice", "hello", "final", 0);
+        let start = SpeechStart { queued_ns: 1_000_000, synthesis_ns: 2_000_000, written_ns: 5_000_000, converted: false };
+        std::thread::scope(|scope| {
+            let traces = &traces;
+            scope.spawn(move || {
+                being_sent.recv().unwrap();
+                assert!(traces.speech_started("a", start, None));
+            });
+            traces.publish(&trace);
+        });
+        assert_eq!(*sent.lock().unwrap(), [false, true]);
     }
 }
