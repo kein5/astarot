@@ -293,12 +293,6 @@ impl AdvancedPage {
         &mut self.writes
     }
 
-    /// The WebSocket server and the OBS Browser Source, for a test.
-    #[doc(hidden)]
-    pub fn servers_mut(&mut self) -> &mut StreamServers {
-        &mut self.servers
-    }
-
     /// On a page other than this one: a start of the GPU check that waits for its answer, or a
     /// stop that waits to be sent or answered, is still taken care of. Nothing is asked when no
     /// check was started here. Returns how long until the next look, while one is due.

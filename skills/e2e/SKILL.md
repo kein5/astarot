@@ -17,7 +17,7 @@ The authoritative detailed steps are in each test's own documents. This skill do
 - The authoritative source for the real-app acceptance tests: [docs/internals/linux-build-pipeline.md](../../docs/internals/linux-build-pipeline.md), [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md), `python tools/native_acceptance.py --help`
 - The authoritative source for the SERGULATH real-machine suite: `README.md`, `docs/README.ja.md`, `docs/checks/e2e-suite.md` and `docs/checks/soak-and-upgrade.md` in the SERGULATH repository
 
-CI checks CPUI through the core in `native/app/tests/` and Windows installer updates in `tests/installer/`. The WebDriver steps below apply only to archived 0.8.x binaries. Set `ASTAROT_TEST_APP` to the executable.
+CI checks CPUI through the core in `native/app/tests/` and Windows installer updates in `tests/installer/`.
 
 ## 1. When to run (how this connects to the release steps)
 
@@ -80,7 +80,7 @@ build/dev/headless-venv/bin/python tools/native_acceptance.py --app target/debug
 
 Each command replaces the previous report in `build/native-acceptance/`. Use distinct `--output` directories to keep both. The runner starts a private Xvfb display for each group, so it needs no physical display guard. The `appimage` group checks FUSE and extraction. The `ui` group runs the binary or the image in extraction mode, changes the theme at 640 × 480, closes Settings and checks the saved choice on restart. It reads English labels from screenshots. Look under `ui/tmp/` for the last frame of each step.
 
-Use `--legacy-tauri` for the 0.8.x suite with tauri-driver. Quick Chat and the VRChat groups still require that suite.
+No group covers Quick Chat or VRChat. The groups that did ran the 0.8.x app and were removed when 0.8.x stopped being maintained.
 
 Write down the exit code and standard output, and keep the numbers passed, failed and skipped, and the reasons for skipping.
 

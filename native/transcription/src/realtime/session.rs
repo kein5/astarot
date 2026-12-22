@@ -138,7 +138,7 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 
 /// The failure a failed open is told by (#1300). Windows holds a microphone's open until its
 /// permission question is answered, and refuses the microphone when the question was left
-/// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
+/// unanswered or another of its questions is open (site/en/guide/troubleshooting.mdx): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
 /// has words for both. Any other failure stays `realtime_capture_failed`, with the capture's own
 /// code as its cause. The two are rows of this table and of the capture's (and the audio

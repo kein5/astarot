@@ -104,11 +104,6 @@
     "removed UI tree|src-tauri": 8,
     "removed UI tree|src-ui": 4
   },
-  "docs/internals/local-setup-linux.md": {
-    "missing path|tests/platform/test_native_backend.py": 2,
-    "missing path|tools/voice_cli.py": 2,
-    "missing path|tools/voice_route.py": 2
-  },
   "docs/internals/model-downloads.md": {
     "removed UI tree|src-ui": 8
   },

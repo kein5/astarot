@@ -980,6 +980,14 @@ PR #2220 removed the Tauri and React desktop UI, including the avatar window tha
 
 The desktop executable renders a local VRM in a child process with Bevy 0.20.0, bevy_vrm 0.5.0 and bevy_shader_mtoon 0.5.0 (MIT or Apache-2.0). It ships no model. The [license register](../../licenses/rust/supplements.json) records the upstream sources for crates whose packages omit the texts. For constgebra 0.1.4 we chose Apache-2.0 from the two licenses in its manifest. [NOTICE](../../NOTICE.md) includes the Zlib notice from the source of bevy_mikktspace 1.0.0.
 
+## Dependencies of the 0.8.x app tests removed (2026-12-22)
+
+Maintenance of 0.8.x ended, and the tests that drove its Tauri app were deleted. Three Python packages that only those tests used left `uv.lock` with them. They were development dependencies and never entered the packages, so the packages and NOTICE do not change.
+
+- The `voice-ui-test` group of `pyproject.toml`: `playwright` 1.65.3 (Apache-2.0) and its dependency `greenlet` 3.5.6 (MIT AND PSF-2.0).
+- `python-osc` 1.10.3 (Unlicense) in the `voice-test` group.
+- The list of packages that `doctor` in `tools/dev.py` checks no longer names `python-osc`.
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1960,3 +1968,11 @@ PR #2220でTauriとReactのデスクトップ画面を削除しました。three
 ## CPUI版のAIの姿（2026-12-15）
 
 デスクトップアプリは子プロセスで手元のVRMを描画します。Bevy 0.20.0、bevy_vrm 0.5.0、bevy_shader_mtoon 0.5.0を使います（MITまたはApache-2.0）。モデルは同梱しません。クレートにライセンス本文がない場合は[台帳](../../licenses/rust/supplements.json)に本文の入手先を記録しました。constgebra 0.1.4はマニフェストに記載された2つのライセンスからApache-2.0を選びました。bevy_mikktspace 1.0.0のソースにあるZlibの表示は[NOTICE](../../NOTICE.md)に収録しました。
+
+## 0.8.xのアプリの試験の依存を外した（2026-12-22）
+
+0.8.xの保守が終わり、Tauri版のアプリを操作する試験を消した。その試験だけが使っていたPythonのパッケージ3つも`uv.lock`から外れた。開発の試験の依存で、配布物には入っていないので、配布物とNOTICEは変わらない。
+
+- `pyproject.toml`の`voice-ui-test`のグループ：`playwright` 1.65.3（Apache-2.0）と、その依存の`greenlet` 3.5.6（MIT AND PSF-2.0）。
+- `voice-test`のグループの`python-osc` 1.10.3（Unlicense）。
+- `tools/dev.py`の`doctor`が確かめるパッケージの一覧からも、`python-osc`を外した。

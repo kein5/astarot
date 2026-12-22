@@ -41,10 +41,8 @@ To find what to read for a change, start from the table in [`AGENTS.md`](../AGEN
 | [`licensing.md`](internals/licensing.md) | The license register of bundled parts and models |
 | [`model-downloads.md`](internals/model-downloads.md) | The download screens, consent and the catalog |
 | [`linux-build-pipeline.md`](internals/linux-build-pipeline.md), [`appimage.md`](internals/appimage.md) | Linux packages and GUI tests on a real machine |
-| [`local-setup-linux.md`](internals/local-setup-linux.md), [`local-setup-windows.md`](internals/local-setup-windows.md), [`tts-quickstart-ja.md`](internals/tts-quickstart-ja.md) | Preparing and using the voice features |
 | [`platform-constraints.md`](internals/platform-constraints.md), [`platform-verification.md`](internals/platform-verification.md) | What each platform requires, and what was checked on it |
 | [`pipeline-latency-tracking.md`](internals/pipeline-latency-tracking.md) | Continuous measurement of the voice pipeline's latency |
-| [`troubleshooting.md`](internals/troubleshooting.md) | Troubleshooting the voice features |
 
 ## Documents in `design/`
 
@@ -123,10 +121,8 @@ Add it to the table of its folder here. A document without a row or a link from 
 | [`licensing.md`](internals/licensing.md) | 同梱物とモデルのライセンスの台帳 |
 | [`model-downloads.md`](internals/model-downloads.md) | 取得の画面、同意、カタログ |
 | [`linux-build-pipeline.md`](internals/linux-build-pipeline.md)、[`appimage.md`](internals/appimage.md) | Linuxの配布物と、実機でのGUIの試験 |
-| [`local-setup-linux.md`](internals/local-setup-linux.md)、[`local-setup-windows.md`](internals/local-setup-windows.md)、[`tts-quickstart-ja.md`](internals/tts-quickstart-ja.md) | 音声機能の準備と使い方 |
 | [`platform-constraints.md`](internals/platform-constraints.md)、[`platform-verification.md`](internals/platform-verification.md) | 対応環境ごとの制約と、確認の記録 |
 | [`pipeline-latency-tracking.md`](internals/pipeline-latency-tracking.md) | 音声パイプラインの遅延の継続計測 |
-| [`troubleshooting.md`](internals/troubleshooting.md) | 音声機能のトラブルシューティング |
 
 ## `design/` の文書
 

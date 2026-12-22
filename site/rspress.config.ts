@@ -87,6 +87,7 @@ const sidebarGroups = [
     ja: '困ったときと資料',
     pages: [
       { path: 'guide/troubleshooting', en: 'Troubleshooting', ja: '困ったとき' },
+      { path: 'guide/error-messages', en: 'Error messages and codes', ja: 'エラーの表示と対処' },
       { path: 'guide/requirements', en: 'System requirements', ja: '動作環境と必要スペック' },
       { path: 'guide/support', en: 'Platform support', ja: '対応環境と検証の範囲' },
       { path: 'guide/privacy', en: 'Privacy', ja: 'プライバシー' },
