@@ -8,7 +8,7 @@ The verification notes describe the state at the time of each piece of work from
 
 ## Native startup status
 
-From 0.5.0 the app's backend is the Rust core running inside the app, and the Python sidecar for development is gone ([core integration](core-integration.md)).
+From 0.5.0 the app's backend is the Rust core running inside the app, and the Python sidecar for development is gone ([the backend core](core.md)).
 The Python backend, its Python environment (`.venv_linux`, `mise run setup:app`), the CLI and the tests were removed in 0.6.0 (#285).
 
 ### Development environment
@@ -222,7 +222,7 @@ so VRChat's input fallback in that case still needs a check on real hardware.
 
 ## ネイティブ起動の作業状況
 
-0.5.0からアプリのバックエンドはアプリの中で動くRustの中核で、開発用のPython sidecarはなくなった（[中核の統合](core-integration.md)）。
+0.5.0からアプリのバックエンドはアプリの中で動くRustの中核で、開発用のPython sidecarはなくなった（[バックエンドの中核](core.md)）。
 PythonのバックエンドとそのPython環境（`.venv_linux`、`mise run setup:app`）、CLI、試験は0.6.0で消した（#285）。
 
 ### 開発環境

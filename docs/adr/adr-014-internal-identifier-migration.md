@@ -29,7 +29,7 @@ evidence:
 Status: Accepted (2026-11-19). The decision items follow the record of decisions in Issue #635 (2026-11-19). The implementation goes into 0.6.0 and is split into PRs as section 5 describes.
 Date: 2026-11-19
 Decision owners: the repository maintainers
-Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../internals/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../internals/core-integration.md), PR #629
+Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../internals/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../records/core-integration.md), PR #629
 
 > **Current decision** (as of 2026-12-09): The decision notes in sections 2.10 and 2.11 changed the parts of the body below. They give the dates, the pull requests and the reasons.
 >
@@ -49,7 +49,7 @@ Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-b
 
 ### 1.2 The configuration this ADR assumes (develop on 2026-11-19)
 
-- From 0.5.0 the backend is only the Rust core (`native/core`). `src-python/` is not in the release files, and it is deleted in 0.6.0 when the move to the core is finished (item 27 of [Core integration](../internals/core-integration.md)).
+- From 0.5.0 the backend is only the Rust core (`native/core`). `src-python/` is not in the release files, and it is deleted in 0.6.0 when the move to the core is finished (item 27 of [Core integration](../records/core-integration.md)).
 - `src-tauri/src/backend_host.rs` decides the storage locations.
   - On Windows it is the executable's folder: the install location for the installer version, and the extraction folder for the ZIP version. Settings, logs, downloaded models and `weights/` are all there.
   - The Linux packages (AppImage, deb, rpm, tar.gz) use `$XDG_CONFIG_HOME/vrct-vox` (settings, logs, `downloaded_models/`, `vc_runtimes/`) and `$XDG_DATA_HOME/vrct-vox` (`weights/`, `translation-models/`, `telemetry_state.json`). The folder name is written directly in the code, not built from the app ID.
@@ -320,7 +320,7 @@ VR is covered by the existing fake OpenVR. Anything that cannot be confirmed on 
 Status: 採用（2026-11-19）。判断の項目は Issue #635 の決定の記録（2026-11-19）のとおりである。実装は 0.6.0 で行い、5 のとおり PR に分ける。
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
-Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../internals/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../internals/core-integration.md)、PR #629
+Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../internals/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../records/core-integration.md)、PR #629
 
 > **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
@@ -340,7 +340,7 @@ Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimoda
 
 ### 1.2 前提にした構成（2026-11-19 の develop）
 
-- 0.5.0 からバックエンドは Rust の中核（`native/core`）だけである。`src-python/` は配布物に入らず、0.6.0 で中核への移行が終わったときに消す（[中核の統合](../internals/core-integration.md)の 27）。
+- 0.5.0 からバックエンドは Rust の中核（`native/core`）だけである。`src-python/` は配布物に入らず、0.6.0 で中核への移行が終わったときに消す（[中核の統合](../records/core-integration.md)の 27）。
 - 保存先は `src-tauri/src/backend_host.rs` で決まる。
   - Windows は実行ファイルのフォルダーである。インストーラー版はインストール先、ZIP 版は展開先になる。設定、ログ、ダウンロードしたモデル、`weights/` はすべてここにある。
   - Linux のパッケージ（AppImage、deb、rpm、tar.gz）は、`$XDG_CONFIG_HOME/vrct-vox`（設定、ログ、`downloaded_models/`、`vc_runtimes/`）と `$XDG_DATA_HOME/vrct-vox`（`weights/`、`translation-models/`、`telemetry_state.json`）である。フォルダー名はアプリ ID から作らず、コードに直に書いてある。

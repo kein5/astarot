@@ -51,4 +51,4 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
 ```
 
-SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、指す・押す・スクロールする、掴んで動かして保存する、ロック、拡大縮小の限度、角での大きさの変更と枠、操作バーとホバーの吹き出し、コントローラを見失ったとき、を確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/internals/core-integration.md` の「判断が要ること」の 8 にあります。
+SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、指す・押す・スクロールする、掴んで動かして保存する、ロック、拡大縮小の限度、角での大きさの変更と枠、操作バーとホバーの吹き出し、コントローラを見失ったとき、を確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/records/core-integration.md` の「判断が要ること」の 8 にあります。

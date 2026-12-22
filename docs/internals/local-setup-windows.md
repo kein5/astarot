@@ -2,7 +2,7 @@
 
 [日本語版](#windowsで音声機能を使う日本語版)
 
-On Windows you can use TTS, the bundled speech.cpp server, realtime captions and RVC. Seed-VC ran on the Python backend up to 0.4 and cannot be used in 0.5.0 (item 10 of the decisions needed in [core integration](core-integration.md)). Unlike on Linux, the app cannot create a virtual microphone. To get your voice to VRChat, use a virtual cable that you install separately.
+On Windows you can use TTS, the bundled speech.cpp server, realtime captions and RVC. Seed-VC ran on the Python backend up to 0.4 and cannot be used in 0.5.0 (item 10 of the decisions needed in [core integration](../records/core-integration.md)). Unlike on Linux, the app cannot create a virtual microphone. To get your voice to VRChat, use a virtual cable that you install separately.
 
 The record of the checks of these steps on real hardware is in the [Windows voice verification record](../records/windows-voice-report.md). A real microphone was checked only with a Surface's built-in microphone. The checks with the VRChat screen and with a real cable product are not finished yet.
 
@@ -131,7 +131,7 @@ These tests do not connect to real devices. Up to 0.5, PyAudioWPatch, which the 
 
 # Windowsで音声機能を使う（日本語版）
 
-Windowsでは、TTS、同梱のspeech.cppサーバー、リアルタイム字幕、RVCを使えます。Seed-VCは0.4までのPythonバックエンドで動いていたもので、0.5.0では使えません（[中核の統合](core-integration.md)の「判断が要ること」の10）。Linuxと違い、アプリは仮想マイクを作れません。VRChatへ声を届けるには、別途インストールした仮想ケーブルを使います。
+Windowsでは、TTS、同梱のspeech.cppサーバー、リアルタイム字幕、RVCを使えます。Seed-VCは0.4までのPythonバックエンドで動いていたもので、0.5.0では使えません（[中核の統合](../records/core-integration.md)の「判断が要ること」の10）。Linuxと違い、アプリは仮想マイクを作れません。VRChatへ声を届けるには、別途インストールした仮想ケーブルを使います。
 
 この手順の実機確認の記録は[Windows音声の検証記録](../records/windows-voice-report.md)にあります。実マイクはSurfaceの内蔵マイクでだけ確かめました。VRChatの画面、実物のケーブル製品での確認はまだ終わっていません。
 

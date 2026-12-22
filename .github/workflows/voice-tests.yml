@@ -67,7 +67,7 @@ jobs:
       # not given (decision 89) and, heard through the managed microphone, keeps speech audible
       # while it suppresses the direct voice; a conversion on the managed route captures its
       # microphone and plays into the managed VC input (decision 11;
-      # docs/internals/core-integration.md).
+      # docs/records/core-integration.md).
       # libclang: the crate binds libpipewire-0.3.
       - name: Voice gate helper and managed conversion devices on a private PipeWire graph
         if: runner.os == 'Linux'

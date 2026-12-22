@@ -84,8 +84,8 @@ In VRChat, choose **ASTAROT Managed Virtual Microphone** as the input.
 This can also be set with **Audio route** at the top of the Device page. On Linux, **Mic device** on the Device page lists PipeWire inputs.
 Until you choose another input on the RVC page, it follows changes made on the Device page. An input that is running is not switched.
 The microphone for realtime speech recognition is chosen in the speech recognition settings.
-Turning it off also cancels a start that is still waiting. If the original voice (input forwarding) is running, stop it first on its settings page. Seed-VC stopped being usable in 0.5.0 (item 10 in the list of decisions needed in [Core integration](core-integration.md)).
-From 0.6.0, the converted voice on Linux is also written to the managed route (item 11 in the list of decisions needed in [Core integration](core-integration.md)).
+Turning it off also cancels a start that is still waiting. If the original voice (input forwarding) is running, stop it first on its settings page. Seed-VC stopped being usable in 0.5.0 (item 10 in the list of decisions needed in [Core integration](../records/core-integration.md)).
+From 0.6.0, the converted voice on Linux is also written to the managed route (item 11 in the list of decisions needed in [Core integration](../records/core-integration.md)).
 The input chosen on the RVC page is kept when you move between pages. After a restart, the microphone from the Device page is the initial value again, so if you use a different input, choose it again.
 Check the input selection after a device reconnects, too.
 
@@ -220,8 +220,8 @@ VRChatの入力には **ASTAROT Managed Virtual Microphone** を選ぶ。
 デバイスページ先頭の **音声経路** でも設定できる。Linuxではデバイスページの **マイク（デバイス）** にPipeWireの入力が並ぶ。
 RVCページで別の入力を選ぶまでは、デバイスページでの変更に追従する。動作中の入力は切り替えない。
 リアルタイム音声認識のマイクは音声認識の設定で選ぶ。
-開始待ちもOFFで取り消せる。原音（入力の転送）が動作中なら、その設定ページで先に停止する。Seed-VCは0.5.0で使えなくなった（[中核の統合](core-integration.md)の「判断が要ること」の10）。
-0.6.0からは、Linuxで変換した声も管理対象の経路へ書く（[中核の統合](core-integration.md)の「判断が要ること」の11）。
+開始待ちもOFFで取り消せる。原音（入力の転送）が動作中なら、その設定ページで先に停止する。Seed-VCは0.5.0で使えなくなった（[中核の統合](../records/core-integration.md)の「判断が要ること」の10）。
+0.6.0からは、Linuxで変換した声も管理対象の経路へ書く（[中核の統合](../records/core-integration.md)の「判断が要ること」の11）。
 RVCページで選んだ入力はページ移動では保持する。再起動後はデバイスページのマイクが初期値になるため、別の入力を使う場合は選び直す。
 デバイスの再接続後も入力の選択を確認する。
 

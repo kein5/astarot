@@ -177,7 +177,7 @@ fn log_cause(code: Code, cause: &DiagnosticCause) {
 pub struct Options {
     pub base_url: String,
     /// The recognition model, as the server listed it when the start was checked. The session
-    /// does not ask for the list again (decision 81 in `docs/internals/core-integration.md`):
+    /// does not ask for the list again (decision 81 in `docs/records/core-integration.md`):
     /// a model the server no longer has is refused when the session connects.
     pub model: speechcpp::Model,
     /// A code, or "auto".
@@ -200,7 +200,7 @@ pub struct Options {
 }
 
 /// How long a session waits for the server. The app keeps [`Limits::default`], Python's values;
-/// tests shorten them (decision 81 in `docs/internals/core-integration.md`).
+/// tests shorten them (decision 81 in `docs/records/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
