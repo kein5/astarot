@@ -1,20 +1,24 @@
 # Inputs and outputs
 
+> **Beta** This page starts with workflows, which are new in the 0.10.0 beta. For 0.9.0 and 0.8.0, see [Earlier versions](#earlier-versions).
+>
+> The screens described here come in a version after 0.10.0-beta.2. In 0.10.0-beta.2, the control panel calls workflows "plans", and you can also change them there with **Duplicate plan** and **Save plan**. Save before you quit, because quitting drops unsaved edits in the graph without asking.
+
 Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save these choices as a workflow.
 
-## Make a workflow in the route graph
+## Make a workflow in the route graph (beta)
 
 On the control panel, open **Inputs and outputs** and press **Open route graph**. Press **Duplicate** to copy the open workflow, or **New workflow** to start from a template. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. **Save workflow** leaves the current conversation running.
 
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 
-## Apply a workflow in the control panel
+## Apply a workflow in the control panel (beta)
 
 Open **Inputs and outputs** and choose the workflow. Check the destinations and the memory estimates. To change it, press **Open in graph**. If the graph holds unsaved edits, ASTAROT asks about them first. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
 
 You can also press **Stop all** above the log in VR.
 
-## Save text, subtitles or speech
+## Save text, subtitles or speech (beta)
 
 In the graph, select an input card in your copy and turn on the formats under **File outputs**. TXT saves the original text. SRT saves the original subtitles or the first translation. WAV saves speech before voice conversion. WAV for typed messages excludes Talk AI proxy replies. Turn on text to speech for WAV.
 
@@ -36,13 +40,13 @@ If someone renames the private subfolder, the search misses its files. Even if t
 
 The search lists up to 64 files in total. On Linux, it checks the private subfolder first. If it finds 64 files there, it skips the selected folder without a warning. To check both locations yourself, show hidden files in your file manager. Look for names starting with `astarot-` and ending in `.part` in both `.astarot-parts-<UID>` and the selected folder itself. On Windows, check the selected folder directly.
 
-## Share a workflow
+## Share a workflow (beta)
 
 Enter the full path to a new .json file. Choose **Preview shared settings**, review the contents and press **Check destination folder**. Check the resolved path before you press **Save as a new JSON file**. The file leaves out the workflow name, device names, folder, keys and conversations. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
 
 To receive a workflow, enter the path to the shared file and choose **Import as a stopped copy**. Check the devices and models on this computer before applying the copy. Importing starts nothing.
 
-## Earlier versions
+## Earlier versions (0.9.0 and 0.8.0) {#earlier-versions}
 
 > **0.9.0** Open Inputs and outputs on the control panel in the system tray. The animated diagram, desktop route overlay and VR routes window are unavailable.
 
@@ -52,11 +56,11 @@ See, as a graph, where your voice and your chat go with the current settings. Fo
 
 It only shows things. It changes no setting and no audio route.
 
-## What you need
+## What you need (0.8.0)
 
 Open ASTAROT. To see a measured route, send a chat message or use microphone input.
 
-## Steps
+## Steps (0.8.0)
 
 ### See it on the main screen
 
@@ -128,10 +132,10 @@ The times are used only inside the app. They are not written to a file or sent a
 - Microphone speech, the voice changer and the view in VR have not been checked on real hardware yet. The VR window was checked on a test page of the same size.
 :::
 
-## Check that it works
+## Check that it works (0.8.0)
 
 Send a message, then check the highlighted route and the latest timings under the graph.
 
-## Troubleshooting
+## Troubleshooting (0.8.0)
 
 If an output has no line into it, check the reason shown under the graph.
