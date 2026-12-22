@@ -2,17 +2,14 @@
 
 [日本語版](#未決事項日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 Mismatches and undecided points found while studying the implementation to write the specification. This is a record as of 2026-11-02. A row is removed once it is fixed. An item that was decided not to be fixed stays, with the reason.
 
 | ID | Description | Basis | Status |
 |---|---|---|---|
 | OI-03 | Text sent to VRChat has no length limit and is not split. The VRChat chatbox shows up to 144 characters | `native/adapters/src/osc/`, `src-ui/logics/common/chatboxLength.ts` | Decided not to truncate or split (2026-11-03). When the input goes over 144 characters, a warning appears next to the input field on the main screen and in Quick Chat. The length of text sent with a translation attached is not counted |
-| OI-06 | No screen reads `IsVrctAvailable`, which is updated on `/run/enable_ai_models`. It used to show a notice, but missing models are now shown on the screen while the conversation is empty (2026-11-13, `src-ui/logics/main/useSetupNeeds.ts`), so today the value is only stored | `src-ui/logics/common/useIsVrctAvailable.ts` | Open. Whether to remove it along with its endpoint is not decided |
-| OI-07 | The frozen browser snapshot has 65 UI-only routes. Most are generated mechanically from the definitions in `ui_config_setter.ts` and are not used | The section "Routes only in the UI" of the [IPC endpoint list](reference/ipc-endpoints.md) | Whether to clean them up is open |
 | OI-09 | `config.json` has no version number, so there is no clue for a migration when the meaning of a key changes. Only the local speech recognition migration records the stages it has done in `LOCAL_ASR_MIGRATION` ([Local speech recognition migration](data-and-persistence.md#local-speech-recognition-migration)) | [Data formats and storage](data-and-persistence.md#the-configjson-file) | Open |
-| OI-21 | The chat reading settings are in different places on the desktop and in VR. The desktop moved them to their own "Chat reading (OCR)" page (2026-11-13). The VR settings keep them inside the "VRChat" page. The layout that OI-11 once aligned has split again | `src-ui/views/app/config_page/setting_section/setting_box/SettingBox.tsx`, `src-ui/views/vr/VrSettingsWindow.tsx` | Open. The VR settings have only four items, so they are left as they are |
 | OI-10 | Of the 115 error codes, 10 have no dedicated handling in the archived browser UI. All are speech recognition failures (`AUDIO_*`, `ASR_ERROR`, `TRANSCRIPTION_API_*` and others). They appear in the conversation log as `/run/transcription_recognition_error`, so they do not turn into generic notices. The conversation log translates them with the `backend_errors` strings (2026-11-08). `AUDIO_TRACKER_STOP_TIMEOUT` is for telemetry and does not reach the screen | [Error code list](reference/error-codes.md) | Checked. When adding a new code, do the same check, and add `en.yml` and `ja.yml` strings for codes that appear in the conversation log |
 | OI-22 | Because the local Whisper was removed (#288), the 31 languages that have no model in speech.cpp can no longer be recognized locally on the PC. The languages that local (speech.cpp) recognition supports are set by the languages of the recognition model applied. Cloud engines can still be chosen as before (Google without a key was removed) | `RETIRED_WHISPER_ENGINE` in `native/core/src/config/persistence.rs`, [Choosing a speech recognition engine](data-and-persistence.md#speech-recognition-engine-selection) | Decided to remove (the maintainer's decision, #288). The recognition threshold screen, `no_repeat_ngram_size`, and the choice of compute device and compute type for speech recognition were removed at the same time |
 | OI-23 | On the realtime path (speech recognition, the message pipeline and Talk AI's audio), 13 statements in the spec and 6 comments in the code disagree with the code, and 21 orderings in the code are risky but were not reproduced (2026-12-09) | [Statements that disagreed with the code](../records/realtime-path-risks-2026-12-11.md#statements-that-disagreed-with-the-code), [Risky orderings](../records/realtime-path-risks-2026-12-11.md#risky-orderings) | Open. Whether to fix the document or the code is decided for each row. Since 2026-12-11 the rows are in a dated record, and the open statements are tracked in one Issue |
@@ -47,23 +44,21 @@ Problems found while writing the specification and fixed in the same period.
 - Only the VR settings still had the "Chat reading" and "Other" tabs (OI-11). They now have the same page layout as the desktop, and the existing items moved to VRChat, Appearance and Device.
 - When waiting for the WebSocket server to start timed out, the server could still start listening later or overlap with the cleanup of the next start (OI-20). The start is now cancelled after 6 seconds, and the next start begins only after the resources of the previous one are closed.
 - "Always on top" was not saved and went back to its old state after a restart (OI-05). `ENABLE_FOREGROUND` is now saved in `config.json`, and at startup the window is put on top according to the saved value.
+- Three items had no subject left once the 0.8.x UI was removed, and were closed on 2026-12-23: a value that no screen read (OI-06), the UI-only routes generated for the browser version (OI-07), and the chat reading settings that stood in different places on the desktop and in VR (OI-21).
 - IPC requests carried no identifier and responses were matched only by endpoint name (OI-08). Optional `request_id` matching was added to requests and responses in #1327 ([IPC protocol](ipc-protocol.md#message-format)).
 
 ---
 
 # 未決事項（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 仕様書を作るために実装を調べて見つかった、食い違いや決まっていないこと。2026-11-02時点の記録で、直したら行を消す。直さないと決めたものは、理由を書いて残す。
 
 | ID | 内容 | 根拠 | 状態 |
 |---|---|---|---|
 | OI-03 | VRChatへ送る文に長さの上限や分割の処理がない。VRChatのチャットボックスに表示されるのは144文字まで | `native/adapters/src/osc/`、`src-ui/logics/common/chatboxLength.ts` | 切り詰めと分割はしないと決めた（2026-11-03）。入力が144文字を超えたら、メイン画面の入力欄とQuick Chatの入力欄のそばに警告を出す。翻訳を付けて送る文の長さは数えていない |
-| OI-06 | `/run/enable_ai_models`を受けて更新する`IsVrctAvailable`を読む画面がない。以前はお知らせを出していたが、足りないモデルを会話が空の画面に出すようにしたので（2026-11-13、`src-ui/logics/main/useSetupNeeds.ts`）、いまは値を保存するだけである | `src-ui/logics/common/useIsVrctAvailable.ts` | 未決。エンドポイントごと外すか決めていない |
-| OI-07 | 旧ブラウザー版の記録にはUIだけにあるルートが65件ある。多くは`ui_config_setter.ts`の定義が機械的に作るもので、使われない | [IPCエンドポイント一覧](reference/ipc-endpoints.md)の「UIだけにあるルート」 | 整理するか未決 |
 | OI-09 | `config.json`に版番号がない。キーの意味を変えるときに移行の手がかりがない。ローカル音声認識の移行だけは、`LOCAL_ASR_MIGRATION`に済ませた段階を記録している（[ローカル音声認識の移行](data-and-persistence.md#ローカル音声認識の移行)） | [データ形式と保存](data-and-persistence.md#configjson) | 未決 |
-| OI-21 | チャット読み取りの設定の場所が、デスクトップとVRで違う。デスクトップは「チャット読み取り（OCR）」のページに分けた（2026-11-13）。VRの設定は「VRChat」のページの中に置いたままである。OI-11で一度そろえた構成が、また分かれた | `src-ui/views/app/config_page/setting_section/setting_box/SettingBox.tsx`、`src-ui/views/vr/VrSettingsWindow.tsx` | 未決。VRの設定は項目が4つだけなので、そのままにしている |
 | OI-10 | エラーコード115件のうち10件は、旧ブラウザー版のUIに個別の処理がない。いずれも音声認識の失敗（`AUDIO_*`、`ASR_ERROR`、`TRANSCRIPTION_API_*`など）で、`/run/transcription_recognition_error`として会話ログに出るため汎用の通知にはならない。会話ログでは`backend_errors`の文言で翻訳する（2026-11-08）。`AUDIO_TRACKER_STOP_TIMEOUT`はテレメトリー用で画面には届かない | [エラーコード一覧](reference/error-codes.md) | 確認済み。新しいコードを足すときは同じ確認をし、会話ログに出るコードには`en.yml`と`ja.yml`の文言を足す |
 | OI-22 | ローカルの Whisper を削除したため（#288）、speech.cpp にモデルのない31言語は、この PC の中では認識できなくなった。ローカル（speech.cpp）で認識できる言語は、適用した認識モデルが持つ言語で決まる。クラウドのエンジンでは、これまでどおり選べる（キーなしの Google は外した） | `native/core/src/config/persistence.rs`の`RETIRED_WHISPER_ENGINE`、[音声認識エンジンの選択](data-and-persistence.md#音声認識エンジンの選択) | 削除すると決めた（保守担当者の判断、#288）。認識の閾値の画面、`no_repeat_ngram_size`、音声認識の計算デバイスと計算型の選択も同時に外した |
 | OI-23 | リアルタイム経路（音声認識、メッセージの処理、おしゃべりAIの音声）で、仕様の13の記述とコードの6つのコメントがコードと食い違い、コードの21の順序が危うい（再現はしていない。2026-12-09） | [コードと食い違っていた記述](../records/realtime-path-risks-2026-12-11.md#コードと食い違っていた記述)、[危うい順序](../records/realtime-path-risks-2026-12-11.md#危うい順序) | 未決。文書とコードのどちらを直すかは、行ごとに決める。2026-12-11から、行は日付つきの記録にあり、判断が出ていない記述は1つのIssueで追う |
@@ -98,4 +93,5 @@ Problems found while writing the specification and fixed in the same period.
 - VRの設定だけ「チャット読み取り」と「その他」のタブが残っていた（OI-11）。デスクトップと同じページ構成にそろえ、既存の項目をVRChat、デザイン、デバイスへ移した。
 - WebSocketサーバーの起動待ちが時間切れになっても、遅れて待ち受けを始めたり次の起動の後片付けと重なったりしていた（OI-20）。6秒で起動を取り消し、起動ごとの資源を閉じてから次を始めるようにした。
 - 「最前面固定」が保存されず、再起動すると戻っていた（OI-05）。`ENABLE_FOREGROUND`を`config.json`に保存し、起動時に保存した値でウィンドウを最前面にする。
+- 0.8.xのUIをなくして対象が残っていない3件を、2026-12-23に閉じた。どの画面も読まない値（OI-06）、ブラウザー版のために作っていたUIだけのルート（OI-07）、デスクトップとVRで場所が違うチャット読み取りの設定（OI-21）である。
 - IPCの要求に識別子がなく、応答をエンドポイント名だけで対応づけていた（OI-08）。#1327で要求と応答に任意の`request_id`による対応づけを追加した（[IPCプロトコル](ipc-protocol.md#メッセージの形)）。

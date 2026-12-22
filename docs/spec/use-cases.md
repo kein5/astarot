@@ -2,7 +2,7 @@
 
 [日本語版](#ユースケース日本語版)
 
-> **Archived sections.** The descriptions of Python, React, Tauri and the former browser UI below, including their file paths, tests and pending issues, are historical. The OBS browser source in UC-15 remains available in 0.9.0. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes). The steps name the 0.8.x screens. From 0.10.0 the main window is the route graph ([Workflows](workflows.md)), and the feature switches are in the control panel.
 
 What the user does with ASTAROT. For each use case, this file gives the trigger, the main flow, what happens when things go wrong, and the related screens, endpoints and sequences. Unless stated otherwise, the actor is the user (a person who speaks Japanese in VRChat).
 
@@ -33,6 +33,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-23 | Talk with an AI by voice and screen (Talk AI) | — |
 | UC-24 | See how much of the PC the app uses | — |
 | UC-25 | See what turning a feature on would add | — |
+| UC-26 | Decide where each input goes with a workflow | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -75,7 +76,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 - Trigger: The user turns on "Chat reading (OCR)".
 - Main flow: The app captures the VRChat window at a fixed interval, reads the text in the speech bubbles, translates only new text and shows it in the log. Nothing is sent to VRChat.
 - Source and region: The app switches automatically between the desktop window and the left-eye side of the SteamVR headset view. The headset view is read with D3D11 on Windows and with OpenGL on Linux (`GetMirrorTextureGL`; checked only with a fake SteamVR). The regions are saved separately, and each frame uses the region of the source it was captured from. A region set for the window is not reused for the VR view. The VR side defaults to the whole view. When the app falls back from VR to the window, the same frame goes back to the window-side region. On Linux, the window is looked up by name among X11/XWayland windows. While the user is sharing a window, the shared window is read instead of a window found by name ("Window sharing" below). Both use the window-side region.
-- Window sharing (Linux, Wayland): Native Wayland windows (VRChat inside gamescope, Wine's Wayland driver and so on) cannot be found by name. In a Wayland session, "Capture target" on the settings page offers "Share a window (Wayland)". When the user presses "Share a window…", Tauri asks the XDG ScreenCast portal, and the user chooses a window in the desktop's selection dialog. The app does not ask at startup, when the settings page opens, or when capture fails while running. The token for restoring the choice (`OCR_PORTAL_RESTORE_TOKEN`) is saved, but a saved token alone starts nothing. The next time "Share a window…" is pressed, if the token is still valid, the same window is shared without the selection dialog. "Choose another window…" during sharing sends no token and shows the selection dialog. Cancelling that selection ends the existing share, but the saved token remains.
+- Window sharing (Linux, Wayland; 0.8.x only, as are the next two items; see [the known limitation](external-interfaces.md#window-sharing-linux)): Native Wayland windows (VRChat inside gamescope, Wine's Wayland driver and so on) cannot be found by name. In a Wayland session, "Capture target" on the settings page offers "Share a window (Wayland)". When the user presses "Share a window…", Tauri asks the XDG ScreenCast portal, and the user chooses a window in the desktop's selection dialog. The app does not ask at startup, when the settings page opens, or when capture fails while running. The token for restoring the choice (`OCR_PORTAL_RESTORE_TOKEN`) is saved, but a saved token alone starts nothing. The next time "Share a window…" is pressed, if the token is still valid, the same window is shared without the selection dialog. "Choose another window…" during sharing sends no token and shows the selection dialog. Cancelling that selection ends the existing share, but the saved token remains.
 - Retrying the share when turned on (decided by the maintainer on 2026-11-12): When the user turns chat reading on and no readable window is found by name (`OCR_DISABLED_WINDOW_NOT_FOUND`, `OCR_DISABLED_CAPTURE_UNAVAILABLE`), and a saved token exists and nothing is being shared or requested at the moment, the app retries the share with that token and, on success, turns chat reading on again. The retry happens only once per action. If a window can be found by name, the app reads that window without retrying the share. If the desktop shows the selection dialog instead of restoring the share, the app waits only 15 seconds, then withdraws the request. During the retry, the switch keeps its waiting display and does not go back to off in between. If the retry fails, the switch goes back to off and the same notice as before is shown. When chat reading is turned on from the VR screen, the main window does the same.
 - End of sharing: Pressing "Stop sharing", turning chat reading off or quitting the app ends sharing and also stops the capture helper. If starting failed and chat reading did not turn on, sharing is not ended. When the shared window closes, sharing is stopped on the desktop side, or the helper or the portal stops, a notice appears on the main screen. If sharing ends while chat reading is on and no window can be found by name, the run state becomes a capture failure (`OCR_DISABLED_CAPTURE_UNAVAILABLE`), and the status field asks the user to share again. The switch stays on, and after the user shares again, the next retry goes back to reading. If a window can be found by name, the app reads that window.
 - Region controls: The settings page shows the source being read, waiting for an image or stopped, and on Windows both regions can be edited with separate sliders. On Linux the VR-side controls are not shown. Editing a region does not choose a capture source or start reading. Older settings are carried over as the window side ([Storage format and migration](data-and-persistence.md#chat-reading-regions)). When the detector is used, the whole bubble whose center is inside the region is read, so there is no guarantee that pixels are cut exactly at the region's border.
@@ -194,6 +195,8 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 ## UC-16 See where input goes and how long it takes
 
+> **0.8.x screens.** The current version shows where output goes on the graph and in the bottom bar ([Workflows](workflows.md#what-the-graph-shows-while-it-runs)). The core's records below (`/get/data/io_flow`, `/run/io_trace`, `/get/data/gpu_memory`) still apply.
+
 - Trigger: The user presses "Inputs and outputs" at the top of the main screen. To show it on the desktop, the user turns on "Show inputs and outputs on the desktop" in the VR settings. In VR, the user presses "More windows" on the launcher, then "Inputs and outputs" (#1314).
 - Main flow: A diagram appears with your voice and chat on the left, the processing in between (speech recognition, translation, text to speech, voice conversion) in the middle, and the destinations (chatbox, voice reaching VRChat, desktop captions, the large VR log, clipboard, WebSocket) on the right, connected by lines. Text to speech and voice conversion are boxes that the 2 inputs share. Unused destinations are dotted boxes with no lines, and the reasons are summarized for each input below the diagram. The lines the latest message went through light up, and a new message sends a light along them once (not with the setting that reduces motion). Even with the microphone off, the diagram shows where its input would go once it is turned on. For each of your messages, it shows in ms the time of each stage (speech recognition, waiting, translation, handing to the outputs), the point when sending to the chatbox finished, the point when text to speech played its first sound, and how much of that time speech synthesis took. The panel on the main screen also shows GPU memory (VRAM) usage. It only displays information, and does not change settings, audio routes or sending.
 - Destinations: While the display is shown (the panel, the desktop display or the VR UI is on), the UI reads `/get/data/io_flow` every second. The backend builds 2 lanes from the settings, the TTS on/off and mute state, and the voice conversion state (`native/core/src/controller/voice/flow.rs`). The round-trip time of voice conversion is returned from the conversion state (`round_trip_ms`, the median of recent values).
@@ -274,6 +277,8 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-24 See how much of the PC the app uses
 
+> **0.8.x screens.** The current version shows the use on Resources ([Workflows](workflows.md#the-main-window)). What the core measures still applies.
+
 - Trigger: While the engine runs, the figures are at the foot of the main window's rail, above the settings button; pressing them opens the breakdown beside the rail (#1924). In VR, the user presses "More windows" on the launcher, then "PC usage".
 - Main flow: The readout shows the GPU memory (VRAM), the main memory (RAM) and the processor (CPU) that ASTAROT uses now, with a stripe in the level's color: lilac within the limits, amber once ASTAROT passes the limit that leaves room for VRChat ("Using VRChat's share"), red once a memory is nearly full, whoever fills it ("Memory nearly full"). The last two are said in words as well. The breakdown shows each memory as a bar as wide as its size, filled with ASTAROT's parts (speech recognition and text to speech, the voice changer, the app itself) and the other apps, with the mark of the limit; under it, each figure, the whole PC's use and the limit with what it leaves for VRChat. Then the CPU share by part. The limit is safe mode's (`RESOURCE_BUDGET_DEDUCTION_GIB`), shown whether safe mode is on or not. The readout only displays: it changes no setting and holds no switch (safe mode does that, #1971).
 - When it goes wrong: Before the first reading it says that it is measuring, and where the app's processes cannot be read it says so, without numbers. Without a separate GPU, only the main memory and the CPU are shown.
@@ -281,16 +286,25 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-25 See what turning a feature on would add
 
+> **0.8.x screens.** The current version shows the forecast on Resources and in the control panel ([Workflows](workflows.md#the-main-window)). What the core counts still applies.
+
 - Trigger: In the main window, the user points at a main switch that is off, or moves to it with the keyboard (#1925). A switch that safe mode holds off shows the same in its dialog when it is pressed (#1971).
 - Main flow: The switch's tooltip shows "If you turn it on" with one bar for the GPU memory (VRAM) and one for the main memory (RAM): what is in use now, in grey (what the features on use, with what a process of in-app VOICEVOX's worker that a stop left running holds, #2136, so it can show some use with every switch off), with what this feature adds stacked on it, striped in lilac, amber past the limit that leaves room for VRChat and red past the whole memory, with a mark at the limit and one at the whole memory. Under each bar: what is in use now, what this feature adds, the total, the limit with what it leaves for VRChat, and the whole memory; past the limit or the whole memory, that in words as well. Then the CPU load as light, medium or heavy, and, when the feature would run beside chat reading, that the CPU load can be more than the two added up (up to 85% more when measured). The figures are safe mode's: each model's measured steady maximum, and the limit `RESOURCE_BUDGET_DEDUCTION_GIB` below each memory's size, whether safe mode is on or not. The forecast only displays: it changes no setting and turns nothing on.
 - When it goes wrong: Before the memories' sizes are read, and while the engine is gone, the switch shows no forecast. A model that is not measured yet is not counted: the legend says "What this feature adds is not measured yet", or a note says that it may add more. Without a separate GPU, only the main memory has a bar. A switch held off for a missing setup says what is missing instead. A switch that says something of itself under its name, such as its server starting or its captions stopped on an error, shows that without the forecast.
 - Related: `/get/data/resource_forecast`, `RESOURCE_BUDGET_DEDUCTION_GIB`, UC-24, [Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities), `native/core/src/controller/resource_budget.rs`, `native/core/src/controller/resource_forecast.rs`, `src-ui/logics/resources/resourceForecast.ts`, `src-ui/views/app/resource_usage/ForecastBars.tsx`.
 
+## UC-26 Decide where each input goes with a workflow
+
+- Trigger: In the main window (from 0.10.0), the user presses "+" in the list of workflows and picks a template, or duplicates the default workflow.
+- Main flow: The user connects nodes, turns on the ones to use, saves the workflow and applies it. The chatbox and Talk AI ask for confirmation the first time they are turned on. Then the user starts recognition or another feature, and the results go only where the applied workflow leads them. "Stop all" stops everything at once.
+- When it goes wrong: A wire that the rules do not allow is refused with the reason. If the stop before a switch cannot be confirmed, or the workflow changed in the meantime, nothing is applied.
+- Related: [Workflows](workflows.md) for each operation, CT-26 and CT-35 in [Contracts](contracts.md), `native/ui/src/node_graph.rs`, `native/core/src/controller/messages/plan/`.
+
 ---
 
 # ユースケース（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、旧ブラウザー版の画面の説明と関連するパス、試験、課題は当時の記録です。UC-15のOBSブラウザーソースは0.9.0でも使えます。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。手順にある画面の名前は0.8.xのものである。0.10.0からのメインウィンドウは経路グラフで（[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)）、機能のスイッチは操作パネルにある。
 
 利用者がASTAROTで何をするか。1件ごとに、きっかけ、主な流れ、うまくいかないとき、関係する画面・エンドポイント・シーケンスを書く。主体は特に書かない限り利用者（VRChatで日本語を話す人）である。
 
@@ -321,6 +335,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 | UC-23 | AIと声と画面で話す（おしゃべりAI） | — |
 | UC-24 | アプリがPCをどれだけ使っているかを見る | — |
 | UC-25 | 機能をオンにしたときに増える量を見る | — |
+| UC-26 | ワークフローで入力ごとの行き先を決める | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -363,7 +378,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 - きっかけ: 「チャット読み取り（OCR）」をオンにする。
 - 主な流れ: VRChatのウィンドウを一定の間隔で取り込み、吹き出しの文字を読み、新しい文だけを訳してログに出す。VRChatには送らない。
 - 読み取り元と範囲: デスクトップのウィンドウとSteamVRのヘッドセット映像の左目側を自動で切り替える。ヘッドセット映像は、WindowsではD3D11、LinuxではOpenGL（`GetMirrorTextureGL`。偽のSteamVRでだけ確認）で読む。範囲はそれぞれ別に保存し、そのフレームを取り込んだ元の範囲を使う。ウィンドウで指定した範囲をVR映像には流用しない。VR側の初期値は映像全体。VRからウィンドウへのフォールバックでも、同じフレームからウィンドウ側の範囲に戻す。Linuxのウィンドウは、X11/XWaylandのものを名前で探す。利用者がウィンドウを共有している間は、名前で探す代わりに共有されたウィンドウを読む（下の「ウィンドウの共有」）。どちらもウィンドウ側の範囲を使う。
-- ウィンドウの共有（Linux、Wayland）: ネイティブのWaylandのウィンドウ（gamescopeの中のVRChat、WineのWaylandドライバーなど）は名前では探せない。Waylandのセッションでは、設定ページの「キャプチャ対象」に「ウィンドウを共有する（Wayland）」を出す。利用者が「ウィンドウを共有…」を押すと、TauriがXDG ScreenCast portalへ頼み、デスクトップの選択画面で利用者がウィンドウを選ぶ。起動時、設定ページを開いたとき、動作中の取り込みの失敗時には頼まない。選んだ結果を戻すためのトークン（`OCR_PORTAL_RESTORE_TOKEN`）は保存するが、保存してあるだけでは何も始めない。次に「ウィンドウを共有…」を押したとき、トークンが有効なら選択画面なしで同じウィンドウを共有する。共有中の「別のウィンドウを選ぶ…」はトークンを送らず、選択画面を出す。この選択を取り消すと、それまでの共有は終わるが、保存したトークンは残る。
+- ウィンドウの共有（Linux、Wayland。この項目と次の2項目は0.8.xの記述。[既知の制限](external-interfaces.md#ウィンドウの共有linux)を参照）: ネイティブのWaylandのウィンドウ（gamescopeの中のVRChat、WineのWaylandドライバーなど）は名前では探せない。Waylandのセッションでは、設定ページの「キャプチャ対象」に「ウィンドウを共有する（Wayland）」を出す。利用者が「ウィンドウを共有…」を押すと、TauriがXDG ScreenCast portalへ頼み、デスクトップの選択画面で利用者がウィンドウを選ぶ。起動時、設定ページを開いたとき、動作中の取り込みの失敗時には頼まない。選んだ結果を戻すためのトークン（`OCR_PORTAL_RESTORE_TOKEN`）は保存するが、保存してあるだけでは何も始めない。次に「ウィンドウを共有…」を押したとき、トークンが有効なら選択画面なしで同じウィンドウを共有する。共有中の「別のウィンドウを選ぶ…」はトークンを送らず、選択画面を出す。この選択を取り消すと、それまでの共有は終わるが、保存したトークンは残る。
 - オンにしたときの共有のやり直し（2026-11-12に保守担当者が決定）: 利用者がチャット読み取りをオンにして、読み取れるウィンドウが名前で見つからなかったとき（`OCR_DISABLED_WINDOW_NOT_FOUND`、`OCR_DISABLED_CAPTURE_UNAVAILABLE`）、保存したトークンがあり、いま共有中でも要求中でもなければ、そのトークンで共有をやり直し、成功したらもう一度オンにする。やり直しは1回の操作につき1回だけ行う。名前で見つかるウィンドウがあるときは、共有をやり直さずにそのウィンドウを読む。デスクトップが復元せずに選択画面を出したときは15秒だけ待ち、過ぎたら要求を取り下げる。やり直している間、スイッチは待ちの表示を保ち、いったんオフの表示に戻ることはない。やり直しに失敗したときは、オフに戻し、これまでと同じお知らせを出す。VRの画面からオンにしたときも、メインのウィンドウが同じ処理を行う。
 - 共有の終わり: 「共有を止める」を押す、チャット読み取りをオフにする、アプリを終了する、のどれかで共有を終え、取り込み用のヘルパーも止める。開始に失敗してオンにならなかったときは、共有を終えない。共有したウィンドウが閉じたとき、デスクトップ側で共有を止めたとき、ヘルパーやポータルが止まったときは、メイン画面にお知らせを出す。チャット読み取りがオンのまま共有が終わり、名前で探せるウィンドウもないときは、実行状態を取り込みの失敗（`OCR_DISABLED_CAPTURE_UNAVAILABLE`）にして、状態欄にもう一度共有するよう表示する。スイッチはオンのままで、もう一度共有すると次の再試行で読み取りに戻る。名前で探せるウィンドウがあれば、そのウィンドウを読む。
 - 範囲の操作: 設定ページは現在読み取っている元、画像待ち、停止中を表示し、Windowsでは両方の範囲を別々のスライダーで編集できる。LinuxではVR側の操作を出さない。範囲の編集は取り込み元の選択や読み取りの開始を行わない。従来の設定はウィンドウ側として引き継ぐ（[保存形式と移行](data-and-persistence.md#チャット読み取りの範囲)）。検出器を使う場合は範囲内に中心がある吹き出し全体を読むため、範囲の境界で画素を厳密に切り落とす保証はない。
@@ -482,6 +497,8 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-16 入力が届く先と時間を見る
 
+> **0.8.xの画面の記述。** 今の版では、出力が流れる先を経路グラフとボトムバーに表示する（[ワークフロー](workflows.md#動作中の表示)）。以下のうち中核の記録（`/get/data/io_flow`、`/run/io_trace`、`/get/data/gpu_memory`）は今も当てはまる。
+
 - きっかけ: メイン画面の上部で「入力と出力」を押す。デスクトップに出すときは、VRの設定の「入力と出力をデスクトップに表示」をオンにする。VRではランチャーの「ほかのウィンドウ」を押し、「入力と出力」を押す（#1314）。
 - 主な流れ: 自分の声とチャットを左、途中の処理（音声認識、翻訳、読み上げ、声の変換）を中央、届く先（チャットボックス、VRChatに届く声、デスクトップの字幕、VRの大きいログ、クリップボード、WebSocket）を右に置き、線でつないだ図を出す。読み上げと声の変換は2つの入力で共通の箱にする。使わない先は点線の箱にして線を引かず、理由を図の下に入力ごとにまとめて示す。直近のメッセージが通った線を光らせ、新しいメッセージでは一度だけ光を走らせる（動きを減らす設定では走らせない）。マイクがオフでも、オンにしたときの届く先を示す。自分のメッセージごとに、段階（音声認識、待ち、翻訳、出力へ渡す）の時間と、チャットボックスへ送り終えた時点、読み上げの最初の音を出した時点、そのうち音声合成にかかった時間をmsで示す。メイン画面のパネルでは、GPUのメモリ（VRAM）の使用量も示す。表示だけで、設定、音声の経路、送信は変えない。
 - 届く先: UIは表示している間（パネル、デスクトップの表示、VR UIのいずれかがオン）、`/get/data/io_flow`を1秒ごとに読む。バックエンドは設定、TTSのオンオフとミュート、声の変換の状態から2つのレーンを作る（`native/core/src/controller/voice/flow.rs`）。声の変換の往復時間は、変換の状態（`round_trip_ms`、直近の中央値）から返す。
@@ -562,6 +579,8 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-24 アプリがPCをどれだけ使っているかを見る
 
+> **0.8.xの画面の記述。** 今の版では「リソース」に使用量を表示する（[ワークフロー](workflows.md#メインウィンドウ)）。中核が測るものは今も同じである。
+
 - きっかけ: 中核が動いている間、メイン画面の左の列の下、設定のボタンの上に数字が出る。押すと列の横に内訳が開く（#1924）。VRでは、ランチャーの「ほかのウィンドウ」から「PCの使用量」を押す。
 - 主な流れ: ASTAROTがいま使っているGPUのメモリ（VRAM）、メインメモリ（RAM）、CPUを、状態の色の帯とともに示す。上限の内側なら薄紫、VRChatの分を残す上限をASTAROTが超えたら琥珀色（「VRChatの分まで使用中」）、誰が使ったかにかかわらずメモリがほぼいっぱいなら赤（「メモリがほぼいっぱい」）。後の2つは言葉でも示す。内訳では、メモリごとに量の幅の棒に、ASTAROTの部分（音声認識と読み上げ、ボイスチェンジャー、本体）とほかのアプリの使用量を並べ、上限の印を付ける。その下に、それぞれの数字、PC全体の使用量、上限とVRChatに残す量を示す。続けて、部分ごとのCPUの割合を示す。上限は安全モードのもの（`RESOURCE_BUDGET_DEDUCTION_GIB`）で、安全モードのオンとオフにかかわらず示す。表示するだけで、設定は変えず、スイッチも止めない（止めるのは安全モード、#1971）。
 - うまくいかないとき: 最初の読み取りが終わるまでは測定中と示し、アプリのプロセスを読めない環境では、数字を出さずにその旨を示す。独立GPUがないときは、メインメモリとCPUだけを示す。
@@ -569,7 +588,16 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-25 機能をオンにしたときに増える量を見る
 
+> **0.8.xの画面の記述。** 今の版では「リソース」と操作パネルに見込みを表示する（[ワークフロー](workflows.md#メインウィンドウ)）。中核の数え方は今も同じである。
+
 - きっかけ: メイン画面で、オフのメインのスイッチにポインターを重ねるか、キーボードでスイッチに移る（#1925）。安全モードがオンにできなくしているスイッチは、押すとダイアログに同じものが出る（#1971）。
 - 主な流れ: スイッチの吹き出しに「オンにしたときの見込み」と、GPUのメモリ（VRAM）とメインメモリ（RAM）の棒を1本ずつ出す。いま使っている量を灰色で示し（いまオンの機能が使う量と、止めても終わりを確かめられなかったアプリ内のVOICEVOXのワーカーのプロセスの分。#2136。そのため、スイッチがすべてオフでも量が出ることがある）、その上にこの機能で増える分を斜線入りのライラックで積む。VRChatの分を残す上限を超える部分は琥珀色、メモリ全体を超える部分は赤にし、上限とメモリ全体の位置に印を付ける。棒の下に、いま使っている量、この機能で増える量、合計、上限とVRChatに残す量、メモリ全体を示す。上限やメモリ全体を超えるときは、そのことを言葉でも示す。続けて、CPUの負荷を軽い・中くらい・重いで示し、チャット読み取りと同時に使うことになるときは、CPUの負荷が2つを足した分より大きくなりうること（計測では最大85%増）を示す。数字は安全モードのもので、モデルごとに測った定常の最大値と、それぞれのメモリの量から`RESOURCE_BUDGET_DEDUCTION_GIB`を引いた上限を、安全モードのオンとオフにかかわらず使う。表示するだけで、設定は変えず、何もオンにしない。
 - うまくいかないとき: メモリの量を読み終えるまでと、中核との接続が切れている間は、見込みを出さない。まだ測っていないモデルは数に入れず、凡例に「この機能で増える分は、まだ測っていません」と出すか、もっと増えることがあると注記する。独立GPUがないときは、メインメモリの棒だけを出す。準備が足りないためにオンにできないスイッチは、見込みの代わりに足りないものを示す。サーバーの起動中や、字幕がエラーで止まったときなど、名前の下に自分の状態を示しているスイッチは、見込みを出さずにその状態を示す。
 - 関係: `/get/data/resource_forecast`、`RESOURCE_BUDGET_DEDUCTION_GIB`、UC-24、[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)、`native/core/src/controller/resource_budget.rs`、`native/core/src/controller/resource_forecast.rs`、`src-ui/logics/resources/resourceForecast.ts`、`src-ui/views/app/resource_usage/ForecastBars.tsx`。
+
+## UC-26 ワークフローで入力ごとの行き先を決める
+
+- きっかけ: メインウィンドウ（0.10.0から）で、ワークフローの一覧の「+」を押してテンプレートを選ぶ。または既定のワークフローを複製する。
+- 主な流れ: ノードをつなぎ、使うものをオンにし、保存して適用する。チャットボックスとおしゃべりAIは、初めてオンにするときに確認を求める。そのあと音声認識などの機能を始めると、結果は適用中のワークフローがつないだ先にだけ流れる。「すべて停止」で全部を一度に止める。
+- うまくいかないとき: 決まりに合わない線は、理由を出して断る。切り替える前の停止を確認できないとき、途中でワークフローが変わったときは、何も適用しない。
+- 関係: 操作ごとの説明は[ワークフロー](workflows.md#ワークフロー経路グラフの画面と操作日本語版)、[契約](contracts.md)のCT-26とCT-35、`native/ui/src/node_graph.rs`、`native/core/src/controller/messages/plan/`。
