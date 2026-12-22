@@ -203,6 +203,15 @@ pub enum Kept {
     InMemory,
 }
 
+/// Who hands the keys that wait to the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// A request, or a save a caller asks for. It also runs once the settings are closed.
+    Caller,
+    /// The saver, which starts no exchange with the store once the settings are closed.
+    Saver,
+}
+
 /// The keys on their way to or from the store.
 #[derive(Default)]
 pub(super) struct Secrets {
@@ -420,8 +429,8 @@ impl Config {
     /// Hands the changed keys to the store, and the keys `config.json` still holds. A failure
     /// keeps the key in memory (usable), is reported once per entry, and is tried again with the
     /// next save and every 30 s. Returns whether a key left the file (the file needs writing).
-    fn flush_secrets(&self) -> bool {
-        let (left_file, stored) = self.flush_secrets_locked();
+    fn flush_secrets(&self, by: By) -> bool {
+        let (left_file, stored) = self.flush_secrets_locked(by);
         // Told after the exchange with the store, so that they may use the settings again.
         for hook in stored {
             hook();
@@ -429,11 +438,13 @@ impl Config {
         left_file
     }
 
-    fn flush_secrets_locked(&self) -> (bool, Vec<SecretStored>) {
+    fn flush_secrets_locked(&self, by: By) -> (bool, Vec<SecretStored>) {
         let _io = self.store_lock.lock().unwrap();
         let (pending, in_file, unmoved) = {
             let state = self.state.lock().unwrap();
-            if !state.file.secrets.ready {
+            // Looked at under the store's mutex: a saver that waited for it behind the close's own
+            // exchange finds the settings closed.
+            if !state.file.secrets.ready || (by == By::Saver && state.file.closed) {
                 return (false, Vec::new());
             }
             let with_values = |entries: &std::collections::BTreeSet<String>| -> Vec<(String, Option<String>)> {
@@ -509,7 +520,7 @@ impl Config {
             state.file.secrets.pending.insert(entry.to_string(), Some(value.to_string()));
             state.file.secrets.on_stored.insert(entry.to_string(), on_stored);
         }
-        self.flush_secrets();
+        self.flush_secrets(By::Caller);
         if self.secret_in_memory(entry) { Kept::InMemory } else { Kept::Stored }
     }
 
@@ -521,7 +532,7 @@ impl Config {
             state.file.secrets.pending.insert(entry.to_string(), None);
             state.file.secrets.on_stored.remove(entry);
         }
-        self.flush_secrets();
+        self.flush_secrets(By::Caller);
     }
 
     /// Whether a key given to [`Config::keep_secret`] waits in memory for the store.
@@ -666,7 +677,7 @@ impl Config {
     /// Hands changed keys to the store now, so that a key is kept before the request answers.
     pub(super) fn flush_changed_secrets(&self) {
         if !self.state.lock().unwrap().file.secrets.pending.is_empty() {
-            self.flush_secrets();
+            self.flush_secrets(By::Caller);
         }
     }
 
@@ -790,26 +801,27 @@ impl Config {
     }
 
     fn save(&self, only_if_changed: bool) -> SaveOutcome {
-        self.flush_secrets_left();
+        self.flush_secrets_left(By::Caller);
         let _file = self.file_lock.lock().unwrap();
         self.save_locked(only_if_changed)
     }
 
     /// The saver's save of what is due, unless the settings are closed. [`Config::close`] closes
     /// them under the file's mutex: a save that finds them open is over before the close returns,
-    /// and one that finds them closed writes nothing.
+    /// and one that finds them closed writes nothing. Nor does it start an exchange with the
+    /// store once they are closed ([`By::Saver`]).
     fn save_due(&self) {
-        self.flush_secrets_left();
+        self.flush_secrets_left(By::Saver);
         let _file = self.file_lock.lock().unwrap();
         if !self.state.lock().unwrap().file.closed {
             let _ = self.save_locked(false);
         }
     }
 
-    fn flush_secrets_left(&self) {
+    fn flush_secrets_left(&self, by: By) {
         let has_secrets = self.state.lock().unwrap().file.secrets.left();
         if has_secrets {
-            self.flush_secrets();
+            self.flush_secrets(by);
         }
     }
 
@@ -908,10 +920,21 @@ impl Config {
         file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
     }
 
-    /// Saves what is pending and stops the saver. Once it returns, the saver writes the file no
-    /// more: a save it was writing is over, and it starts none ([`Config::save_due`]). A save a
-    /// caller asks for still writes.
+    /// Stops the saver and saves what is pending. The settings are closed first, under the file's
+    /// mutex: a save the saver was writing is over then, and from then on the saver starts no
+    /// write of the file and no exchange with the store ([`Config::save_due`]). The close itself
+    /// then saves what is left and tries the store with the keys that wait. A key the saver was
+    /// handing over at that moment waits until the store has answered, so the close's own try
+    /// comes after it, and the saver writes or deletes nothing in the store once the close has
+    /// returned. What the saver does with the store's answer (the `on_stored` hooks, the report
+    /// of a failure) may still run after that. A save a caller asks for still writes, and still
+    /// hands keys over.
     pub fn close(&self) {
+        {
+            let _file = self.file_lock.lock().unwrap();
+            self.state.lock().unwrap().file.closed = true;
+        }
+        self.wake.notify_all();
         let pending = {
             let state = self.state.lock().unwrap();
             state.file.save_due.is_some() || state.file.retry_due.is_some()
@@ -919,9 +942,6 @@ impl Config {
         if pending || self.holds_unsaved_change() {
             self.save_now();
         }
-        let _file = self.file_lock.lock().unwrap();
-        self.state.lock().unwrap().file.closed = true;
-        self.wake.notify_all();
     }
 
     pub(super) fn load(
