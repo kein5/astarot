@@ -143,7 +143,7 @@ fn tts_starts_off_and_its_switch_names_each_blocking_condition() {
     run.settings(json!({ "mode": "translated" }));
     assert_eq!(error_code(&run.enable()), "tts_translation_not_ready");
     // The settings were saved, with the masked instructions never logged.
-    eventually("the voice settings are saved", || run.ui.saved()["VOICE_SETTINGS"]["mode"] == "translated");
+    assert_eq!(run.ui.saved_changes()["VOICE_SETTINGS"]["mode"], "translated");
     assert!(!run.process_log().contains(&server.url), "the server address of the voice settings reached the log");
     run.ui.stop();
 }
@@ -1817,7 +1817,7 @@ fn a_conversion_runs_through_the_worker_and_never_passes_the_microphone_through(
     let saved = run.ui.ok("/set/data/direct_voice_settings", Some(json!({ "mode": "converted", "engine": "rvc", "rvc_pitch": 3 })));
     assert_eq!(saved["settings"]["rvc_pitch"], 3);
     assert_eq!(error_code(&run.ui.request("/set/data/direct_voice_settings", Some(json!({ "rvc_pitch": 99 })))), "vc_settings_invalid");
-    eventually("the direct voice settings are saved", || run.ui.saved()["DIRECT_VOICE_SETTINGS"]["rvc_pitch"] == 3);
+    assert_eq!(run.ui.saved_changes()["DIRECT_VOICE_SETTINGS"]["rvc_pitch"], 3);
     run.ui.stop();
 }
 

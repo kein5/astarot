@@ -18,7 +18,8 @@ impl Folder {
     fn new() -> Folder {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!("astarot-speech-server-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let path = std::env::temp_dir().join(name);
+        // Beside the stand-in, on its file system, so that `place` can link it there.
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&path).unwrap();
         Folder(path.canonicalize().unwrap())
     }
@@ -62,11 +63,29 @@ fn server(profile: Profile, options: StartOptions) -> SpeechServer {
     SpeechServer::new(profile, options, launch(Duration::from_secs(3)), Hooks::default())
 }
 
+/// A wait that runs out says how it went: how often it looked, and how long its longest look and
+/// its longest sleep took. One sleep of seconds means this thread was held up during the wait.
+/// Hundreds of looks with no long look or sleep mean it ran and what it waits for did not come
+/// (#1073). A look is timed from the end of the sleep before it and a sleep from the end of its
+/// look, so no moment of the wait is left out. The values say nothing about the server's threads.
 fn wait_for(what: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while !what() {
-        assert!(Instant::now() < deadline, "the condition did not come true");
+    let mut at = Instant::now();
+    let deadline = at + Duration::from_secs(4);
+    let (mut looks, mut look, mut sleep) = (0, Duration::ZERO, Duration::ZERO);
+    loop {
+        if what() {
+            return;
+        }
+        let looked = Instant::now();
+        looks += 1;
+        look = look.max(looked - at);
+        assert!(
+            looked < deadline,
+            "the condition did not come true ({looks} looks, the longest took {look:?}, the longest 10 ms sleep took {sleep:?})"
+        );
         std::thread::sleep(Duration::from_millis(10));
+        at = Instant::now();
+        sleep = sleep.max(at - looked);
     }
 }
 
@@ -753,9 +772,21 @@ fn haas_pair(folder: &Folder, free: u64, mode: &str) -> SpeechServers {
     haas_with_launch(folder, free, mode, |_| {})
 }
 
+/// Puts the stand-in at `to`: a hard link on Unix, never a copy, as `tests/builds.rs` explains.
+/// A file a run that was killed left at `to` is replaced, as a copy replaces it.
+fn place(to: &Path) {
+    #[cfg(unix)]
+    {
+        let _ = std::fs::remove_file(to);
+        std::fs::hard_link(FAKE, to).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::copy(FAKE, to).unwrap();
+}
+
 fn haas_with_launch(folder: &Folder, free: u64, mode: &str, configure: impl FnOnce(&mut Launch)) -> SpeechServers {
     let binary = folder.0.join(format!("speech{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(FAKE, &binary).unwrap();
+    place(&binary);
     let gpu = json!({"name":"Vulkan0","kind":"gpu","description":"test","memory_total":8_u64<<30,"memory_free":free});
     std::fs::write(folder.0.join("devices.json"), json!({"devices":[gpu]}).to_string()).unwrap();
     let mut launch = Launch::fixed(binary);

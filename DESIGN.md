@@ -1,6 +1,6 @@
 ---
 name: ASTAROT Dark Studio
-description: A quiet dark plum workspace for conversation and voice control.
+description: A quiet dark plum workspace for connecting speech, translation and voice nodes.
 colors:
   primary: "#a47af5"
   primary-hover: "#b897f7"
@@ -22,60 +22,44 @@ colors:
   speaker-d: "#ee7f95"
   readout-rule: "#a47af5"
 typography:
-  body:
-    fontFamily: "Configured UI font, Noto Sans JP, system-ui, sans-serif"
-    fontSize: "1.4rem"
-    fontWeight: 400
-    lineHeight: 1.5
-  heading:
-    fontFamily: "inherit"
-    fontSize: "2rem"
-    fontWeight: 600
-  category-heading:
-    fontSize: "2rem"
-    fontWeight: 600
-  subheading:
-    fontSize: "1.5rem"
-    fontWeight: 600
-  item-label:
-    fontSize: "1.4rem"
-    fontWeight: 500
   description:
-    fontSize: "1.2rem"
+    fontSize: "12px"
     fontWeight: 400
-    lineHeight: 1.6
+  readout:
+    fontSize: "13px"
+    fontWeight: 500
+  body:
+    fontFamily: "Configured UI font, Noto Sans JP, system Japanese fonts"
+    fontSize: "14px"
+    fontWeight: 400
+  item-label:
+    fontSize: "14px"
+    fontWeight: 500
+  subheading:
+    fontSize: "15px"
+    fontWeight: 600
   body-large:
-    fontSize: "1.6rem"
+    fontSize: "16px"
     fontWeight: 400
   title:
-    fontSize: "1.8rem"
+    fontSize: "18px"
     fontWeight: 600
-  readout:
-    fontSize: "1.3rem"
-    fontWeight: 500
-    fontFeature: "tabular-nums"
+  heading:
+    fontSize: "20px"
+    fontWeight: 600
   display:
-    fontSize: "2.4rem"
-    fontWeight: 650
-  vr-small:
+    fontSize: "24px"
+    fontWeight: 600
+  vr-minimum:
     fontSize: "16px"
   vr-body:
-    fontSize: "19px"
+    fontSize: "20px"
   vr-title:
-    fontSize: "22px"
-  vr-symbol:
-    fontSize: "26px"
-  hexagram-small:
-    fontSize: "12px"
-  hexagram-menu:
-    fontSize: "13px"
-  hexagram-label:
-    fontSize: "14px"
+    fontSize: "24px"
 rounded:
   hairline: "2px"
   small: "4px"
   control: "8px"
-  composer: "12px"
   dialog: "12px"
   group: "12px"
 spacing:
@@ -89,53 +73,72 @@ components:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.canvas}"
     rounded: "{rounded.control}"
-    padding: "9px 12px"
     height: "40px"
   button-primary-hover:
-    backgroundColor: "{colors.primary-hover}"
+    backgroundColor: "{colors.state-active}"
   env-readout:
     backgroundColor: "{colors.surface}"
     borderLeft: "3px solid {colors.readout-rule}"
     rounded: "{rounded.control}"
-    padding: "8px 12px"
   input:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     rounded: "{rounded.control}"
-    padding: "9px 12px"
     height: "40px"
 ---
 
 [日本語版](#astarotのデザイン日本語版)
 
-> The CPUI implementation is in `native/app`, `native/ui` and `native/ui-vr`. References to React and Tauri describe 0.8.x and point to the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app`, `native/ui` and `native/ui-vr`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 ## Overview
 
 **Creative North Star: "Dark Studio"**
 
-The maintainer chose a complete redesign on 2026-10-30. Its navy palette gave way to the ASTAROT brand colors in dark plum and lilac on 2026-11-18. Conversation and audio control take precedence over visual effects. Keep familiar chat, settings and native window controls. ADR-021 chose CPUI alone for the 0.9.0 betas and left the stable release decision open pending beta testing. The stable 0.9.0 release subsequently shipped only the CPUI app for desktop and VR.
+Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
 
-> **Archive.** The React files, CSS, WebView rules, hexagram, browser mode and desktop conversation log below describe 0.8.x. CPUI opens Settings and offers the control panel from the tray.
+**What every screen keeps.** A screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3):
 
-**What a CPUI screen keeps.** A CPUI screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3). In this document, those are the Principles and the Do's and Don'ts, the palette and contrast rules in Colors, the roles in "Roles in settings", the one name that each feature, stop and mute has, and the rule that every setting saves by itself. Where this document names a React component, a property, a file or CSS, it describes how the Tauri UI builds the screen. A CPUI screen reaches the same result with its own parts and is not held to those names.
+- the policy in Principles and in the Do's and Don'ts
+- the palette and contrast rules in Colors
+- the roles in "Roles in settings"
+- the one name that each feature, stop and mute has
+- the rule that every setting saves by itself
 
 **Key Characteristics:**
-- A deep rail separates navigation from the conversation workspace.
+
+- The node graph fills the main window. A deeper background separates it from the sidebar.
 - Lilac identifies primary actions, selected navigation and keyboard focus.
-- Shared forms make TTS, RVC and model downloads feel part of the same application.
+- Shared rows and controls make TTS, RVC and model downloads feel part of the same application.
 
 ## Principles
 
-**The layout explains, not the text (#614).** What a part of the screen is, what it belongs to and what state it is in are shown by where it sits and by its shape, size, color and motion. A secondary label or a line of explanation is added only where the layout cannot carry the meaning. A longer explanation is not kept on screen: it goes in a tooltip that opens on mouse-over (and on keyboard focus), and its words stay in the control's accessible name or description.
+**The layout explains, not the text (#614).** What a part of the screen is, what it belongs to and what state it is in are shown by where it sits and by its shape, size, color and motion. A secondary label or a line of explanation is added only where the layout cannot carry the meaning. A longer explanation goes in a tooltip that opens on the pointer and on keyboard focus, and its words stay in the control's accessible name or description.
 
-This takes away no word that carries a meaning: a control keeps its name, a readout still states its condition in words, consent stays visible, and color never says something alone. New screens, the information architecture (#554) and the components (#452) start from this principle. Rules below that predate it, such as the visible first sentence of a general description, stay until the screens are reviewed against it.
+This takes away no word that carries a meaning. A control keeps its name, a readout still states its condition in words, consent stays visible, and color never says something alone.
 
-A settings page reviewed against it wraps its rows in `HintDescriptions` (`_components/hint/Hint.tsx`). A general description is then a hint: a small question mark after the item label (or an option's name, or a heading), and the words in a tooltip that opens while the pointer is on the label and while the row has keyboard focus; a heading's mark takes focus itself. A setup fold's description (`SetupSection`'s `desc`) is the hint of its title, which opens while the fold's summary has keyboard focus too, and a checkbox drawn with its name beside it (`HintCheck`) carries its hint after the name. The words stay the control's accessible description. Where a row's field goes under its label (narrow content or window), the tooltip opens above the label so it does not cover the field. A row whose field says what is wrong with it under the field opens its tooltip above the label too, so it does not cover the problem while the field keeps the focus. What must be seen before acting stays on screen: consent and license text before a download, a voice's credit terms, a warning, the value in use (`keepDescription`, `keep_desc`), what a disabled action waits for, and a state of this session, which is a readout. What leaves the PC, and what a switch changes beyond itself, is said in one sentence that stays on screen, and its details are the hint after that sentence, not after the label: the bubble opens under the sentence, so the sentence stays in view beside them (a row's `lead`; `Lead` by itself, whose mark takes focus, where no row carries it). The control is described by the sentence, then the details. Said this way: what the usage data sends, what an LLM engine is sent (at the head of the translation page's API part, and in the form that adds a translation API, where it is read before the API is added), that the app asks for a new version at each start, and that the tray companion makes the app start in the tray. The GPU report keeps what it is for, how it measures, what its result holds and what to know before pressing in its heading's hint. A row is named by the thing it holds; what pressing its button does is the button's own name and tooltip (`ActionButton`'s `action_label`, opened by the pointer and by keyboard focus), not words in brackets in the row's name, as with the WebSocket and OBS addresses and their copy buttons. A note for those who use a feature is shown only while the feature is on: that the OBS address changed, while the OBS browser source is enabled. Reviewed so far: Device, Appearance, Hotkeys, VRChat, Captions and VR, Chat reading, Speech recognition, Text to speech, Voice changer, Talk AI, Saved phrases, Advanced, Translation, Experimental, Updater and About ASTAROT: every page of the settings. About ASTAROT holds no setting, so it has no rows to wrap; what it shows is what the app is, its relation to the upstream project and thanks to it (the project's logo and links, without a list of people, #1222), and the VRChat disclaimer, which are attribution and notices, not descriptions of a control. The disclaimer is shown in the UI's language only; in a language other than English, its English original is in a fold under it (#1266).
+### Hints
+
+A general description in settings is a hint. A small information mark follows the item label, and the words are in a tooltip. The tooltip opens while the pointer is on the label and while the row's control has keyboard focus. The mark of a heading takes focus itself. Where the control goes under its label, the tooltip opens above the label so that it does not cover the control.
+
+The words stay the control's accessible description.
+
+### What stays on screen
+
+What must be seen before acting is never only in a tooltip:
+
+- consent and license text before a download, and a voice's credit terms
+- a warning, a reason for a failure, and what a disabled action waits for
+- the value in use and the state of this session, shown as a readout
+- what leaves the PC, and what a switch changes besides its own feature
+
+The last item is one sentence under the label. Its details are the hint after that sentence, and the control is described by the sentence, then the details. The usage data, the services that text or sound is sent to, and the experimental features are written this way.
+
+A row takes the name of the thing it holds. The button's own name and tooltip say what pressing it does. A note that matters only to those who use a feature is shown while the feature is on.
 
 ## Colors
 
-The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed: its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
+The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): Dark Plum `#261633`, Lilac `#A47AF5` and Off-White `#FAFAFC`. Where the brand has a color that fits a role, the token takes that color as it is. Where it has none, the token is Dark Plum or Lilac with only its lightness changed. Its OKLCH hue stays within 3° of that brand color's (Dark Plum 308°, Lilac 297°), and its chroma does not exceed the brand color's. So no derived color leans toward another hue or is more vivid than its source.
 
 | Token | From the brand |
 |---|---|
@@ -147,277 +150,438 @@ The palette comes from the three ASTAROT brand colors (`docs/brand/astarot/`): D
 | `text` | Off-White |
 | `secondary-text` | The grey that outlines the color swatches on the brand board |
 | `description-text` | The subtitle of the dark horizontal logo |
-| `state-warning`, `state-failed` | None; see below |
-| `speaker-a` to `speaker-d` | None; see below |
+| `state-warning`, `state-failed` | None; see "Colors with a meaning of their own" |
+| `speaker-a` to `speaker-d` | None; see "Colors with a meaning of their own" |
 
-The grey and lilac steps that components use directly (`dark_*` and `primary_*` in `variables.css`) are derived the same way, the greys from Dark Plum and the lilacs from Lilac, and the greys get darker as their number grows. Only the brand's own values (Off-White and the secondary and description text greys) and plain white are taken as they are. `brandPalette.test.ts` checks every step.
+### Steps and themes
 
-Use the canvas for conversation and settings, the deeper rail for navigation, and raised surfaces for fields. Borders separate working regions without heavy cards. Enable state is also expressed by labels and switch position.
+The app takes its colors from two scales of ten steps, one from Lilac and one from Dark Plum. Each role takes one step. Another preset or the user's own two colors derive the steps in the same way. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
 
-The brand has no warning or error colors. Warning and failed keep amber and red, the hues that carry their meaning, since a lilac or plum one would read as the active state. They take the OKLCH lightness of the active lilac (0.74) and a lower chroma (0.10), so the three readout states carry the same weight and Lilac stays the most vivid color.
+The front matter holds the default theme's values. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
-Who spoke is the other meaning a color carries outside the brand (#1036). Where the game audio's voices are told apart, each voice keeps a color, in the order the voices speak: A purple (`speaker-a`), B amber (`speaker-b`), C green (`speaker-c`) and D rose (`speaker-d`), and the fifth voice starts over. These are the hues of the desktop caption overlay's voices, whose own colors stay as they are. In the conversation log only the label that says who spoke takes the voice's color; the words keep the log's. The label's words always stay, so a voice is never told apart by color alone. Several voices in one caption take the first one's color, as the overlay's line does. The VR overlays keep the speaker in words only. The four keep their hues in every theme, as warning and failed do; only their lightness moves, to keep the contrast below in a theme's grounds. They are less vivid than Lilac.
+Use the canvas for the graph and the settings, the deeper rail for navigation, and raised surfaces for fields and groups. Do not build heavy cards. Labels and the switch's position also say whether something is on.
 
-Contrast (WCAG 2.x, measured on the canvas, the surface and the rail): text, secondary text, description text, the three state colors and the four speaker colors reach 4.5:1 or more; Lilac reaches 4.5:1 on the surface. Text on a Lilac fill is Dark Plum (5.4:1), because white on Lilac is only 3.1:1. A field's border (`field-border`, `--vox_field_border`) is also the only edge of an outlined control: a switch's track and the quiet and danger buttons. It reaches 3.5:1 against the surface, the field's own fill, and 3:1 against every ground a field sits on: the canvas, the rail, the dialogs and the language list (`dark_875`) and a switch's track (`dark_850`). The brand board's label grey (`#777082`) reached only 3.04:1 on the surface and 2.86:1 in a dialog, so the field border is Dark Plum made lighter instead. Hairlines between regions (`border`) may stay below 3:1. A color that misses these numbers is fixed by lightness within its hue, not by leaving the brand hue.
+### Colors with a meaning of their own
 
-The native screens built on CPUI (Segal for CPUI, [`segal-cpui`](native/segal-cpui/)) take their colors from two scales of ten steps, apart from the colors that keep their meaning in every theme: the warning, failed and destructive colors, success and the speakers ([Segal theme for CPUI](docs/design/components/segal-theme.md)). So a few of their colors differ slightly from the Tauri app's (decided on 2026-12-11). The values below are the default theme's; another preset or the user's own colors derive the steps from their own two colors. Five colors take the nearest step: the dialogs' ground is `#3f2f4e` (the Tauri app's `dark_875`, `#382745`), their edge is the field border, `#877a94` (`dark_600`, `#988ba5`), a progress bar's groove is `#4e3d5d` (`dark_825`, `#463655`), the primary fill under the pointer is `#b797f8` (`primary_550`, `#b897f7`), and the shadow is the darkest grey, `#12081a` (black). A progress bar's value is the active state's color, `#b797f8`, where the Tauri app's is `primary_500` (`#b08bf6`): with the primary fill, a few of the user's own color pairs fell just under 3:1 on the groove. Under the pointer the danger button sinks to the canvas, where the Tauri app's rises to `dark_825`: CPUI lightens a pressed outline button toward its words, and from a lighter fill the red words fell below 4.5:1 in some themes. The Tauri app keeps its own values.
+The brand has no warning or error colors. Warning and failed keep amber and red, the hues that carry their meaning, since a lilac or plum one would read as the active state. They take the OKLCH lightness of the active lilac (0.74) and a lower chroma (0.10), so the three readout states carry the same weight and Lilac stays the most vivid of them.
+
+Four speaker colors keep their hues in every theme (#1036): purple, amber, green and rose, in the order the voices speak. Words always say who spoke, so a voice is never told apart by color alone. Resources uses the four among its colors for features.
+
+The node graph has fixed colors for what a port carries: teal for audio and purple for text. A running node is green.
+
+Red words on no fill mark an action that stops or removes something.
+
+### Contrast
+
+Contrast is WCAG 2.x, measured on the canvas, the surface and the rail. Text, secondary text, description text, the three state colors and the four speaker colors reach 4.5:1 or more. Lilac reaches 4.5:1 on the surface. Text on a Lilac fill is Dark Plum (5.4:1), because white on Lilac is only 3.1:1. The focus ring reaches 3:1.
+
+A field's border (`field-border`) is also the only edge of an outlined control, such as a switch's track or an outline button. It reaches 3.5:1 against the surface, the field's own fill, and 3:1 against every other ground a field sits on. The brand board's label grey (`#777082`) reaches only 3.04:1 on the surface, so the field border is Dark Plum made lighter instead. Hairlines between regions (`border`) may stay below 3:1.
+
+A color that misses these numbers is fixed by its lightness and keeps its hue.
 
 ## Typography
 
-Keep the user's configured UI font, scaling and log-font preferences. Local Noto/system fallbacks support Japanese without remote font requests. Section headings give long forms a readable hierarchy; technical paths wrap inside their containers. A path shown as text (`PathText`) and a field for a path are in the monospace face, whose backslash stays a backslash where a Japanese UI face draws it as ¥, and a path breaks onto the next line after a `\` or `/` or between words, never inside a word of a folder's name (#1535). CPUI bundles `NotoSansJP[wght].ttf`.
+Keep the user's configured UI font and UI size. CPUI bundles `NotoSansJP[wght].ttf` and falls back to the system's Japanese fonts, with no remote font requests.
 
-Text in the app window takes the sizes in the front matter's `typography` (#568): 1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2 and 2.4rem (the last only for the empty conversation's greeting). A size in between is moved to the nearest step, not added; small marks and tooltips use 1.2rem. Sizes relative to their parent (em, %) follow the parent, such as the log, whose base size the log font size setting replaces. The desktop caption overlay draws its captions at the size its user picks; its one fixed text, the size shown while the overlay is moved, takes a step in px (1.4rem is 14px), because that window does not follow the UI size. The tray companion's hexagram has steps of its own (below). `src-ui/views/app/fontSteps.test.ts` checks the app window and the caption overlay, in stylesheets and in vanilla-extract files (ADR-010) alike, sizes inside a `font` shorthand included.
+Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added.
 
-The VR panel draws into the headset in pixels of its own, which the window's width in VR scales: at the default sizes a pixel is about 0.44 mm (the log window is 0.4 m wide for 900px, and the toolbar keeps that scale). It has four steps of its own, the front matter's `vr-*` (#568):
+A path shown as text and a field for a path are in the monospace face. Its backslash stays a backslash where a Japanese UI face draws it as ¥ (#1535). The tooltip shows the whole path.
 
-| Step | Use |
-|---|---|
-| 16px | Small text: the line under a name, notes and reasons, the settings' menu and section names, tooltips, marks such as L and R |
-| 19px | Body: a row's name and value, the words on buttons |
-| 22px | Window titles, and numbers read at a glance (presets, the steppers' and the toolbar's values) |
-| 26px | Buttons that are only a symbol (−, +, A−, A＋, ›) |
-
-Each step is about 1.17 times the one under it, so two steps differ at a glance; weight and color tell text of one step apart. 16px is the smallest: running text such as notes and tooltip help was already 16px, and only marks and short abbreviations were smaller. A size in between moves to the nearest step, not added. Left out are the log's text, which is the size picked with A−／A＋ (14 to 28px, 17px by default); the inputs and outputs window, which draws the desktop flow view (rem) 1.1 times larger; and the one-line and multi-line subtitle overlays, pictures that the native overlay draws at sizes of their own (`native/vr-overlay/src/subtitle.rs`). `src-ui/views/vr/fontSteps.test.ts` checks the VR panel.
-
-The tray companion's hexagram (its switch is on the Appearance page) is a small window at the screen's edge, drawn in px of its own that do not follow the UI size. It has three steps of its own, the front matter's `hexagram-*` (#568):
-
-| Step | Use |
-|---|---|
-| 12px | The state beside a feature's name on its label (オン, オフ, 未準備, 切り替え中…, 切り替えられませんでした), and the common settings' title |
-| 13px | The common settings: their rows and buttons; the line the hexagram says the first time it comes out |
-| 14px | A feature's name on its label |
-
-The steps are the sizes the hexagram had when they were named. They are close to one another, so weight and opacity tell them apart as well: the name on a label is bold, the state beside it fainter. `src-ui/views/companion_handle/fontSteps.test.ts` checks the hexagram, in stylesheets and vanilla-extract files alike.
-
-Each of the hexagram's triangles carries its feature's icon, the one the main window's switch has, upright while the hexagram turns (#536). A feature that is off has an Off-White triangle and icon. A feature that is on turns its triangle Lilac, every edge of the outline and a faint tint of the plate inside it (16%), and its icon Lilac too (4.5:1 against the tinted plate over a dark game; see below for a bright one). Its outline is drawn over the hexagon in the middle and the neighbouring triangles, whose lines it shares, so that none of its edges shows their white. The outline is as wide whether the feature is on or off (2.4px; 3.2px while its label is docked out, white when it is off and Lilac when it is on): the maintainers chose colour alone here. Lilac and Off-White differ in lightness as well as in hue (3:1). A docked label marks a feature that is on with Lilac too. `src-ui/views/companion_handle/CompanionHandle.test.ts` checks the icons.
-
-The hexagram answers every touch of the pointer, so that what happened is seen where the user looks (#536). A triangle under the pointer lights up at once, in its own colour (Off-White 20%, Lilac 34%), and its icon grows by a fifth, before its label docks out; pressed, it lights up more, switches its feature as its label does, and docks its label at once, without the rest that hovering takes, so that the label says what happened. A pressed label gives (95%). After a press on either, the label says 切り替え中… and neither can be pressed again until the main window answers, at most 4 seconds; the triangle is faint meanwhile. A request that could not be sent says 切り替えられませんでした for 3 seconds. A switch that turns on flashes Lilac in its triangle, one that turns off flashes Off-White, fading in 0.8 seconds to the colour it has then, and its icon grows and settles back; this shows a change made in the main window or by a hotkey too. With reduced motion, the flash, the growing icon and the giving label are left out; the colours and the words stay.
-
-The plate is the brand's deep purple at 82% (#1500; it was 72%), with a dark rim just outside it that fades out (a radial gradient, which every webview draws alike, not a filter), so that the circle keeps its edge over a bright game or a white window. Over white, the Off-White icons stand at 9.2:1 against the plate and the Lilac icons at 2.5:1 against the tinted plate (1.9:1 at 72%); over black, 17:1 and 4.5:1.
-
-A label never lies over the plate and stays inside the window (#1500). The triangle that faces straight into the screen docks its label towards the middle of the screen, as before. The two beside it dock beyond their tips: at a top or bottom edge their labels grow sideways, away from the hexagram, and start far enough out that a label two lines tall clears the plate; at a side edge they grow into the screen from as far out. A label takes the width left to the window's edge (6px in), and where its name and its state do not fit on one line, the state goes under the name. The common settings take at most 240px and the height left; they scroll rather than being cut off. Along a top or bottom edge the window is 320px high, for the card measured 207px high in English and 186px in Japanese. The label of a switch that needs setup says 未準備・押すとASTAROTが開きます, so that the main window coming forward with the reason is expected. While the common settings are open, a triangle on the way to them (the hull of where the pointer last was on the hexagon and the card) waits 0.6 seconds instead of 0.18 before it takes the dock, so that a pause on the way does not close the card; a triangle the pointer turns aside to still docks at once.
-
-Unturned, the hexagram shows mic input, translation and text to speech at every edge, translation straight into the screen, and it comes out turned as the user left it (#1502). The two ends of the shown half of its outer ring are small round buttons with a chevron along the ring, 9px in radius, quiet like the rings: a press turns the hexagram a point toward the switches turned away on that side, for a user without a wheel. While a switch turned away on an end's side is on, that end's ring turns Lilac and a Lilac dot stands beyond it, so a voice changer or a microphone left on is not hidden by a turn; the end's name says which switch it brings and that it is on. The hexagon in the middle carries a mark of three short lines on the screen's half, at 55% and brighter under the pointer, so that the middle reads as something to press. Turned on, or moved to another edge, place along it or monitor, the hexagram comes out there for 2 seconds by itself, so the user sees where it is; a "位置を確かめる" / "Check position" button under the settings does the same. Hidden, it stays invisible, and it does not come out by itself at startup.
-
-The control panel's state says 使用中（n個オン） / "In use (n on)" while any of the six switches is on, and すべてオフ / "All off" when none is (#1503); it said 停止中 / "Not listening" whenever the microphone was off. Its corners are a dialog's (12px), and where a theme token is missing it falls back to the value variables.css gives it, never to the navy of the palette before the brand. At its top, under its state, are the top bar's 「読み上げを停止」 / "Stop speech" and 「ASTAROTの音声出力をミュート」 / "Mute ASTAROT's audio output", side by side, so that the voice can be silenced from the tray at once (#1521). Half the panel's width has no room for mute's name, so the button shows its short words 「ミュート」 / "Mute". The control panel keeps both buttons visible. Stop speech is the kit's danger button, offered while speech plays or waits and otherwise half strength in its place, and says 止めています… / "Stopping…" while its press is answered; Mute is the kit's warning toggle, pressed and with a 「ミュート中」 / "Muted" tag while the route is muted, and pressed again it unmutes once the route is ready. The tray menu has the same two items at its top, under their names, mute checked while the route is muted. The CPUI panel has three actions at the bottom. Open settings brings Settings forward, Close panel leaves ASTAROT in the tray and Quit ASTAROT exits the app. There is no separate main window to open. The Tauri panel's foot is two rows of two plain buttons, each half the width: 「ASTAROTを開く」 / "Open ASTAROT" and 「設定を開く」 / "Open settings", then 「パネルを閉じる」 / "Close panel", which closes only the panel, and 「ASTAROTを終了」 / "Quit ASTAROT", which quits as the tray menu's Quit does (#1538). The words say what each closes, since the app goes on in the tray when only the panel closes. On a native Wayland session the hexagram cannot come out, so its section says so under the switch in a warning readout, with what still works.
-
-When the pointer leaves, the hexagram slides back behind its edge as it came out, in the kit's fast motion (0.12 seconds, `MOTION_FAST`), and its window hides once it has gone, or after 0.2 seconds at most. If the pointer comes back meanwhile, it turns round from where it is. With reduced motion it does not slide.
-
-The first time the pointer brings the hexagram out, it says ホイールで回すと、ほかの3つが出ます for 5 seconds, in a pill with Lilac edges where the common settings open, so that the three triangles turned away are found (#536). It takes no pointer, and the wheel or a docked label ends it sooner. The main window keeps that it has been said (`TRAY_COMPANION_WHEEL_HINT_SHOWN`); until the main window has the setting, nothing is said. Out for a moment on its own (turned on, moved, "Check position"), the hexagram says it too without keeping it as said, since the user may be looking at the settings then; turning the hexagram keeps it (#1522). The pill uses the 13px step.
-
-Nothing inside a VR window opens a tooltip: the VR tooltip is drawn for the launcher and the toolbar only. So in the windows, what a control is and what it acts on are said by where it stands and by a mark, not by a line under its name (#614). The choice of the hand the launcher is on draws each hand as the toolbar does, the right one mirrored. A fold's summary is the values in use (the processing device and type; the speaker's record limit, phrase wait and queue). The language window's swap stands on the recipients' heading line, between your language above and recipient 1 below, the two it exchanges, between an up and a down arrow as on the main screen; its accessible name still names both. The recipients' rows are 64px tall so that three of them, the line under them and the translator stay in the window with the swap; every laser target stays at least 56px tall. A line stays under a name only for a state, a warning, the reason a control is unavailable, or what no placement can say (the switch that turns the tooltips off). On the launcher, a tooltip that carries what is said nowhere else shows even when the tooltips are turned off: a blocked switch's missing setup, and the log button's, which is the only place that says its long press recalls the log.
-
-The route window (#1077) is the VR panel's place to turn where each input goes. "Stop all" stands first, at the top left, and is the widest control of the window: the top bar's stop in look (red words and edge, half strength while nothing runs), and never locked. The presets follow on its row, the one the routes are as drawn pressed. They are named for the routes they turn, 「翻訳の経路」 / "Translation routes" and the like, so each button says it switches routes without a heading over them (the row keeps the height the window fits in); screen readers hear the group as 「経路をまとめて切り替え」 / "Switch all routes" (#1077, decided on 2026-12-04). The usage presets (#554) share their ids but only choose what is shown. Below, what the user sends is on the left and what the user receives on the right, each under a heading that is its language pair and opens the language window. Under each side the routes stand grouped by their input, which a small heading names with its icon; a route is one row, the translation's small switch first (a square with the translation icon, Lilac while the route takes the translation, faint while the route is off), an arrow, then the output with its icon, its name and the route's own switch, the whole of which turns the route. So the path reads from left to right as it runs. A route that cannot be turned on says why on a line under its name: 「未準備」 / "Not ready" for a missing setup (the PC's settings say what), 「未対応」 / "Not yet" for an output this version does not have. At the foot of the receive side, one row holds the output volumes (#1837): text to speech's and the voice changer's, side by side, each its output's mark (the same as on its routes) and 「小」「中」「大」 / "Low" "Mid" "High", the one in use lilac. They are named by their marks, and for screen readers by their groups (「読み上げの音量」 / "Read aloud volume"), so that one row keeps the window in its place also with the settings' line shown; a volume starts nothing and is never locked. The rows are 56px tall, and the window fits the pop-up's place without scrolling (tests/integration/vrRoutesWindow.spec.ts measures it).
+In the VR UI, titles and captions are 24px and other lines are 20px, in the window's own pixels. No text there is smaller than 16px.
 
 ## Layout
 
-Separate the sidebar and graph with space over a darker background. Reserve outlines for interaction states. Keep the notification history in memory. Record failures before a recovery replaces a live notice. Show the age of each entry and allow filtering without moving Stop.
+### Main window
 
-Keep the graph commands in groups on one line when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. Keep the stop square at the far right of the status bar. Zoom, notifications and the existing ASTAROT output mute share the bar. Mute sits next to Stop and can affect the virtual microphone. Its intent persists separately from workflows. Keep Duplicate in the graph toolbar and reserve no space there for speech controls. Leave the idle output area blank and keep its status accessible to screen readers. Keep the controls in place when routes or warnings appear. The notification panel overlays the graph and leaves Stop available. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
+The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window and has a button back to the graph. The bottom bar stays in both.
 
-Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
+Where no decision says otherwise, the graph works as the one in ComfyUI does (decided on 2026-12-22).
+
+The main window has no message box. Typed messages go through Quick Chat or the control panel.
+
+Separate the sidebar and graph with space over a darker background. Reserve outlines for interaction states.
+
+### Sidebar
 
 Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
 
-Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+A workflow has a row of one line, 52px tall at 100%. It shows a mark for the state, the name and the switch. The row, the mark and the switch keep their size and place in every state. Show the grip and position only during a move.
 
-Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
+| State of the workflow | Mark |
+|---|---|
+| Off | Pale ring |
+| On, with no node running | Yellow ring |
+| On, with a node running | Green ring |
+| State unknown | Red exclamation mark |
 
-An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
+The marks were decided on 2026-12-22. Yellow is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
 
-Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
+Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press.
 
-The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans, the draft and its destinations in one column. Each route shows its endpoints in words and has separate controls for the output and its translation. The VR log keeps the plan and Stop all above the scrolling captions.
+### Node cards
 
-The file controls list each input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+A closed card already tells what is chosen, whether the node runs and, if it is stopped, why. Every kind of node has the same card: a header with its icon, name and switch, one line of status, and its ports. Only the words of the status line, the ports and the settings an open card lists differ.
 
-Talk AI starts off. Its switch under Experimental explains where voice and screen images go and how charges depend on the service plan. Turning it on shows the page, hotkeys and proxy switch. Each conversation still needs consent. Game and Stream are uses. Each has its own device picker with the same options. Both start on the system output. The review lists the service address and each use with its device. A virtual microphone or an output the app cannot verify as local requires an extra acknowledgement, even for Game. Only verified local playback needs just the usual consent to send microphone audio to the service. Changing either device clears the acknowledgement. Cancelling, leaving the page or starting a conversation resets the choices.
+The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
 
-Proxy settings appear only when both switches are on. Opening the page checks readiness without starting speech recognition or text to speech. A new notice version requires all three confirmations again. Saving them does not start a session. Each start requires a separate review of what the service receives and explicit consent to play answers into the virtual microphone. Leaving the page or changing the reviewed settings clears that consent.
+The header has a chevron that opens and closes the card as an accordion (decided on 2026-12-22). An open card grows downward and lists the node's main settings, whose values are changed in place:
 
-Screen sharing needs a connected service that accepts images and local playback for all answers. Each time, the review shows the source, destination, interval and maximum image size. Cancel has focus and keeps the voice conversation open. The band names the source while preparing to share and says when images are going out. Cancelling in the desktop picker, losing the source or stopping sharing ends the conversation.
+- a text box for text
+- a combo box for a choice
+- a stepper (− and ＋) with its value for a number
+- a toggle for on and off
 
-In CPUI the main view and settings share a window. During a Talk AI session a band above the scrolling content shows the service, microphone audio, screen source and virtual microphone output. The end button stays available while connecting. When the window is hidden or minimized, a small window offers the same controls at the top right of the work area where the desktop allows placement. If it cannot display the controls, ASTAROT brings back the main window and asks the core to end the conversation if neither window can show them.
+The card holds only the settings used most. Operating a control in the card does not open the detail panel.
 
-The regular main rail is 240px and the settings rail is 208px. At the existing 800px scaling-aware breakpoint, main navigation uses a 72px icon rail; its toggle can temporarily expand the rail to reach the language controls without changing the saved compact preference. The expanded rail lies over the conversation, which keeps its width, and closes with Escape (focus returns to the toggle) or a press outside it. It covers the top bar's stop and mute, so it carries them itself, the same buttons under its logo row and above the switches, and they stay within reach while it is open (#1523). Returning to a wide window clears that temporary expansion. The rail is a column: the logo, a scrolling part, and the settings button at its foot; the scrolling part shows a visible thumb whenever it has more below. Above the settings button, a readout says what ASTAROT uses of the PC now (#1924): its GPU memory (VRAM), its main memory (RAM) and its share of the CPU, measured, not estimated. It is a block of its own with a hairline on top, so it does not read as the last switch. Its left stripe takes the level's color: lilac below the limit that leaves room for VRChat (safe mode's limit), the warning color past it, the failure color when the whole PC's GPU memory or main memory is nearly full. Past the limit it also says the level in words. The icon rail keeps the first memory figure and the stripe. Pressing it opens the breakdown beside the rail, a popover like the translator choice: each memory as a bar of ASTAROT's parts and the other apps, with the limit marked on it, then the CPU. The VR UI shows the same breakdown in a 「PCの使用量」 / "PC usage" window under "More windows", and the hexagram's two rings take the level's color. The readout is read every 2 seconds while the main window is in sight or the VR UI is on, every 5 seconds while only the hexagram is shown, and not at all otherwise. The settings menu shows the same thumb when its pages go on below the window (#1266 ★7). In the wide rail, the language settings put their heading and the three presets on one row, and each language is a small heading over the kit's plain button at the compact size, with the language and an arrow centered (decided on 2026-11-25). Between the two languages, the swap button says 「言語を入れ替え」 / "Switch languages" at rest, between an up and a down arrow, and is the kit's plain button at the compact size, sized to its words, so it is recognised without pointing at it and does not read as a third field (#569). Removing and adding a target language are the kit's icon buttons. With the kit's sizes, at 1280×720 with all six switches shown, the rail scrolls to reach the translator (decided on 2026-11-24, #1123). That the pair is translated both ways is said by each language, not by the swap button: a language field's tooltip and accessible description say what its language is for, both ways (「自分が話したり入力したりする言語です。相手の発言はこの言語に訳します。」 for yours, 「相手が話したり書いたりする言語です。自分の発言はこの言語に訳します。」 for theirs), and the language list shows the same words as one line under its search field, which they describe. The rail gets no line of its own for this, so it keeps its height. The translator choice opens as an opaque popover beside the rail, anchored to its button and clamped to the window (closing with Escape, a press outside, or focus leaving it), so neither the rail nor the conversation moves (#1095). A switch that is on carries a lilac tint on its row and a lilac icon, in both rails; the icon rail also names each switch in a tooltip and shows the selected language pair under the switches, which opens the rail when pressed. A switch that is off and still misses its setup (a model, the speech source, the voice route) is greyed out and does nothing when pressed; its tooltip says what is missing and where to provide it. A switch that is off and can be turned on, or that safe mode holds off (#1971), shows under its tooltip's words what turning it on is predicted to add (#1925): one bar for the GPU memory and one for the main memory, what the switches on use in grey with what this one adds stacked on it, striped in lilac, amber past the limit that leaves room for VRChat and red past the whole memory, with a mark at each of the two. Under each bar the figures are in words, then the CPU load as light, medium or heavy, and, beside chat reading, that the CPU load can be more than the two added up. Safe mode's dialog shows the same bars under its reason, and a screen reader reads the same words as the switch's description. A switch that says something of itself under its name (its server starting, its captions stopped on an error) shows that alone, without the forecast. What the switches cannot see before they are pressed is fixed where they are, too (decided on 2026-11-26, #1225): a Mic input or Listening switch refused because speech recognition misses something opens a dialog with the actions that fix it, not a notice that names a settings page. Missing recognition models lead to the first-run setup; a language the model does not take is chosen there from the model's own languages, after which the switch turns on again; on the bundled server, a model that tells the language by itself is offered through the catalog's review and turns the switch on once it is applied. A download never starts without its review showing its size. Each dialog also opens the exact setting. In the wide rail each feature's icon is its own button beside the switch: it opens the place that provides a missing setup, otherwise the feature's settings (the translator list for translation), and its name and tooltip say where it goes. It is drawn as a button at rest (the raised surface and hairline border of the plain buttons), not only on hover or focus. Nothing is added under a switch, so the rail does not move when the engine's state arrives. Mic input and Listening say under their name when their captions are starting and when they stopped on an error (#1314); their rows keep the room the longer of those words needs, empty until then, so no row moves when the words come or go (#1364). While Mute is on, Mic input that is on says 「ミュート中もオン」 / "Still on while muted" in the same place, since Mute silences the app's voice and not the microphone's recognition; its captions' own state comes first, except "Hearing the microphone" (#1516), which these words cover too, and the control panel and the hexagram say the same as its state (#1529). While its captions run, Mic input also says 「マイクの音を聞いています」 / "Hearing the microphone" there, with a small meter at the end of that line that follows how loud the microphone is, on the scale of the threshold meter on the Device page, so that a microphone that hears nothing is told from speech that is not recognized (#1516). It says the same, with the same meter, while the classic recorder recognizes the microphone in place of the captions (Windows with a cloud engine, #1622). The meter is a picture only, and its room at the line's end is kept in every state. A switch that waits for the bundled server it starts (Mic input, Listening and Text to speech) says under its name what the start is doing (starting the server, loading the model, connecting) and, on a second line, how long it usually takes; once that has passed, how long a first start may take, and after a long wait, that it is taking longer than usual and that pressing the switch stops it (#1393). Pressing the switch while it waits stops the start, and the switch goes off with no error. These rows, Text to speech's too, keep the room of the longest of those words as well, so nothing moves while they change. Screen readers get the same words (#1366): the line is a status that says the switch's name before its words when they change, and the switch is described by the words. The icon rail shows the words in the switch's tooltip and keeps the line out of sight, not out of the page. The mark before a language's heading that its side's switch is on (the mic for yours, the headphones for theirs) keeps its place while the switch is off, so the heading does not move when the switch turns on. When the engine is gone, every switch is greyed out for the one same reason, and the rail says it once (#766): an environment readout at the head of the switches, 「エンジンとの接続が切れました」 / "Engine disconnected", which the icon rail draws as a warning mark that takes keyboard focus, with the words as its name and its tooltip. No line is added under a switch for it, so no row grows and the words are announced once; each switch keeps them in its accessible name and its tooltip. Nothing is said while the engine is still starting. A switch that is on is never greyed out, so it can always be turned off. The uses picked in settings (usage presets, #554) choose which switches are in sight; a switch that is on or changing is in sight whatever is picked. The others are under a quiet 「ほかの機能（n）」 / "Other features (n)" row after the switches, an icon in the icon rail, which shows all six in their usual order and hides them again; showing them is not saved and changes no setting. The VR launcher's function buttons follow the same blocks: greyed out with an amber warning mark, with what is missing and where in the PC settings to provide it in the button's tooltip, which shows even when the VR tooltips are turned off. Settings use a 56px rail that expands for keyboard focus or hover; focus from a click does not keep it open after the pointer leaves. The settings menu groups its pages under four quiet headings, in the order a conversation uses them (#554): 会話の基本 / Conversation (translation, speech recognition, VRChat, captions and VR, and at its end Talk AI and, while their experimental feature is on, the saved phrases (#445), so that no usage leaves either alone under a heading of its own, #1539), 声と読み取り / Voice and reading (TTS, RVC, chat reading), 使い心地 / Ease of use (devices, design, hotkeys) and アプリ / App (updates, advanced, experimental, about). In the 56px rail a hairline stands where each heading is, so the tabs do not move when the rail expands; the groups keep their names for screen readers. Above the groups, 「用途」 / "Used for" is a button at rest that names where the app is used and the uses picked on one line (「VR・翻訳」 / "VR · Translation", #1570) and opens, under it in the rail, two lists: where the app is used, as three radio buttons (VR, desktop, or both), and what for, as checkboxes. Each choice has a line on what it is for in its tooltip; several uses can be picked and the last one cannot be unpicked. The menu then shows the pages those uses need, and a group left without a page loses its heading. Design, hotkeys, Talk AI and the app's own pages are always in the menu, and so is the page open now, also when the search or a main page button opened it. While specific uses are picked, Advanced and Experimental wait behind a quiet 「ほかのページ（n）」 / "More pages (n)" row at the menu's foot, shaped like a page's row so the icon rail keeps its column; it shows them in their group, in the menu's usual order, and pressing it again hides them. Whether they are shown is not saved and changes no setting. A tucked page that is open, or that holds a setting the user turned on or changed, stays in the menu. Inside the pages, a part the uses picked do not need is closed behind a link-size fold that names it (「マイク（選んだ用途では使いません）」), or a bar for a whole part such as SteamVR's on the desktop; it is never removed, so the search opens it, and a part whose switch is on stays in sight (#1571). The icon rail shows the button's icon and closes the list. Small windows scroll rather than dropping controls.
+The detail panel changes the same settings. Both write to the node's one setting by the same path, so a value changed in one shows in the other.
 
-A feature is named by what it does, with its short technical name in brackets: テキスト読み上げ（TTS） / Text to speech (TTS), ボイスチェンジャー（RVC） / Voice changer (RVC), 音声認識（ASR） / Speech recognition (ASR), チャット読み取り（OCR） / Chat reading (OCR). The main switch, its settings page, its hotkey and the user guide use the same name. Where the name does not fit on one line, it breaks before the bracket (`splitFeatureLabel`), never inside a word; the rail keeps its width. In the wide rail a switch's name has room for nine full-width characters beside its toggle, with the rail's scrollbar drawn, so 「ボイスチェンジャー」 stays on one line also in a font whose kana are full width. The settings menu is the exception: each tab is one line, so all tabs are one height, and a feature's tab shows its name without the bracket, which stays in the tab's tooltip and accessible name and in the page's own heading. A sentence that sends the user somewhere quotes the full name; other sentences may use the short name.
+A card is 284px wide until the user resizes it, and only its width can be resized. The number of ports sets the height of a closed card. A change of state does not change its size.
 
-The main top bar leads with the stop actions (stop TTS, mute), in the same place at every window size. The window and VRChat toggles (always on top, VRChat microphone mute sync, subtitle overlay) open from one quick settings button on the right, which says how many of them are on; a toggle that cannot be used says why under its row. Under the toggles a readout says in words whether a VRChat with OSC enabled is seen on this PC, with the step that turns OSC on when it is not; the VRChat settings page opens with the same readout. When the conversation column is narrower than 64rem the bar draws its shortest words and the quick settings button keeps only its icon; accessible names and tooltips stay the full words. The stop keeps 「読み上げを停止」 / "Stop speech", and mute its 「ミュート中」 / "Muted" badge, down to a 56rem column, so the default window (a 63rem column) says what the stop stops (#1314). The column's width decides, not the window's, so the 240px rail and the UI size are accounted for (container queries on the column; rem follows the UI size). The stop actions never shrink below their words. The quick settings panel is sized by the column and scrolls inside itself when the column is short. When a newer version is out, an update button stands before these buttons and opens the update page. That a version is out is a state, so it is shown, not announced in the bar (#766): the update icon carries a mark on its corner and the button says the short word with the version, 「更新 0.6.1」 / "Update 0.6.1"; the sentence 「新しいバージョンが出ました！」 / "New version is ready!" is its tooltip and its accessible description. A narrow bar keeps the icon and its mark, and the words stay the accessible name.
+Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible.
 
-The conversation occupies the largest region. The log and the composer take the column's whole width at every window width, so they grow with the window, as the top bar does; they have no maximum width (decided on 2026-11-26, #1223). The send button stays square (at most 10rem) at the composer's foot. The log's font size has A− and A＋ at the composer's start, away from the send button, so a press meant for them never sends. They step the size along the marks of the settings' slider (10% at a time, from 40 to 200%), and each button's name, which its tooltip shows, says the size now (#1314). The panel that hangs over the log keeps the slider, inset so that its end marks stay inside it. A short column (under 36rem, which includes the 200px minimum window) gives its height to the log: the top bar, the logo row and the language selector's bar are 4.4rem, the margins are thinner and the composer keeps one line; the inputs and outputs panel then lies over the conversation instead of pushing it out. In taller columns that panel takes at most 60% and shrinks before the log does. What the panel shows and how its GPU memory is read are hints, not lines of the panel (#614): a question mark after the panel's title and after the readout's heading, with the settings' bubble, which opens while the pointer is on the heading and while the mark has keyboard focus. The title's bubble opens under it and the readout's above it at every width, because the panel clips what leaves it. An empty conversation shows a greeting, a heading alone: where to type is not said in words, because the composer under it says so by its place and its placeholder (#614). The greeting stands at a fixed distance from the top of the log, set by the window's height, so the list under it and the composer taking its saved height at startup never move it. An empty log is not scrolled to its end, so a list that grows past the log's height does not scroll the greeting up. In the main window the greeting keeps its room but is drawn only once the saved UI size, the saved language and the narrow layout they bring are in place (the last two are waited for at most a second), so it is first seen where and as it stays, and once drawn it is not hidden again; in the main window it also lists the models the selected engines still need, each with a button that opens the step that provides it (the download review, or the speech recognition settings where the local speech recognition models are set), and, under the list, one line on enabling OSC in VRChat. That line is a state, not standing help (#614): it stands only while the app finds no VRChat with OSC on, the condition under which the quick settings' readout shows the same step, and it goes away by itself when VRChat is found. While that is not known (not answered yet, OSCQuery off, messages going to another machine), while sending to VRChat is off, or while the check for VRChat is turned off, it is not drawn, so it never shows at startup only to go away. Once the log has rows the greeting is gone, and the same line stands above the log, small and in the descriptions' color, under the same conditions (#1515). A message of the user's own that left while no VRChat with OSC on was found says 「VRChatが見つかりません」 / "VRChat not found" in the warning color instead of 「送信」 / "Sent", which would read as received; whether VRChat was found is noted on the row when it is first seen sent, and a later answer does not change it. For uses outside VRChat, such as a Discord call, the check for VRChat can be turned off in the VRChat page's 「詳細設定」 (#1662). While it is off, the app does not look for VRChat, the readouts say that the check is off, neither line is drawn, and a message that leaves says 「送信」 / "Sent". A line of that list says only what is missing; where to go is the name of its button, not a second sentence (#614). The composer has a lilac send action. While recognized lines are checked before they are sent (a setting of Speech recognition, off by default, #1622), a line Mic input recognizes goes into the composer after what it holds, a space between, and its row in the log says 「送らずにメッセージ入力欄に入れました」 / "Not sent: put in the message box". It is sent from the composer as typed text is. The focus stays where it is, so a user in VRChat is not taken out of the game. The VR panel shows the row and has no composer: the line is sent from the main window. Settings have a conventional back button, search and aligned sections. Field labels stack below 700px. Dialogs constrain their width to the viewport and keep explicit consent visible.
+### Detail panel
 
-Notices (toasts) do not cover controls. On the main page they appear at the top of the conversation, under the top bar and beside the rail, so the switches, the settings button and the composer stay reachable while a notice is up. In settings they appear at the bottom of the content column, clear of the top bar and the rail. A notice that is already showing moves with the page. Only a window too narrow to hold a readable notice beside the rail lets it slide over the rail.
+Pressing a card outside its name, chevron, switch, ports and settings opens the detail panel. The panel lies over the graph and moves neither the graph nor its nodes. The rest of the graph stays usable while it is open.
 
-The main page's tooltips are the common `Tooltip` (Segal's, `packages/segal/src/Tooltip.tsx`), not `title` attributes, which only the pointer opens (#766): the rail, both top bars' stop and mute, the top bar's buttons, the send button and the title bar. A tooltip opens while the pointer is on its control and while the control has keyboard focus (not the focus a click leaves behind); a press, Escape, Enter or Space puts it away, so it never covers what the control opens. Its bubble has the app's one tooltip look and is drawn at the end of the page, placed in the window from the control's box: beside the rail for the rail's controls (a feature's icon too, level with its row, so the bubble does not cover the switch's name), under the bar for the top bar and the title bar, over the composer for the send button. It moves to another side when it does not fit and stays inside the window, so the scrolling rail and a narrow bar clip nothing of it and the layout does not move. A tooltip does not repeat words that are in sight on its control: the quick settings button has one only where a narrow bar hides its words, and the swap button, whose words are always shown, has none. The bubble is a picture of words the control already carries for screen readers, its name or a description that stays in the page (`aria-describedby`), and is not read itself. The title bar's three buttons show their names this way, so the close button says 「閉じる（トレイで動き続けます）」 / "Close (keeps running in the tray)" before it is pressed where closing keeps the app in the tray. The maximize button draws what pressing it does, as Windows does: a square while the window can be maximized, and the restore icon, two overlapping squares, while it is maximized; its name and tooltip, 「ウィンドウを最大化・元に戻す」 / "Maximize or restore window", are the same in both states (#1258). Beyond the main page, every element that takes focus gets this tooltip, not a `title` (D-21 of the shadcn/ui comparison): the settings menu, the voice sample buttons and the button that names the speakers in the log. The usage presets button of the narrow settings rail has neither: the rail widens as soon as the pointer or the focus reaches it, and shows the button's words. Only the readings of the log's words (ruby), which take no focus, still use `title`. `src-ui/views/app/main_page/mainTooltips.test.ts` keeps `title` attributes off these controls, and in every screen but the VR UI leaves `title` only on the readings.
+It stands at the right, 398px wide, in a window of 960px or more. In a narrower window it stands at the bottom, and takes 52% of the graph's height or 460px, whichever is smaller. Escape closes it and keeps the selection. Its controls share one column at the right edge. Notices about safety and consent stay visible in it.
 
-The settings have a window of their own beside the main window (#1236). It is drawn as the main window is, with the app's title bar, which names it 「ASTAROTの設定」 / "ASTAROT Settings"; its close button closes only it and asks nothing, as the settings save by themselves (#1111). There is one at most: the settings button, a button that opens a setting, and the tray (its menu, its control panel, the hexagram's menu) open it, or bring it to the front at the page asked for. The main window stays in sight and usable beside it, and nothing pauses while the settings window is open (decided on 2026-11-26): the features keep running, Quick Chat opens, and the hotkeys work, except while the settings window holds focus on the Hotkeys page or the Saved phrases page (#445), where the keys pressed are being recorded; losing focus resumes saved bindings so switching to another window lets shortcuts work again. The settings window has no "Go back"; its close button is the way out. When the engine's run ends, the settings window stays, its page out of reach under a warning readout that says the engine is disconnected, and it connects again when the main window starts the engine. It remembers its own place and size; the first time, it is centred on the main window's monitor at the main window's first size. In a browser (development, the integration tests) the settings stay a page of the main window, as before.
+### Saving a workflow
+
+An edited workflow has to be saved (decided on 2026-12-22). There are no drafts, and no recovery copies are made.
+
+- Leaving an edited workflow brings up a question on the spot: save it, discard the changes or stay. This applies to switching to another workflow, leaving the graph and quitting the app. Staying keeps the edits as they were.
+- Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. Importing a preset always makes a new workflow.
+- When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing.
+
+### Graph commands and the bottom bar
+
+Keep the graph commands in groups on one line above the canvas when they fit. Use a tinted surface for selection, a lighter hover and a visible keyboard focus ring. A disabled command says why in its tooltip. Keep Duplicate in this toolbar, and reserve no space there for speech controls.
+
+Commands that change only how the graph is seen stand in a vertical group over the canvas, at its lower right: zoom in, zoom out, fit the whole graph and return to 100% (decided on 2026-12-22). The group keeps its place at every UI size up to 200%.
+
+The bottom bar holds what concerns the whole app:
+
+- Stop all is a red square at the far right. Its scope is in its tooltip. It stays in reach over a dialog.
+- ASTAROT's output mute sits next to Stop all. It can affect the virtual microphone, and its setting persists separately from workflows.
+- Notifications open from a bell.
+- The outputs in use are shown as icons with words, so the user sees who can hear or read what goes out. Leave this area blank when nothing goes out, and keep its status accessible to screen readers.
+
+Keep the controls in place when routes or warnings appear. Keep confirmation, immediate failure feedback and time-limited undo at the point of action.
+
+### Resources
+
+Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall, and an estimate from a measurement. Shape and hatching tell them apart as well as color.
+
+### Settings menu
+
+The settings menu is a rail 208px wide. In a window of 800px or less, scaled with the UI size, it is a 56px rail of icons that widens over the page while the pointer or keyboard focus is on it. The icons do not move when it widens. Small windows scroll and drop no controls.
+
+The menu groups its pages under four quiet headings (#554):
+
+| Group | Pages |
+|---|---|
+| Conversation | Translation, Speech recognition, VRChat, Captions and VR, Talk AI, Saved phrases |
+| Voice and reading | Text to speech, Voice changer, Chat reading |
+| Ease of use | Device, Appearance, Hotkeys |
+| App | Updater, Resources, Advanced, Experimental, About |
+
+Talk AI and Saved phrases are in the menu while their experimental feature is on.
+
+"Used for" stands above the groups and shows where the app is used and for what. The place is one of three: VR, desktop or both. Any number of purposes can be picked, and the last one cannot be unpicked. The menu shows the pages those uses need. The choice turns no feature on or off.
+
+Pages the uses leave out wait behind "More pages (n)" at the menu's foot. Showing them is not saved and changes no setting. The search finds a setting on a page the menu leaves out, opens the folds around it and moves the focus to it.
+
+### Control panel, tray and Quick Chat
+
+The control panel is for use during a conversation. Its state says "In use (n on)" while any of the six features is on, and "All off" when none is (#1503). Stop speech and Mute stand side by side at its top, then the active workflow with Stop all.
+
+Quick settings holds three settings worth changing during a conversation: VRChat mute sync, the caption overlay and Always on top. Its button says how many are on.
+
+A switch that misses something it needs says why when pressed, with a button to the page that provides it. A switch that is on can always be turned off. The panel names switches that are starting or stopping.
+
+The panel lists each input and output format of the files it saves. While saving is on, the panel and the VR log show it and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+
+At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
+
+After five seconds without an answer, Quick Chat offers to resume editing and warns about duplicate messages.
+
+### Talk AI
+
+Talk AI starts off. Its switch under Experimental says where voice and screen images go and how charges depend on the service plan. Turning it on adds its page and hotkeys, and each conversation still needs consent.
+
+- Game and Stream each have a device picker, and both start on the system output. The review lists the service address and each use with its device.
+- An output that others may hear needs an extra acknowledgement each time. That is a virtual microphone or any output the app cannot verify as local. On Windows the app can verify none.
+- Changing a device, cancelling, leaving the page or starting a conversation resets the acknowledgement.
+
+Screen sharing needs a connected service that accepts images, and answers that play only on verified local outputs, so it is unavailable on Windows. Its review shows the source, destination, interval and maximum image size each time. Cancel has focus and keeps the voice conversation open. Losing the source or stopping the sharing ends the conversation.
+
+Proxy conversation has a switch of its own, and its settings appear only when both switches are on. A new version of its notice asks for all three confirmations again. Each start needs its own review of what the service receives, and consent to play answers into the virtual microphone. Opening the page starts neither speech recognition nor text to speech.
+
+During a session a band above the page says in words what is sent and where the answer plays: the service, the microphone's sound, the screen and the virtual microphone. The band never shows what was heard or answered.
+
+- The end button is there in every phase, also while connecting.
+- When the main window is hidden or minimized, a small window offers the same controls at the top right of the work area, where the desktop allows placement.
+- If the small window cannot show the controls, ASTAROT brings back the main window. If neither window can show them, it asks the core to end the conversation.
+
+### VR UI
+
+The VR log keeps the active workflow and Stop all above the scrolling captions. Buttons in the VR UI carry their words.
+
+### Names of features
+
+A feature is named by what it does, with its short technical name in brackets: Text to speech (TTS), Voice changer (RVC), Speech recognition (ASR), Chat reading (OCR). The control panel's switch, the settings page, the hotkey and the user guide use the same name.
+
+Where the name does not fit on one line, it breaks before the bracket and never inside a word. The settings menu shows the name without the bracket. The bracket stays in the menu's tooltip and accessible name and in the page's own heading. A sentence that sends the user somewhere quotes the full name.
+
+### Notices
+
+Notices do not cover controls.
+
+- In the control panel they appear at the top, under the stop controls.
+- In settings they appear at the bottom of the content column, beside the rail. Only a window too narrow for a readable notice lets one slide over the rail.
+- On the graph they appear over the canvas, with Undo where the action can be undone.
+
+The same notice is not stacked. A failure that lasts stays until it is closed or over.
+
+Keep the notification history in memory. Record a failure before a recovery replaces its notice. Show the age of each entry and allow filtering. The history overlays the graph and leaves Stop all available.
+
+### Tooltips
+
+A tooltip opens while the pointer is on its control and while the control has keyboard focus. A press or Escape puts it away. It moves to another side when it does not fit and stays inside the window.
+
+A tooltip does not repeat words in sight on its control. Its words are also in the control's accessible name or description.
 
 ## Roles in settings
 
-In native desktop settings, cap the body at 800 logical pixels at 100% and scale the cap with the text. Use spacing between groups. Hover and keyboard focus cover the whole row through the switch. Keep consent, failure reasons and restart or credential instructions visible. Ordinary automatic saving is explained on the heading.
+Cap the body at 800 logical pixels at 100% and scale the cap with the text. Use spacing between groups. Hover and keyboard focus cover the whole row through the switch. Keep consent, failure reasons and instructions about restarts and keys visible.
 
-Settings pages use four roles, and each must be recognizable without reading it. The maintainer approved these on 2026-11-01.
+Settings pages use five roles, and each must be recognizable without reading it.
 
-| Role | Look | Use |
+| Role | Look at 100% | Use |
 |---|---|---|
-| Category heading | 2rem / 600, text color, 40px above and 16px below, hairline to the right; the first heading on a page sits right under the top bar | One per page section (TTS, RVC, Mic) |
-| Subheading | 1.5rem / 600, secondary text, 24px above and 8px below, no frame | Groups inside a section (Monitor, Japanese TTS voice) |
-| Item label | 1.4rem / 500, text color, wraps | The name of one setting |
-| General description | 1.2rem / 400, description text, its first sentence visible; the rest goes in a "詳細" disclosure. On a page reviewed against #614: a question mark after the label and a tooltip (see "Principles") | What a setting does, true on every PC |
-| Environment readout | 1.3rem / 500, tabular numbers, surface background, 3px left rule, 8px radius | What this PC and this session report now: GPU and memory, server state, download progress, model support |
+| Page name | 18px / 600, text color, at the top of the page | The page |
+| Group title | 15px / 600, secondary text, above the group's ground | A group of settings |
+| Item label | 14px / 500, text color, wraps | The name of one setting |
+| General description | 12px / 400, description text; a hint after the label (see "Principles") | What a setting does, true on every PC |
+| Environment readout | 13px / 500, surface background, 3px left rule, 8px radius | What this PC and this session report now: GPU and memory, server state, download progress, model support |
 
-A readout states its condition in words; its color repeats the words (active lilac, warning amber, failed red) and never replaces them. Frames are kept for real units, such as one server or engine; groups inside a section are separated by space and a subheading, not by nested borders. One-time setup (model files, servers, downloads) sits in one folded "モデルとサーバー" section per page with a one-line status. Inside it, what a first start takes comes first (the runtime, the default models to download), and the paths of files of one's own come last, in a 「自分のモデル」 / "Your own model" fold with the link that explains them (#1266 ★5): on the speech recognition, text to speech and voice changer pages alike. On the translation page, and for the API engines on the speech recognition page, each provider is one such fold whose line says whether it can be used; the provider in use stays open. A page opens on the choice that decides what else on it applies: speech recognition starts with the engine. Its options are listed under the engine's two systems, 「お使いのPCで動かす（speech.cpp）」 / "On your PC (speech.cpp)" and 「API（クラウドや自分のサーバー）」 / "API (cloud or your own server)", and the page then shows the two systems in that order, each under a subheading: speech.cpp with its 「モデルとサーバー」, then the API providers' folds (#414), as the translation catalog groups what translates (#413). Translation starts the same way, with the engine of the language preset in use, the main screen's choice (#1266): 「お使いのPCで動かす」 / "On your PC" holds the model and its device, then the catalog's models; 「API（クラウドや自分のサーバー）」 holds the providers' folds, the servers the user runs among them, then the APIs the user added. Text to speech keeps the rows every reading needs first, then the ways to read, then 「お使いのPCで動かす（speech.cpp）」 and 「外部のサーバーとエンジン」 / "External servers and engines". What the user added (a registered model, their own Whisper server) carries the catalogs' dashed badge; what the app provides carries none. Each switch on the main page has a settings page of the same name; chat reading has its own page, and the VRChat page ends with a button that opens it. Numbers that are set once, if ever (how speech is cut into messages), sit in a fold whose line shows the values in use. A page opens on what a first start needs (#554). What is set once to taste comes after that and after its 「モデルとサーバー」, in one 「詳細設定」 / "More settings" fold drawn like that fold, whose line shows a few values in use (on/off, counts, numbers). Groups inside a fold use subheadings, not category headings. A fold opens by itself only for something in use (the translation API a language preset uses), or for setup that the page's feature cannot work without and that is not done yet, and can still be closed. What a page needs first is in sight without opening anything, and folds hold the details and advanced settings. A setup fold starts open, and opens when the setup becomes needed, while: speech recognition uses the bundled server and its models are not set; a voice of text to speech comes from the bundled server and has no model; the voice changer has no runtime, no model or no route for its voice; chat reading lacks a model of the chosen language (#1230). Optional parts stay folded, such as the chatbox detector's model and input forwarding in the voice changer's 「詳細設定」. A setting has one place: another page that touches it has a row whose button names that page and opens it on the setting, with the folds around it opened, as a search result does. Such a row comes after the page's own controls and its 「モデルとサーバー」, as the audio route does on the text to speech and voice changer pages; on the voice changer page, the monitor's row is in its 「詳細設定」 (#1230). Such a button has one label that quotes the page's name as its tab has it and says what is done there, 「「デバイス」で音声経路を変更」 / "Change the audio route on the Device page", or 「「チャット読み取り（OCR）」を開く」 when the whole page is the reason to go; the tab's icon leads the words (#537). A button that only names the action reads as if it acted in place. The row's line then says what the setting does, not where it is set. On the captions and VR page (#568), 「一行」／「複数行」 in its 「詳細設定」 chooses which subtitle overlay the rows under it set, like a pair of tabs; each overlay is turned on by its own switch at the top of the page (#554). The position and rotation diagram is one row of the label and field columns: its name and description on the left, the 位置／回転 switch and the diagram centred in the field column; the row stacks when the page is narrower than 72rem, since the diagram's axis names reach out of its square. The sample text has its own row, with a plain button in the field column.
+A group's rows share one rounded ground with no frame and no lines between them. Frames are kept for real units, such as one model.
 
-In CPUI, Settings and the workflow editor show "Stop speech" in the top bar while speech is playing or queued, during a voice preview or while the virtual microphone test tone plays. When there is nothing to stop or a stop is in progress, the button disappears and Mute stays in place. Both screens keep "Stop all" at the right end of the bottom bar. The first press requests a stop immediately. The button ignores further presses until the reply arrives. The bottom bar shows the result once. In Tauri, the settings top bar draws "Stop speech" at half strength when there is nothing to stop.
+A readout states its condition in words. Its color repeats the words (active lilac, warning amber, failed red) and never replaces them.
 
-Translation, Speech recognition and Talk AI say that Enter saves API keys. Other pages except About say that changes apply at once (#1111). While a change waits for the app to start again (a translation processing device set up during this run, a voice changer runtime fetched while the current one is in use), it says 「再起動を待つ変更があります。ほかの変更はすぐに反映されます」 / "A change waits for a restart. Other changes apply at once" on pages without API keys. Pages with API keys keep the Enter reminder beside the restart notice. The setting changed carries the warning badge 「再起動が必要」 / "Restart needed" with a plain 「今すぐ再起動」 / "Restart now" button under it (#1533). Nothing restarts by itself. Its words take two lines at most in a box as high as the controls, so the muted badge that widens the mute button moves nothing (#1266 R-4).
+### Order of a page
 
-What a category heading heads sits on one rounded ground of its own (`rounded.group`), framed by a quiet line, as one group of settings; the rows inside keep a quieter rule between them, and a row that stands on a page outside any section is such a group too (#1233). The settings pages draw their lines quieter than the rest of the app, from the theme's own tokens: the frame (and every border that uses the border color there, such as a fold's, a card's or a plain button's) is the border color mixed 62% with the canvas, the rule between rows 50%, and the ground lies half way between the canvas and the surface. Field outlines keep their contrast (see "Colors"). A group's content keeps the insets a fold gives what it holds, so its fields start and its controls end where they do in a fold.
+A page opens on what a first start needs (#554). What the page needs first is in sight without opening anything. What is set once to taste comes last, behind the "More settings" fold.
+
+A setting has one place. Another page that touches it has a row whose button names that page. The button quotes the page's name as the menu has it and says what is done there, such as "Change the destination on the Advanced page" (#537). A button that only names the action reads as if it acted in place.
+
+### Saving
 
 Every setting saves by itself; there is no save button and no "saved" notice (#1111).
 
 - A text field saves on Enter or when focus leaves it, once its check accepts the value. Escape puts the saved value back.
-- Press Enter to save a nonempty API key for the displayed destination. Leaving the field or page never sends it. Escape discards the draft key and its pending address. To remove a saved key, use the delete button and confirm.
-- An empty text field says what empty means there, in its placeholder: the default in force where empty keeps one, "not set" where a feature cannot start without a value, and the range or shape a number or color takes. A field that refuses an empty value never shows a bare default, because a sample would read as the value in use; it says "e.g." first. A credential field asks for the key to paste, or for a new one while one is saved, and never shows a sample that looks like a key. The label and the hint stay as they are. A field keeps no placeholder only where its label already gives the range or shape, where the hint that opens with the keyboard gives it and the field is empty only while it is being retyped, or where a sample would read as the user's own words.
-- Fields saved together save as one group when focus leaves the group and every field in it is accepted, or on Enter. These are the TLS certificate and key and the voice, route, server and caption forms. A choice, a switch or a list edit in a group saves at once, and a slider when it is let go.
-- A value a field refuses is never sent. What is wrong and what kind of value would do is said in words under the field, which is marked invalid. A refusal by the core is said there too, not as a notice.
-- A field stays usable while a save waits, so focus stays where it was; an edit made meanwhile is saved once that save ends.
-- A save that gets no answer within 5 seconds is said under the field as one that could not be saved. The field can then be edited and saved again. If the answer still comes before the next edit, it says how the save went (#1332).
-- An edit after a refused save is an edit again: the refusal is no longer said under the field (#1332).
-- When the engine stops, a form keeps showing what it held, but nothing in it counts as edited or is saved. Its unsaved edits are dropped, and the form is made again from the values the engine sends next (#1332).
-- Leaving a page with a refused or unsaved value drops it, and nothing asks first.
+- An API key is saved only on Enter, for the destination shown. Leaving the field or page never sends it and drops what was typed. To remove a saved key, use the delete button and confirm.
+- A slider saves when it is let go, and at once when moved by the keyboard. A choice or a switch saves at once.
+- Fields that only work together save together, such as the TLS certificate and key or the parts of a message format.
+- An empty field says what empty means there, in its placeholder: the default in force, "not set", or the range or shape of the value. A sample starts with "e.g." so that it does not read as the value in use. A field for a key never shows a sample that looks like one.
+- A value a field refuses is never sent. Words under the field say what is wrong. A refusal by the core is written there too.
+- A field stays usable while a save waits. An edit made meanwhile is saved once that save ends.
+- When a save gets no answer within 5 seconds, the text under the field says so. The field can be edited and saved again (#1332).
+- Leaving a page with a refused value drops it, and nothing asks first.
 
-Opening a page never saves anything, and saving one field never switches what a feature does: a choice like "use RVC for direct voice" is its own button next to the note that asks for it (#436).
+Opening a page never saves anything, and saving one field never switches what a feature does. A choice like "use RVC for direct voice" is its own button (#436).
 
-Mute has one name everywhere, which says what stops: 「ASTAROTの音声出力をミュート」 / "Mute ASTAROT's audio output" (decided on 2026-12-01 in PR #1600). It silences ASTAROT's own audio output; recognition, translation and text delivery go on, and the microphone is not stopped. The name is the voice route row's label, the tray menu's item and the button's accessible name everywhere, and the hotkey is 「「ASTAROTの音声出力をミュート」の切り替え」 / "Mute or unmute ASTAROT's audio output". The top bars show the name where it fits: the main one in a conversation column at least 96rem wide, the settings one in a window wider than 1100px. Where it does not fit, the button shows the short words 「ミュート」 / "Mute", as stop shortens its words: the main top bar in a narrower column, the settings top bar in a narrower window, the opened rail and the tray's control panel. What it silences on the route in use (TTS, or the whole virtual microphone) is in its tooltip and the row's description. The row's buttons are 「ミュートする」 / "Mute now" and 「ミュートを解除」 / "Unmute", and notices that send users there quote 「ミュートを解除」.
+While a page that sets keys (Hotkeys or Saved phrases) has focus, the hotkeys are paused, so a key pressed there does nothing else. They work again as saved when another page or window takes over.
 
-Stop has one name too (#476): 「読み上げを停止」 / "Stop speech" on both top bars, the TTS page's status and the hotkey. Only the main top bar shortens it to 「停止」 / "Stop", and only in a column narrower than 56rem; its accessible name and tooltip stay the full words, and the tooltip adds that the queue is cleared.
+Translation, Speech recognition and Talk AI say on screen that Enter saves API keys. On the other pages, the page heading's tooltip says that changes apply at once.
 
-Talk AI's voice is stopped on its own band, not by "Stop speech" (decided on 2026-11-29 in PR #1497 ★5, #1499). The band across the top of the main window and of the settings window says what is sent while a conversation is open: a hollow ring that breathes while it connects (still under reduced motion), a filled dot while the voice is sent, a screen mark beside the words while the screen is shared, and a warning badge while the answer plays into the virtual microphone, where others hear it. Beside 「対話を終える」 / "End conversation" it has 「応答を止める」 / "Stop the answer" and, for a service that waits for the user to finish, 「話し終えた」 / "Done speaking"; from the main window a button opens the Talk AI page. Mute silences Talk AI's answer in the virtual microphone as it does speech, and its tooltip says so. The Talk AI page opens on the conversation and the screen; whom to talk with, the key and the server's address are in a setup fold under them, open while the chosen partner is not set up, and a card never says "Ready". A server of the user's own says that its address is set and not checked until the user presses 「接続確認」 / "Check connection" on its card; only that button connects before a start, and the card then says whether the server answered, leading with whether it runs when it did not (#1524).
+While a change waits for the app to start again, the page says so in the warning color. The setting changed carries the warning badge "Restart needed" with a plain "Restart now" button under it (#1533). Nothing restarts by itself.
 
-A proxy conversation (the experimental feature, #1565) uses the same band, titled 「代理会話」 / "Proxy conversation". What the proxy does now is said by its words and a mark of each state, never by color alone: an ear's curve while it listens, three dots while it decides, a speaker with waves while it answers, two pause bars while it holds back for the user, a crossed-out speaker while muted, an hourglass while its limit pauses it. The band offers 「答えを止める」 / "Stop the answer" while it decides or speaks, 「再開」 / "Resume" while it holds back or is paused, and 「代理会話を終える」 / "End proxy conversation". The control panel's strip, the sending pill and the tray menu say the same, by fixed states only, never what was heard or answered.
+### Mute and stop
+
+Mute has one name everywhere, and the name says what stops: "Mute ASTAROT's audio output" (decided on 2026-12-01). It silences ASTAROT's own audio output, Talk AI's voice in the virtual microphone included. Recognition, translation and text delivery go on, and the microphone is not stopped.
+
+The name is the settings row's label, the tray menu's item and the button's accessible name. Where it does not fit, the button shows "Mute", or "Muted" while muted. Mute is a toggle that stays pressed, amber while pressed. What it silences on the route in use is in its tooltip.
+
+Stop has one name too: "Stop speech" (#476). It stops what is being read aloud and clears the queue. It changes neither text to speech's switch nor mute.
+
+- In settings it is in the top bar while there is something to stop. Its room stays when it is gone, so Mute does not move.
+- In the control panel it keeps its place and is drawn at half strength while there is nothing to stop. Its words answer a press: "Stopping…", then "Stopped".
+- The node graph has no "Stop speech". It has "Stop all" in the bottom bar.
+
+"Stop all" acts on the first press, without a question, and ignores further presses until the answer arrives. The bottom bar then says the result.
+
+Talk AI's voice is stopped on its own band, not by "Stop speech" (decided on 2026-11-29). The band has "End conversation", "Stop the answer" and, for a service that waits for the user to finish, "Done speaking". A proxy conversation has "Stop the answer", "Resume" and "End proxy conversation".
 
 ## Elevation & Depth
 
-Group controls with spacing, alignment and quiet borders. A dim backdrop identifies modal scope. Avoid decorative elevation in routine forms. One dialog is seen at a time: where a dialog opens another from inside it, as the translation review opens its model's review and consent, the first steps back, its dimming too, until the other closes (`Dialog`'s `stepsBack`).
+Group controls with spacing, alignment and quiet surfaces. A dim backdrop identifies modal scope. Avoid decorative elevation in routine forms. A dialog has an edge and no shadow. One dialog is seen at a time.
 
 ## Shapes
 
-Controls have gently curved edges; the composer has a slightly larger radius. Preserve user window-corner preferences. Corners take the `rounded` steps (2, 4, 8 and 12px); the only other radius is a bar's or a track's round end (half its height), and the chat box preview's bubble, which imitates VRChat's.
+Controls have gently curved edges. Corners take the `rounded` steps (2, 4, 8 and 12px). The other radii are a bar's or a track's round end (half its height) and the preview of a chat bubble. Preserve user window-corner preferences.
 
 ## Components
 
-Native buttons carry actions and accessible names. Focus rings remain visible, native checkbox state remains recognizable, and select menus use the dark scheme.
+The parts of the screens come from the bundled Segal in `native/segal-cpui`. Use a part it has before writing one. Copy code from another project only after its license is checked and recorded (`docs/internals/licensing.md`).
 
-One control per job (#436, chosen from what most of the app already used):
+### Controls
 
-- A setting on a settings page is turned on or off with the kit's switch (`SettingSwitch`, `SwitchContainer`; K-02, decided on 2026-11-25, in place of the checkbox of #436). Inside a row of other controls, such as a device's "自動選択", the switch carries its name beside it (`show_label`). On the settings pages a checkbox is left only where the user confirms consent (a download, a license), and it stays a native input (D-16). Switches (`role="switch"`) also turn the main page's features, the VR panel and the tray companion's panel on or off; the quick settings rows say オン／オフ in words, like their button's "すべてオフ".
-- Where an on/off control sits (#473, #1096): a setting row outside a form puts its switch at the row's right end, flush with every other control's right edge (the target around the switch has no space after it). Inside a form (the voice, server and speech recognition forms) it sits at the left with its name beside it (`checkLabel`), and its description follows under it.
-- Where a button sits (#473, #478, #1096): a button that acts on the fields above it (refresh a list, start or stop a server, check a model, register, start the input) sits in the control column, aligned to the row's right end (`FormRow` actions, or `control_column`), and any note explaining a disabled action sits right-aligned under it in the same column. A row that only leads elsewhere, such as the audio route or monitor on the TTS and RVC pages, is a `FormRow`: the label and what is in use on the left, the button flush at the row's right end (`PagePointer`, its button `PageLinkButton`, which looks the same on every page). A lone action button on a setting row (`ActionButton`, `ActionButtonContainer`, `ConnectionCheckButtonContainer`) also sits flush at the row's right end. Buttons never follow a sentence at the end of its line. On a card (one model or engine) the card's own action leads its row of actions, so it is in the same place on every card.
-- Button looks (#474): a filled button is an action; the lilac one is the step a dialog or form exists for (start, save, consent). The outline (`quiet`) is the secondary action paired with a filled one, such as stop beside start; it is never used alone. In Tauri, the stop button (both top bars and the TTS page) is the `danger` button, red words and no fill (decided on 2026-11-25); with nothing to stop it is drawn at half strength and keeps its tooltip, and a press is answered in its words (「止めています…」 / "Stopping…", then 「止めました」 / "Stopped"). Mute is a toggle that stays pressed, amber while pressed, and its words say so too. A button that opens a review before a download is 「取得内容を確認」 / "Review download" and plain (not lilac) wherever it appears, since nothing downloads until the review's own button is pressed.
-- Room for what changes (#912): pressing a control, or an answer arriving, moves nothing around it. A form that adds or registers something (a model of the user's own, a translation engine or API) always keeps one line under its button for the problem a press may find, the height of one line of the problem's frame (its text, padding and border; `problem_slot`). The line is empty until then, so the button and the form stay where they are when the problem appears or goes; a longer problem still takes the lines it needs. Words that change with a state, such as a button's start and stop, a connection check's result or an engine card's state badge, take the width of the widest of them (`StableWords`, `common_components/stable_words`), and a shorter word sits in the middle of that width. A readout's sentence that changes with its state keeps the lines of its longest state in the same way and starts at the start of its line, such as an engine card's readout and the chatbox detector's line.
-- Field widths (#567, #1096): every setting row, inside a form or not, has the same two columns, the label (1fr) and the field (1.6fr) with 1.6rem between them, and aligns its control's right edge on one vertical line at the row's right end across every page without exception (switches, lone buttons, inputs, dropdowns and selects, color inputs, radios, sliders, hotkeys and form actions); the row stacks below 42rem of content or a 700px window. A text field whose value has no fixed length (a URL, an API key, a path, a window title, a hotkey) fills the field column (so both edges align), beside at most its own buttons (a hotkey's delete). A dropdown or select keeps a compact width fitted to its content (`20rem` to `32rem`, capped at `100%` in narrow columns) flush at the row's right end instead of stretching across the whole column. A field for a short value of known length (a port, an IP address, a number, a color, a threshold) keeps its short width, at most 14rem, flush at the row's right end; standalone switches, radios and lone buttons sit flush at the row's right end too. A device's 「自動選択」 sits over the lists it chooses for, aligned with them at the row's right end on the microphone and the speaker alike. A row of composed controls without a label (the message format, the word list) spans both columns. The shared row styles are in `src-ui/views/app/config_page/setting_section/setting_box/_templates/Templates.css.ts`.
-- Every choice from a list is the forms' field: the raised surface, a hairline border, the control radius, 40px tall, and the list opens on the same surface where the engine lets the page color it. The settings rows' select fields are the kit's `Select` too (D-14), so an empty one (no device found) still shows. A value longer than its field, such as a long device name, ends in an ellipsis inside the field, clear of the chevron, and the field's tooltip shows all of it; a value that fits has no tooltip (#1534). A choice among many that is found by name, such as the translation engine (#1369), is the kit's `Combobox`: a button in the same field's look, as wide as its longest choice, that opens a panel with a search field over the choices and their group headings. The choices that cannot be chosen now stay in the list, at half strength.
-- A list of what was found, such as the first-run setup's 「いまの状態」 (#557), is shadcn/ui's Item list, and its layout tells what needs the user before any word is read. The findings that need the user come first, each a card of its own with the warning's amber rule on its left and its tint, a 2.4rem mark and the name at full strength (1.5rem / 600). The rest (ready, being checked, or neither) follow in one quiet frame with a hairline between rows, smaller (a 1.8rem mark, the name at 1.3rem) and in the secondary and description colors. With nothing to do there is no card at all. A row is a state mark, the item's name over what was found, and its action under those words, where they start; a button never follows the words on their line. The mark repeats the words and never replaces them: a lilac disc with a check (ready), an amber disc with "!" (the user has something to do, and the words say what), the readout's spinning arc (being checked), or a quiet ring (neither, such as a choice made elsewhere).
-- A catalog of models or engines (the model catalogs on the speech recognition, text to speech and voice changer pages, the speech engines a user installs, the models the user registered, and the entries of the translation catalog) lays out each card so that what it is, its state and what it offers are read before its words (#614). The name and the state badge share the first line, the state at its end, in the same place on every card; what speaks for or against the model (recommended, suggested for, fits the memory, may be too heavy) is a line of badges under the name, the mark of the model recommended first, then the model's one- or two-line summary and its warning. The file type and the facts (languages, size, hardware, provider and license) are one table whose terms take one width (14rem) on every card, so a value starts at the same place down the list; the file type, or its choice, is the table's first row. The actions come after them and start at the card's edge. A card in more than 80rem of content puts the file and the facts on its right and what the model is and what can be done on its left, so it is read across; a narrower one, such as in the translation review, keeps one column, and under 42rem of content its terms go over their values, as the forms' rows stack. The card in use has the active color on its frame and the lilac tint, as a switch that is on. A use's heading carries what the use is for and how to choose in it as its hint; what the GPU reading says for the use (a readout of this session), the voices' credit terms and the warnings stay on screen. The measured memory and where it was checked are the hint of the hardware term. A card without facts, such as a model the app ships in the translation catalog, is its name's line alone, with a license that bars commercial use marked beside the name and the state at the line's end. A model's card is pressed anywhere for its main action, in every catalog (#1228, #1254): a model on the PC that is not in use is used, through the same license question as the model list for a translation model, and with its files checked and applied in one step for a speech model; a model not on the PC opens its download review, whose size, license and consent come first. The card in use, and one being downloaded or checked, has nothing to press. The main action's button stretches its hit area over the card, and the card's other controls (the file's choice, Cancel and Apply, the audition, Remove, the facts' fold, links and a hint's mark) sit above it and are pressed on their own. The keyboard and screen readers meet that one button, whose accessible name is its words followed by the model's name, 「取得内容を確認（Qwen3-ASR 0.6B）」 / "Review download (Qwen3-ASR 0.6B)". A model chosen in the list or on a card is read back into the cards (#1228).
-- The option the app recommends (#1514): wherever a model, an engine, a server or a file type is chosen (First-run setup, the speech recognition and translation pages, the catalogs, the proxy conversation's section of the Talk AI page), the option recommended keeps its name as it is and carries one mark, the accent badge 「推奨」 / "Recommended", with why as its hint: the reason in one sentence, then that it is a guide, since how well it runs depends on the PC. A choice of buttons and a card put the badge after the name (first in a card's line of badges). A list (a select) cannot hold a badge: its option says 「（推奨）」 / "(recommended)", and a status under the list's label says whether what is set is the recommended option, the badge when it is and 「推奨：…」 / "Recommended: …" when it is not. Only what the app already recommends is marked: the setup's recognition model for the screen's language and the uses chosen, Listening's own model that tells the language, the setup's voice for the screen's language, the built-in translation model, speech.cpp on the bundled server, which the setup prepares, and the recognition model the catalog recommends for the proxy conversation, as the status of a row for Listening's model in its section (`src-ui/logics/voice/recommendedModels.ts`).
+One control per job (#436):
 
-Words: English headings, labels and options use sentence case; only names and acronyms keep their capitals (VRChat, OBS Browser Source, API key). Text addressed to the user speaks of their PC as 「お使いのPC」 / "your PC", or leaves the PC out where it adds nothing; never 「このPC」 / "this PC" (#437). Japanese text writes 「メモリ」, not 「メモリー」 (#472), and 「オン」／「オフ」, not ON／OFF (#476). Japanese text puts no space between Japanese and a Latin word or name (「VRChatのチャットボックス」, 「APIキー」); a space stays before a unit (「120 ms」) and around a URL or file name that would otherwise run into the sentence. An English word inside Japanese text is translated unless it is a name: 「字幕オーバーレイ」, not 「Overlay」 (#476). A value the engine uses internally is shown in the screen's words (「CPU」, 「自動」), never as its raw id. What was tested is said in the user's words (which GPU, what is not checked yet), not as a test record (#472). Settings transfer focus into their navigation and back to the settings trigger. Transitions are short (about 120 ms) and disabled under reduced-motion preferences; a pressed control changes color at once, without a transition. An action that waits on the engine shows its pending state as soon as it is pressed and ignores repeat presses until it settles. A radio choice that waits reads as disabled (`aria-disabled`) but stays focusable, so the keyboard focus stays on the option just chosen. A choice whose options fall into kinds lists them under the kinds' names as one radio set: the arrow keys move through every kind and Tab stops once. <!-- writing-exempt: quotes the form the rule rules out -->
+- A setting is turned on or off with a switch. A checkbox confirms consent or picks several from a list.
+- The control of a setting row sits at the row's right end, and all of them end on one vertical line. A row stacks in a window narrower than 700px, or where the label and the control do not fit side by side. In a stacked row the control goes under its label.
+- A button and a field are 40px tall. The compact ones are 32px.
+- A choice from a list looks like a field. A value longer than its field is shortened inside it, and the tooltip shows all of it.
+- A path field has a button beside it that opens the system's picker, "Choose file" or "Choose folder" (#1231). The field stays the way to type or paste a path.
 
-Motion uses the tokens in `variables.css`: `--vox_motion_fast` (120 ms), `--vox_motion` (220 ms), `--vox_ease`, and `--vox_ease_settle`, which overshoots by at most 2%. It shows where something comes from, that it worked, or for a moment where to act next, never decoration:
+### Buttons
 
-- What opens over the page comes and goes through the kit's motion (`packages/segal/src/motion.ts`, on [Motion](https://motion.dev/); #1378), so a screen does not animate it on its own and does not import Motion. A modal dialog fades in (`--vox_motion_fast`) and rises 0.8rem into its place (`--vox_motion`) while its dimming fades in. It closes at once, so the focus goes back as it did before. A popover fades in from 0.4rem toward its button, on the side it opens on, and goes back the same way, quicker; while it goes, it takes no presses. The settings window's pages fade in where they are when they are first drawn, under the title bar the window opened with; the window closes at once. Only the motion is new: what takes the focus, how a surface closes and what screen readers meet stay as they were. With reduced motion nothing moves: these surfaces only fade, and opacity is the only thing that changes.
-- On engines that can style a select's list (WebView2), the forms' native selects open their list from the field and let it settle, with its first rows following one another, and still open below the field when it fits; WebKitGTK keeps its system list. The kit's `Select`, which the settings rows use (D-14), opens its list the same way on WebView2 (decided on 2026-11-25) and the system's list on WebKitGTK.
-- Work that ends in success (a model download, a runtime setup, a server start) has a mark before its readout's words: an arc that spins while it runs, then a lilac disc with a check that draws itself if it finished while the page was open.
-- A path field that takes files can have a drop place above it (`FileDropZone`). It wakes while files are dragged over the window, lifts under the pointer, and on a drop fills the fields and says what went where. The fields stay the way to type a path, and a drop saves at once.
-- A path field has a button beside it that picks the path on the user's PC (#1231). 「ファイルを選択」 / "Choose file" opens the system's file picker, which shows only the kinds of file the field takes when the field names them, and 「フォルダーを選択」 / "Choose folder" opens the folder picker; the button's accessible name also names the field. The field fills the field column beside the button, whose right edge is the row's; a column too narrow for both puts the button under the field, at the same edge. The picker opens in the folder of the field's path. A picked path fills the field as typing does and is saved when the field's form saves a typed one; a cancel changes nothing; a picker that cannot open is said under the field, which stays the way to type or paste a path. The conversation log destination keeps its row of buttons under its field (#1115), and its pick saves at once.
-- In CPUI, the setup guide shows the current state of each feature and a way back from its page. Ending the guide does not start a feature. The panel names switches that are starting or stopping. After five seconds without a receipt, Quick Chat offers to resume editing and warns about duplicate messages.
-- Before discarding plan edits, clearing a conversation, cancelling a model download or quitting during work, ask for confirmation with focus on the safe action. Name what will be lost. The caption reset label names both layouts.
+- The lilac button is the step a dialog or form exists for, such as start or consent. Other actions are outlined or plain.
+- A button that stops or removes something has red words and no fill. It is drawn at half strength while there is nothing to stop, and keeps its place, its focus and its tooltip.
+- Stop all in the bottom bar is the one filled red control.
+- A button that opens a review before a download is "Review download" and is not lilac, since nothing downloads until the review's own button is pressed.
+- The graph's commands are icons with no frame. The name is in the tooltip and the accessible name.
 
-There is no splash screen. While the engine starts, the main page is drawn at its real layout but is inert and busy: values the engine has not sent yet are flat placeholders of their own size (`[data-skeleton]`, `--vox_skeleton`), so nothing moves when they arrive. Their pulse is slow and faint and stops under reduced motion. The first screen's setup list says how far the start has come and which models it is fetching. A failed start is a dialog over that page with the reason, the next step, a retry and a quit action; it is not modal, so the title bar stays usable.
+### Room for what changes
 
-Quick Chat and the VR panel inherit shared colors without changing input/audio contracts. TTS/RVC/download forms share field, action and status styling. A persistent saved compact-mode preference remains separate from the temporary narrow-window layout.
+Pressing a control, or an answer arriving, moves nothing around it (#912). A row in a list keeps its height and place when its state changes. A button that comes and goes keeps its room.
 
-Components are aligned with the components of [shadcn/ui](https://ui.shadcn.com/) as far as the rules in this file allow (2026-11-19). From its shadcn counterpart a component takes:
+### Model catalogs
 
-- its design: the parts it is made of, their props, and how its variants and sizes are cut and named;
-- its look: spacing, sizes, borders, and how hover, focus, invalid, disabled and open states are drawn;
-- its structure: one file per component with its parts as named exports, a `data-slot` attribute naming each part, and its variants in one recipe.
+A catalog lays out its models as cards, or as a list. Each shows the name, the license and size, its warnings, its state and its progress, in the same order. A card has one main action, and its accessible name includes the model's name.
 
-Where shadcn/ui offers a component on more than one base, the Radix one is read. [shadcn.io](https://www.shadcn.io/), the reference named before (#614), is a separate site built on shadcn/ui with the same tokens; its components can be read as examples, but shadcn/ui is the one aligned with.
+A model on the PC is used from its card. A model not on the PC opens its download review. The review shows the size, the license, its restrictions and the connection before consent, and nothing downloads before that.
 
-What does not change: the styles are written in vanilla-extract, and Tailwind is not added. The colors are the ASTAROT palette above. Radix parts are used as they are, with the same primitives in the same arrangement. Nothing from shadcn is taken in as a dependency (no CLI, no `components.json`); its code is translated by these rules:
+The option the app recommends keeps its name and adds "(recommended)", with the reason under it (#1514). The reason is a guide, since how well a model runs depends on the PC.
 
-- Tailwind classes become `style()` in the component's `.css.ts`. A `cva()` becomes a `recipe()` from `@vanilla-extract/recipes` with the same variant names and defaults, and `cn()` becomes `clsx`.
-- shadcn/ui's color tokens (`primary`, `muted`, `accent`, `border`, `input`, `ring` and the rest) stand for ASTAROT tokens; no shadcn color value is used. The app has only the dark scheme, so where shadcn/ui gives a `dark:` value, that value is the one read.
-- A length is taken at its pixel size. Tailwind's rem is 16px and the app's is 10px, so `h-9` (36px) is `3.6rem` and `px-3` (12px) is `1.2rem`. A radius or a text size then moves to the nearest step of this file (`rounded`, `typography`).
-- A part that passes a ref takes it as one of the props, as shadcn/ui writes for React 19; `forwardRef` is not used. Radix comes from its own `@radix-ui/react-*` package, as the app already has it.
-- shadcn/ui's enter and exit animations (`animate-in`, `fade-in`, `zoom-in`, `slide-in-from-*`) are played by the kit's motion (`packages/segal/src/motion.ts`) on the motion tokens, as a fade and a short slide; under reduced motion only the fade stays.
-- A Radix part that adds a `<style>` at run time needs the CSP step in `docs/development.md`.
+### Confirmations
 
-Where a shadcn component and a rule in this file differ, such as the button looks (#474), the 40px field or the focus ring, the rule here stays until it is changed on purpose. Components are compared with shadcn/ui one by one before any of them is changed (`docs/design/components/shadcn-alignment.md`), and a difference that needs a decision is decided there, not by the translation.
+Ask before these actions:
 
-[OptiAxiom](https://github.com/optimizely-axiom/optiaxiom) stays the reference for what shadcn/ui, written in Tailwind, has no counterpart for: how the tokens are cut in vanilla-extract and how recipes and sprinkles are written.
+- clearing a conversation
+- cancelling a model download
+- removing a saved key
+- quitting during work
 
-Code is copied in only after its license is checked and recorded (`docs/internals/licensing.md`). shadcn/ui is under the MIT license, so the first component aligned with it records shadcn/ui there and in `NOTICE.md`. shadcn.io names no license for its free components.
+Focus starts on the safe action, and Escape cancels. The question names what will be lost. The label that resets the captions names both layouts.
+
+### Start-up and setup
+
+There is no splash screen. While the core starts, the control panel shows the step it has reached, and the controls under it keep their places. A failed start is a dialog with the reason, the next step, a retry and a quit action.
+
+The setup guide shows what each step still needs and offers a way back from the page it opens. It downloads nothing and starts no feature by itself.
+
+### Words
+
+- English headings, labels and options use sentence case. Only names and acronyms keep their capitals (VRChat, OBS Browser Source, API key).
+- Text addressed to the user speaks of "your PC", or leaves the PC out where it adds nothing; never "this PC" (#437). <!-- writing-exempt: quotes the form the rule rules out -->
+- A value the engine uses internally is shown in the screen's words ("CPU", "Automatic"), never as its raw id.
+- Say what was tested in the user's words, such as which GPU was used and what is not checked yet. Do not write it as a test record (#472).
+- Japanese text puts no space between Japanese and a Latin word or name, and translates an English word unless it is a name (#476). The [Japanese guideline](docs/writing/japanese-guideline.md) has the rest.
+
+### Motion
+
+Motion uses `SegalMotion` in `native/segal-cpui/src/tokens.rs`: `fast` is 0.12 seconds and `normal` is 0.22 seconds. It shows where something comes from, that an action worked, or where to act next. It is not used as decoration.
+
+A pressed control changes color at once. An action that waits on the core shows its pending state as soon as it is pressed and ignores repeat presses until it settles. With reduced motion (`reduced`) nothing moves, and what motion told is told without it. The flow drawn along the graph's wires stops too.
 
 ## The user guide (site/)
 
-The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 after an impeccable and unslop audit found it read as stock VitePress. The world owns the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font; the theme's Inter is not used), real contrast.
+The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). The app's look is kept to the frame, and the reading column stays calm: about 40 Japanese characters a line, the reader's own fonts (no web font), real contrast.
 
-- It wears the app's palette in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors; `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css` as `--a-` role tokens, and the Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only the role tokens. The reader's OS picks the scheme, and the top bar has a switch.
-- Rspress draws its brand colour as text (the page you are on, a hover, a search match), so it takes `state-active`, the Lilac that reads as text in both schemes; the Lilac fill of a button is `primary`.
-- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the colour of what is chosen. The lanes are not coloured by direction; the lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign).
-- Section headings are the settings' category heading: the title with a hairline running to the right, no rule above.
-- Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color lives in the title and a tint of the border, amber for warnings and red for danger; no thick side stripe.
+### Palette
+
+- It uses the app's palette in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
+- Rspress draws its brand color as text (the page you are on, a hover, a search match), so it takes `state-active`, the Lilac that reads as text in both schemes. The Lilac fill of a button is `primary`.
+
+### Parts of a page
+
+- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign).
+- A section heading is the title with a hairline running to the right and no rule above.
+- Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
 - A short list of features is `{.feature-rows}`: the name, which is the link, in its own column and one line of what it does.
-- The product name on the home page is solid text at the largest size; buttons use the control radius (8px), not pills.
-- Under it, each feature sits beside a short loop of its route (`showcase` in the home page's front matter). The loops are rendered with Remotion from `site/motion` into `site/public/motion/<lang>/`: one worked example per feature, the diagram growing one part at a time as the signal reaches it, held long enough to read, then leaving so the loop starts empty. A loop plays only while it is on screen; with reduced motion the page shows the finished scene as a still. The text beside a loop carries the meaning; the loop never says anything the text does not.
+
+### Home page
+
+- The product name on the home page is solid text at the largest size. Buttons use the control radius (8px), not pills.
+- Under it, each feature sits beside a short loop of its route (`showcase` in the home page's front matter). The loops are rendered with Remotion from `site/motion` into `site/public/motion/<lang>/`: one worked example per feature, the diagram growing one part at a time as the signal reaches it, held long enough to read, then leaving so the loop starts empty. A loop plays only while it is on screen. With reduced motion the page shows the finished scene as a still. The text beside a loop carries the meaning, and the loop says nothing the text does not.
 
 ## Do's and Don'ts
 
 - Do preserve model consent, independent switches and stop/mute behavior.
 - Do check Japanese labels, long paths, keyboard navigation and narrow windows using production components.
 - Do retain the distinction between configured, pending, active and failed states.
-- Don't add a secondary label or an always-visible explanation where the layout can carry the meaning; a longer explanation goes in a tooltip (`Hint`).
-- Don't introduce remote fonts, or a UI framework other than the two that ADR-021 names: React for the Tauri UI and CPUI for the native UI.
-- Don't imply connection, model readiness or microphone activity through decorative indicators.
+- Do not add a secondary label or an always-visible explanation where the layout can carry the meaning. A longer explanation goes in a tooltip.
+- Do not introduce remote fonts, or a UI framework other than CPUI (ADR-021).
+- Do not imply connection, model readiness or microphone activity through decorative indicators.
 
 ---
 
 # ASTAROTのデザイン（日本語版）
 
-> CPUI の実装は `native/app`、`native/ui`、`native/ui-vr` にあります。React と Tauri の記述とパスは 0.8.x 当時のものです。[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`、`native/ui`、`native/ui-vr`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
 
 ## デザインの方向
 
-**目指す姿はDark Studio（暗いスタジオ）**
+**目指す方向: 「Dark Studio」**
 
-保守担当者は2026-10-30に全面的な作り直しを選びました。その紺の配色は2026-11-18にASTAROTのブランドの色であるダークプラムとライラックに替わりました。見た目の効果より会話と音声の操作を優先します。使い慣れたチャット、設定、ネイティブのウィンドウの操作を保ちます。ADR-021では0.9.0のベータ版に限ってCPUI版だけを配布すると決め、正式版の判断はベータ版の検証後に持ち越しました。その後、0.9.0正式版でもデスクトップとVRにCPUI版だけを配布しました。
+見た目の演出より会話と音声の操作を優先します。使い慣れた設定とウィンドウの操作は保ちます。
 
-> **旧版の記録。** 以下のReactファイル、CSS、WebViewの規則、六芒星、ブラウザーモード、デスクトップの会話ログは0.8.xのものです。CPUI版では設定が開きます。操作パネルはトレイから開きます。
+保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
 
-**CPUIの画面が守るもの。** CPUIの画面が守るのは、方針、色、役割、名前、保存の振る舞いです（ADR-021の2の3）。この文書では、「原則」と「することとしないこと」、「色」の配色とコントラストの決まり、「設定画面の役割」の役割、機能・停止・ミュートにそれぞれ1つある名前、どの設定も自分で保存するという決まりが当たります。この文書がReactの部品、プロパティ、ファイル、CSSの名前を挙げているところは、TauriのUIが画面をどう作っているかの説明です。CPUIの画面は、自分の部品で同じ結果を出し、それらの名前には縛られません。
+**どの画面でも守ること。** 画面を作るときは方針、色、役割、名前、設定の保存の仕方を守ります（ADR-021の2の決定3）。
 
-**主な特徴**
-- 濃い色のレールでナビゲーションと会話の作業領域を分けます。
-- ライラックは主な操作、選んでいるナビゲーション、キーボードのフォーカスを示します。
-- TTS、RVC、モデルの取得は共通のフォームを使い、同じアプリの一部に見えるようにします。
+- 「原則」と「することとしないこと」にある方針
+- 「色」にある配色とコントラストの決まり
+- 「設定画面の役割」にある役割
+- 機能、停止、ミュートがそれぞれ持つ1つだけの名前
+- どの設定も自分で保存されるという決まり
+
+**主な特徴:**
+
+- メインウィンドウにはノードグラフを広げます。サイドバーとのあいだは濃い地の色で分けます。
+- ライラックは主な操作、選択中の項目、キーボードのフォーカスを示します。
+- TTS、RVC、モデルの取得は同じ行と操作部品で作り、1つのアプリとして感じられるようにします。
 
 ## 原則
 
-**説明するのは文字ではなく配置です（#614）。** 画面のある部分が何か、何に属するか、どの状態にあるかは、置く場所と、形、大きさ、色、動きで示します。補助のラベルや1行の説明は、配置では意味を伝えられないところにだけ足します。それより長い説明は画面に出したままにしません。マウスを重ねると（キーボードのフォーカスでも）開く吹き出しに入れ、その言葉は操作部品のアクセシブルな名前か説明に残します。
+**説明するのは文字ではなく配置です（#614）。** 画面の部分が何か、何に属するか、どんな状態かは置き場と形、大きさ、色、動きで示します。補助のラベルや説明の行を足すのは、配置では意味を伝えられないときだけです。
 
-この原則で取り除く言葉のうち、意味を持つものは1つもありません。操作部品は名前を保ち、読み出しは状態をこれまでどおり言葉で示し、同意は見えるまま残り、色だけで何かを伝えることはありません。新しい画面、情報設計（#554）、部品（#452）はこの原則から始めます。この原則より前からある下の決まり（一般的な説明の最初の1文を見せる決まりなど）は、画面をこの原則で見直すまで残します。
+長い説明はツールチップに入れます。ツールチップはポインターを載せたときとキーボードでフォーカスしたときに開きます。その言葉は操作部品の読み上げの名前か説明にも残します。
 
-この原則で見直した設定のページは行を`HintDescriptions`（`_components/hint/Hint.tsx`）で包みます。そのページでは、一般的な説明はヒントになります。項目名（または選択肢の名前や見出し）の後ろに小さな疑問符の印を付け、言葉は吹き出しに入れます。吹き出しは、ポインターがラベルの上にある間と、行がキーボードのフォーカスを持つ間に開きます。見出しの印は、印そのものがフォーカスを受けます。準備の折りたたみの説明（`SetupSection`の`desc`）はその題のヒントで、折りたたみの見出し（summary）がキーボードのフォーカスを持つ間にも開きます。名前を横に並べて描くチェックボックス（`HintCheck`）は、名前の後ろにヒントを付けます。言葉は操作部品のアクセシブルな説明として残ります。行の入力欄がラベルの下に回るところ（内容の幅かウィンドウが狭いとき）では、入力欄を覆わないように吹き出しをラベルの上に開きます。入力欄の下にその欄の誤りを出している行でも、欄にフォーカスがある間に誤りを覆わないように、吹き出しをラベルの上に開きます。操作の前に見る必要があるものは画面に残します。ダウンロードの前の同意とライセンスの文、声のクレジットの条件、警告、使用中の値（`keepDescription`、`keep_desc`）、使えない操作が何を待っているか、このセッションの状態（読み出しで示します）です。PCの外へ出ていくものと、スイッチがそれ自身のほかに変えるものは、画面に残す1文で伝えます。その詳しい内容はラベルの後ろではなくその文の後ろのヒントにします。吹き出しは文の下に開くので、文は詳しい内容と並んで見えたままです（行の`lead`。それを持つ行がないところでは単独の`Lead`を使い、その印がフォーカスを受けます）。操作部品の説明はその文、詳しい内容の順になります。この形で伝えているのは、利用状況のデータが送るもの、LLMのエンジンに送るもの（翻訳のページのAPIの区分の先頭と、翻訳のAPIを足すフォームの中。フォームではAPIを足す前に読まれます）、アプリが起動のたびに新しい版を問い合わせること、トレイのコンパニオンがアプリをトレイで起動させることです。GPUの報告は、何のためのものか、どう測るか、結果に何が入るか、押す前に知っておくことを見出しのヒントに入れています。行の名前はその行が持つものの名前にします。ボタンを押すと何が起きるかは、行の名前の括弧の中の言葉ではなくボタン自身の名前と吹き出しで示します（`ActionButton`の`action_label`。ポインターとキーボードのフォーカスで開きます）。WebSocketとOBSのアドレスと、そのコピーのボタンがこの形です。機能を使う人に向けた注意は、その機能がオンの間だけ出します。OBSのブラウザーソースが有効な間だけ、OBSのアドレスが変わったことを出すのがその例です。ここまでに見直したのは「デバイス」「デザイン」「ホットキー」「VRChat」「字幕とVR」「チャット読み取り（OCR）」「音声認識（ASR）」「テキスト読み上げ（TTS）」「ボイスチェンジャー（RVC）」「おしゃべりAI」「定型文」「高度な設定」「翻訳」「実験的機能」「アップデート」「ASTAROTについて」で、設定のすべてのページです。「ASTAROTについて」には設定がないので、包む行もありません。このページが見せるのは、アプリが何か、上流のプロジェクトとの関係とそのプロジェクトへの謝辞（そのプロジェクトのロゴとリンク。人の一覧は出しません、#1222）、VRChatの免責事項です。これらは操作部品の説明ではなく帰属表示と告知です。免責事項はUIの言語の文だけを出し、英語以外の言語では、英語の原文をその下の開閉に入れます（#1266）。
+意味を持つ言葉は消しません。操作部品には名前があり、読み出しは状態を言葉で伝えます。
+
+同意の文は見える場所に置きます。色だけで何かを伝えることはしません。
+
+### ヒント
+
+設定の一般的な説明はヒントにします。項目名のあとに小さな情報の印を置き、説明はツールチップに入れます。
+
+ツールチップは項目名にポインターを載せているあいだと、行の操作部品にキーボードのフォーカスがあるあいだに開きます。見出しの印は印そのものがフォーカスを受けます。操作部品が項目名の下に来る配置では、操作部品を覆わないように項目名の上に開きます。
+
+説明の言葉は操作部品の読み上げの説明として残します。
+
+### 画面に残すもの
+
+操作の前に読む必要があるものはツールチップだけに入れません。
+
+- 取得の前の同意とライセンスの文、声のクレジットの条件
+- 警告、失敗の理由、無効な操作が何を待っているか
+- 使っている値とこのセッションの状態（読み出しで示します）
+- PCの外へ出るものと、スイッチを切り替えたときにその機能のほかに変わるもの
+
+最後の項目は項目名の下に1文で書きます。詳しい内容はその文のあとのヒントに入れ、読み上げの説明も1文、詳細の順にします。利用状況の送信、文や音声を送る相手のサービス、実験的機能はこの形で書きます。
+
+行にはその行が扱うものの名前を付けます。ボタンを押すと何が起きるかはボタンの名前とツールチップで伝えます。ある機能を使う人だけに要る注記は、その機能がオンのあいだだけ示します。
 
 ## 色
 
-配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。ブランドに役割に合う色があれば、トークンはその色をそのまま使います。なければ、トークンはDark PlumかLilacの明度だけを変えた色にします。OKLCHの色相はそのブランドの色から3°以内（Dark Plumは308°、Lilacは297°）に収め、彩度はブランドの色を超えません。そのため、作った色がほかの色相に寄ったり、元の色より鮮やかになったりすることはありません。
+配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から作ります。Dark Plum `#261633`、Lilac `#A47AF5`、Off-White `#FAFAFC`です。役割に合う色がブランドにあれば、そのまま使います。
 
-| トークン | ブランドの元の色 |
+なければDark PlumかLilacの明るさだけを変えて作ります。OKLCHの色相は元の色から3°以内に収め（Dark Plumは308°、Lilacは297°）、彩度は元の色を超えません。そのため、作った色が別の色相に寄ることも元の色より鮮やかになることもありません。
+
+| トークン | ブランドの色との関係 |
 |---|---|
 | `canvas` | Dark Plum |
 | `rail` | Dark Plumを暗くした色 |
@@ -425,241 +589,430 @@ The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 aft
 | `primary`、`readout-rule` | Lilac |
 | `primary-hover`、`state-active`、`focus` | Lilacを明るくした色 |
 | `text` | Off-White |
-| `secondary-text` | ブランドボードで色見本を縁取っている灰色 |
-| `description-text` | 暗い横長のロゴの副題 |
-| `state-warning`、`state-failed` | なし（下を参照） |
-| `speaker-a`〜`speaker-d` | なし（下を参照） |
+| `secondary-text` | ブランドボードで色見本を囲む灰色 |
+| `description-text` | 暗い横長ロゴの副題の色 |
+| `state-warning`、`state-failed` | なし（「固有の意味を持つ色」を参照） |
+| `speaker-a`〜`speaker-d` | なし（「固有の意味を持つ色」を参照） |
 
-部品が直接使う灰色とライラックの段（`variables.css`の`dark_*`と`primary_*`）も同じ方法で作ります。灰色はDark Plumから、ライラックはLilacから作り、灰色は番号が大きいほど暗くなります。そのまま使うのは、ブランド自身の値（Off-Whiteと、補助の文字と説明の文字の灰色）と純粋な白だけです。`brandPalette.test.ts`がすべての段を確かめます。
+### 段とテーマ
 
-会話と設定には地（canvas）を、ナビゲーションにはより濃いレール（rail）を、入力欄には一段持ち上げた面（surface）を使います。作業の領域は重いカードではなく境界線で分けます。オンとオフの状態はラベルとスイッチの位置でも示します。
+アプリの色は10段の目盛り2本から取ります。1本はLilacから、もう1本はDark Plumから作り、どの役割も1つの段を使います。ほかのプリセットや利用者が決めた2色でも、同じ作り方で段を出します。
 
-ブランドには警告とエラーの色がありません。警告と失敗にはその意味を伝える色相である琥珀色と赤を残します。ライラックやプラムの色にすると、動作中の状態に見えるためです。この2色はOKLCHの明度を動作中のライラックと同じ0.74にし、彩度をそれより低い0.10にします。そのため読み出しの3つの状態は同じ重さで見え、Lilacがいちばん鮮やかな色のままです。
+段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。明るいテーマはありません。
 
-ブランドの外で色が意味を持つもう1つの例外は、話した人です（#1036）。ゲーム音声の声を聞き分けたときは、声ごとに色を決め、話した順に割り当てます。Aは紫（`speaker-a`）、Bは琥珀色（`speaker-b`）、Cは緑（`speaker-c`）、Dは桃赤（`speaker-d`）で、5人目の声は最初の色に戻ります。これはデスクトップの字幕ウィンドウの声の色相で、字幕ウィンドウの色そのものは変えません。会話ログでは、話した人を示すラベルだけを声の色にし、本文はログの色のままにします。ラベルの文字は必ず残すので、色だけで声を見分けさせることはありません。1つの字幕に複数の声があるときは、字幕ウィンドウの行と同じく最初の声の色にします。VRのオーバーレイは話した人を文字だけで示します。この4色は警告や失敗と同じく、どのテーマでも色相を保ちます。テーマの下地で下のコントラストを保つために、明度だけを変えます。どれもLilacより鮮やかにはしません。
+front matterの値は既定のテーマのものです。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 
-コントラスト（WCAG 2.x。地、面、レールの上で測ります）は次のとおりです。文字、補助の文字、説明の文字、3つの状態の色、4つの話者の色は4.5:1以上です。Lilacは面の上で4.5:1に届きます。Lilacの塗りの上の文字はDark Plumにします（5.4:1）。Lilacの上の白は3.1:1にしかならないためです。入力欄の枠線（`field-border`、`--vox_field_border`）は、輪郭で描く操作部品の唯一の縁でもあります。スイッチのトラックと、quietとdangerのボタンがそれです。この枠線は入力欄自身の塗りである面に対して3.5:1、入力欄を置くすべての下地に対して3:1に届きます。その下地は、地、レール、ダイアログと言語の一覧（`dark_875`）、スイッチのトラック（`dark_850`）です。ブランドボードのラベルの灰色（`#777082`）は面の上で3.04:1、ダイアログの中で2.86:1にしか届きませんでした。そのため入力欄の枠線は代わりにDark Plumを明るくした色にしています。領域の間の細い線（`border`）は3:1未満のままで構いません。この数値に届かない色は、ブランドの色相を離れずにその色相の中で明度を変えて直します。
+グラフと設定の地には`canvas`、移動のための列には濃い`rail`、欄と群には持ち上げた`surface`を使います。重いカードは作りません。オンかどうかはラベルとスイッチの位置でも示します。
 
-CPUIで描くネイティブの画面（CPUI版Segal、[`segal-cpui`](native/segal-cpui/)）は、色を10段の階調2つから取ります。例外は、どのテーマでも意味を変えない色（警告、失敗、破壊的な操作、成功、話者の色）です（[CPUI版Segalのテーマ](docs/design/components/segal-theme.md#cpui-版-segal-のテーマ日本語版)）。そのため、いくつかの色はTauri版の色とわずかに違います（2026-12-11の決定）。下の値は既定のテーマのものです。ほかのプリセットや利用者の色では、そのテーマの2つの色から段を作ります。最も近い段に寄せた色は5つです。ダイアログの地は`#3f2f4e`（Tauri版は`dark_875`の`#382745`）、その縁は入力欄の枠線の`#877a94`（`dark_600`の`#988ba5`）、進捗バーの溝は`#4e3d5d`（`dark_825`の`#463655`）、ポインターの下の主な塗りは`#b797f8`（`primary_550`の`#b897f7`）、影は最も暗い灰色の`#12081a`（黒）です。進捗バーの値は作業中の状態の色の`#b797f8`で、Tauri版は`primary_500`（`#b08bf6`）です。主な塗りのままでは、利用者の色の組み合わせのいくつかで、溝に対して3:1をわずかに下回りました。dangerのボタンは、ポインターの下で地の色に沈みます。Tauri版では`dark_825`に上がります。CPUIは押している輪郭のボタンの塗りを文字の色へ寄せるので、明るい塗りからでは、テーマによって赤い文字が4.5:1を下回りました。Tauri版は自分の値のままです。
+### 固有の意味を持つ色
+
+ブランドには警告とエラーの色がありません。警告は琥珀色、失敗は赤のままにします。紫にすると稼働中の状態に見えるためです。
+
+明るさは稼働中のライラックに合わせ（OKLCHで0.74）、彩度は低くします（0.10）。3つの状態の重さがそろい、その中でLilacがいちばん鮮やかに見えます。
+
+話者の4色はどのテーマでも色相を変えません（#1036）。声の出た順に紫、琥珀色、緑、ばら色です。誰が話したかは必ず言葉でも示すので、色だけで声を見分けることにはなりません。
+
+リソースのページは機能の色にもこの4色を使います。
+
+ノードグラフにはポートを通るものを示す固定の色があります。音声は青緑、テキストは紫です。動作中のノードは緑で示します。
+
+塗りのない赤い文字は何かを止める操作や取り除く操作を示します。
+
+### コントラスト
+
+コントラストはWCAG 2.xで、`canvas`と`surface`と`rail`の上で測ります。本文、副次の文字、説明の文字、状態の3色、話者の4色は4.5:1以上です。Lilacは`surface`の上で4.5:1に届きます。
+
+Lilacの塗りの上の文字はDark Plumです（5.4:1）。白では3.1:1しかありません。フォーカスの輪は3:1に届きます。
+
+欄の枠（`field-border`）は、スイッチの溝や輪郭だけのボタンにとっても唯一の縁です。欄の塗りである`surface`に対して3.5:1、欄を置くほかの地に対して3:1に届きます。
+
+ブランドボードのラベルの灰色（`#777082`）は`surface`の上で3.04:1しかないので、欄の枠はDark Plumを明るくして作ります。領域を分ける細い線（`border`）は3:1を下回っても構いません。
+
+この数値に届かない色は色相を保ったまま明るさで直します。
 
 ## 文字
 
-利用者が設定したUIのフォント、拡大率、ログのフォントの設定を保ちます。ローカルのNotoとシステムのフォントへの代替で、リモートのフォントを読み込まずに日本語を表示します。長いフォームは区切りの見出しで階層を読み取りやすくし、技術的なパスは入れ物の中で折り返します。文字で示すパス（`PathText`）とパスの入力欄は等幅の書体で表示します。日本語のUIの書体ではバックスラッシュが¥に見えますが、この書体ではバックスラッシュのままです。パスは「\」か「/」のあとか語と語の間で次の行へ折り返し、フォルダーの名前の語の途中では折り返しません（#1535）。CPUI版には`NotoSansJP[wght].ttf`を同梱します。
+利用者が設定したUIフォントとUIの大きさを保ちます。CPUI版は`NotoSansJP[wght].ttf`を同梱し、なければOSの日本語フォントを使います。フォントを外部から取り寄せることはしません。
 
-アプリのウィンドウの文字はfront matterの`typography`にある大きさを使います（#568）。1.2、1.3、1.4、1.5、1.6、1.8、2、2.4remです（最後の2.4remは会話が空のときのあいさつだけに使います）。間の大きさは足さずにいちばん近い段へ移します。小さな印と吹き出しは1.2remを使います。親に対する大きさ（em、%）は親に従います。たとえばログでは、ログの文字の大きさの設定が基準の大きさを置き換えます。デスクトップの字幕オーバーレイは、利用者が選んだ大きさで字幕を描きます。そこで大きさが決まっている文字は、オーバーレイを動かしている間に出す大きさの表示だけです。このウィンドウはUIの大きさに従わないので、この文字はpxの段を使います（1.4remは14px）。トレイのコンパニオンの六芒星は独自の段を持ちます（下を参照）。`src-ui/views/app/fontSteps.test.ts`がアプリのウィンドウと字幕オーバーレイを確かめます。スタイルシートもvanilla-extractのファイル（ADR-010）も同じように読み、`font`の一括指定の中の大きさも含めます。
+アプリの文字はfront matterの`typography`にある8つの大きさを使います（#568）。100%で12、13、14、15、16、18、20、24pxです。
 
-VR UIはヘッドセットの中へ独自のピクセルで描き、その大きさはVRの中のウィンドウの幅で変わります。既定の大きさでは1ピクセルが約0.44 mmです（ログのウィンドウは900pxで幅0.4 mになり、ツールバーも同じ比率を保ちます）。VR UIは独自の4つの段を持ちます。front matterの`vr-*`です（#568）。
+UIの大きさに合わせて40%から200%まで変わります。あいだの大きさは足さず、いちばん近い段にします。
 
-| 段 | 使うところ |
-|---|---|
-| 16px | 小さい文字。名前の下の行、注記と理由、設定のメニューと区分の名前、吹き出し、LとRのような印 |
-| 19px | 本文。行の名前と値、ボタンの言葉 |
-| 22px | ウィンドウの題と、ひと目で読む数（プリセット、ステッパーとツールバーの値） |
-| 26px | 記号だけのボタン（−、+、A−、A＋、›） |
+文字で示すパスとパスの欄は等幅の書体にします。日本語の書体では`\`が円記号に見えることがあり、それを防ぐためです（#1535）。パスの全体はツールチップに出します。
 
-各段は1つ下の段の約1.17倍なので、2つの段の違いはひと目で分かります。同じ段の文字どうしは太さと色で見分けます。16pxがいちばん小さい段です。注記や吹き出しの説明のような続いた文はもともと16pxで、それより小さかったのは印と短い略語だけでした。間の大きさは足さずにいちばん近い段へ移します。ログの文字、「入力と出力」のウィンドウ、一行と複数行の字幕オーバーレイは段から外します。ログの文字はA−／A＋で選んだ大きさです（14〜28px、既定は17px）。「入力と出力」のウィンドウはデスクトップの流れの表示（rem）を1.1倍に描きます。一行と複数行の字幕オーバーレイは、ネイティブのオーバーレイが独自の大きさで描く画像です（`native/vr-overlay/src/subtitle.rs`）。`src-ui/views/vr/fontSteps.test.ts`がVR UIを確かめます。
-
-トレイのコンパニオンの六芒星（スイッチはデザインのページにある）は画面の端の小さなウィンドウで、UIの大きさに従わない独自のpxで描きます。六芒星は独自の3つの段を持ちます。front matterの`hexagram-*`です（#568）。
-
-| 段 | 使うところ |
-|---|---|
-| 12px | 札の上で機能の名前の横に出す状態（オン、オフ、未準備、切り替え中…、切り替えられませんでした）と、共通の設定の題 |
-| 13px | 共通の設定の行とボタン。六芒星がはじめて出たときに出す1行 |
-| 14px | 札の上の機能の名前 |
-
-この3つの段は名前を付けたときに六芒星が使っていた大きさです。段どうしが近いので、太さと不透明度でも見分けます。札の上の名前は太字にし、その横の状態はそれより薄くします。`src-ui/views/companion_handle/fontSteps.test.ts`がスタイルシートとvanilla-extractのファイルの両方で六芒星を確かめます。
-
-六芒星の三角形にはそれぞれの機能のアイコンを載せます。メインのウィンドウのスイッチと同じアイコンで、六芒星が回っても上を向いたままです（#536）。オフの機能は三角形とアイコンをOff-Whiteで描きます。オンの機能は三角形をLilacにします。輪郭の辺をすべてLilacにし、内側の板にLilacを薄く重ね（16%）、アイコンもLilacにします（暗いゲームの上では、色を重ねた板に対して4.5:1。明るい背景は下に書きます）。オンの機能の輪郭は、線を共有する中央の六角形と隣の三角形の上に描きます。そうすると、どの辺にも隣の白が見えません。輪郭の幅は、機能がオンでもオフでも同じです（2.4px。札が出ている間は3.2pxで、オフなら白、オンならLilacです）。ここでは色だけで区別することを、保守担当者が選びました。LilacとOff-Whiteは色相だけでなく明度も違います（3:1）。出ている札もオンの機能をLilacで示します。`src-ui/views/companion_handle/CompanionHandle.test.ts`がアイコンを確かめます。
-
-六芒星はポインターが触れるたびに応え、起きたことを利用者が見ている場所で見せます（#536）。ポインターの下の三角形はすぐに自分の色で光り（Off-Whiteは20%、Lilacは34%）、札が出るより前にアイコンが5分の1だけ大きくなります。三角形を押すとさらに明るく光り、札を押したときと同じように機能を切り替えます。そのとき札はホバーのときの待ち時間なしにすぐ出します。札で起きたことを伝えるためです。押した札は少し縮みます（95%）。どちらを押したあとも、札は「切り替え中…」と出し、メインのウィンドウが答えるまで（長くて4秒）どちらも押せません。その間、三角形は薄くなります。送れなかった依頼は「切り替えられませんでした」と3秒間出します。オンになったスイッチは三角形をLilacで光らせ、オフになったスイッチはOff-Whiteで光らせます。光は0.8秒かけてそのときの色へ戻り、アイコンは大きくなってから元に戻ります。メインのウィンドウやホットキーで変えたときも、同じように見せます。動きを減らす設定では、光ること、アイコンが大きくなること、札が縮むことを省きます。色と言葉は残します。
-
-板はブランドの濃い紫を82%にし（#1500。前は72%）、そのすぐ外に外へ薄れる暗い縁を描きます。明るいゲームや白いウィンドウの上でも円の輪郭が見えるようにするためです。縁はフィルターではなく放射状のグラデーションで描き、どのWebViewでも同じに見えるようにします。白い背景の上では、Off-Whiteのアイコンは板に対して9.2:1、Lilacのアイコンは色を重ねた板に対して2.5:1です（72%のときは1.9:1）。黒い背景の上では17:1と4.5:1です。
-
-札は板に重ねず、ウィンドウの中に収めます（#1500）。画面の内側をまっすぐ向いた三角形は、これまでどおり札を画面の中央の方向へ出します。その両隣の2つは先端の先に札を出します。上端と下端では、札を六芒星から離れる横の方向へ伸ばし、2行の札でも板にかからないところから始めます。左右の端では、同じだけ外から画面の内側へ伸ばします。札はウィンドウの端まで（6px内側まで）の幅を使い、名前と状態が1行に入らないときは状態を名前の下に出します。共通の設定は幅240pxまでと残りの高さを使い、入らなければ切らずに中でスクロールします。上端と下端のウィンドウは高さ320pxです。カードの高さを測ると、英語で207px、日本語で186pxでした。準備が要るスイッチの札は「未準備・押すとASTAROTが開きます」と出し、メインのウィンドウが理由を添えて前に出ることを予告します。共通の設定が開いている間、そこへ向かう途中の三角形（中央の六角形でポインターが最後にいた点とカードを囲む範囲）は、0.18秒ではなく0.6秒とどまってから札を出します。途中で手を止めてもカードが閉じないようにするためです。横へそれた先の三角形は、いつもどおりすぐに札を出します。
-
-六芒星は、回していなければどの端でもマイク入力、翻訳、読み上げを見せ、翻訳がまっすぐ画面の内側を向きます。回したときは、次からもその向きで出ます（#1502）。外側の輪の見えている半分の両端は、輪に沿った山形の印を載せた半径9pxの小さな丸いボタンで、輪と同じく控えめに描きます。押すと、その側の向こうに回っているスイッチの方へ1つ回します。ホイールのない人のためです。その側の向こうに回っているスイッチがオンの間は、その端の輪をLilacにし、外にLilacの点を出します。ボイスチェンジャーやマイクがオンのまま回って見えなくなることを防ぐためです。端の名前は、どのスイッチが見えてくるかと、それがオンかを言います。中央の六角形には、画面の内側の半分に3本の短い線の印を置きます。ふだんは55%で、ポインターが載ると明るくし、中央が押せるものだと分かるようにします。オンにしたときと、ほかの端、端に沿った位置、モニターに動かしたときは、六芒星がその場所に2秒間自分から出て、どこにあるかを見せます。設定の「位置を確かめる」ボタンも同じことをします。隠れている間は見えないままで、起動したときには自分からは出ません。
-
-コントロールパネルの状態は、6つのスイッチのどれかがオンの間は「使用中（n個オン）」、どれもオフなら「すべてオフ」と出します（#1503）。前はマイクがオフなら「停止中」と出していました。角はダイアログと同じ12pxにします。テーマのトークンがないときは、ブランドの前の紺色ではなく、variables.cssの値に戻ります。パネルの上、状態の下には、上部のバーと同じ「読み上げを停止」と「ASTAROTの音声出力をミュート」を横に並べます。トレイからすぐに声を止められるようにするためです（#1521）。パネルの半分の幅にはミュートの名前が入らないので、ボタンには短い言葉の「ミュート」を出します。コントロールパネルには両方のボタンを常に表示します。「読み上げを停止」はキットの危険のボタンで、読み上げている間と待っている間に押せ、それ以外は同じ場所で半分の濃さになります。押したあとは答えが来るまで「止めています…」と出します。ミュートはキットの警告のトグルで、経路がミュートしている間は押された形になり「ミュート中」の札が付きます。もう一度押すと、経路の準備ができていればミュートを解きます。トレイのメニューの先頭にも同じ2つの項目が同じ名前であり、ミュートしている間はミュートの項目に印が付きます。CPUI版のパネル下部には「設定を開く」「パネルを閉じる」「ASTAROTを終了」があります。独立したメイン画面はありません。Tauri版のパネルの足元は、幅を半分ずつ取る普通のボタンを2つずつ2段に並べます。上の段は「ASTAROTを開く」と「設定を開く」、下の段はパネルだけを閉じる「パネルを閉じる」と、トレイのメニューの「終了」と同じく終える「ASTAROTを終了」です（#1538）。パネルだけを閉じてもアプリはトレイで動き続けるので、それぞれが何を閉じるかを言葉で示します。ネイティブのWaylandのセッションでは六芒星が出てこないので、その節ではスイッチの下に警告の表示で伝え、それでも使えるものを添えます。
-
-ポインターが離れると、六芒星は出てきたときと同じように、キットの速い動き（0.12秒、`MOTION_FAST`）で端の向こうへ戻り、戻り終えてからウィンドウを隠します。長くても0.2秒で隠します。途中でポインターが戻ると、その位置から向きを変えて出てきます。動きを減らす設定では戻る動きをしません。
-
-ポインターで六芒星をはじめて出したときは、共通の設定が開く場所に縁がLilacで両端の丸い枠を出し、「ホイールで回すと、ほかの3つが出ます」と5秒間示します。向こう側に回っている3つの三角形を見つけてもらうためです（#536）。この枠はポインターの操作を受けず、ホイールを回すか札が出ると早めに消えます。出したことはメインのウィンドウが覚えます（`TRAY_COMPANION_WHEEL_HINT_SHOWN`）。メインのウィンドウがこの設定を持つまでは何も出しません。六芒星がひとりでに少しだけ出たとき（オンにしたとき、動かしたとき、「位置を確かめる」）も示しますが、出したことにはしません。そのとき利用者は設定を見ているかもしれないからです。六芒星を回したときは、出したことにします（#1522）。この枠は13pxの段を使います。
-
-VRのウィンドウの中では、どの部品も吹き出しを開きません。VRの吹き出しはランチャーとツールバーにだけ描きます。そのためウィンドウの中では、操作部品が何で、何に働くかを、名前の下の1行ではなく置く場所と印で伝えます（#614）。「ランチャーを付ける手」の選択はツールバーと同じようにそれぞれの手を描き、右手は左右を反転します。折りたたみの見出しには使用中の値を出します（処理デバイスと種類。スピーカーの録音の上限、区切り、待機）。言語のウィンドウの入れ替えのボタンは相手の見出しの行に置きます。入れ替える2つ、つまり上のあなたの言語と下の相手の1番に挟まれた位置で、メインの画面と同じく上向きと下向きの矢印の間に置きます。アクセシブルな名前はこれまでどおり両方の言語を挙げます。相手の行は高さ64pxにします。相手の3行、その下の1行、翻訳エンジンが、入れ替えのボタンと一緒にウィンドウに収まるようにするためです。レーザーで狙う的はどれも高さ56px以上を保ちます。名前の下に1行を残すのは、状態、警告、操作部品が使えない理由、どう配置しても伝えられないこと（吹き出しをオフにするスイッチ）のときだけです。ランチャーでは、ほかのどこにも書いていないことを伝える吹き出しは、吹き出しをオフにしていても出します。使えないスイッチに足りない準備の吹き出しと、ログのボタンの吹き出しです。ログのボタンの吹き出しは長押しでログを呼び戻せることを伝える唯一の場所です。
-
-経路のウィンドウ（#1077）は、入力の行き先をVRの中で切り替える場所です。「全部止める」を左上の先頭に置き、ウィンドウでいちばん広い部品にします。見た目は上部バーの停止と同じ（赤い文字と縁、止めるものがない間は半分の濃さ）で、ロックしません。同じ段にプリセットが続き、今の経路と同じものを押した形で描きます。名前は切り替える経路から付けます（「翻訳の経路」など）。ボタンの名前だけで経路を切り替えることが分かるので、見出しは置かず、ウィンドウが収まる高さを保ちます。スクリーンリーダーには、まとまりを「経路をまとめて切り替え」と伝えます（#1077、2026-12-04の決定）。用途別プリセット（#554）とIDは同じですが、あちらは表示を選ぶだけで機能を切り替えません。その下は、左が送るもの、右が受け取るものです。それぞれの見出しは言語の組み合わせで、押すと言語のウィンドウを開きます。左右の中では、経路を入力ごとにまとめ、入力の名前を小さな見出しとアイコンで示します。経路は1行です。先に翻訳の小さなスイッチ（翻訳のアイコンの四角。経路が翻訳を受け取る間はライラック、経路がオフの間は薄く描く）、次に矢印、最後に出力のアイコンと名前と経路のスイッチを置きます。この出力の部分全体が経路を切り替えます。こうして、経路を左から右へ流れる順に読めます。オンにできない経路は、名前の下の1行で理由を伝えます。準備が足りなければ「未準備」（何が足りないかはPCの設定が伝える）、この版にない出力なら「未対応」です。受け取る側の下端の1行には、出力の音量を置きます（#1837）。読み上げとボイスチェンジャーの音量を横に並べ、それぞれ出力の印（経路の行と同じ）と「小」「中」「大」で示し、使っている段をライラックにします。名前は印で示し、スクリーンリーダーにはまとまりの名前（「読み上げの音量」など）で伝えます。1行にまとめるのは、設定中の1行が出てもウィンドウが収まるようにするためです。音量は何も始めないので、ロックしません。行の高さは56pxで、ウィンドウはポップアップの場所にスクロールなしで収めます（tests/integration/vrRoutesWindow.spec.tsで測ります）。
+VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィンドウ自身のピクセルです。16pxより小さい文字は置きません。
 
 ## レイアウト
 
-暗い下地に余白を設けて一覧とグラフを分けます。輪郭は操作中の状態を示すときに使います。復旧の通知で失敗の表示を置き換える前に、失敗をメモリ上の履歴に残します。届いてからの時間を表示し、検索中も停止の位置を保ちます。
+### メインウィンドウ
 
-幅が足りるときはグラフの操作を用途ごとにまとめて横に並べます。選択中は地に色を付けます。マウスが乗ると薄い色が付きます。キーボードのフォーカスには輪郭を付けます。下部バーにはズームと通知を置き、停止の隣に既存の音声出力ミュートを置きます。仮想マイクへの音声も対象になるため、ミュートの設定はワークフローとは別に保存します。グラフの上部には複製を残し、音声操作のための空白は置きません。出力がないときは表示欄を空け、読み上げには状態を残します。出力先や警告が現れても操作の位置は変えません。右端の停止は通知を開いても押せます。同意の確認や失敗の説明と期限付きの取り消しは操作した場所に残します。
+メインウィンドウは最初にノードグラフを出します。設定は同じウィンドウで開き、リソースもそのページの1つです。
 
-GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
+設定にはグラフへ戻るボタンがあります。下部バーはどちらの画面にも残ります。
+
+グラフの操作と動きは、別の決定がないかぎりComfyUIに合わせます（2026-12-22の決定）。
+
+メインウィンドウにメッセージの入力欄は置きません。文字で送るときはQuick Chatかコントロールパネルを使います。
+
+サイドバーとグラフのあいだは余白と濃い地の色で分けます。輪郭線は操作の状態を示すときだけ使います。
+
+### サイドバー
 
 サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
 
-100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+ワークフローの行は1段で、高さは100%で52pxです。状態の印と名前とスイッチを並べます。
 
-どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
+状態が変わっても行と印とスイッチの大きさと位置は変えません。グリップと位置は並び替え中だけ示します。
 
-停止中のノードには淡い輪を描きます。読み上げ名とツールチップには状態を残します。稼働中は四角と文字で示します。異常、準備不足、同意待ちには感嘆符と理由を出します。
+| ワークフローの状態 | 印 |
+|---|---|
+| オフ | 淡い輪 |
+| オンで、動いているノードがない | 黄色い輪 |
+| オンで、ノードが動いている | 緑の輪 |
+| 状態が分からない | 赤い感嘆符 |
 
-長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
+印の割り当ては2026-12-22に決めました。黄色は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
 
-CPUIのコントロールパネルでは、音声の操作欄に適用中の計画と「すべて停止」を表示します。「入力と出力」では、計画の一覧、下書き、出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文のスイッチを分けます。VRでは、ログをスクロールしても計画と「すべて停止」が上部に残ります。
+ワークフローのスイッチはどの倍率でも同じ行に置きます。選択、ホバー、フォーカス、押下の地はスイッチまで広げます。
 
-ファイルの保存欄には入力元と形式を並べます。保存を開始できるのは適用中のコピーだけです。保存中はデスクトップのパネルとVRのログに「保存中」と表示し、「すべて停止」の横に「保存を停止」を置きます。共有欄では書き出す前にJSONの内容を表示します。
+### ノードカード
 
-おしゃべりAIは既定でオフです。「実験的機能」のスイッチに音声と画像の送信先を示し、料金は契約によって変わることを伝えます。オンにすると設定ページ、ホットキー、代理会話のスイッチが現れます。会話を始めるたびに同意を取ります。用途はゲームと配信です。用途ごとに同じ機器の一覧から出力先を選べます。初期値はどちらもシステムの出力先です。開始前に接続先のアドレスと用途ごとの機器を示します。ゲームでも、仮想マイクや種類を確認できない機器に応答を流すには、別に同意が必要です。手元での再生と確認できた機器ではマイク音声をサービスに送る通常の同意だけが必要です。どちらかの機器を変えたら共有の同意を取り直します。取り消したとき、ページを離れたとき、対話を始めたときに選択を初期値に戻します。
+カードを開かなくても、選んでいるものと動いているかどうかと止まっている理由が分かるようにします。
 
-両方のスイッチをオンにすると代理会話の設定が現れます。ページを開くと準備状況を確かめます。音声認識や読み上げは開始しません。初回の説明の版が変わると、3項目をもう一度確認します。確認を保存しても代理会話は始まりません。始めるたびにサービスへ送る内容を確かめ、仮想マイクに答えを流すことに同意します。ページを離れるか、確認した設定を変えると同意は取り消されます。
+カードの形はどの種類のノードでも同じです。アイコンと名前とスイッチの見出し、状態の1行、ポートの順に並べます。種類によって変わるのは状態の言葉とポート、開いたときに並ぶ設定だけです。
 
-画面を共有できるのは、画像を受け取れる相手に接続し、応答を手元だけで再生するときです。共有のたびに共有元と送り先、送る間隔、画像の最大サイズを示します。最初に「キャンセル」にフォーカスを置きます。ここで取り消すと音声の対話は続きます。帯には準備中から共有元を表示し、画像の送信が始まったら共有中と示します。デスクトップの画面選択で取り消したときや共有元がなくなったとき、共有をやめたときは対話も終わります。
+状態の印はワークフローの行に合わせます。ノードがオフなら淡い輪、オンでも止まっていれば黄色い輪、動いていれば緑の輪です。
 
-CPUIでは主画面と設定を同じウィンドウに表示します。おしゃべりAIとの対話中はスクロール範囲の上に帯を置き、接続先、マイク音声の送信、画面の共有元、仮想マイクへの出力を示します。接続中も対話を終了できます。ウィンドウを隠したときや最小化したときは、小窓で同じ操作ができます。位置を指定できる環境では作業領域の右上に置きます。小窓に終了ボタンを表示できないときは主画面を戻します。どちらにも表示できないときは中核に対話の終了を求めます。
+異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
 
-通常のメインのレールは240px、設定のレールは208pxです。拡大率を考慮した既存の800pxの切り替え点では、メインのナビゲーションは72pxのアイコンのレールになります。その開閉ボタンでレールを一時的に広げると、保存したコンパクト表示の設定を変えずに言語の操作部品に届きます。広げたレールは会話の上に重なり、会話の幅は変わりません。上のバーの読み上げの停止とミュートを覆うので、レールは同じボタンをロゴの行の下、スイッチの上に自分でも出し、開いている間も手の届くところに置きます（#1523）。レールはEscape（フォーカスは開閉ボタンへ戻ります）か、レールの外を押すと閉じます。広いウィンドウに戻ると、一時的に広げた状態を解きます。レールは縦の列で、ロゴ、スクロールする部分、足元の設定のボタンからなります。スクロールする部分は、下にまだ続きがあるときはいつも見えるつまみを出します。設定のボタンの上には、ASTAROTがいまPCをどれだけ使っているかの表示があります（#1924）。ASTAROTが使うGPUのメモリ（VRAM）とメインメモリ（RAM）の量と、CPUの割合で、見積もりではなく測った値です。上に区切りの線を引いた独立した区画にして、最後のスイッチに見えないようにします。左端の線は段階の色になります。VRChatの分を残す上限（安全モードの上限）より下ではライラック、上限を超えると警告の色、PC全体のGPUのメモリかメインメモリがほぼいっぱいのときは失敗の色です。上限を超えると、段階を言葉でも示します。アイコンのレールでは、最初のメモリの数字と線だけを残します。押すと、翻訳エンジンの選択と同じポップオーバーで、レールの横に内訳を出します。それぞれのメモリを、ASTAROTの部分とほかのアプリの棒にして上限の印を付け、その下にCPUを並べます。VR UIは同じ内訳を「ほかのウィンドウ」の「PCの使用量」のウィンドウに出し、六芒星は2つの輪を段階の色にします。表示は、メインのウィンドウが見えているかVR UIがオンの間は2秒ごと、六芒星だけを出している間は5秒ごとに読み、それ以外は読みません。設定のメニューも、ページの一覧がウィンドウの下へ続くときは同じつまみを出します（#1266 ★7）。広いレールでは、言語の設定は見出しと3つのプリセットを1行に並べ、それぞれの言語は、kitのplainのボタン（compactの大きさ）の上に小さな見出しを置き、ボタンの中では言語と矢印を中央にそろえます（2026-11-25の決定）。2つの言語の間の入れ替えのボタンは、何もしていないときも上向きと下向きの矢印の間に「言語を入れ替え」と出し、言葉に合わせた大きさの、kitのplainのボタン（compactの大きさ）として描きます。そのため、ポインターを向けなくてもボタンだと分かり、3つ目の入力欄には見えません（#569）。相手の言語を減らすボタンと足すボタンは、kitのアイコンだけのボタンです。kitの大きさでは、1280×720で6つのスイッチをすべて出しているとき、翻訳エンジンにはレールをスクロールして届きます（2026-11-24の決定、#1123）。2つの言語を双方向に訳すことは、入れ替えのボタンではなくそれぞれの言語が伝えます。言語の欄の吹き出しとアクセシブルな説明は、その言語が何に使われるかを両方向について伝えます（あなたの言語は「自分が話したり入力したりする言語です。相手の発言はこの言語に訳します。」、相手の言語は「相手が話したり書いたりする言語です。自分の発言はこの言語に訳します。」）。言語の一覧は同じ言葉を、その言葉が説明する検索欄の下に1行で出します。レールにはこのための行を足さないので、レールの高さは変わりません。翻訳エンジンの選択はボタンに合わせてレールの横に不透明なポップオーバーとして開きます（ウィンドウの内側に収め、Escapeキーや外側の押下、フォーカスの移動で閉じます）。そのためレールの中身も会話領域も動きません（#1095）。オンのスイッチはどちらのレールでも行にライラックを薄く重ね、アイコンをライラックにします。アイコンのレールはそれぞれのスイッチの名前を吹き出しで示し、スイッチの下に選んでいる言語の組を出します。言語の組を押すとレールが開きます。オフで、まだ準備（モデル、音声の入力元、音声経路）が足りないスイッチは灰色にし、押しても何もしません。その吹き出しは何が足りず、どこで用意するかを伝えます。オンにできるオフのスイッチと、安全モードがオンにできなくしているスイッチ（#1971）は、吹き出しの言葉の下に、オンにしたときに増える量の見込みを出します（#1925）。GPUのメモリとメインメモリの棒を1本ずつ出し、いまオンのスイッチが使う量を灰色で示し、その上にこのスイッチで増える分を斜線入りのライラックで積みます。VRChatの分を残す上限を超える部分は琥珀色、メモリ全体を超える部分は赤にし、その2つの位置に印を付けます。棒の下に数字を言葉で示し、続けてCPUの負荷を軽い・中くらい・重いで示します。チャット読み取りと同時に使うときは、CPUの負荷が2つを足した分より大きくなりうることも示します。安全モードのダイアログは、理由の下に同じ棒を出します。スクリーンリーダーには、同じ言葉をスイッチの説明として読ませます。名前の下に自分の状態を示しているスイッチ（サーバーの起動中、字幕がエラーで止まったときなど）は、その状態だけを示し、見込みを出しません。押すまでスイッチから分からないことも、その場で直せるようにします（2026-11-26の決定、#1225）。音声認識に足りないものがあってマイク入力や聞き取りのスイッチが断られたときは、設定の場所を示す通知ではなく、直すための操作を載せたダイアログを開きます。認識モデルがなければ最初のセットアップへ導きます。モデルが受け付けない言語なら、そのモデルの言語からその場で選び、選ぶとスイッチをもう一度オンにします。同梱サーバーでは、言語を自分で判定できるモデルをカタログの確認画面を通して勧め、適用するとスイッチをオンにします。ダウンロードは、大きさを示す確認画面を通さずには始めません。どのダイアログからも、その設定へ直接行けます。広いレールでは、それぞれの機能のアイコンがスイッチの横の独立したボタンです。足りない準備があればそれを用意する場所を、なければ機能の設定（翻訳では翻訳エンジンの一覧）を開きます。その名前と吹き出しが行き先を伝えます。このアイコンはホバーやフォーカスのときだけでなく、何もしていないときもボタンとして描きます（普通のボタンの持ち上げた面と細い枠線）。スイッチの下には何も足さないので、エンジンの状態が届いてもレールは動きません。マイク入力と聞き取りは、字幕を開始している途中と、エラーで止まったときに、名前の下でそれを伝えます（#1314）。この2つの行は、そのうち長いほうの文が要るだけの場所をいつも空けておくので、文が出ても消えても、どの行も動きません（#1364）。ミュート中は、オンのマイク入力が同じ場所に「ミュート中もオン」と出します。ミュートが止めるのはASTAROTの声で、マイクの認識ではないからです。字幕そのものの状態のほうを先に出します。ただし「マイクの音を聞いています」（#1516）より先にこの文を出します。この文がそれも伝えるためです。コントロールパネルと六芒星も同じ言葉を状態として出します（#1529）。字幕が動いている間、マイク入力はそこに「マイクの音を聞いています」とも出し、その行の終わりに、マイクの音の大きさに合わせて伸び縮みする小さなメーターを置きます。尺度はデバイスのページのしきい値のメーターと同じです。マイクが何も拾っていないのか、話したのに認識されないのかを見分けられるようにするためです（#1516）。字幕の代わりに従来の録音がマイクの音を認識している間（Windowsでクラウドのエンジンを使うとき）も、同じ言葉と同じメーターを出します（#1622）。メーターは絵だけで、行の終わりのその場所はどの状態でも空けておきます。起動する同梱サーバーを待っているスイッチ（マイク入力、聞き取り、テキスト読み上げ）は、名前の下に起動のどの段階か（サーバーの起動、モデルの読み込み、接続）を、2行目に通常かかる時間を出します。その時間を過ぎると初回にかかることがある時間を、さらに長く待つと、通常より遅れていることと、押すと止まることを出します（#1393）。待っている間にスイッチを押すと起動を止め、スイッチはエラーを出さずにオフになります。これらの行は、読み上げの行も含め、こうした言葉のうち最も長いものが要る場所も空けておくので、言葉が変わっても何も動きません。スクリーンリーダーにも同じ言葉を渡します（#1366）。行は状態（status）として、言葉が変わるとスイッチの名前を前に付けて伝え、スイッチはその言葉を説明に持ちます。アイコンのレールは言葉をスイッチの吹き出しに出し、行はページから外さずに見えないところに置きます。言語の見出しの前の、その側のスイッチがオンだという印（あなたの言語はマイク、相手の言語はヘッドホン）は、スイッチがオフの間も場所を取っておくので、スイッチをオンにしても見出しは動きません。エンジンがなくなると、どのスイッチも同じ1つの理由で灰色になり、レールはそれを1回だけ伝えます（#766）。スイッチの先頭にある環境の読み出し「エンジンとの接続が切れました」です。アイコンのレールはこれを、キーボードのフォーカスを受ける警告の印として描き、その言葉を印の名前と吹き出しにします。このためにスイッチの下へ行を足さないので、どの行も高くならず、スクリーンリーダーが言葉を読むのも1回です。それぞれのスイッチはその言葉をアクセシブルな名前と吹き出しに持ちます。エンジンが起動している途中は何も出しません。オンのスイッチは灰色にしないので、いつでもオフにできます。設定で選んだ用途（用途のプリセット、#554）が、どのスイッチを見えるところに出すかを決めます。オンのスイッチと切り替え中のスイッチは、何を選んでいても見えるところに出します。残りのスイッチはスイッチの後ろにある控えめな「ほかの機能（n）」の行（アイコンのレールではアイコン）の下にあります。この行は6つすべてをいつもの順で出し、もう一度押すと隠します。出したことは保存せず、設定も変えません。VRのランチャーの機能のボタンも同じ条件で使えなくなります。灰色にして琥珀色の警告の印を付け、何が足りず、PCの設定のどこで用意するかをボタンの吹き出しに入れます。この吹き出しはVRの吹き出しをオフにしていても出します。設定は56pxのレールを使い、レールはキーボードのフォーカスかホバーで広がります。押したことで付いたフォーカスでは、ポインターが離れたあとにレールを開いたままにしません。設定のメニューはページを4つの控えめな見出しの下に、会話で使う順にまとめます（#554）。「会話の基本」（翻訳、音声認識、VRChat、字幕とVR、最後におしゃべりAIと、実験的機能をオンにしている間は定型文（#445）。どの用途でも、どちらかが1つだけの見出しの下に残らないようにするため、#1539）、「声と読み取り」（TTS、RVC、チャット読み取り）、「使い心地」（デバイス、デザイン、ホットキー）、「アプリ」（アップデート、高度な設定、実験的機能、ASTAROTについて）です。56pxのレールでは見出しの場所に細い線を引くので、レールが広がってもタブは動きません。まとまりの名前はスクリーンリーダー向けに残します。まとまりの上の「用途」は、何もしていないときもボタンの形で、使う場所と選んだ用途を1行に挙げます（「VR・翻訳」、#1570）。押すと、レールの中でその下に2つの一覧を開きます。使う場所はVR、デスクトップ、両方の3つのラジオボタン、何に使うかはチェックボックスです。どの選択肢にも、何のためかを1行、吹き出しで添えます。用途は複数を選べ、最後の1つは外せません。メニューは選んだ用途に要るページを出し、ページが1つもなくなったまとまりは見出しも消します。デザイン、ホットキー、おしゃべりAI、アプリ自身のページはいつもメニューにあります。いま開いているページも、検索やメインのページのボタンから開いたときを含めて、メニューに出します。個別の用途を選んでいる間は、高度な設定と実験的機能を、メニューの末尾の控えめな「ほかのページ（n）」の行の奥に置きます。この行はページの行と同じ形なので、アイコンのレールでもアイコンの列がそろいます。押すと2つのページをいつもの順でそのまとまりに出し、もう一度押すと隠します。出したことは保存せず、設定も変えません。奥に置いたページでも、開いているときと、利用者がオンにしたり変えたりした設定があるときは、メニューに出します。ページの中では、選んだ用途で使わない部分を、その名前を書いたリンクの大きさの折りたたみ（「マイク（選んだ用途では使いません）」）か、デスクトップでのSteamVRの部分のようなまとまりなら帯の折りたたみに閉じます。消さないので検索で開け、スイッチがオンの部分は見えるところに残します（#1571）。アイコンのレールではこのボタンのアイコンを出し、一覧は閉じます。小さいウィンドウでは操作部品を省かずにスクロールします。
+見出しの山形の印で、カードをアコーディオンとして開け閉めします（2026-12-22の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
 
-機能には何をするかを表す名前を付け、短い技術的な名前を括弧に入れます。「テキスト読み上げ（TTS）」「ボイスチェンジャー（RVC）」「音声認識（ASR）」「チャット読み取り（OCR）」です。メインのスイッチ、その設定のページ、そのホットキー、利用者向けマニュアルは同じ名前を使います。名前が1行に収まらないときは括弧の前で改行し（`splitFeatureLabel`）、語の途中では改行しません。レールの幅は変えません。広いレールではスクロールバーを描いた状態で、スイッチの名前にトグルの横の全角9文字分の幅があります。そのため、仮名が全角幅のフォントでも「ボイスチェンジャー」は1行に収まります。例外は設定のメニューです。タブはどれも1行なので、すべてのタブが同じ高さになります。機能のタブは括弧を除いた名前を出し、括弧の部分はタブの吹き出しとアクセシブルな名前と、ページ自身の見出しに残します。利用者をどこかへ案内する文は省略しない名前を引きます。それ以外の文では短い名前を使っても構いません。
+- 文字はテキストボックス
+- 選択肢はコンボボックス
+- 数値はステッパー（−と＋）と値の欄
+- オンとオフはトグル
 
-メインの上のバーは停止の操作（読み上げの停止、ミュート）を先頭に置き、どのウィンドウの大きさでも同じ場所に出します。ウィンドウとVRChatの切り替え（最前面固定、VRCマイクミュート同期、字幕オーバーレイ）は、右にある1つの「クイック設定」のボタンから開きます。このボタンはそのうちいくつがオンかを示します。使えない切り替えは行の下に理由を出します。切り替えの下では、OSCを有効にしたVRChatがこのPCで見つかるかどうかを読み出しが言葉で伝え、見つからないときはOSCをオンにする手順を添えます。VRChatの設定のページも同じ読み出しで始まります。会話の列が64remより狭いときは、バーはいちばん短い言葉で描き、「クイック設定」のボタンはアイコンだけにします。アクセシブルな名前と吹き出しは省略しない言葉のままです。停止の「読み上げを停止」とミュートの「ミュート中」の印は、列が56remになるまで残すので、既定のウィンドウ（列は63rem）でも停止が何を止めるかが分かります（#1314）。決めるのはウィンドウの幅ではなく列の幅なので、240pxのレールとUIの大きさも勘定に入ります（列へのコンテナークエリ。remはUIの大きさに従います）。停止の操作は言葉が収まらない幅には縮めません。クイック設定のパネルは列に合わせた大きさで、列の高さが足りないときは中でスクロールします。新しい版が出ているときは、これらのボタンの前に更新のボタンを置き、押すとアップデートのページを開きます。版が出ていることは状態なので、バーで知らせるのではなく見て分かるように示します（#766）。更新のアイコンの角に印を付け、ボタンは版を添えた短い言葉「更新 0.6.1」を出します。「新しいバージョンが出ました！」の文はボタンの吹き出しとアクセシブルな説明にします。狭いバーではアイコンと印を残し、言葉はアクセシブルな名前に残します。 <!-- writing-exempt: 画面の文言（locales/ja.yml）を感嘆符ごと引いている -->
+カードに載せるのはよく使う設定だけです。カードの中の欄を操作しても詳細パネルは開きません。
 
-会話がいちばん大きな領域を占めます。ログと入力欄は、どのウィンドウの幅でも列の幅いっぱいを使うので、上のバーと同じくウィンドウに合わせて広がります。幅の上限は設けません（2026-11-26の決定、#1223）。送信のボタンは入力欄の下端で正方形のまま（最大10rem）にします。ログのフォントサイズは、入力欄の先頭の「A−」「A＋」で変えられます。送信のボタンから離すのは、押し間違えで送らないためです。大きさは設定のスライダーの目盛りに沿って10%ずつ（40〜200%）変わり、ボタンの名前（吹き出しにも出ます）が今の大きさを示します（#1314）。ログの上に下りるパネルのスライダーは、両端の目盛りがパネルに収まるように内側に寄せます。低い列（36rem未満。最小の200pxのウィンドウも含みます）では、高さをログに回します。上のバー、ロゴの行、言語の選択のバーは4.4remにし、余白を細くし、入力欄は1行にします。このとき「入力と出力」のパネルは会話を押し出さずに会話の上に重なります。それより高い列では、このパネルは最大60%を使い、ログより先に縮みます。パネルが何を見せるかと、GPUのメモリをどう読むかは、パネルの行ではなくヒントにします（#614）。パネルの題と読み出しの見出しの後ろに疑問符の印を付け、設定と同じ吹き出しを出します。吹き出しは、ポインターが見出しの上にある間と、印がキーボードのフォーカスを持つ間に開きます。パネルは外へはみ出したものを切り取るので、どの幅でも、題の吹き出しは題の下に、読み出しの吹き出しは見出しの上に開きます。会話が空のときは、見出しだけのあいさつを出します。どこに入力するかは言葉で伝えません。その下の入力欄が場所とプレースホルダーでそれを伝えるためです（#614）。あいさつはログの上端から一定の距離に置き、その距離はウィンドウの高さで決めます。そのため、その下の一覧も、起動時に保存した高さになる入力欄も、あいさつを動かしません。空のログは末尾までスクロールしないので、ログの高さを超えて伸びた一覧があいさつを上へスクロールさせることもありません。メインのウィンドウでは、あいさつは場所を確保したまま、保存したUIの大きさ、保存した言語、それらで決まる狭いときのレイアウトがそろってから描きます（後の2つは最大1秒待ちます）。そのため、あいさつははじめからそのままの場所と見た目で現れ、一度描いたら隠しません。メインのウィンドウのあいさつは、選んだエンジンにまだ足りないモデルも並べ、それぞれにそれを用意する手順を開くボタンを付けます（ダウンロードの確認か、ローカルの音声認識のモデルを設定する音声認識の設定）。一覧の下にはVRChatでOSCを有効にすることについての1行を出します。この1行はいつも出す説明ではなく状態です（#614）。OSCをオンにしたVRChatをアプリが見つけられない間だけ出します。これはクイック設定の読み出しが同じ手順を出す条件で、VRChatが見つかるとひとりでに消えます。それが分からない間（まだ応答がない、OSCQueryがオフ、メッセージを別のマシンへ送っている）、VRChatへの送信がオフの間、VRChatの確認をオフにしている間は描きません。そのため、起動時に出てすぐ消えることはありません。ログに行ができるとあいさつは消え、同じ条件の間、同じ1行をログの上に小さく、説明の色で出します（#1515）。OSCをオンにしたVRChatが見つからない間に出た自分のメッセージは、届いたと読める「送信」の代わりに「VRChatが見つかりません」と警告の色で出します。VRChatが見つかったかどうかは、その行が送信済みになったのを最初に見たときに行へ記録し、あとの応答では変えません。Discordの通話のようにVRChatの外で使うときのために、VRChatの確認はVRChatのページの「詳細設定」でオフにできます（#1662）。オフの間は、アプリはVRChatを探さず、読み出しは確認がオフであることを伝え、どちらの1行も描かず、出たメッセージは「送信」と出します。その一覧の行は何が足りないかだけを伝えます。どこへ行くかは2つ目の文ではなくボタンの名前で示します（#614）。入力欄にはライラックの送信の操作があります。認識した文を送る前に確かめる間（音声認識の設定で、既定はオフ、#1622）、マイク入力で認識した文は、入力欄にある文の後ろに空白を挟んで入り、ログのその行は「送らずにメッセージ入力欄に入れました」と出します。入力欄から、入力した文と同じように送ります。フォーカスは動かさないので、VRChatにいる利用者をゲームの外へ連れ出しません。VR UIはその行を出しますが、入力欄はありません。文はメインのウィンドウから送ります。設定には、よくある戻るボタン、検索、そろえた区分があります。700px未満では入力欄のラベルを入力欄の上に積みます。ダイアログは幅を表示領域に収め、明示の同意を見えるところに保ちます。
+同じ設定は詳細パネルでも変えられます。どちらもノードの1つの設定へ同じ手続きで書き込むので、片方で変えた値はもう片方にも出ます。
 
-通知（トースト）は操作部品を覆いません。メインのページでは会話の上端で、上のバーの下、レールの横に出します。そのため、通知が出ている間もスイッチ、設定のボタン、入力欄に手が届きます。設定では上のバーとレールを避けて、内容の列の下端に出します。すでに出ている通知はページと一緒に動きます。読める大きさの通知をレールの横に置けないほど狭いウィンドウでだけ、通知がレールの上に重なります。
+カードの幅は利用者が変えるまで284pxで、変えられるのは幅だけです。閉じたカードの高さはポートの数で決まります。状態が変わっても大きさは変えません。
 
-メインのページの吹き出しには共通の`Tooltip`（Segalの`packages/segal/src/Tooltip.tsx`）を使います（#766）。ポインターでしか開かない`title`属性は使いません。対象はレール、両方の上のバーの停止とミュート、上のバーのボタン、送信のボタン、タイトルバーです。吹き出しは、ポインターが操作部品の上にある間と、操作部品がキーボードのフォーカスを持つ間に開きます（押したあとに残るフォーカスでは開きません）。押す、Escape、Enter、Spaceのどれかで閉じるので、操作部品が開くものを覆いません。吹き出しはアプリで1つだけの吹き出しの見た目を持ち、ページの末尾に描いて、操作部品の枠を基にウィンドウの中に置きます。レールの操作部品ならレールの横（機能のアイコンも行と同じ高さに置き、吹き出しがスイッチの名前を覆わないようにします）、上のバーとタイトルバーならバーの下、送信のボタンなら入力欄の上です。収まらないときはほかの側へ移り、ウィンドウの中にとどまります。そのため、スクロールするレールや狭いバーが吹き出しを切り取ることはなく、レイアウトも動きません。吹き出しは操作部品の上に見えている言葉を繰り返しません。「クイック設定」のボタンは狭いバーで言葉が隠れるときだけ吹き出しを持ち、言葉をいつも出している入れ替えのボタンは吹き出しを持ちません。吹き出しは、操作部品がスクリーンリーダー向けにすでに持っている言葉（名前か、ページに残る説明。`aria-describedby`）を見せる絵で、吹き出しそのものは読み上げません。タイトルバーの3つのボタンはこの形で名前を見せます。閉じてもアプリがトレイに残る環境では、閉じるボタンは押す前に「閉じる（トレイで動き続けます）」と示します。最大化のボタンは、Windowsと同じく押したときに起きることを絵で示します。最大化していないときは四角1つ、最大化しているときは元に戻すアイコン（重なった2つの四角）です。名前と吹き出しの「ウィンドウを最大化・元に戻す」は、どちらの状態でも同じです（#1258）。メインのページの外でも、フォーカスを受ける要素はすべて、`title`ではなくこの吹き出しを使います（shadcn/ui との照合の D-21）。設定のメニュー、声の試聴のボタン、ログで話者に名前を付けるボタンです。狭い設定のレールの使い方のプリセットのボタンは、どちらも持ちません。ポインターかフォーカスが届くとすぐにレールが広がり、ボタンの言葉が見えるからです。フォーカスを受けない、ログの言葉の読み（ルビ）だけが、これまでどおり`title`を使います。`src-ui/views/app/main_page/mainTooltips.test.ts`がこれらの操作部品に`title`属性が付かないことと、VR パネルを除くすべての画面で`title`が読みにだけ残ることを確かめます。
+識別子の省略は書記素のまとまりごとに両端の幅を測って決めます。元の名前は読み上げとツールチップに残します。文は折り返せる場所では省略しません。
 
-設定はメインのウィンドウの横に専用のウィンドウを持ちます（#1236）。メインのウィンドウと同じくアプリのタイトルバーで描き、タイトルバーには「ASTAROTの設定」と出します。閉じるボタンはこのウィンドウだけを閉じ、何も聞きません。設定は自動で保存されるからです（#1111）。ウィンドウは最大で1つです。設定のボタン、設定を開くボタン、トレイ（メニュー、コントロールパネル、六芒星のメニュー）がこのウィンドウを開くか、求められたページで手前に出します。メインのウィンドウはその横で見えたまま使えます。設定のウィンドウを開いている間も、何も止めません（2026-11-26 の決定）。機能は動いたままで、Quick Chat も開き、ホットキーも働きます。ただし、ホットキーのページか定型文のページ（#445）にフォーカスがある間はホットキーを止めます。そこで押すキーは記録するためのものだからです。フォーカスが別のウィンドウへ移ると保存済みの割り当てを再開するため、別のウィンドウ上でショートカットが使えます。設定のウィンドウには「戻る」がありません。閉じるボタンで閉じます。エンジンの実行が終わると、設定のウィンドウは残り、ページは操作できなくなります。その上に、エンジンとの接続が切れたことを警告の表示で示し、メインのウィンドウでエンジンが起動すると、またつながります。設定のウィンドウは自分の位置と大きさを覚えます。初めて開くときは、メインのウィンドウがあるモニターの中央に、メインのウィンドウの最初の大きさで開きます。ブラウザー（開発、結合テスト）では、設定はこれまでどおりメインのウィンドウの中のページです。
+### 詳細パネル
+
+カードの名前、山形の印、スイッチ、ポート、設定の欄のほかを押すと詳細パネルが開きます。パネルはグラフに重ねるだけで、グラフもノードも動かしません。開いているあいだもグラフの残りの部分は操作できます。
+
+幅が960px以上のウィンドウでは右に398pxの幅で出します。それより狭いウィンドウでは下に出し、高さはグラフの52%と460pxの小さいほうにします。Escapeで閉じても選択は残ります。
+
+操作部品は右端の1列にそろえます。安全と同意の注意書きはパネルの中で常に見せます。
+
+### ワークフローの保存
+
+編集したワークフローは保存する必要があります（2026-12-22の決定）。下書きは持たず、復元用のコピーも作りません。
+
+- 編集したワークフローから離れるときは、保存と破棄と留まることのどれにするかをその場で尋ねます。別のワークフローへの切り替え、グラフから離れるとき、アプリの終了が対象です。留まれば編集はそのまま残ります。
+- 保存できるのはノードグラフだけです。コントロールパネルはワークフローを選んで開始しますが、編集と保存はしません。プリセットを取り込むと必ず新しいワークフローになります。
+- 保存済みのワークフローがほかの場所で変わっても、編集中の内容を利用者が知らないうちに入れ替えません。
+
+### グラフの操作と下部バー
+
+グラフの操作は群に分け、収まるときはキャンバスの上の1行に並べます。複製はこのツールバーに置き、読み上げの操作のための場所は空けません。
+
+選択中の地には色を付け、ホバーでは明るくし、キーボードのフォーカスには輪を出します。使えない操作の理由はツールチップに書きます。
+
+グラフの見え方だけを変える操作は、キャンバスの右下に重ねて縦に並べます。拡大、縮小、全体表示、100%へ戻す操作です（2026-12-22の決定）。UIの大きさを200%にしても置き場は変えません。
+
+下部バーにはアプリ全体に関わるものを置きます。
+
+- 「すべて停止」は右端の赤い四角です。止まる範囲はツールチップに書きます。ダイアログが出ていても押せます。
+- ASTAROTの音声出力のミュートは「すべて停止」の隣に置きます。仮想マイクにも影響することがあり、設定はワークフローとは別に保存します。
+- 通知はベルのアイコンから開きます。
+- 使っている出力先はアイコンと言葉で示し、誰に聞こえるか、誰が読めるかが分かるようにします。何も流れていないときは空白にし、状態は読み上げで分かるようにします。
+
+経路や警告が出ても操作部品の位置は変えません。確認、すぐに出す失敗の知らせ、時間を限った取り消しは操作した場所に出します。
+
+### リソース
+
+GPUの計測値と上限はリソースのページに置きます。字幕のプレビューを始められないときは、その理由をグラフにも出します。
+
+測れなかったことと、測って足りなかったことを区別します。見込みと実測も区別し、色に加えて形と斜線でも見分けられるようにします。
+
+### 設定のメニュー
+
+設定のメニューは幅208pxの列です。小さいウィンドウではスクロールさせ、操作部品を省きません。
+
+幅が800px以下（UIの大きさに比例）のウィンドウではアイコンだけの56pxの列になります。ポインターかキーボードのフォーカスがあるあいだはページの上に重ねて広げます。広げてもアイコンは動きません。
+
+ページは控えめな見出しの4つの群に分けます（#554）。
+
+| 群 | ページ |
+|---|---|
+| 会話の基本 | 翻訳、音声認識、VRChat、字幕とVR、おしゃべりAI、定型文 |
+| 声と読み取り | テキスト読み上げ、ボイスチェンジャー、チャット読み取り |
+| 使い心地 | デバイス、デザイン、ホットキー |
+| アプリ | アップデート、リソース、高度な設定、実験的機能、ASTAROTについて |
+
+おしゃべりAIと定型文は、その実験的機能がオンのあいだだけメニューに出ます。
+
+群の上の「用途」には使う場所と何に使うかを示します。使う場所は「VR」「デスクトップ」「VRとデスクトップ」のどれか1つです。何に使うかはいくつでも選べ、最後の1つは外せません。
+
+メニューにはその用途に要るページを出します。用途を選んでも機能のオンとオフは変わりません。
+
+用途に入らないページはメニューの下の「ほかのページ（n）」に入れます。これを開いたことは保存せず、設定も変わりません。検索はメニューに出ていないページの設定も見つけ、まわりの折りたたみを開いてその設定へフォーカスを移します。
+
+### コントロールパネル、トレイ、Quick Chat
+
+コントロールパネルは会話の最中に使います。6つの機能のどれかがオンなら「使用中（n個オン）」、どれもオンでなければ「すべてオフ」と示します（#1503）。上に「読み上げを停止」と「ミュート」を並べ、その下に適用中のワークフローと「すべて停止」を置きます。
+
+会話の途中で変えることの多い3つの設定は「クイック設定」にまとめます。VRChatとのミュート同期、字幕の重ね表示、最前面固定です。ボタンにはオンの数を示します。
+
+準備が足りないスイッチを押すと、その理由と、用意できるページを開くボタンを出します。オンのスイッチはいつでもオフにできます。開始中と停止中のスイッチには機能の名前も示します。
+
+ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルとVRログにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
+
+いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
+
+Quick Chatは5秒たっても応答がなければ、編集に戻れることを示し、同じメッセージが重なる場合があると知らせます。
+
+### おしゃべりAI
+
+おしゃべりAIは最初はオフです。オンにするとページとホットキーが加わり、対話を始めるたびに同意が要ります。「実験的機能」のスイッチには音声と画面の画像をどこへ送るかと、料金がサービスの契約で変わることを書きます。
+
+- 「ゲーム」と「配信」はそれぞれ出力先を選べます。どちらも最初はシステムの出力です。確認の画面には接続先と、用途ごとの出力先を並べます。
+- ほかの人に聞こえるかもしれない出力には、毎回もう1つの確認が要ります。仮想マイクと、手元だけで鳴ると確かめられない出力が対象です。Windowsではどの出力も確かめられません。
+- 出力先を変えたとき、取り消したとき、ページを離れたとき、対話を始めたときは、この確認を最初に戻します。
+
+画面を見せられるのは、画像を受け取れるサービスにつながっていて、応答がすべて手元だけで鳴ると確かめられたときです。そのためWindowsでは使えません。
+
+確認の画面には毎回、見せる画面、送り先、間隔、画像の最大の大きさを示します。最初のフォーカスは「キャンセル」に置き、取り消しても声の対話は続きます。見せる画面がなくなったときと共有を止めたときは対話を終えます。
+
+代理会話には別のスイッチがあり、設定は両方のスイッチがオンのときだけ出ます。注意書きを改めたときは3つの確認をもう一度求めます。
+
+始めるたびに、サービスへ渡すものの確認と、答えを仮想マイクへ流すことへの同意が要ります。ページを開いても音声認識と読み上げは始まりません。
+
+対話のあいだはページの上の帯に、何を送っていて応答がどこで鳴るかを言葉で示します。サービス、マイクの音声、画面、仮想マイクです。聞いた内容と答えた内容は帯に出しません。
+
+- 終了のボタンは接続中も含めていつでも押せます。
+- メインウィンドウを隠すか最小化したときは、作業領域の右上に小さいウィンドウを出して同じ操作を置きます。デスクトップが置き場を選べる場合に限ります。
+- 小さいウィンドウに操作を出せなければメインウィンドウを前に戻します。どちらにも出せなければ中核に対話の終了を求めます。
+
+### VR UI
+
+VRログは適用中のワークフローと「すべて停止」を、スクロールする字幕の上に置きます。VR UIのボタンには言葉を書きます。
+
+### 機能の名前
+
+機能の名前は何をするかで付け、短い技術名を括弧に入れます。「テキスト読み上げ（TTS）」「ボイスチェンジャー（RVC）」「音声認識（ASR）」「チャット読み取り（OCR）」です。コントロールパネルのスイッチ、設定のページ、ホットキー、利用者向けマニュアルで同じ名前を使います。
+
+1行に収まらないときは括弧の前で折り返し、語の途中では折り返しません。利用者を案内する文では省かない名前を引用します。
+
+設定のメニューでは括弧を省きます。省いた括弧はメニューのツールチップと読み上げ名、ページの見出しに残します。
+
+### 通知
+
+通知は操作部品を覆いません。
+
+- コントロールパネルでは上の停止の操作の下に出します。
+- 設定では内容の列の下端に、メニューの列を避けて出します。読める幅の通知を置けないほど狭いウィンドウでだけ、メニューの列に重なることがあります。
+- グラフではキャンバスの上に出し、取り消せる操作には「元に戻す」を付けます。
+
+同じ通知は重ねません。続いている失敗の通知は、閉じるか失敗が終わるまで残します。
+
+通知の履歴はメモリに持ちます。回復の知らせが失敗の知らせに置き換わる前に、失敗を履歴に残します。
+
+履歴には経過時間を示し、絞り込めるようにします。グラフに重ねて出し、「すべて停止」は隠しません。
+
+### ツールチップ
+
+ツールチップは操作部品にポインターがあるあいだと、キーボードのフォーカスがあるあいだに開きます。押すかEscapeで消えます。収まらないときは別の側に出し、ウィンドウの外へは出しません。
+
+操作部品に見えている言葉は繰り返しません。ツールチップの言葉は操作部品の読み上げの名前か説明にも入れます。
 
 ## 設定画面の役割
 
-デスクトップのネイティブ設定画面は100%で本文の幅を最大800論理ピクセルにし、文字の倍率に合わせます。グループは余白で分け、ホバーとキーボードフォーカスの地色はスイッチまで延ばします。同意文、失敗理由、再起動や認証情報の保存方法はその場に残し、通常の自動保存は見出しで説明します。
+本文の幅は100%で800論理ピクセルまでとし、上限は文字の大きさに合わせて変えます。群のあいだは余白で分けます。
 
-設定のページは4つの役割を使い、どれも読まずに見分けられなければなりません。保守担当者は2026-11-01にこの役割を承認しました。
+ホバーとキーボードのフォーカスはスイッチまで含めた行の全体に付けます。同意、失敗の理由、再起動とキーの案内は見える場所に置きます。
 
-| 役割 | 見た目 | 使うところ |
+設定のページには5つの役割があります。どれも読まなくても見分けられるようにします。
+
+| 役割 | 100%での見た目 | 使うところ |
 |---|---|---|
-| 大見出し | 2rem / 600、文字の色、上に40px・下に16px、右へ細い線。ページの最初の見出しは上のバーのすぐ下に置く | ページの区分ごとに1つ（TTS、RVC、マイク） |
-| 小見出し | 1.5rem / 600、補助の文字の色、上に24px・下に8px、枠なし | 区分の中のまとまり（モニター、日本語TTS） |
-| 項目名 | 1.4rem / 500、文字の色、折り返す | 1つの設定の名前 |
-| 一般的な説明 | 1.2rem / 400、説明の文字の色。最初の1文を見せ、残りは「詳細」の開閉に入れる。#614で見直したページでは、ラベルの後ろの疑問符の印と吹き出し（「原則」を参照） | 設定が何をするか。どのPCでも当てはまること |
-| 環境の読み出し | 1.3rem / 500、等幅の数字、面の背景、左に3pxの線、角丸8px | このPCとこのセッションがいま報告すること。GPUとメモリ、サーバーの状態、ダウンロードの進み具合、モデルへの対応 |
+| ページの名前 | 18px / 600、本文の色、ページの先頭 | ページ |
+| 群の題 | 15px / 600、副次の文字色、群の地の上 | 設定のまとまり |
+| 項目名 | 14px / 500、本文の色、折り返す | 1つの設定の名前 |
+| 一般的な説明 | 12px / 400、説明の文字色、項目名のあとのヒント（「原則」を参照） | 設定が何をするか。どのPCでも同じこと |
+| 環境の読み出し | 13px / 500、`surface`の地、左に3pxの線、角丸8px | このPCとこのセッションの今の状態。GPUとメモリ、サーバーの状態、取得の進み具合、モデルの対応 |
 
-読み出しは状態を言葉で伝えます。色は言葉を繰り返すだけで（動作中はライラック、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。枠は1つのサーバーやエンジンのような実際のまとまりにだけ使います。区分の中のまとまりは入れ子の枠ではなく余白と小見出しで分けます。一度だけの準備（モデルのファイル、サーバー、ダウンロード）は、ページごとに1つの折りたたんだ「モデルとサーバー」の区分に入れ、状態を1行で示します。その中では、最初の起動で要るもの（実行環境、取得する既定のモデル）を先に置き、自分で用意したファイルのパスは最後の「自分のモデル」の折りたたみに、説明への案内と一緒に入れます（#1266 ★5）。音声認識、テキスト読み上げ、ボイスチェンジャーのページで同じです。翻訳のページと、音声認識のページのAPIのエンジンでは、提供元ごとにこの折りたたみを1つ置き、その行で使えるかどうかを伝えます。使用中の提供元は開いたままにします。ページはそのページのほかの部分のどれが当てはまるかを決める選択から始めます。音声認識のページはエンジンから始まります。エンジンの選択肢は「お使いのPCで動かす（speech.cpp）」と「API（クラウドや自分のサーバー）」の2つの系統の下に並べます。ページはそのあと、この2つの系統をこの順に、それぞれ小見出しの下に出します。まずspeech.cppとその「モデルとサーバー」、次にAPIの提供元の折りたたみです（#414）。翻訳のカタログが訳すものをまとめる形（#413）と同じです。翻訳のページも同じく、使用中の言語設定のエンジンから始めます。メイン画面と同じ選択です（#1266）。「お使いのPCで動かす」にはモデルと処理デバイス、次にカタログのモデルを入れます。「API（クラウドや自分のサーバー）」には提供元の折りたたみ（自分で動かすサーバーを含みます）、次に利用者が追加したAPIを入れます。テキスト読み上げのページは、どの読み上げにも要る行を先に置き、次に読み方、そのあと「お使いのPCで動かす（speech.cpp）」と「外部のサーバーとエンジン」を置きます。利用者が足したもの（登録したモデル、自分のWhisperのサーバー）には、カタログと同じ破線のバッジを付けます。アプリが用意したものには付けません。メインのページのスイッチにはそれぞれ同じ名前の設定のページがあります。チャット読み取りには専用のページがあり、VRChatのページの最後にはそれを開くボタンがあります。設定するとしても一度だけの数値（音声をメッセージに区切る方法）は、使用中の値を行に出す折りたたみに入れます。ページは最初の起動で要るものから始めます（#554）。好みに合わせて一度だけ設定するものは、その後ろと「モデルとサーバー」の後ろに置き、「モデルとサーバー」と同じ形で描く1つの「詳細設定」の折りたたみに入れます。その行には使用中の値をいくつか出します（オンとオフ、件数、数値）。折りたたみの中のまとまりには大見出しではなく小見出しを使います。折りたたみがひとりでに開くのは、使用中のものがあるとき（言語のプリセットが使う翻訳のAPI）と、ページの機能がそれなしでは動かない準備が済んでいないときだけで、どちらのときも閉じられます。ページで最初に要るものは、何も開かずに見えるようにし、折りたたみには細かい設定と上級の設定を入れます。準備の折りたたみは、次のときに開いた状態で始まり、準備が要るようになったときにも開きます。音声認識が同梱のサーバーを使い、そのモデルが設定されていないとき。テキスト読み上げの声が同梱のサーバーから出ていて、モデルがないとき。ボイスチェンジャーにランタイム、モデル、声を出す経路のどれかがないとき。チャット読み取りに、選んだ言語のモデルが足りないとき（#1230）。チャット欄の検出のモデルや、ボイスチェンジャーの「詳細設定」にある入力の転送のような省ける部分は、折りたたんだままにします。1つの設定の置き場所は1か所です。その設定に関わるほかのページには行を置き、その行のボタンが設定のあるページの名前を挙げます。ボタンを押すと、検索の結果と同じように、周りの折りたたみを開いた状態でその設定のところを開きます。この行は、そのページ自身の操作と「モデルとサーバー」の後ろに置きます。テキスト読み上げとボイスチェンジャーのページの音声経路がそうです。ボイスチェンジャーのページでは、モニターの行を「詳細設定」に入れます（#1230）。このボタンのラベルは1つで、タブにあるとおりのページの名前を引き、そこで何をするかを伝えます。「「デバイス」で音声経路を変更」のように書き、ページ全体が行く理由なら「「チャット読み取り（OCR）」を開く」と書きます。タブのアイコンを言葉の前に置きます（#537）。操作だけを名前にしたボタンはその場で動くように読めてしまいます。そのとき行の説明の1行は、どこで設定するかではなく設定が何をするかを伝えます。「字幕とVR」のページ（#568）では、「詳細設定」の中の「一行」／「複数行」が、その下の行がどちらの字幕オーバーレイを設定するかを2つのタブのように選びます。それぞれのオーバーレイはページの上部にある専用のスイッチでオンにします（#554）。位置と回転の図はラベルの列と入力欄の列からなる1つの行です。左に名前と説明を置き、入力欄の列の中央に「位置」／「回転」の切り替えと図を置きます。図の軸の名前が正方形の外へはみ出すので、ページが72remより狭いときはこの行を縦に積みます。サンプルの文には専用の行があり、入力欄の列に普通のボタンを置きます。
+群の行は角を丸めた1つの地に載せ、枠も行のあいだの線も引きません。枠は1つのモデルのような実体のあるまとまりにだけ付けます。
 
-CPUIの設定画面とワークフロー画面では、読み上げ中や順番待ちの文があるとき、声の試聴中や仮想マイクの確認音が鳴っているときに「読み上げを停止」を上部に表示します。止めるものがないときや停止処理中はボタンを隠し、ミュートの位置を保ちます。「すべて停止」の位置はどちらの画面でも下部バーの右端です。最初の操作ですぐに停止を要求し、応答を待つ間は同じボタンを押せません。停止結果は下部バーに1回だけ表示します。Tauriの設定画面では、止めるものがないときも「読み上げを停止」を半分の濃さで表示します。
+読み出しは状態を言葉で書きます。色はその言葉を繰り返すだけで（稼働中はライラック、警告は琥珀色、失敗は赤）、言葉の代わりにはしません。
 
-翻訳と音声認識とおしゃべりAIでは横にAPIキーをEnterで保存すると出します。ほかのページではAboutを除いて変更がすぐに反映されると出します（#1111）。再起動を待つ変更がある間（この起動中に用意した翻訳の処理デバイスや、使用中に取得したボイスチェンジャーの実行環境）は、APIキーのないページでは代わりに「再起動を待つ変更があります。ほかの変更はすぐに反映されます」と出します。APIキーのあるページでは再起動の案内と一緒にEnterの案内も残します。変えた設定には警告の印「再起動が必要」と、その下に通常の「今すぐ再起動」のボタンを置きます（#1533）。勝手には再起動しません。この文は操作部品と同じ高さの箱に最大2行で収めます。ミュートの印でミュートのボタンが広がっても、何も動きません（#1266 R-4）。
+### ページの並び
 
-大見出しの下にあるものは、1つの設定のグループとして、角丸（`rounded.group`）の専用の地に載せ、静かな線で囲みます。グループの中の行は、さらに静かな線で区切ります。どの区分にも入らずにページに1つで置かれた行も、同じグループにします（#1233）。設定のページは、アプリのほかの画面より静かに線を引き、色はテーマ自身のトークンから作ります。枠（折りたたみ、カード、普通のボタンのように、そこで罫線の色を使う線をすべて含む）は罫線の色を地の色と62%で混ぜた色、行の区切りは50%で混ぜた色、グループの地は地の色と面の色の中間です。入力欄の輪郭はコントラストを保ちます（「Colors」を参照）。グループの中身は折りたたみが中身に付けるのと同じ余白を持ち、入力欄の始まりと操作の右端は折りたたみの中と同じ位置にそろいます。
+ページは最初に使うときに要るものから始めます（#554）。先に要るものは何も開かなくても見えるようにします。好みで一度だけ決めるものは最後に回し、「詳細設定」の折りたたみに入れます。
 
-どの設定も自分で保存します。保存のボタンも「保存しました」の通知もありません（#1111）。
+設定の置き場は1つです。別のページから触れるときは行のボタンでそのページを示します。
 
-- 文字の入力欄は、Enterを押すか、欄からフォーカスが外れたときに、検査で受け付けた値を保存します。Escを押すと保存してある値に戻します。
-- APIキーは入力後にEnterを押すと表示中の宛先に対して保存される。空欄のままEnterを押しても欄やページを離れても送信されない。Escで入力中のキーと宛先候補を破棄する。保存済みのキーを消すには削除ボタンを押して確認する。
-- 空の文字の入力欄は、プレースホルダで空がそこで何を意味するかを示します。空でも既定が効く欄ではその既定を、値がないと機能を始められない欄では「未設定」を、数や色の欄では受け付ける範囲や形を示します。空を拒否する欄に裸の既定値は置きません。見本が効いている値に見えてしまうためです。先に「例:」と示します。認証情報の欄は貼り付けるキーを求め、保存してあるキーがあるときは新しいキーを求めます。キーらしく見える見本は置きません。ラベルと説明はそのまま残します。プレースホルダを置かないのは、ラベルが範囲や形をすでに示す欄、打ち直している間だけ空になってキーボードと一緒に開く説明がそれを示す欄、見本が利用者自身の言葉に見えてしまう欄だけです。
-- 一緒に保存する欄は、フォーカスが組の外に出て、組の全部の欄が受け付けられる値のとき、またはEnterで、1つの組として保存します。TLSの証明書と秘密鍵、声、経路、サーバー、字幕のフォームが当たります。組の中の選択、スイッチ、一覧の変更はすぐに保存し、スライダーは離したときに保存します。
-- 欄が断った値は送りません。何が違い、どんな値ならよいかを欄の下に言葉で出し、欄を正しくない印にします。中核に断られたときも、通知ではなくそこに出します。
-- 保存を待つ間も欄は使えるので、フォーカスはその場に残ります。その間の変更は、待っている保存が終わってから保存します。
-- 5秒たっても答えが来ない保存は、保存できなかったものとして欄の下に出します。そのあとは欄を直して、また保存できます。次に直すより前に答えが来たら、その保存の結果を出します（#1332）。
-- 断られたあとに直したら、それは新しい変更です。断られたことは欄の下から消します（#1332）。
-- エンジンが止まっても、フォームは持っていた値を表示したままにします。ただし、その中の値は変更として扱わず、保存もしません。保存していない変更は捨て、フォームはエンジンが次に送る値から作り直します（#1332）。
-- 断られた値や保存していない値のままページを離れると、その値は捨て、先に何も聞きません。
+ボタンにはメニューと同じページの名前を引用し、そこで何をするかを「「高度な設定」で送信先を変更」のように書きます（#537）。操作だけを書くと、その場で変わるように読めてしまいます。
 
-ページを開いただけで何かが保存されることはなく、1つの入力欄を保存しただけで機能の動きが切り替わることもありません。「直接音声でRVCを使う」のような選択は、それを求める注記の横の専用のボタンにします（#436）。
+### 保存
 
-ミュートはどこでも1つの名前で、止まるものを名前で言います。「ASTAROTの音声出力をミュート」です（2026-12-01 の PR #1600 の決定）。止めるのはASTAROT自身の音声出力で、認識、翻訳、文字の送信は続き、マイクは止めません。この名前は、音声経路の行のラベル、トレイのメニューの項目、どこでもボタンのアクセシブルな名前に使います。ホットキーでは「「ASTAROTの音声出力をミュート」の切り替え」です。上のバーは、名前が入るところでは名前を出します。メインの上のバーは会話の列が96rem以上のとき、設定の上のバーはウィンドウが1100pxより広いときです。入らないところでは、停止が言葉を縮めるのと同じく、ボタンに短い言葉の「ミュート」を出します。それより狭い列のメインの上のバー、それより狭いウィンドウの設定の上のバー、開いたレール、トレイのコントロールパネルです。いまの経路で何を消音するか（読み上げか、仮想マイク全体か）は、吹き出しと行の説明に入れます。行のボタンは「ミュートする」と「ミュートを解除」で、利用者をそこへ案内する通知は「ミュートを解除」を引きます。
+どの設定も自分で保存します。保存のボタンも「保存しました」の知らせもありません（#1111）。
 
-停止も1つの名前です（#476）。両方の上のバー、TTSのページの状態、ホットキーで「読み上げを停止」です。メインの上のバーだけが、列が56remより狭いときに限って「停止」に縮めます。アクセシブルな名前と吹き出しは省略しない言葉のままで、吹き出しは待ち行列を空にすることも添えます。
+- 文字の欄は検査を通った値をEnterかフォーカスが外れたときに保存します。Escapeで保存済みの値に戻します。
+- APIキーはEnterを押したときだけ、表示している接続先に保存します。欄やページを離れてもキーは送らず、入力した内容は捨てます。保存したキーを消すには削除のボタンを押して確認します。
+- スライダーは離したときに保存し、キーボードで動かしたときはすぐに保存します。選択とスイッチはすぐに保存します。
+- 一緒でないと働かない欄はまとめて保存します。TLSの証明書とキーや、メッセージの形式の各部分です。
+- 空の欄では、空が何を意味するかをプレースホルダーで伝えます。今の既定値、「未設定」、値の範囲や形のどれかです。見本は「例」で始め、使っている値に見えないようにします。キーの欄にはキーらしい見本を出しません。
+- 欄が受け付けない値は送りません。何が違うかを欄の下に言葉で書きます。中核が断ったときも同じ場所に書きます。
+- 保存を待っているあいだも欄は使えます。その間の編集は、前の保存が終わってから保存します。
+- 5秒以内に返事がなければ、保存できなかったことを欄の下に書きます。欄はもう一度編集して保存できます（#1332）。
+- 受け付けられない値を残したままページを離れると、その値は捨てます。確認は出しません。
 
-おしゃべりAIの声は、「読み上げを停止」ではなく、おしゃべりAIの帯で止めます（2026-11-29 の PR #1497 の ★5 の決定、#1499）。メインのウィンドウと設定のウィンドウの上の帯は、対話が開いている間、送っているものを示します。接続中は息をするように明滅する輪（動きを減らす設定では止まったまま）、声を送っている間は塗りつぶした丸、画面を共有している間は言葉の横に画面の印、応答を仮想マイクへ流している間は周りにも聞こえることを示す警告のバッジです。「対話を終える」の横に「応答を止める」と、利用者が話し終えるのを待つサービスでは「話し終えた」を置きます。メインのウィンドウからは、おしゃべりAIのページを開くボタンもあります。ミュートは、読み上げと同じく、仮想マイクへ流すおしゃべりAIの応答も止め、吹き出しにもそう書きます。おしゃべりAIのページは対話と画面から始まり、話す相手、キー、サーバーのアドレスはその下の設定の折りたたみにあります。選んだ相手の設定が済んでいない間は開いています。カードに「使える」とは書きません。利用者のサーバーは、カードの「接続確認」を押すまで、アドレスを設定済みで未確認と示します。始める前に接続するのはこのボタンだけで、押したあとはサーバーが応答したかを示し、応答しなかったときはまずサーバーが起動しているかを案内します（#1524）。
+ページを開いただけでは何も保存しません。1つの欄を保存しても、機能の動き方は切り替わりません。「直接音声にRVCを使う」のような切り替えには専用のボタンを置きます（#436）。
 
-代理会話（実験的機能、#1565）も同じ帯を使い、題は「代理会話」です。代理がいま何をしているかは、状態ごとの言葉と印で示し、色だけに頼りません。聞いている間は耳の曲線、判断中は 3 つの点、答えている間は波の出るスピーカー、利用者のために控えている間は 2 本の一時停止の線、ミュート中は斜線を引いたスピーカー、上限で休んでいる間は砂時計です。帯には、判断中か話している間は「答えを止める」、控えているか休んでいる間は「再開」、そして「代理会話を終える」を置きます。操作パネルの帯、送信中のピル、トレイのメニューも同じことを示します。伝えるのは固定の状態だけで、聞いたことや答えたことは出しません。
+キーを決めるページ（「ホットキー」と「定型文」）にフォーカスがあるあいだはホットキーを止めます。押したキーでほかの操作が動かないようにするためです。別のページへ移るか別のウィンドウに切り替えると、保存したキーに戻します。
+
+翻訳、音声認識、おしゃべりAIのページでは、APIキーをEnterで保存することを画面に書きます。ほかのページでは、変更がすぐに反映されることを見出しのツールチップで伝えます。
+
+再起動を待つ変更があるあいだは、そのことを警告の色で書きます。変えた設定には「再起動が必要」の印を付け、その下に「今すぐ再起動」の普通のボタンを置きます（#1533）。自動では再起動しません。
+
+### ミュートと停止
+
+ミュートの名前はどこでも「ASTAROTの音声出力をミュート」です（2026-12-01の決定）。何が止まるかを名前で伝えます。
+
+止まるのはASTAROTが出す音声で、仮想マイクへ流れるおしゃべりAIの声も含みます。認識、翻訳、文字の送信は続き、マイクも止まりません。
+
+この名前を設定の行、トレイのメニュー、ボタンの読み上げ名に使います。収まらないボタンには「ミュート」と書き、ミュートしているあいだは「ミュート中」と書きます。
+
+ミュートは押したままになるトグルで、押しているあいだは琥珀色です。今の経路で何が止まるかはツールチップに書きます。
+
+停止の名前も1つで、「読み上げを停止」です（#476）。読み上げている声を止め、待っている読み上げも消します。読み上げのスイッチとミュートは変えません。
+
+- 設定では、止めるものがあるあいだだけ上のバーに出します。消えても場所は空けておくので、ミュートは動きません。
+- コントロールパネルではいつも同じ場所に置き、止めるものがなければ半分の濃さで描きます。押すと「止めています…」「止めました」と言葉で答えます。
+- ノードグラフに「読み上げを停止」はなく、下部バーの「すべて停止」を使います。
+
+「すべて停止」は確認を挟まず、最初に押したときに止めます。返事が来るまで続けて押しても何もしません。結果は下部バーに書きます。
+
+おしゃべりAIの声は「読み上げを停止」ではなく専用の帯で止めます（2026-11-29の決定）。帯には「対話を終える」と「応答を止める」があり、話し終わりを待つサービスでは「話し終えた」も出します。代理会話では「答えを止める」「再開」「代理会話を終える」を出します。
 
 ## 高さと奥行き
 
-操作部品は余白、整列、控えめな境界線でまとめます。暗くした背景でモーダルの範囲を示します。ふだんのフォームでは、飾りの浮き上がりを避けます。見えるダイアログは一度に1つです。翻訳の取得の確認がそのモデルの確認と同意を開くように、ダイアログがその中から別のダイアログを開くところでは、別のダイアログが閉じるまで、最初のダイアログを暗くした背景ごと隠します（`Dialog`の`stepsBack`）。
+操作部品は余白とそろえ方と控えめな地でまとめます。普段のフォームに飾りの影を付けません。
+
+ダイアログの範囲は暗くした背景で示します。ダイアログには縁を付け、影は付けません。一度に見せるダイアログは1つです。
 
 ## 形
 
-操作部品の角はゆるく丸め、入力欄の角丸は少し大きくします。利用者のウィンドウの角の設定を保ちます。角は`rounded`の段（2、4、8、12px）を使います。ほかの角丸はバーやトラックの丸い端（高さの半分）と、VRChatのものをまねたチャットボックスのプレビューの吹き出しだけです。
+操作部品の角はゆるく丸めます。角丸は`rounded`の段（2、4、8、12px）から選びます。例外は棒や溝の丸い端（高さの半分）とチャットの吹き出しのプレビューです。
+
+ウィンドウの角の形は利用者の設定を保ちます。
 
 ## 部品
 
-ネイティブのボタンが操作とアクセシブルな名前を持ちます。フォーカスの輪は見えるままにし、ネイティブのチェックボックスの状態は見分けられるままにし、選択のメニューは暗い配色を使います。
+画面の部品は`native/segal-cpui`に同梱したSegalから使います。新しく作る前に、使える部品がないかを確かめます。ほかのプロジェクトのコードはライセンスを確かめて記録してから写します（`docs/internals/licensing.md`）。
 
-1つの役目には1種類の操作部品を使います（#436。アプリの大部分がすでに使っていたものから選びました）。
+### 操作部品
 
-- 設定のページの設定は、kit のスイッチ（`SettingSwitch`、`SwitchContainer`）でオンとオフを切り替えます（K-02。2026-11-25 に決まり、#436 のチェックボックスから変えました）。デバイスの「自動選択」のように、ほかの操作部品と並ぶ行の中では、スイッチの横に名前を付けます（`show_label`）。設定のページでチェックボックスを残すのは、利用者が同意を確かめるところ（ダウンロード、ライセンス）だけで、ネイティブの input のままにします（D-16）。スイッチ（`role="switch"`）は、機能をオンやオフにするメインのページの機能、VR UI、トレイのコンパニオンのパネルにも使います。クイック設定の行はそのボタンの「すべてオフ」と同じく、オン／オフを言葉で示します。
-- オンとオフの部品の置き場所（#473）：フォームの外の設定の行では、スイッチを行の右端に、入力欄の右端とそろえて置きます（そこではスイッチの後ろに余白を付けません）。フォーム（声、サーバー、音声認識のフォーム）の中では、左に置いて横に名前を付け（`checkLabel`）、説明をその下に続けます。
-- ボタンの位置（#473、#478、#1096）。入力欄に対する操作は操作列の右端にそろえ、無効な理由もその下で右にそろえます。移動先を示す行はラベルと現在の値を左に、移動ボタンを右端に置きます。単独のボタンも右端に置き、説明文の末尾には置きません。カード自身の操作は操作列の先頭に置きます。
-- ボタンの見た目（#474）：塗ったボタンは操作です。ライラックのボタンはダイアログやフォームの目的になる手順（開始、保存、同意）です。輪郭だけのボタン（`quiet`）は開始の横の停止のように、塗ったボタンと組になる副次の操作で、単独では使いません。Tauriの停止ボタン（両方の上のバーとTTSのページ）は`danger`のボタンで、文字は赤く、塗りはありません（2026-11-25の決定）。止めるものがないときは半分の濃さで描き、吹き出しは残します。押したことには言葉で応えます（「止めています…」、続いて「止めました」）。ミュートは押したままになるトグルで、押している間は琥珀色にし、言葉でもそれを示します。ダウンロードの前に確認を開くボタンは、どこに出ても「取得内容を確認」で、普通の見た目（ライラックでない）にします。確認の画面のボタンを押すまでは何もダウンロードしないためです。
-- 変わるものの場所（#912）：操作部品を押しても、応答が届いても、周りの何も動きません。何かを足したり登録したりするフォーム（利用者自身のモデル、翻訳エンジンやAPI）は、押したときに見つかるかもしれない問題のために、ボタンの下にいつも1行を空けておきます。高さは問題の枠の1行分（文字、内側の余白、枠線。`problem_slot`）です。その行は問題が出るまで空なので、問題が出たり消えたりしても、ボタンとフォームは動きません。それより長い問題は要るだけの行を使います。ボタンの開始と停止、接続の確認の結果、エンジンのカードの状態のバッジのように、状態で変わる言葉はいちばん広い言葉の幅を取り（`StableWords`、`common_components/stable_words`）、短い言葉はその幅の中央に置きます。エンジンのカードの読み出しや、チャットボックスの検出の行のように、状態で変わる読み出しの文も同じようにいちばん長い状態の行数を保ち、行の先頭から始めます。
-- 入力欄の幅（#567、#1096）。ラベル1frと操作欄1.6frの間を1.6rem空け、各操作の右端を行の右端にそろえます。内容幅42rem未満かウィンドウ幅700px未満では縦に並べます。長さが決まらない文字列は操作欄いっぱいに広げます。選択欄は20〜32remで欄の幅を上限とし、短い値は最大14remです。スイッチ、ラジオボタン、単独ボタン、機器の自動選択も右にそろえます。ラベルのない複合操作には両列を使います。
-- 一覧から選ぶものはどれもフォームの入力欄と同じ形にします。持ち上げた面、細い枠線、操作部品の角丸、高さ40pxで、一覧も、エンジンがページに色を付けさせるところでは同じ面の上に開きます。設定の行の選択欄も kit の `Select` なので（D-14）、空のとき（デバイスが見つからないとき）も表示されます。長いデバイス名のように欄より長い値は、欄の中で矢印の手前に省略記号で終え、全体を欄のツールチップで見せます。欄に収まる値にはツールチップを付けません（#1534）。翻訳エンジンのように、多くの中から名前で探して選ぶものは kit の `Combobox` にします（#1369）。同じ入力欄の見た目のボタンで、幅はいちばん長い選択肢に合わせ、押すと選択肢とグループの見出しの上に検索欄のあるパネルが開きます。いま選べない選択肢は一覧に残し、半分の濃さで描きます。
-- 初期設定の「いまの状態」（#557）のような、見つかったものの一覧はshadcn/uiのItemの一覧にします。その配置で、言葉を読む前に何に利用者の対応が要るかが分かるようにします。対応が要るものを先に置き、それぞれを独立したカードにします。カードには警告の琥珀色の線を左に引いて同じ色を薄く重ね、2.4remの印を付け、名前を濃く（1.5rem / 600）出します。残り（準備済み、確認中、どちらでもないもの）は、行の間に細い線を引いた1つの控えめな枠に続けて入れ、小さく（印は1.8rem、名前は1.3rem）、補助の文字と説明の文字の色で描きます。することがなければカードは1枚も出しません。行は状態の印、見つかったことの上に置いた項目の名前、その言葉の下に置く操作からなり、操作は言葉と同じ位置から始めます。ボタンを言葉の行末に続けて置くことはしません。印は言葉を繰り返すだけで、言葉の代わりにはしません。チェックの付いたライラックの円（準備済み）、「!」の付いた琥珀色の円（利用者にすることがあり、言葉がその内容を伝えます）、読み出しと同じ回る弧（確認中）、控えめな輪（どちらでもないもの。ほかの場所でした選択など）です。
-- モデルやエンジンのカタログ（音声認識、テキスト読み上げ、ボイスチェンジャーのページのモデルのカタログ、利用者が入れる音声のエンジン、利用者が登録したモデル、翻訳のカタログの項目）は、言葉を読む前に、何か、どんな状態か、何ができるかが分かるようにそれぞれのカードを組みます（#614）。名前と状態のバッジは最初の行に並べ、状態は行の末尾に、どのカードでも同じ場所に置きます。そのモデルを選ぶ理由と避ける理由（推奨、何に勧めるか、メモリに収まる、重すぎるかもしれない）は名前の下のバッジの行にし、推奨するモデルの印を先頭に置き、その後にモデルの1〜2行の要約と警告を続けます。ファイルの種類と事実（言語、大きさ、ハードウェア、提供元、ライセンス）は1つの表にし、項目名はどのカードでも同じ幅（14rem）を取ります。そのため、一覧を下へたどっても値は同じ場所から始まります。ファイルの種類かその選択は表の最初の行です。操作はその後に置き、カードの端から始めます。内容の幅が80remを超えるところのカードは、ファイルと事実を右に、モデルが何かと何ができるかを左に置き、横に読めるようにします。翻訳の確認の画面のように狭いところのカードは1列のままにし、内容の幅が42rem未満では、フォームの行を積むのと同じく項目名を値の上に置きます。使用中のカードはオンのスイッチと同じく、枠を動作中の色にし、ライラックを薄く重ねます。用途の見出しは、その用途が何のためか、その中でどう選ぶかをヒントに持ちます。GPUの読み取りがその用途について示すこと（このセッションの読み出し）、声のクレジットの条件、警告は画面に残します。測ったメモリと、どこで確かめたかは、ハードウェアの項目名のヒントにします。翻訳のカタログでアプリが同梱するモデルのように、事実を持たないカードは名前の行だけにし、商用利用を禁じるライセンスなら名前の横にその印を、行の末尾に状態を置きます。どのカタログでも、モデルのカードはどこを押してもカードの主な操作をします（#1228、#1254）。お使いのPCにあって使っていないモデルは、そのモデルを使います。翻訳のモデルはモデルの一覧と同じライセンスの確認を通り、音声のモデルはファイルを確かめて適用するところまでを一度に行います。お使いのPCにないモデルは取得内容の確認を開き、大きさ、ライセンス、同意を先に示します。使用中のカードと、取得中や確認済みのカードには押すものがありません。主な操作のボタンは押せる範囲をカード全体に広げ、カードのほかの操作（ファイルの選択、中止と適用、試聴、削除、事実の折りたたみ、リンク、ヒントの印）はその上に置いて、それぞれ単独で押せるようにします。キーボードとスクリーンリーダーにはそのボタン1つを示し、アクセシブルな名前はボタンの言葉の後にモデルの名前を続けます（「取得内容を確認（Qwen3-ASR 0.6B）」）。一覧やカードで選んだモデルは、カードにも反映します（#1228）。
-- アプリが勧める選択肢（#1514）：モデル、エンジン、サーバー、ファイルの種類を選ぶところ（初期設定、音声認識と翻訳のページ、カタログ、おしゃべりAIのページの代理会話の節）では、勧める選択肢の名前はそのままにして、1つの印を付けます。アクセントの色のバッジ「推奨」で、理由はそのヒントにします。理由を1文で書き、続けて目安であることを書きます。どれだけ快適に動くかはPCによるためです。ボタンで選ぶものとカードでは、名前の後にバッジを置きます（カードではバッジの行の先頭）。一覧（select）にはバッジを入れられないので、選択肢の言葉に「（推奨）」と書き、一覧のラベルの下に、設定してあるものが勧める選択肢かどうかを出します。そうならバッジ、違えば「推奨：…」です。印を付けるのは、アプリがすでに勧めているものだけです。画面の言語と選んだ用途に合わせた初期設定の認識モデル、言語を判断できる聞き取り用のモデル、画面の言語に合わせた初期設定の声、組み込みの翻訳モデル、初期設定が用意する同梱サーバーのspeech.cpp、カタログが代理会話に勧める認識モデルです。最後のものは、代理会話の節に置く聞き取りのモデルの行の状態として出します（`src-ui/logics/voice/recommendedModels.ts`）。
+1つの働きには1つの部品を使います（#436）。
 
-言葉：英語の見出し、ラベル、選択肢は文の形の大文字の使い方（sentence case）にし、大文字を残すのは名前と略語だけです（VRChat、OBS Browser Source、API key）。利用者に向けた文では、利用者のPCを「お使いのPC」（英語では"your PC"）と呼ぶか、何も足さないところではPCに触れません。「このPC」（"this PC"）とは書きません（#437）。日本語の文では「メモリー」ではなく「メモリ」と書き（#472）、ON／OFFではなく「オン」／「オフ」と書きます（#476）。日本語の文では和文とラテン文字の語や名前の間を空けません（「VRChatのチャットボックス」、「APIキー」）。単位の前（「120 ms」）と、空けないと文とつながってしまうURLやファイル名の前後には空白を残します。日本語の文の中の英語の語は、名前でない限り訳します。「Overlay」ではなく「字幕オーバーレイ」です（#476）。エンジンが内部で使う値は生のIDのままではなく画面の言葉（「CPU」、「自動」）で示します。何を試したかは、試験の記録としてではなく利用者の言葉（どのGPUか、まだ確かめていないこと）で伝えます（#472）。設定はフォーカスを設定のナビゲーションへ移し、設定を開いた操作部品へ戻します。トランジションは短く（約120 ms）、動きを減らす設定ではなくします。押した操作部品はトランジションなしですぐに色を変えます。エンジンを待つ操作は、押したらすぐに待ちの状態を示し、結果が出るまで繰り返しの押下を受け付けません。待っているラジオの選択は使えない状態として読ませます（`aria-disabled`）が、フォーカスは受けられるままにします。そのため、キーボードのフォーカスは選んだばかりの選択肢にとどまります。選択肢がいくつかの種類に分かれる選択は、種類の名前の下に並べて1つのラジオのまとまりにします。矢印キーはすべての種類を通って動き、Tabは1回だけ止まります。 <!-- writing-exempt: 決まりが避ける表記を例として引いている -->
+- 設定のオンとオフはスイッチです。チェックボックスは同意を確かめるときと、一覧からいくつか選ぶときに使います。
+- 設定の行では操作部品を右端に置き、どの行も1本の縦の線にそろえます。幅が700pxより狭いウィンドウと、項目名と操作部品が横に並ばないときは縦に積みます。縦に積んだ行では操作部品が項目名の下に来ます。
+- ボタンと欄の高さは40px、小さいものは32pxです。
+- 一覧から選ぶ部品は欄と同じ見た目にします。欄より長い値は中で省略し、全体をツールチップに出します。
+- パスの欄の横には「ファイルを選択」か「フォルダーを選択」のボタンを置き、OSの選択画面を開きます（#1231）。パスは欄へ直接入力することも貼り付けることもできます。
 
-動きは`variables.css`のトークンを使います。`--vox_motion_fast`（120 ms）、`--vox_motion`（220 ms）、`--vox_ease`、最大2%行き過ぎる`--vox_ease_settle`です。動きは何かがどこから来たか、うまくいったこと、または少しの間だけ次に操作する場所を示すためのもので、飾りには使いません。
+### ボタン
 
-- ページの上に開くものは、キットの動き（`packages/segal/src/motion.ts`。[Motion](https://motion.dev/)を使います。#1378）で出入りします。画面がそれぞれに動かしたり、Motionをimportしたりはしません。モーダルダイアログは、フェードインしながら（`--vox_motion_fast`）0.8rem下から定位置へ上がり（`--vox_motion`）、背景を暗くする層も一緒にフェードインします。閉じるときはすぐに閉じるので、フォーカスはこれまでどおりに戻ります。ポップオーバーは、開く側でボタンの方へ0.4remずれたところからフェードインし、閉じるときは同じ向きへ少し速く戻ります。戻っていく間は押せません。設定のウィンドウのページは、最初に描かれたときに、ウィンドウが開いたときからあるタイトルバーの下で、その場でフェードインします。ウィンドウはすぐに閉じます。新しくなるのは動きだけです。何がフォーカスを受けるか、どう閉じるか、スクリーンリーダーに何が示されるかは変わりません。動きを減らす設定では何も動かしません。これらは不透明度だけを変えて出入りします。
-- selectの一覧にスタイルを付けられるエンジン（WebView2）では、フォームのネイティブのselectの一覧は入力欄から下りてきて止まり、最初の数行が順に続きます。収まるときはこれまでどおり入力欄の下に開きます。WebKitGTKはシステムの一覧のままです。設定の行が使う kit の `Select`（D-14）も、WebView2 では同じように一覧を開き（2026-11-25 の決定）、WebKitGTK ではシステムの一覧を開きます。
-- 成功で終わる作業（モデルのダウンロード、実行環境の準備、サーバーの開始）は、読み出しの言葉の前に印を置きます。動いている間は回る弧で、終わるとチェックの付いたライラックの円になります。ページを開いている間に終わったときは、チェックが描かれていきます。
-- ファイルを受け取るパスの入力欄は、その上にドロップする場所（`FileDropZone`）を持てます。この場所はファイルをウィンドウの上にドラッグしている間は受け付ける見た目になり、ポインターの下で浮き上がります。ドロップすると入力欄を埋めて、どれがどこに入ったかを伝えます。パスを打つ方法は入力欄のままで、ドロップするとすぐに保存します。
-- パスの入力欄は、その横に、お使いのPCのパスを選ぶボタンを持ちます（#1231）。「ファイルを選択」はシステムのファイル選択を開き、欄が受け付ける種類を挙げているときはその種類のファイルだけを出します。「フォルダーを選択」はフォルダー選択を開きます。ボタンのアクセシブルネームは欄の名前も挙げます。欄はボタンの横で入力欄の列を埋め、ボタンの右端は行の右端にそろえます。列が狭くて両方が並ばないときは、ボタンを欄の下の同じ右端に置きます。選択画面は欄のパスのフォルダーで開きます。選んだパスは入力したときと同じように欄に入り、入力したパスを保存するときと同じときに保存されます。選択をやめた場合は何も変わりません。選択画面を開けなかったときは欄の下でそう伝え、欄はパスを入力したり貼り付けたりする手段のまま残ります。会話ログの保存先は、欄の下のボタンの並びをそのまま使い（#1115）、選んだフォルダーはすぐに保存します。
-- CPUIの初期設定には各機能の状態を表示します。機能のページから案内に戻れます。案内を終えても機能は起動しません。パネルには起動中と停止中の区別を表示します。入力の小窓で送信を5秒間確認できない場合は重複送信に注意を促し、編集に戻れるようにします。
-- 計画の変更を破棄するときや会話の記録を消すときは確認します。モデルの取得を中止するときや作業中に終了するときも同じです。失うものを明記して「戻る」にフォーカスを置きます。字幕の初期化では対象の両方を項目名に示します。
+- ライラックのボタンは開始や同意のようにダイアログやフォームの目的になる操作に使います。ほかの操作は輪郭だけか地のないボタンにします。
+- 何かを止めるボタンと取り除くボタンは、塗りのない赤い文字です。止めるものがないあいだは半分の濃さで描き、場所とフォーカスとツールチップは残します。
+- 塗りのある赤い操作部品は下部バーの「すべて停止」だけです。
+- 取得の前に確認の画面を開くボタンは「取得内容を確認」です。ライラックにはしません。その画面のボタンを押すまで何も取得しないためです。
+- グラフの操作は枠のないアイコンです。名前はツールチップと読み上げ名に入れます。
 
-スプラッシュ画面はありません。エンジンが起動する間、メインのページは本来のレイアウトで描きますが、操作を受け付けず、処理中として扱います。エンジンがまだ送っていない値は、その値と同じ大きさの平らな仮の表示（`[data-skeleton]`、`--vox_skeleton`）にするので、値が届いても何も動きません。仮の表示の明滅はゆっくりで薄く、動きを減らす設定では止めます。最初の画面の準備の一覧は、起動がどこまで進んだかと、どのモデルを取得しているかを伝えます。起動に失敗したときは、そのページの上に、理由、次の手順、再試行と終了の操作を持つダイアログを出します。このダイアログはモーダルではないので、タイトルバーは使えるままです。
+### 変わる部分の場所
 
-Quick ChatとVR UIは入力と音声の契約を変えずに共通の色を受け継ぎます。TTS、RVC、ダウンロードのフォームは、入力欄、操作、状態の見た目を共有します。保存して持ち続けるコンパクト表示の設定は、狭いウィンドウでの一時的なレイアウトとは別のままです。
+操作部品を押しても、返事が来ても、まわりのものは動きません（#912）。一覧の行は状態が変わっても高さと位置を保ちます。出たり消えたりするボタンの場所は空けておきます。
 
-部品はこのファイルの決まりが許す範囲で[shadcn/ui](https://ui.shadcn.com/)の部品にそろえます（2026-11-19）。部品はshadcnの対応する部品から次のものを取り入れます。
+### モデルのカタログ
 
-- 設計：部品を作るパーツ、そのprops、バリアントと大きさの分け方と名前
-- 見た目：余白、大きさ、枠線と、ホバー、フォーカス、不正な値、使えない状態、開いた状態の描き方
-- 構造：部品ごとに1つのファイルにしてパーツを名前付きのexportにすること、各パーツに名前を付ける`data-slot`属性、1つのrecipeにまとめたバリアント
+カタログはモデルをカードか一覧で並べます。どのモデルも名前、ライセンスと大きさ、注意、状態、進み具合の順に示します。カードの主な操作は1つで、読み上げ名にモデルの名前を入れます。
 
-shadcn/uiが1つの部品を、元にするライブラリを変えて複数用意しているときは、Radixのものを読みます。以前に参考として挙げた[shadcn.io](https://www.shadcn.io/)（#614）は、shadcn/uiの上に同じトークンで作った別のサイトです。その部品は例として読んで構いませんが、そろえる相手はshadcn/uiです。
+PCにあるモデルはカードから使えます。PCにないモデルは取得の確認の画面を開きます。
 
-変えないものもあります。スタイルはvanilla-extractで書き、Tailwindは足しません。色は上のASTAROTの配色です。Radixのパーツは同じプリミティブを同じ組み方でそのまま使います。shadcnからは何も依存として取り込みません（CLIも`components.json`も使いません）。shadcnのコードは次の決まりで書き換えます。
+その画面では大きさ、ライセンス、制限、接続先を示してから同意を求めます。同意するまで何も取得しません。
 
-- Tailwindのクラスは部品の`.css.ts`の`style()`にします。`cva()`は同じバリアントの名前と既定値を持つ`@vanilla-extract/recipes`の`recipe()`にし、`cn()`は`clsx`にします。
-- shadcn/uiの色のトークン（`primary`、`muted`、`accent`、`border`、`input`、`ring`など）は、ASTAROTのトークンを指すものとして読みます。shadcnの色の値は使いません。アプリには暗い配色しかないので、shadcn/uiが`dark:`の値を持つときは、その値を読みます。
-- 長さはピクセルの大きさで取ります。Tailwindのremは16px、アプリのremは10pxなので、`h-9`（36px）は`3.6rem`、`px-3`（12px）は`1.2rem`です。角丸と文字の大きさは、そのあとでこのファイルのいちばん近い段（`rounded`、`typography`）へ移します。
-- refを渡すパーツは、shadcn/uiがReact 19向けに書くとおり、refをpropsの1つとして受け取ります。`forwardRef`は使いません。Radixは、アプリがすでにそうしているとおり、それぞれの`@radix-ui/react-*`のパッケージから取ります。
-- shadcn/uiの出入りのアニメーション（`animate-in`、`fade-in`、`zoom-in`、`slide-in-from-*`）は、キットの動き（`packages/segal/src/motion.ts`）が動きのトークンを使い、フェードと短いスライドとして再生します。動きを減らす設定では、フェードだけを残します。
-- 実行時に`<style>`を足すRadixのパーツには、`docs/development.md`にあるCSPの手順が要ります。
+アプリが薦めるものには名前のあとに「（推奨）」を付け、その下に理由を書きます（#1514）。どれだけ快適に動くかはPCによるので、理由は目安です。
 
-ボタンの見た目（#474）、40pxの入力欄、フォーカスの輪のように、shadcnの部品とこのファイルの決まりが違うときは、意図して変えるまでこのファイルの決まりを残します。部品はどれかを変える前に1つずつshadcn/uiと比べ（`docs/design/components/shadcn-alignment.md`）、判断の要る違いは書き換えの作業ではなくそこで決めます。
+### 確認
 
-Tailwindで書かれたshadcn/uiに対応するものがない点は、引き続き[OptiAxiom](https://github.com/optimizely-axiom/optiaxiom)を参考にします。vanilla-extractでのトークンの分け方と、recipeとsprinklesの書き方です。
+次の操作の前には確認します。
 
-コードはライセンスを確かめて記録してから写します（`docs/internals/licensing.md`）。shadcn/uiはMITライセンスなので、shadcn/uiにそろえる最初の部品で、そこと`NOTICE.md`にshadcn/uiを記録します。shadcn.ioは無料の部品にライセンスを示していません。
+- 会話の記録を消す
+- モデルの取得をやめる
+- 保存したキーを消す
+- 作業中に終了する
+
+フォーカスは安全なほうに置き、Escapeで取り消せます。何が失われるかを質問に書きます。字幕の初期化のラベルには両方の表示の名前を入れます。
+
+### 起動と準備
+
+起動画面はありません。中核が起動しているあいだは、どの段まで進んだかをコントロールパネルに示します。その下の操作部品の位置は変えません。
+
+起動に失敗したら、理由と次にすること、やり直しと終了のボタンをダイアログに出します。
+
+準備の案内は、段ごとに何が足りないかを示します。案内から開いたページには、案内へ戻る道を付けます。案内だけでは何も取得せず、どの機能も始めません。
+
+### 言葉
+
+- 英語の見出し、ラベル、選択肢は文の形で書きます。大文字を保つのは名前と略語だけです（VRChat、OBS Browser Source、API key）。
+- 利用者に向けた文では「お使いのPC」と書くか、なくても通じるなら省きます。「このPC」とは書きません（#437）。<!-- writing-exempt: 決まりが禁じる形を引用しているため -->
+- エンジンが内部で使う値は画面の言葉（「CPU」「自動」）で示し、IDのまま出しません。
+- 試したことは、どのGPUで試したか、何をまだ確かめていないかのように利用者の言葉で書きます。試験の記録の形にはしません（#472）。
+- 日本語と英数字の名前のあいだに空白を入れません。英単語は名前でなければ訳します（#476）。ほかの決まりは[日本語のガイドライン](docs/writing/japanese-guideline.md)にあります。
+
+### 動き
+
+動きには`native/segal-cpui/src/tokens.rs`の`SegalMotion`を使います。`fast`は0.12秒、`normal`は0.22秒です。
+
+動きで示すのは、どこから出てきたかと操作が効いたかと次にどこを操作するかです。飾りには使いません。
+
+操作部品は押すとすぐに色が変わります。中核を待つ操作は、押すとすぐに処理中の状態を示し、終わるまで続けて押しても何もしません。
+
+動きを減らす設定（`reduced`）では何も動かしません。動きで伝えていたことは動きなしで伝えます。グラフの線に沿って描く流れも止めます。
 
 ## 利用者向けマニュアル（site/）
 
-マニュアルは同じDark Studioの中の読むための面です。impeccableとunslopの監査で既定のままのVitePressに見えると分かったあと、2026-11-15にこの形を選びました。世界観は枠に任せ、読む列は落ち着いたままにします。1行は日本語で約40字、フォントは読み手のもの（Webフォントは使わず、テーマのInterも使いません）、十分なコントラストです。
+マニュアルは同じDark Studioで作った読むための場所です（2026-11-15に選びました）。アプリの見た目は外枠だけに使い、読む列は落ち着かせます。
+
+1行は日本語で約40文字です。フォントは読む人のものを使い（ウェブフォントは使いません）、コントラストを十分に取ります。
+
+### 配色
 
 - マニュアルはアプリの配色を明るい配色と暗い配色の両方で使います。Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
 - Rspressはブランドの色を文字として描く（いまいるページ、ホバー、検索で一致したところ）ので、どちらの配色でも文字として読めるLilacの`state-active`を使います。ボタンのLilacの塗りは`primary`です。
+
+### ページの部品
+
 - マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8）。
-- 区切りの見出しは設定の大見出しと同じ形です。題の右へ細い線を引き、上には線を引きません。
+- 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
 - 注意の枠、「必要なもの」の行（`{.needs}`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
 - 機能の短い一覧は`{.feature-rows}`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
+
+### ホームページ
+
 - ホームページの製品名は最大の大きさの単色の文字にします。ボタンは両端の丸い形ではなく操作部品の角丸（8px）を使います。
 - その下では、それぞれの機能の横にその経路の短いループを置きます（ホームページのfront matterの`showcase`）。ループはRemotionで`site/motion`から`site/public/motion/<lang>/`へ書き出します。機能ごとに1つの具体例を描き、信号が届くにつれて図が1部分ずつ伸び、読めるだけの時間止まったあと消えて、ループは空の状態から始まります。ループは画面に見えている間だけ再生し、動きを減らす設定ではできあがった場面を静止画で見せます。意味を伝えるのはループの横の文で、ループは文にないことを伝えません。
 
 ## することとしないこと
 
-- モデルの同意、独立したスイッチ、停止とミュートの振る舞いを保ちます。
-- 日本語のラベル、長いパス、キーボードでの移動、狭いウィンドウを、製品の部品を使って確かめます。
-- 設定済み、待ち、動作中、失敗の状態の区別を保ちます。
-- 配置で意味を伝えられるところに、補助のラベルや常に見える説明を足しません。長い説明は吹き出し（`Hint`）に入れます。
-- リモートのフォントを入れません。ADR-021が挙げる2つ（TauriのUIのReactと、ネイティブのUIのCPUI）のほかに、UIフレームワークを入れません。
-- 飾りの表示で、接続、モデルの準備、マイクの動作をほのめかしません。
+- モデルの取得の同意、独立したスイッチ、停止とミュートの振る舞いを保ちます。
+- 日本語のラベル、長いパス、キーボードでの移動、狭いウィンドウを実際の部品で確かめます。
+- 設定済み、処理中、稼働中、失敗の状態を区別します。
+- 配置で意味が伝わるところに、補助のラベルや常に見える説明を足しません。長い説明はツールチップに入れます。
+- フォントを外部から取り寄せません。UIのフレームワークはCPUIのほかに入れません（ADR-021）。
+- 接続、モデルの準備、マイクの動作を、飾りの印で動いているように見せません。
