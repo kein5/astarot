@@ -1285,6 +1285,7 @@ impl NodeGraphViewState {
 
                     // Global Escape closes Search or Node panel while keeping selection (per screen rules),
                     // only when no higher-priority modal / confirmation dialog / placement / inline-rename / keyboard-wire is active.
+                    // A menu or a list that is open claims the key, and closes alone.
                     let canvas_submode = self.canvas.placing_kind.is_some()
                         || self.canvas.inline_rename.is_some()
                         || self.canvas.keyboard_wire.is_some();
@@ -1293,6 +1294,7 @@ impl NodeGraphViewState {
                         && !discard_open
                         && !canvas_submode
                         && drawer_open
+                        && ui.key_pressed(Key::Escape)
                         && ui.take_key(Key::Escape)
                     {
                         match &self.drawer {

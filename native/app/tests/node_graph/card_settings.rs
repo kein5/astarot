@@ -347,6 +347,32 @@ fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
 }
 
 #[test]
+fn escape_closes_a_menu_or_a_list_before_the_panel() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::sized(1280.0, 720.0, 100);
+    desk.edit_a_copy();
+    let body = desk.on_card("tx.mic", 100.0, 62.0);
+    desk.click(body);
+    let panel = DetailDrawer::Node("tx.mic".into());
+    let entries = |desk: &Desk| {
+        desk.ctx.accessibility().nodes.iter()
+            .filter(|(_, node)| matches!(node.role(), Role::MenuItem | Role::MenuItemCheckBox | Role::ListBoxOption)).count()
+    };
+    let menus = [(Role::Button, ng::view::OPTIONS.to_string()), (Role::Button, ng::bar::MENU.to_string()), (Role::ComboBox, ng::LANGUAGE_TAB.to_string())];
+    for (role, name) in menus {
+        desk.click_on(role, &name);
+        desk.frames(20);
+        assert_ne!(entries(&desk), 0, "{name} is open");
+        desk.key(Key::Escape);
+        desk.frames(20);
+        assert_eq!((entries(&desk), &desk.app.node_graph().drawer), (0, &panel), "{name}");
+    }
+    desk.key(Key::Escape);
+    assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
+    desk.done();
+}
+
+#[test]
 fn only_nodes_with_main_settings_have_a_chevron() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let desk = Desk::new();

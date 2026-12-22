@@ -114,7 +114,7 @@ In a window 620 px wide or narrower, the nodes stand in one column in three grou
 | +, -, 0, . | Zoom in, zoom out, fit all nodes, center the selected node |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 
-In the one-column view, the width keys, C and the zoom keys do nothing. Escape closes one thing at a time: the dialog, then placing, renaming or wiring, then the details. The selection stays.
+In the one-column view, the width keys, C and the zoom keys do nothing. Escape closes one thing at a time: the dialog, then an open menu or list, then placing, renaming or wiring, then the details. The selection stays.
 
 ### Node details
 
@@ -356,7 +356,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | +、-、0、. | 拡大、縮小、すべてのノードを表示、選んだノードを中央に表示 |
 | Ctrl+Z、Ctrl+Shift+Z | 元に戻す、やり直す |
 
-縦1列の表示では、幅を変えるキー、C、表示を変えるキーは働かない。Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の途中の操作、最後に詳細の順である。選択は残る。
+縦1列の表示では、幅を変えるキー、C、表示を変えるキーは働かない。Escは1つずつ閉じる。ダイアログ、開いているメニューや一覧、配置・改名・接続の途中の操作、詳細の順である。選択は残る。
 
 ### ノードの詳細
 
