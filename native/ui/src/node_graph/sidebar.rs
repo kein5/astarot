@@ -36,9 +36,12 @@ use ng::sidebar as words;
 
 pub(super) const BAR_HEIGHT: f32 = 52.;
 /// How wide the sidebar is as a rail of icons.
-const FOLDED_WIDTH: f32 = 70.;
-/// The padding of that rail, which has room for two 32 px controls and a 4 px gap.
-const FOLDED_PADDING: f32 = 1.;
+const RAIL_WIDTH: f32 = 70.;
+/// The rail's own padding. A control that needs the whole rail, such as the button that
+/// stops files, fills what is left.
+const RAIL_INSET: f32 = 1.;
+/// One 32 px control and the 4 px gap under it.
+const RAIL_STEP: f32 = 36.;
 
 #[derive(Debug, Default, PartialEq)]
 enum Page {
@@ -137,7 +140,7 @@ impl NodeGraphViewState {
 
     /// The width the sidebar leaves to the settings in a window `width` wide.
     pub(crate) fn width_beside_sidebar(&self, theme: &SegalTheme, width: f32, height: f32) -> f32 {
-        let side = if self.sidebar_folds(width, height) { FOLDED_WIDTH } else { super::sidebar_width(theme, width) };
+        let side = if self.sidebar_folds(width, height) { RAIL_WIDTH } else { super::sidebar_width(theme, width) };
         (width - 2. * super::EDGE - side - theme.spacing.small).max(1.)
     }
 
@@ -189,17 +192,16 @@ impl NodeGraphViewState {
     ) {
         let t = cx.theme;
         let inset = pane_inset(t);
-        let width = if compact { FOLDED_WIDTH } else { super::sidebar_width(t, cx.width) };
+        let width = if compact { RAIL_WIDTH } else { super::sidebar_width(t, cx.width) };
         let short = cx.height < 380.;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
-        // The second page button is under the first: 32 px and a 4 px gap.
-        let stacked = 36.;
-        // Leave space for a complete row, including its controls.
+        // Leave space for a complete row, including its controls, and for the second page button
+        // under the first.
         let reserved = 192.
             + setup
-            + stacked
+            + RAIL_STEP
             + if cx.audience.recording_files.is_some() {
                 44.
             } else {
@@ -218,7 +220,7 @@ impl NodeGraphViewState {
             .w(width)
             .h(cx.height)
             .bg(t.palette.canvas).rounded(10.)
-            .px(if compact { FOLDED_PADDING } else { inset })
+            .px(if compact { RAIL_INSET } else { inset })
             .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
@@ -229,7 +231,7 @@ impl NodeGraphViewState {
                     controls.control_height_sm = fold_size(&controls);
                     controls.font_size_sm = controls.font_size_sm.clamp(18., 22.);
                     ui.with_theme(controls, |ui| {
-                        ui.row().w_fill().px(if compact { inset - FOLDED_PADDING } else { 0. }).children(|ui| {
+                        ui.row().w_fill().px(if compact { inset - RAIL_INSET } else { 0. }).children(|ui| {
                             let fold = ui.button("").ghost().small().icon(IconName::Sidebar).icon_only()
                                 .aria_label(&label).tooltip(&label).response();
                             if fold.clicked() && !blocked {
@@ -586,9 +588,11 @@ impl NodeGraphViewState {
         controls.control_height_sm = 32.;
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
-            // One above the other under the fold button, with the list open as in the rail, so
-            // that folding the sidebar moves neither.
-            let left = if compact { inset - FOLDED_PADDING } else { 0. };
+            // One above the other in the fold button's column, with the list open as in the
+            // rail: folding the sidebar moves neither. The button that stops a file recording,
+            // when it is under them, has another height in the rail and moves both by the
+            // difference.
+            let left = if compact { inset - RAIL_INSET } else { 0. };
             ui.column().w(fold).ml(left).gap(4.).items_center().children(|ui| {
                 let in_settings = self.sidebar.page == Page::Settings;
                 let resources = ui.button("")
