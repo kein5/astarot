@@ -1031,6 +1031,20 @@ mod tests {
         (ink, text.map(|x| x - left))
     }
 
+    /// Where the ink of the second row's name begins, as (column, line) from the row's corner.
+    /// It looks past `from` columns, the room of a mark.
+    fn name_ink(ctx: &Context, target: &Offscreen, from: u32) -> (u32, u32) {
+        let name = seen(ctx).1[1].1;
+        let shot = target.snapshot();
+        let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
+        let (left, right, top, bottom) = (name.x0 as u32, name.x1 as u32, name.y0 as u32, name.y1 as u32);
+        let background = pixel(left + 1, top + 1);
+        let inked = |x: u32, y: u32| pixel(x, y) != background;
+        let column = (left + from..right).find(|&x| (top..bottom).any(|y| inked(x, y))).expect("the row has a name");
+        let line = (top..bottom).find(|&y| (left + from..right).any(|x| inked(x, y))).expect("the row has a name");
+        (column - left, line - top)
+    }
+
     #[test]
     fn every_mark_fills_one_box_and_a_second_line_moves_neither_it_nor_the_row() {
         let green = rgb(STATUS_ACTIVE_GREEN);
@@ -1062,8 +1076,10 @@ mod tests {
             let mut target = Offscreen::new(320.0, 240.0, 1.0).expect("offscreen");
             let mut place = None;
             let mut shapes = Vec::new();
+            let mut starts = Vec::new();
             for (mark, color, extents) in marks {
                 let mut drawn = Vec::new();
+                let mut lines = Vec::new();
                 for note in [None, Some("理由")] {
                     app.face = ItemFace { mark: Some(mark), note };
                     for _ in 0..3 {
@@ -1085,9 +1101,12 @@ mod tests {
                     if let Some(color) = color {
                         assert!(ink.iter().all(|&(.., drawn)| drawn == color), "{mark:?} is not in its color: {ink:?}");
                     }
-                    // The name starts one gap past the box, whatever the mark.
-                    let start = text.expect("the row has a name");
-                    assert!((12 + 16 * scale..=12 + 18 * scale).contains(&start), "{mark:?} at {scale}x: {start}");
+                    // The name starts past the box, at the same column whatever the mark. A second
+                    // line has its own first letter, so the name is measured alone.
+                    if note.is_none() {
+                        starts.push(text.expect("the row has a name"));
+                    }
+                    lines.push(name_ink(&ctx, &target, 12 + 11 * scale).1);
                     // The rows and their switches stand where they did for every mark and line.
                     let rows = seen(&ctx);
                     let bounds = (
@@ -1098,6 +1117,10 @@ mod tests {
                     drawn.push(ink);
                 }
                 assert_eq!(drawn[0], drawn[1], "{mark:?} moves when the second line appears");
+                // A name alone on its line stands at the row's middle: 20 px of the row's height
+                // at 100% are the line's, and a name above a second line is 8 px from the top.
+                let height = seen(&ctx).1[1].1.height().round() as u32;
+                assert_eq!(lines[0] - lines[1], (height - 20 * scale) / 2 - 8, "{mark:?} at {scale}x: {lines:?}");
                 let mut shape: Vec<_> = drawn.remove(0).into_iter().map(|(x, y, _)| (x, y)).collect();
                 shape.sort_unstable();
                 shapes.push(shape);
@@ -1119,22 +1142,10 @@ mod tests {
             for _ in 0..3 {
                 let _ = ctx.frame(&mut target, &mut app);
             }
-            let name = seen(&ctx).1[1].1;
-            let shot = target.snapshot();
-            let pixel = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] & 0x00ff_ffff;
-            let background = pixel(name.x0 as u32 + 1, name.y0 as u32 + 1);
-            let start = (name.x0 as u32..name.x1 as u32)
-                .find(|&x| (name.y0 as u32..name.y1 as u32).any(|y| pixel(x, y) != background))
-                .expect("the row has a name")
-                - name.x0 as u32;
-            assert!((12..=12 + 2 * scale).contains(&start), "{scale}x: {start}");
-            // A name alone on its line stands at the row's middle.
-            let inked: Vec<u32> = (name.y0 as u32..name.y1 as u32)
-                .filter(|&y| (name.x0 as u32 + 12..name.x1 as u32).any(|x| pixel(x, y) != background))
-                .collect();
-            let middle = f64::from(inked[0] + inked[inked.len() - 1] + 1) / 2.0;
-            let offset = middle - (name.y0 + name.y1) / 2.0;
-            assert!(offset.abs() <= 3.0 * f64::from(scale), "{scale}x: {offset}");
+            let start = name_ink(&ctx, &target, 0).0;
+            assert!(start >= 12, "{scale}x: {start}");
+            // A mark and its gap take 16 px at 100% from the name, whatever the font's own margin.
+            assert_eq!(starts, vec![start + 16 * scale; starts.len()], "{scale}x");
         }
     }
 
@@ -1160,15 +1171,15 @@ mod tests {
                     self.2 = vec![
                         name_width(p, scale, "", false),
                         name_width(p, scale, "", true),
-                        name_width(p, scale, "#1", true),
+                        name_width(p, scale, "1", true),
                         name_width(p, scale, "12 / 12", true),
-                        p.measure(small, "#1"),
+                        p.measure(small, "1"),
                         p.measure(small, "12 / 12"),
                     ];
                 });
             }
         }
-        let mut titles = Vec::new();
+        let mut counts = Vec::new();
         for scale in [1., 2.] {
             let mut probe = Probe(scale, Vec::new(), Vec::new());
             let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
@@ -1184,6 +1195,7 @@ mod tests {
             }
             // The mark takes room from the name, and the position shown during a move takes more.
             assert!(shown(marked) < shown(plain) && shown(moving) < shown(marked), "{:?}", probe.1);
+            counts.push([plain, marked, moving].map(shown));
             // The mark and its gap take 16 px at 100%. A move keeps the position's width, or 16 px
             // for a short one, and a 4 px gap before it.
             let [plain, marked, short_move, long_move, short, long] = probe.2[..] else { panic!("{:?}", probe.2) };
@@ -1192,10 +1204,12 @@ mod tests {
             for (found, room) in [plain, marked, short_move, long_move].into_iter().zip(rooms) {
                 assert!((found - room).abs() < 0.01, "{scale}x: {:?} and {rooms:?}", probe.2);
             }
-            titles.push(probe.1);
         }
-        // The text, the mark and its gap grow together, so the same characters fit.
-        assert_eq!(titles[0], titles[1]);
+        // The letters and their room grow together, so as many fit at 200%. A font's hinting may
+        // move the cut by a letter at each end.
+        for (small, large) in counts[0].into_iter().zip(counts[1]) {
+            assert!(small.abs_diff(large) <= 2, "{counts:?}");
+        }
     }
 
     #[test]
