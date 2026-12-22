@@ -605,8 +605,6 @@ fn main() {
         websocket_token: None,
     };
     let mut options = Options::new(environment);
-    // No UI feeds the watchdog here.
-    options.watchdog = None;
     options.services.transcription.capture = {
         let mic = mic.clone();
         Arc::new(move |_| Arc::new(mic.clone()) as Arc<dyn CapturePlatform>)

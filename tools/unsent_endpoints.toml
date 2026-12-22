@@ -1,0 +1,302 @@
+# The requests the core serves that no screen of the CPUI app sends, and why each is still there.
+# This file is the only place where the marks are edited. tools/spec_catalog.py writes the section
+# "Requests that no CPUI screen sends" of docs/spec/reference/ipc-endpoints.md from it:
+#
+#     python tools/spec_catalog.py --write   # or: mise run spec
+#     python tools/spec_catalog.py --check   # exit 1 when the page is out of date
+#
+# Both stop when an entry is no request of the core (tools/spec_core_catalog.json), stands here
+# twice, or is sent by a screen (its name is a string in the code of native/ui, native/app or
+# native/ui-vr). Take the entry out then. A request without a sender that is not here is no error.
+#
+# Each [[group]] has:
+#   class      "legacy"   only the browser UI of 0.8.x sent it
+#              "planned"  a screen of the CPUI app is to send it: its feature is not in the app
+#                         otherwise
+#              "relay"    the core takes it from the VR panel (`relay` in tests/contracts/ui.json),
+#                         so it is reachable. The screens send none by name
+#   endpoints  the requests, as the core names them
+#   reason     why the group is in its class, in English
+#   reason_ja  the same in Japanese
+#   basis      where that is written: an issue, or a Markdown link from docs/spec/reference/.
+#              Without it the class is a judgment made from the code, not a recorded decision
+#   basis_ja   the same for the Japanese version, where it differs
+
+# --- Only 0.8.x sent these ---
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/available_releases",
+    "/run/update_software",
+    "/run/update_cuda_software",
+    "/get/data/selectable_release_channels",
+]
+reason = "The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels"
+reason_ja = "Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ"
+basis = "[App updates](../external-interfaces.md#app-updates)"
+basis_ja = "[アプリの更新](../external-interfaces.md#アプリの更新)"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/auto_download_models",
+    "/set/enable/auto_download_models",
+    "/set/disable/auto_download_models",
+]
+reason = "Automatic download at startup was retired in 0.5.0. The core does not read the value"
+reason_ja = "起動時の自動取得は0.5.0で引退した。中核は値を読まない"
+basis = "[Cross-cutting behavior](../cross-cutting.md)"
+basis_ja = "[横断的な振る舞い](../cross-cutting.md)"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/virtual_mic_notice",
+    "/set/disable/virtual_mic_notice",
+]
+reason = "The virtual microphone guide does not open by itself since #943. The key stays for earlier versions that read the same settings file"
+reason_ja = "仮想マイクの案内は#943から自分では開かない。キーは、同じ設定ファイルを読む前の版のために残している"
+basis = "[Data formats and storage](../data-and-persistence.md)"
+basis_ja = "[データ形式と保存](../data-and-persistence.md)"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/tray_companion_hexagram",
+    "/set/enable/tray_companion_hexagram",
+    "/set/disable/tray_companion_hexagram",
+    "/get/data/tray_companion_edge",
+    "/set/data/tray_companion_edge",
+    "/get/data/tray_companion_monitor",
+    "/set/data/tray_companion_monitor",
+    "/get/data/tray_companion_position",
+    "/set/data/tray_companion_position",
+    "/get/data/tray_companion_rotation",
+    "/set/data/tray_companion_rotation",
+    "/get/data/tray_companion_wheel_hint_shown",
+    "/set/data/tray_companion_wheel_hint_shown",
+]
+reason = "The settings of the tray companion's hexagram. The CPUI app has no hexagram"
+reason_ja = "六芒星オーバーレイの設定。CPUIに六芒星はない"
+basis = "[Control panel and hexagram](../cross-cutting.md#control-panel-and-hexagram-tray_companion_hexagram)"
+basis_ja = "[コントロールパネルと六芒星](../cross-cutting.md#コントロールパネルと六芒星tray_companion_hexagram)"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/selectable_transcription_engines",
+    "/get/data/selectable_groq_whisper_model_list",
+    "/get/data/selectable_openai_whisper_model_list",
+    "/get/data/selectable_custom_whisper_model_list",
+    "/get/data/selectable_deepgram_model_list",
+    "/get/data/selectable_plamo_model_list",
+    "/get/data/selectable_gemini_model_list",
+    "/get/data/selectable_openai_model_list",
+    "/get/data/selectable_groq_model_list",
+    "/get/data/selectable_openrouter_model_list",
+    "/get/data/selectable_openai_compatible_model_list",
+    "/get/data/selectable_lmstudio_model_list",
+    "/get/data/selectable_ollama_model_list",
+    "/get/data/selectable_ctranslate2_weight_type_dict",
+    "/get/data/selectable_translation_compute_device_list",
+    "/get/data/selectable_ocr_source_languages",
+    "/get/data/websocket_auth_token",
+    "/get/data/path_config",
+]
+reason = "The CPUI app reads the same lists and values straight from the core's `Config`"
+reason_ja = "同じ一覧と値を、CPUIは中核の`Config`から直接読む"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/main_window_geometry",
+    "/set/data/main_window_geometry",
+    "/get/data/usage_environment",
+    "/set/data/usage_environment",
+    "/get/data/catalog_layout",
+    "/set/data/catalog_layout",
+    "/get/data/selected_translation_compute_device",
+    "/get/data/selected_translation_compute_type",
+]
+reason = "The CPUI app reads and writes the same settings through the core's `Config`"
+reason_ja = "同じ設定を、CPUIは中核の`Config`で読み書きする"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/selected_speaker_device",
+    "/set/data/selected_speaker_device",
+    "/get/data/selectable_mic_device_list",
+    "/get/data/selectable_speaker_device_list",
+]
+reason = "Devices by name. The CPUI app asks for `selectable_mic_device_options` and `selectable_speaker_device_options` and chooses by ID"
+reason_ja = "名前で扱うデバイス。CPUIは`selectable_mic_device_options`と`selectable_speaker_device_options`を求め、IDで選ぶ"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/ocr_model_readiness",
+]
+reason = "The CPUI app asks for `ocr_readiness` and `feature_readiness`, whose answers cover the models"
+reason_ja = "CPUIは`ocr_readiness`と`feature_readiness`を求める。モデルの状態はその答えに入っている"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/main_window_sidebar_compact_mode",
+    "/set/enable/main_window_sidebar_compact_mode",
+    "/set/disable/main_window_sidebar_compact_mode",
+    "/get/data/message_box_ratio",
+    "/set/data/message_box_ratio",
+    "/get/data/textbox_ui_scaling",
+    "/set/data/textbox_ui_scaling",
+    "/get/data/transparency",
+    "/set/data/transparency",
+    "/get/data/settings_window_geometry",
+    "/set/data/settings_window_geometry",
+    "/get/data/compute_mode",
+]
+reason = "The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls"
+reason_ja = "ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/route_switches",
+    "/set/data/route_switches",
+    "/get/data/io_flow_overlay_settings",
+    "/set/data/io_flow_overlay_settings",
+    "/get/data/overlay_desktop_placement",
+    "/set/data/overlay_desktop_placement",
+]
+reason = "The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom"
+reason_ja = "経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る"
+
+[[group]]
+class = "legacy"
+endpoints = [
+    "/get/data/overlay_vr_panel_anchor",
+    "/get/data/overlay_vr_panel_opacity",
+    "/get/data/overlay_vr_panel_font_size",
+    "/get/data/overlay_vr_panel_locked",
+    "/get/data/overlay_vr_launcher_hand",
+    "/get/data/overlay_vr_launcher_auto_hide",
+    "/get/data/overlay_vr_tooltip",
+]
+reason = "The browser UI's VR windows showed these values. The VR page of the CPUI app shows none of them. The requests that change them are in the VR panel's table below"
+reason_ja = "ブラウザー版のVRのウィンドウが値を表示していた。CPUIのVRの画面は表示しない。値を変える要求は、下のVRパネルの表にある"
+
+# --- Screens of the CPUI app are to send these ---
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/get/data/builtin_vocabulary",
+    "/run/export_vocabulary",
+    "/run/fetch_vocabulary",
+    "/run/open_filepath_vocabulary_exports",
+]
+reason = "The dictionary editor, with its files and its import from a URL"
+reason_ja = "用語辞書の編集画面と、そのファイルの書き出し、URLからの読み込み"
+basis = "#2438, #2049"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/set/data/speaker_names",
+]
+reason = "Names for the speakers in the conversation log"
+reason_ja = "会話ログの話者の名前付け"
+basis = "#2439"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/get/data/ocr_portal_restore_token",
+    "/set/data/ocr_portal_restore_token",
+]
+reason = "The window the user shared for chat reading on Wayland. The chat reader of the CPUI app has no portal chooser"
+reason_ja = "Waylandでチャット読み取りに共有したウィンドウ。CPUIのチャット読み取りにポータルの選択画面はない"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/run/register_translation_catalog_entry",
+    "/run/remove_translation_catalog_entry",
+    "/run/use_translation_catalog_entry",
+    "/get/data/transcription_catalog",
+    "/run/register_transcription_catalog_entry",
+    "/run/remove_transcription_catalog_entry",
+    "/run/use_transcription_catalog_entry",
+]
+reason = "The user's own entries in the translation catalog (#413) and the speech recognition catalog (#414)"
+reason_ja = "翻訳のカタログ（#413）と音声認識のカタログ（#414）に利用者が足す項目"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/run/start_voice_audition",
+    "/run/stop_voice_audition",
+]
+reason = "Samples of the text-to-speech and voice changer voices (UC-19 and UC-20, #415). Stop speech ends one already"
+reason_ja = "読み上げとボイスチェンジャーの声の試聴（UC-19とUC-20、#415）。読み上げの停止は、いまも試聴を止める"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/run/verify_model_download",
+]
+reason = "\"Verify files\" on the card of a downloaded model (#517)"
+reason_ja = "取得済みのモデルのカードの「ファイルを確かめる」（#517）"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/get/data/tts_output_volume",
+    "/set/data/tts_output_volume",
+    "/get/data/rvc_output_volume",
+    "/set/data/rvc_output_volume",
+]
+reason = "The volumes of speech and the converted voice (#1837). Speech plays at the saved values, which no screen changes"
+reason_ja = "読み上げと変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない"
+
+[[group]]
+class = "planned"
+endpoints = [
+    "/run/start_speech_server",
+    "/run/stop_speech_server",
+    "/get/data/speech_server_devices",
+    "/get/data/realtime_asr_models",
+]
+reason = "Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch"
+reason_ja = "同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する"
+
+# --- Reachable through the VR panel's relay ---
+
+[[group]]
+class = "relay"
+endpoints = [
+    "/run/vr_panel_tooltip",
+    "/set/data/overlay_vr_panel_anchor",
+    "/set/data/overlay_vr_panel_opacity",
+    "/set/data/overlay_vr_panel_font_size",
+    "/set/enable/overlay_vr_panel_locked",
+    "/set/disable/overlay_vr_panel_locked",
+    "/set/data/overlay_vr_launcher_hand",
+    "/set/enable/overlay_vr_launcher_auto_hide",
+    "/set/disable/overlay_vr_launcher_auto_hide",
+    "/set/enable/overlay_vr_tooltip",
+    "/set/disable/overlay_vr_tooltip",
+]
+reason = "The windows, the launcher and the tooltip of the VR panel"
+reason_ja = "VRパネルのウィンドウ、ランチャー、ツールチップ"
+
+[[group]]
+class = "relay"
+endpoints = [
+    "/set/data/selected_translation_compute_device",
+    "/set/data/selected_translation_compute_type",
+]
+reason = "The translation device. The settings of the CPUI app write it through the core's `Config`"
+reason_ja = "翻訳の計算装置。CPUIの設定画面は中核の`Config`で書く"

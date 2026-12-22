@@ -1010,7 +1010,7 @@ impl CoreLink {
 
     /// Sends a request and keeps its answer for [`CoreLink::take_reply`]. Take the answer or
     /// [`forget`](CoreLink::forget) the request: an answer nobody takes is kept as long as the
-    /// link. `/run/feed_watchdog` answers without the id; send it with [`CoreLink::send`].
+    /// link.
     pub fn request(&self, endpoint: &str, data: Option<&Value>) -> RequestId {
         let (id, send) = self.shared.begin(endpoint);
         if send {

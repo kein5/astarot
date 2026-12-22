@@ -3,8 +3,8 @@
 //! [`Backend::start`] reads the settings, starts the workers and runs the start-up sequence on
 //! its own thread; endpoints marked "wait" answer 423 inside until it ends. Lines from the UI go
 //! to [`Backend::write_line`]; answers and notifications come out through the [`Sink`]. The run
-//! ends when the watchdog is not fed, when the UI's input closes, or when the host stops it;
-//! the sink then hears the exit code, as the UI heard a sidecar process end.
+//! ends when the UI's input closes or when the host stops it; the sink then hears the exit code,
+//! as the UI heard a sidecar process end.
 //!
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
@@ -45,8 +45,6 @@ pub struct Options {
     /// Tauri leaves this unset, so only CPUI consumes the one-time migration.
     pub quick_chat_default: Option<fn(&Value) -> Option<Value>>,
     pub workers: usize,
-    /// The watchdog's timeout and check interval; `None` runs without it.
-    pub watchdog: Option<(Duration, Duration)>,
     /// How long a graceful stop may take before the run is ended anyway.
     pub grace: Duration,
     /// How long the start-up may take before the run ends with [`STARTUP_TIMEOUT_EXIT`];
@@ -71,7 +69,6 @@ impl Options {
             env,
             quick_chat_default: None,
             workers: dispatch::DEFAULT_WORKER_COUNT,
-            watchdog: Some((astarot_ops::watchdog::TIMEOUT, astarot_ops::watchdog::INTERVAL)),
             grace: Duration::from_secs(30),
             startup_limit: Some(STARTUP_LIMIT),
             logs: true,
@@ -190,14 +187,6 @@ impl Backend {
             startup_changed: Condvar::new(),
         });
         let backend = Backend { inner };
-        if let Some((timeout, interval)) = options.watchdog {
-            let weak = Arc::downgrade(&backend.inner);
-            core.start_watchdog(timeout, interval, Arc::new(move || {
-                if let Some(inner) = weak.upgrade() {
-                    Backend { inner }.escalate("The UI stopped feeding the watchdog; stopping");
-                }
-            }));
-        }
         let starter = backend.clone();
         let spawned = std::thread::Builder::new().name("backend_init".into()).spawn(move || starter.run_startup());
         if spawned.is_err() {
@@ -353,8 +342,8 @@ impl Backend {
         self.inner.dispatcher.receive_line(line);
     }
 
-    /// The UI's input closed: stop as the watchdog would, without waiting for it. Nothing is
-    /// done if a stop was already asked for.
+    /// The UI's input closed: stop gracefully ([`Backend::escalate`]). Nothing is done if a stop
+    /// was already asked for.
     pub fn close_input(&self) {
         if self.inner.core.shutdown_requested() {
             return;
