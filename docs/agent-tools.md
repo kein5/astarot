@@ -51,7 +51,7 @@ For skills installed separately, the links below identify reference versions. Co
 ### Cua Driver on a real Windows machine
 
 - What it does: on a real Windows machine, reads the structure of the app's screens (the accessibility tree) and operates it. It can read setting values and what is shown without bringing the window to the front or taking the focus.
-- When to use it: in verification on the real app, to confirm that setting values take effect and what the screens show. It is not for the inside of the VR UI.
+- When to use it: in verification on the real app, to confirm that setting values take effect and what the screens show. It is not for the VR overlays.
 - Source: the steps for checking a release on a real Windows PC, including the check of the settings screen with `cua-driver` and the form of the report, are in the real-machine-check skill ([skills/real-machine-check/SKILL.md](../skills/real-machine-check/SKILL.md)). Outside those steps, report as "Verification and completion reports" in [AGENTS.md](../AGENTS.md) says. GUI tests on a real Linux machine are covered in [docs/internals/linux-build-pipeline.md](internals/linux-build-pipeline.md). Do not copy conversation text or audio content that you read into records or reports.
 
 ### Mermaid diagrams

@@ -212,7 +212,6 @@ common_error:
         avatar_overlay_close_failed: "The AI's avatar window could not be closed. Restart ASTAROT to remove it."
         avatar_overlay_no_monitor: "No monitor was found to show the AI's avatar on. Check that a display is connected."
         avatar_overlay_unsupported: "The AI's avatar cannot be shown on this desktop."
-        vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."
     request_404: "This operation is not available. Restart ASTAROT and try again."
     request_423: "The operation could not run because another one was still in progress. Wait for it to finish, then try again."
     request_send_failed: "The request could not be sent. Check the displayed value and try again. If this continues, restart ASTAROT."
@@ -267,8 +266,7 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "The Talk AI setting was not accepted. The server address must be a ws:// or wss:// address on your PC or in your LAN."
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "The selected speech recognition engine could not start. Check the engine settings, then turn transcription on again."
-    OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then turn the overlay on again."
-    OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Caption overlays are not affected."
+    OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering failure. Check SteamVR, then turn the overlay on again."
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "Starting with SteamVR can be changed only while SteamVR is running."
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVR did not accept the change. The switch shows the setting SteamVR has now."
     OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The captions keep the font they had."
@@ -1175,14 +1173,6 @@ config_page:
         desktop_overlay_opacity:
             label: "Caption background darkness"
             desc: "At 0% the plate behind the words disappears and only the outlined text remains."
-        # The VR UI (#1077, decision 9 (a)): on this page again, out of the experimental features.
-        section_label_vr_panel: "VR UI (control panel in VR)"
-        vr_panel:
-            label: "Show the VR UI"
-            desc: "Shows a wrist launcher and windows in VR. From there you can turn features and routes on and off, read the log, and change languages and settings. Works independently of the caption overlays."
-            reset_launcher:
-                label: "Reset the launcher position and size"
-                desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
         voice_typing_mode:
             label: "Voice typing mode"
             desc: "Automatically pastes transcribed text into the active input field.\nUses the clipboard. On Linux it pastes into X11/XWayland windows (such as VRChat under Proton), and the desktop may ask once whether the app may control input devices."
@@ -1560,7 +1550,6 @@ config_page:
                     characters: "A name may have letters, digits, _, -, . and / only."
                     slash: "A name cannot start or end with /, or have two / in a row."
                     taken: "Another value already uses this name. Give each value a name of its own."
-            # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -1706,208 +1695,12 @@ config_page:
     notifications:
         opened_folder: "Opened the folder."
 
+# The desktop's pages use these. The group keeps the name of the VR UI they were first written for.
 vr_panel:
-    window_log: "Log"
-    window_language: "Language"
-    window_settings: "VR settings"
-    # #1314 (V-4): the launcher's button that lists the language, inputs and outputs, and VR settings windows.
-    window_more: "More windows"
-    recall_log: "Recall"
-    anchor_playspace: "World"
-    anchor_left_hand: "Left"
-    anchor_right_hand: "Right"
-    anchor_head: "Head"
-    lock: "Lock"
-    locked: "Locked"
-    launcher: "Launcher"
-    launcher_hand: "Launcher hand"
-    launcher_auto_hide: "Show only when looking at the wrist"
-    tooltip_enabled: "Button tooltips"
-    tooltip_enabled_desc: "Show the name and state of a button while you point at it"
-    locked_by_config_page: "Close settings to use these controls"
-    # Buttons of functions whose setup is missing. Keep each tooltip to two lines (over 104 px it is not shown).
-    switch_blocked:
-        state: "Needs setup"
-        translation_model: "No translation model yet. Download it in PC settings → Translation."
-        translation_unavailable: "This translation model cannot be downloaded yet. Pick another translator."
-        translation_downloading: "The translation model is downloading. Turn it on when it is done."
-        # #1314 (V-5): the desktop's switch opens the first-run setup, which prepares the models (#1225).
-        asr_engine: "Choose a speech recognition engine in PC settings → ASR."
-        asr_models: "Press this switch on the PC's main screen to prepare the models."
-        ocr_models: "No chat reading models yet. Download them in PC settings → OCR."
-        ocr_language: "Chat reading does not support this language. Change it in PC settings → OCR."
-        # #1314 (V-4): the launcher's text to speech switch; tts_output_device (M-2) when its output
-        # device is the first thing missing.
-        tts_source: "Nothing is chosen to read aloud. Choose it in PC settings → TTS."
-        tts_output_device: "Choose an output device in PC settings → TTS."
-        tts_model: "No text to speech model. Download one in PC settings → TTS."
-        # #1971: safe mode keeps the switch off; state_budget is its state in place of state.
-        state_budget: "Memory may run short"
-        resource_budget: "Safe mode keeps it off to save memory. Change it in PC settings → Advanced."
-    # #1314 (V-1): the microphone button's tooltip while its open waits (#1300). A tooltip taller than
-    # 104 px is never shown in VR, so each of these fits two lines (VrTooltipText.test.ts).
-    mic_wait:
-        windows: "Waiting for microphone permission. Allow it on the desktop."
-        linux: "Waiting for the microphone to open. Check its connection and other apps."
-    log_opacity: "Log opacity"
     mic_threshold: "Microphone sensitivity"
     speaker_threshold: "Speaker sensitivity"
-    automatic: "Auto"
-    # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
-    # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
-    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
-    overlay_small_log: "Captions (single line)"
-    overlay_large_log: "Captions (multiple lines)"
-    # #1077: the route window. Each route is its output's row under its input; the small switch
-    # before the output is its translation.
-    routes:
-        window: "Routes"
-        stop_all: "Stop all"
-        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
-        # (#554), which only choose what is shown.
-        presets: "Switch all routes"
-        preset_names:
-            translation: "Translation routes"
-            nonverbal: "Silent routes"
-            voice_changer: "Voice changer route"
-            accessibility: "Caption routes"
-        send: "Send"
-        receive: "Receive"
-        pair_name: "{{side}} languages: {{from}} to {{to}}. Press to change them"
-        inputs:
-            voice: "Your voice"
-            chat: "Your chat"
-            others_voice: "Others' voice"
-            others_chat: "Others' chatbox"
-        steps:
-            voice: "speech recognition"
-            others_voice: "speech recognition"
-            others_chat: "text recognition"
-        outputs:
-            rvc: "RVC"
-            chatbox: "Chatbox"
-            tts: "Read aloud"
-            caption: "Captions"
-        path: "{{input}} → {{output}}"
-        path_recognized: "{{input}} → {{step}} → {{output}}"
-        translate_name: "Translation of {{route}}"
-        # Reading the others' voice and chatbox aloud: the core does not read them yet.
-        unavailable: "Not yet"
-        # The output volumes of text to speech and the voice changer (#1837): small, medium, large.
-        volume:
-            title: "Volume"
-            name: "{{output}} volume"
-            outputs:
-                tts: "Read aloud"
-                rvc: "RVC"
-            levels:
-                small: "Low"
-                medium: "Mid"
-                large: "High"
-    tooltip:
-        translate: "Translate"
-        microphone: "Mic input"
-        listen: "Listening"
-        chat_detect: "Chat reading (OCR)"
-        # #1314 (V-4): the text to speech switch and the stop.
-        tts: "Text to speech (TTS)"
-        stop_group: "Stop"
-        stop_idle: "Nothing to stop"
-        stop_help: "Press to stop the speech and empty its queue"
-        stop_idle_help: "You can press it while speech is playing"
-        functions_group: "Functions"
-        windows_group: "Windows"
-        controls_group: "Log controls"
-        # #1314 (V-3): a switch's state in the tooltip, in the UI's words.
-        state_on: "On"
-        state_off: "Off"
-        config_open: "Settings open"
-        busy_help: "Please wait for the change to apply"
-        enable: "Press to turn on"
-        disable: "Press to turn off"
-        open: "Open"
-        hidden: "Hidden"
-        lost: "Out of view"
-        holding: "Holding"
-        holding_help: "Keep holding to recall"
-        click_recall: "Press to recall"
-        log_open_help: "Press to open · Hold to recall"
-        log_close_help: "Press to close · Hold to recall"
-        close_view: "Press to close"
-        open_view: "Press to open"
-        anchor: "Anchor"
-        position: "Position"
-        current: "Current"
-        choose_anchor: "Press to change the anchor"
-        recall_help: "Recall moves the log to a world anchor"
-        unlocked: "Movable"
-        lock_help: "Press to lock (cannot be grabbed and moved)"
-        unlock_help: "Press to unlock"
-        font: "Text size"
-        smaller: "Smaller text"
-        larger: "Larger text"
-        font_limit: "Text size range: 14–28"
-        font_current: "Current: {{size}} (original)"
-        font_help: "Translation size changes with it"
-        opacity_help: "Only the background changes. Each press: 100 → 80 → 60 → 40 → 100%"
-    settings:
-        processing: "Processing settings"
-        changing: "Applying changes…"
-        changing_short: "Applying…"
-        auto_device: "Turn off automatic selection to choose a device."
-        fonts_unavailable: "Fonts are unavailable. Check settings on your PC."
-        devices_unavailable: "No processing devices available. Check settings on your PC."
-        types_unavailable: "No processing types available. Check the selected device."
-        prepare_model: "No downloaded models. Download one in PC settings."
-        unavailable: "Unavailable. Check settings on your PC."
-        speaker_values: "Record {{record}} s · Phrase {{phrase}} s · Queue {{max}}"
-        ui_log: "VR UI log window"
-        subtitle_overlay: "Caption overlays (single / multiple lines)"
-        decrease: "Decrease {{label}}"
-        increase: "Increase {{label}}"
-        volume_check: "Check volume"
-        collapse: "Less"
-        expand: "More"
-        # #1397: closing this window only closes it. In the app nothing was paused (#1236); in a browser the
-        # settings page resumes the functions only when it closes too, which the strip above says.
-        close: "Close settings"
     language:
         preset_number: "Preset {{n}}"
-        swap: "Swap"
-        swap_name: "Swap your language with recipient 1"
-        required: "Required"
-        min_reason: "At least one recipient language is required"
-        remove: "Remove recipient {{n}}, {{language}} ({{country}})"
-        change_target: "Change recipient {{n}}"
-        add: "Add a language"
-        add_title: "Add a recipient language"
-        edit_your: "Change your language"
-        all_languages: "Choose from all languages"
-        jump_navigation: "Jump by language name"
-        jump_to: "Jump to {{group}}"
-        jump_other: "Other"
-        saved: "Saved candidates"
-        letters_title: "Choose the first letter"
-        letter_title: "Languages starting with {{letter}}"
-        selected: "Selected"
-        selected_slots: "Recipient {{n}}"
-        available: "Available engines"
-        unavailable: "Unavailable engines"
-        unavailable_hint: "Unavailable for these languages or current settings. Check the required setup on your PC."
-        same_reason: "Only {{engine}} is available when your language matches a recipient language. This also applies when only the country differs."
-        full: "3 / 3 selected"
-        success: "Changes applied"
-        external: "Switched to preset {{n}}"
-        sync: "Syncing language settings…"
-        error: "Could not apply the change. Please select again."
-        same_short: "Same language"
-        duplicate: "Duplicates"
-        selected_count: "{{n}} of 3 recipient language slots selected"
-        unconfirmed: "The response has not arrived. Waiting for settings to sync."
-        settings_updated: "Language settings changed. Returned to the main screen."
-        pc_retry: "The change was not accepted. Check the current language settings and select again."
-        sync_error: "Could not sync settings. Reload them before making changes."
-        retry_sync: "Reload language settings"
 
 realtime:
   title: "Realtime captions"
@@ -3508,8 +3301,6 @@ io_flow:
     edge_on: "On"
     edge_off: "Off"
     with_translation: "Include translation"
-    running_plan: "{{name}} · {{count}} active"
-    processing_chat: "Processing typed chat"
     file_options: "Save copies to files"
     file_mic: "Microphone"
     file_chat: "Typed messages"
@@ -3529,12 +3320,10 @@ io_flow:
     file_start: "Start saving the selected outputs"
     file_stop: "Stop saving"
     file_incomplete: "Check Inputs and outputs for save warnings."
-    file_partial: "Saving. Check Inputs and outputs for warnings."
     file_finishing: "Finishing ({{n}}). Keep the drive connected."
     file_finished: "Saving finished ({{n}})."
     file_live: "Saving"
     file_error: "Could not start saving. Check the folder and active plan."
-    file_gap_and_location: "Check save warnings and the file location on the desktop."
     duplicate_hint: "Duplicate the default plan to edit it."
     language_preset: "Language preset"
     node_presets_stay: "Nodes with their own language preset keep it."
@@ -3721,10 +3510,9 @@ io_flow:
         off: "Not sent"
         superseded: "Replaced by a newer message"
         failed: "Failed"
-    vr_window: "Inputs and outputs"
     settings:
         desktop: "Show inputs and outputs on the desktop"
-        desktop_description: "Shows where your latest inputs went and how long each took, in the caption window. In VR, open \"Inputs and outputs\" from the VR panel."
+        desktop_description: "Shows where your latest inputs went and how long each took, in the caption window."
         count: "Inputs shown on the desktop"
         count_value: "{{count}}"
 virtual_mic:
@@ -3933,7 +3721,7 @@ companion:
     state_idle: "All off"
     "on": "On"
     "off": "Off"
-    # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
+    # A switch whose main switch is greyed out: pressing it shows why in the main window.
     unavailable: "Needs setup"
     list_separator: ", "
     open_main: "Open ASTAROT"
@@ -4514,13 +4302,12 @@ talk_ai:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
 
 # What the app uses of the PC now (#1924): the readout at the foot of the main window's rail and
-# its breakdown, and the VR panel's window. The limit is a memory's
-# size less what is left for VRChat and the other apps (4 GB unless changed), safe mode's limit.
+# its breakdown. The limit is a memory's size less what is left for VRChat and the other apps
+# (4 GB unless changed), safe mode's limit.
 resource_usage:
     title: "ASTAROT's use of your PC"
     # The readout's tooltip: what pressing it does.
     open: "Show what ASTAROT uses, part by part"
-    vr_window: "PC usage"
     # The short names of the figures in the readout.
     short:
         vram: "VRAM"
@@ -4580,7 +4367,7 @@ resource_forecast:
         heavy: "heavy"
     with_chat_reading: "Used together with chat reading, the CPU load can be more than the two added up (up to 85% more when measured)."
 
-# The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
+# The screens of the CPUI app (native/ui), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
     safeguard:
@@ -5047,30 +4834,6 @@ cpui:
         mic_start_failed: "Could not start microphone recognition. Check that a microphone is available, and check the settings."
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."
         mute_sync_disabled: "VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start."
-    # The route window of the VR panel (native/ui-vr/src/routes.rs).
-    vr_routes:
-        title: "Routes (VR panel)"
-        running: "Running"
-        all_off: "All off"
-        stop_all: "Stop all"
-        preset_conversation: "Conversation"
-        preset_captions_only: "Captions only"
-        preset_speech_only: "Read aloud only"
-        preset_voice_changer: "Voice changer"
-        locked: "The switches are locked while the settings are open on the desktop. Only Stop all works."
-        send: "Send (your voice)"
-        send_chatbox: "Send to chatbox"
-        send_translate: "Translate before sending"
-        send_tts: "Read aloud (TTS)"
-        send_rvc: "Voice changer (RVC)"
-        receive: "Receive (others' voice)"
-        receive_caption: "Show captions"
-        receive_translate: "Translate what you receive"
-        volumes: "TTS volume: {{tts}}% / RVC volume: {{rvc}}%"
-        summary: "CPUI Offscreen → PanelSurface | Stops: {{stops}} | TTS: {{tts}} / RVC: {{rvc}}"
-        # The {{tts}} and {{rvc}} of summary.
-        state_on: "ON"
-        state_off: "OFF"
     # The Resources and safe-mode budget graph page (native/ui/src/resources_page.rs).
     resources:
         section_safe_mode: "Safe mode and budget"

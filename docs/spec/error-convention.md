@@ -37,7 +37,7 @@ Each row has this metadata (`Metadata`):
 
 - `Body` gives the full error body's `category` and `severity`, whether the user has to act (`user_action_required`) and the default English `message`. The UI usually shows the `locales/` string for the code instead of the message.
 - `Area` is the voice feature a failure belongs to: `SpeechServer`, `VoiceConversion`, `Realtime` or `Tts`. The core reports a feature's failure by its own code when the table lists it under that area, and otherwise by the area's `…_failed_other` code (`errors::reported_failure` in `native/core/src/errors/mod.rs`). Text to speech has no such code: its other failures are not reported.
-- A refusal's row gives the status it is answered with: 409 (`Conflict`) when the request may pass once the state changes, 400 (`BadRequest`) when it cannot be done as asked, 403 (`Forbidden`) when the window that sent it may not ask for it (a request relayed for the VR panel outside the panel's list). `errors::refusal_status` gives a refusal of the table its row's status, and any other code 400.
+- A refusal's row gives the status it is answered with: 409 (`Conflict`) when the request may pass once the state changes, 400 (`BadRequest`) when it cannot be done as asked, 403 (`Forbidden`) when the one that sent it may not ask for it (a request that names an origin the core does not know). `errors::refusal_status` gives a refusal of the table its row's status, and any other code 400.
 - A `State` code says how a feature is, not that a request or a feature failed: a list the core could not read, a check's result, or a warning beside a successful answer. No answer carries it alone, and it is not a usage event (decided on 2026-12-03, #1796).
 - A 400 answer (`ErrorReply`) whose code has no `Body` is described with `GENERAL_UNKNOWN`'s fields, as the Python backend described a code it did not know.
 
@@ -139,7 +139,7 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 
 - `Body`は、エラーの本体の`category`と`severity`、利用者の操作が要るか（`user_action_required`）、既定の英語の`message`を持つ。UIはふつう`message`の代わりに、コードに対応する`locales/`の文言を出す。
 - `Area`は、失敗が属する音声の機能で、`SpeechServer`、`VoiceConversion`、`Realtime`、`Tts`のどれかである。中核は、機能の失敗を、表がその領域のコードとして載せていればそのコードで、そうでなければ領域の`…_failed_other`のコードで報告する（`native/core/src/errors/mod.rs`の`errors::reported_failure`）。読み上げにはこのコードがなく、ほかの失敗は報告しない。
-- 断りの行は、それを答える状態を決める。状態が変われば通るかもしれない要求は409（`Conflict`）、頼まれたとおりにはできない要求は400（`BadRequest`）、送ったウィンドウには求められない要求は403（`Forbidden`）である。403は、VR UIのために中継した要求のうち、その一覧にないものに当たる。`errors::refusal_status`は、表の断りには行の状態を、ほかのコードには400を返す。
+- 断りの行は、それを答える状態を決める。状態が変われば通るかもしれない要求は409（`Conflict`）、頼まれたとおりにはできない要求は400（`BadRequest`）、送った側には求められない要求は403（`Forbidden`）である。403は、中核の知らない出どころ（`origin`）を名乗る要求に当たる。`errors::refusal_status`は、表の断りには行の状態を、ほかのコードには400を返す。
 - `State`のコードは、要求や機能が失敗したことではなく、機能がどうなっているかを言う。中核が読めなかった一覧、確認の結果、成功の答えに添える警告がそうである。どの応答もこのコードだけでは答えず、利用状況の通知にも送らない（2026-12-03の決定、#1796）。
 - `Body`のないコードを400の応答（`ErrorReply`）で答えるときは、`GENERAL_UNKNOWN`の項目で説明する。Pythonのバックエンドが知らないコードを説明したのと同じである。
 

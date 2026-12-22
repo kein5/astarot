@@ -231,7 +231,6 @@ pub struct SurfaceSettings {
     pub rvc_block_ms: i64,
     /// Whether an experimental feature is on.
     pub experimental_feature: bool,
-    pub vr_panel: bool,
 }
 
 impl Default for SurfaceSettings {
@@ -246,7 +245,6 @@ impl Default for SurfaceSettings {
             osc_query: true,
             rvc_block_ms: 0,
             experimental_feature: false,
-            vr_panel: false,
         }
     }
 }
@@ -266,7 +264,6 @@ impl SurfaceSettings {
             experimental_feature: features
                 .as_object()
                 .is_some_and(|features| features.values().any(|on| on.as_bool() == Some(true))),
-            vr_panel: config.read(keys::OVERLAY_VR_PANEL),
         }
     }
 
@@ -284,13 +281,9 @@ impl SurfaceSettings {
 }
 
 /// The pages that hold a setting the user turned on or changed: they stay in the menu whatever
-/// the purposes. The VR page while the VR UI is on, and the pages behind "More pages". In the
-/// menu's order.
+/// the purposes. Only the pages behind "More pages" have one. In the menu's order.
 pub fn surfaced_pages(settings: &SurfaceSettings) -> Vec<PageId> {
     let mut pages = Vec::new();
-    if settings.vr_panel {
-        pages.push(PageId::Vr);
-    }
     if settings.advanced_set_up() {
         pages.push(PageId::AdvancedSettings);
     }
@@ -446,14 +439,14 @@ mod tests {
         // A tucked page that is open no longer counts among "More pages".
         assert_eq!(changer.tucked_count(PageId::AdvancedSettings), 1);
 
-        let set_up = SurfaceSettings { osc_port: 9100, vr_panel: true, ..SurfaceSettings::default() };
-        assert_eq!(surfaced_pages(&set_up), [PageId::Vr, PageId::AdvancedSettings]);
+        let set_up = SurfaceSettings { osc_port: 9100, ..SurfaceSettings::default() };
+        assert_eq!(surfaced_pages(&set_up), [PageId::AdvancedSettings]);
         assert_eq!(surfaced_pages(&SurfaceSettings::default()), []);
         let experimental = SurfaceSettings { experimental_feature: true, ..SurfaceSettings::default() };
         assert_eq!(surfaced_pages(&experimental), [PageId::ExperimentalFeatures]);
         let surfaced = Usage { surfaced: surfaced_pages(&set_up), ..changer };
         let pages = surfaced.menu_pages(PageId::Rvc, false);
-        assert!(pages.contains(&PageId::Vr) && pages.contains(&PageId::AdvancedSettings));
+        assert!(pages.contains(&PageId::AdvancedSettings));
         assert_eq!(surfaced.tucked_count(PageId::Rvc), 1);
     }
 }

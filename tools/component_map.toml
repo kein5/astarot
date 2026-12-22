@@ -180,7 +180,6 @@ paths = [
     "native/test-fakes",
     "native/translate-onnx",
     "native/ui",
-    "native/ui-vr",
     "native/voice-conversion",
     "native/voicevox",
 ]

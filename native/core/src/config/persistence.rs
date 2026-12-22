@@ -123,11 +123,12 @@ pub fn version_newer(a: &str, b: &str) -> bool {
 /// (the Python [`config.py`], `ManagedProperty` and `ValidatedProperty`, and this schema) were
 /// compared with this schema, and they were the only ones it no longer had. The notice of that
 /// removal went in 0.6.0 (`LOCAL_ASR_NOTICE_PENDING`, #288). The `TRAY_COMPANION_*` keys are the
-/// hexagram's overlay at the screen edge, which no version since 0.9.0 draws. A key retired from
-/// now on goes in this list too, or the file keeps it for ever.
+/// hexagram's overlay at the screen edge, which no version since 0.9.0 draws. The `OVERLAY_VR_*`
+/// keys are the VR UI's (its launcher, its panel and its tooltips), removed to be designed again. A
+/// key retired from now on goes in this list too, or the file keeps it for ever.
 ///
 /// [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
-pub const RETIRED_KEYS: [&str; 12] = [
+pub const RETIRED_KEYS: [&str; 19] = [
     "WHISPER_WEIGHT_TYPE",
     "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE",
     "SELECTED_TRANSCRIPTION_COMPUTE_TYPE",
@@ -140,6 +141,13 @@ pub const RETIRED_KEYS: [&str; 12] = [
     "TRAY_COMPANION_WHEEL_HINT_SHOWN",
     "TRAY_COMPANION_POSITION",
     "TRAY_COMPANION_ROTATION",
+    "OVERLAY_VR_PANEL",
+    "OVERLAY_VR_PANEL_SETTINGS",
+    "OVERLAY_VR_PANEL_LOCKED",
+    "OVERLAY_VR_PANEL_FONT_SIZE",
+    "OVERLAY_VR_LAUNCHER_SETTINGS",
+    "OVERLAY_VR_LAUNCHER_AUTO_HIDE",
+    "OVERLAY_VR_TOOLTIP",
 ];
 /// The usage presets of #554 and the purposes each became in #1569 (the design
 /// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, 4.1): each shows at

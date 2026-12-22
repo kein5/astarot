@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (178)
+## Keys saved in config.json (171)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -87,8 +87,6 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_DESKTOP_SETTINGS` | `Value` | validated by `overlay_desktop` | `{"position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6}` | batched after 2 seconds |  |
 | `OVERLAY_DESKTOP_PLACEMENT` | `Value` | validated by `overlay_desktop_placement` | `{"x": null, "y": null}` | batched after 2 seconds |  |
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | validated by `io_flow_overlay` | `{"desktop": false, "count": 1}` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_SETTINGS` | `Value` | validated by `overlay_vr_window` | `{"width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509, "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace"}` | batched after 2 seconds |  |
-| `OVERLAY_VR_LAUNCHER_SETTINGS` | `Value` | validated by `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | batched after 2 seconds |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds | How a message received and its translations are joined. |
 | `VOICE_SETTINGS` | `VoiceSettings` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | batched after 2 seconds | Text to speech: the engines, the voices and the servers. |
@@ -111,15 +109,10 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_LOCKED` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `OVERLAY_VR_PANEL_FONT_SIZE` | `i64` | int | `17` | batched after 2 seconds |  |
-| `OVERLAY_VR_LAUNCHER_AUTO_HIDE` | `bool` | bool | `true` | batched after 2 seconds |  |
-| `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OVERLAY_FONT_FAMILY` | `String` | str, custom validation | `""` | batched after 2 seconds | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `ROUTE_SWITCHES` | `RouteSwitches` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
+| `ROUTE_SWITCHES` | `RouteSwitches` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds | The route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | batched after 2 seconds | The conversation log. |
 | `VRC_MIC_MUTE_SYNC` | `bool` | bool | `false` | batched after 2 seconds |  |
@@ -271,7 +264,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（178件）
+## config.jsonに保存するキー（171件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -344,8 +337,6 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_DESKTOP_SETTINGS` | `Value` | 検証 `overlay_desktop` | `{"position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6}` | 2秒後にまとめて |  |
 | `OVERLAY_DESKTOP_PLACEMENT` | `Value` | 検証 `overlay_desktop_placement` | `{"x": null, "y": null}` | 2秒後にまとめて |  |
 | `IO_FLOW_OVERLAY_SETTINGS` | `Value` | 検証 `io_flow_overlay` | `{"desktop": false, "count": 1}` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_SETTINGS` | `Value` | 検証 `overlay_vr_window` | `{"width": 900, "height": 700, "x_pos": 0.5209, "y_pos": 0.6442, "z_pos": -0.9509, "x_rotation": 95.0133, "y_rotation": 44.0232, "z_rotation": 42.6138, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.4, "tracker": "Playspace"}` | 2秒後にまとめて |  |
-| `OVERLAY_VR_LAUNCHER_SETTINGS` | `Value` | 検証 `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message sent and its translations are joined. |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | `MessageFormat` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて | How a message received and its translations are joined. |
 | `VOICE_SETTINGS` | `VoiceSettings` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "japanese_codec_decoder": "original", "japanese_voice_caption": "", "multilingual_voice_caption": "", "japanese_style_tag": "", "multilingual_style_tag": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | 2秒後にまとめて | Text to speech: the engines, the voices and the servers. |
@@ -368,15 +359,10 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_SMALL_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_LARGE_LOG` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OVERLAY_DESKTOP` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_LOCKED` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `OVERLAY_VR_PANEL_FONT_SIZE` | `i64` | int | `17` | 2秒後にまとめて |  |
-| `OVERLAY_VR_LAUNCHER_AUTO_HIDE` | `bool` | bool | `true` | 2秒後にまとめて |  |
-| `OVERLAY_VR_TOOLTIP` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OVERLAY_FONT_FAMILY` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The subtitles' font family; empty for automatic. |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SEND_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `ROUTE_SWITCHES` | `RouteSwitches` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて | The VR panel's route switches (#1077): which outputs take their input, and whether with the translation. |
+| `ROUTE_SWITCHES` | `RouteSwitches` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて | The route switches (#1077): which outputs take their input, and whether with the translation. |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `LOGGER_FEATURE` | `bool` | bool | `false` | 2秒後にまとめて | The conversation log. |
 | `VRC_MIC_MUTE_SYNC` | `bool` | bool | `false` | 2秒後にまとめて |  |

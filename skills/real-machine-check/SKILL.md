@@ -142,7 +142,7 @@ Operate the settings screen and check it by eye with `cua-driver`.
 
 ## 8. Setting apart the items that need a person wearing the headset
 
-Set apart from the automated and remote checks on the real PC the items that cannot be checked unless a person actually wears the headset, such as how the VR UI looks in the field of view, how readable the subtitles are and operating the launcher or hand tracking while wearing it.
+Set apart from the automated and remote checks on the real PC the items that cannot be checked unless a person actually wears the headset, such as how the subtitles look in the field of view, how readable they are and moving them with a controller while wearing it.
 
 - Always write **not done** for an item that was not done. Do not fill it with guesses or phrases such as "looks fine".
 - At the end of the report, list the items that a maintainer checks while wearing the headset (the feature, what to check and the screens or overlays to look at).
@@ -173,7 +173,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 | First start | Copy of the credentials | pass / fail / not applicable | Not applicable because there is no `secrets.json` (or the values from checking the copy) |
 | Update channels | SERGULATH CLI (beta / stable) | pass / fail | `beta=<version> (newer=true)`, `stable=<version> (newer=false)` |
 | Screen check | `cua-driver` check of the main features (<items>) | pass / fail | Measured results checked in the normal desktop session |
-| VR headset check | <how the VR UI looks, and so on> | not done | Needs a person to wear the headset, so handed over to a maintainer |
+| VR headset check | <how the VR subtitles look, and so on> | not done | Needs a person to wear the headset, so handed over to a maintainer |
 
 ### For the maintainers to check (items not done)
 

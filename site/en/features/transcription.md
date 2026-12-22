@@ -107,7 +107,7 @@ To use it, download and apply the diarization model under "Models and servers" â
 
 Press "Speaker A" in the conversation log to give that voice a name. The name shows in the conversation log, the desktop caption overlay and the VR caption overlay (single line and multiple lines). A single-line caption already showing is not drawn again; the next one has the name. The OBS browser source and WebSocket show the name only when "Send the names given to voices" is on under Advanced (off by default).
 
-Names last while this listening session runs and are not saved. When listening starts again, the letters are handed out again, so name the voices again too. The VR UI's conversation log cannot name voices.
+Names last while this listening session runs and are not saved. When listening starts again, the letters are handed out again, so name the voices again too. The conversation log of the VR UI (0.9.0 and earlier) cannot name voices.
 
 ### Add words to recognize
 

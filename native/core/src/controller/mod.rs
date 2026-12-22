@@ -157,12 +157,6 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("selectable_deepgram_model_list", "/run/selectable_deepgram_model_list"),
     ("selected_deepgram_model", "/run/selected_deepgram_model"),
     ("overlay_small_log_settings", "/run/overlay_small_log_settings"),
-    ("vr_panel_pointer", "/run/vr_panel_pointer"),
-    ("vr_panel_log_out_of_view", "/run/vr_panel_log_out_of_view"),
-    ("overlay_vr_launcher_hand", "/run/overlay_vr_launcher_hand"),
-    ("vr_panel_launcher_intro", "/run/vr_panel_launcher_intro"),
-    ("overlay_vr_panel_anchor", "/run/overlay_vr_panel_anchor"),
-    ("vr_panel_layout", "/run/vr_panel_layout"),
     ("overlay_large_log_settings", "/run/overlay_large_log_settings"),
     ("selectable_mic_host_list", "/run/selectable_mic_host_list"),
     ("selectable_mic_device_list", "/run/selectable_mic_device_list"),
@@ -214,8 +208,8 @@ pub struct Core {
     /// A local server's model list is read under its lock key only, and start-up writes without
     /// it; `Level::Credentials` says which requests can run meanwhile.
     pub(crate) credential_lock: OrderedMutex<()>,
-    /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
-    /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
+    /// The subtitle logs' saved settings change under this lock (`_VR_WINDOW_SETTINGS_LOCK`): the
+    /// UI's requests and the controllers' grabs in VR both write them.
     pub(crate) vr_window_lock: OrderedMutex<()>,
     /// The usage events' setting and the notice's answer are written, and sending started or
     /// stopped as they then allow, under this lock ([`telemetry`]).

@@ -9,12 +9,11 @@ The codes that the core answers with a full error body, listed from the code tab
 - Default message: the English `message` that the core returns. In most cases the UI shows the text from `locales/` instead.
 - UI handling (frozen 0.8.x snapshot from `tests/contracts/ui.json`, independent of CPUI): the browser (`errors/backendErrorRoutes.ts`) has a route of its own for the code (how it is said, the value it rolls back, what it reads again, the fix it leads to). A code with this cell empty is handled on another path, such as audio or model downloads, or becomes a generic notice.
 
-## Codes (115)
+## Codes (114)
 
 | Code | Category | Default message | Severity | User action | UI handling |
 |---|---|---|---|---|---|
 | `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again. | error | required | yes |
-| `OVERLAY_VR_PANEL_UNSUPPORTED` | general | The VR UI is not available in this environment. Subtitle overlays are not affected. | error |  | yes |
 | `STEAMVR_AUTO_LAUNCH_UNAVAILABLE` | general | Starting with SteamVR can be changed only while SteamVR is running, in the installed app. | warning | required | yes |
 | `STEAMVR_AUTO_LAUNCH_FAILED` | general | SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now. | error |  | yes |
 | `MESSAGE_OUTPUT_FAILED` | general | One message output failed; other outputs continued. Resending may duplicate delivery. | warning |  | yes |
@@ -138,12 +137,11 @@ The codes that the core answers with a full error body, listed from the code tab
 - 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。
 - UIの個別処理（`tests/contracts/ui.json`に凍結した0.8.xの記録。CPUIは対象外）: ブラウザー版の`errors/backendErrorRoutes.ts`に専用の経路（言い方、値の巻き戻し、読み直し、直しへの案内）がある。空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。
 
-## コード（115件）
+## コード（114件）
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
 | `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again. | error | 要 | あり |
-| `OVERLAY_VR_PANEL_UNSUPPORTED` | general | The VR UI is not available in this environment. Subtitle overlays are not affected. | error |  | あり |
 | `STEAMVR_AUTO_LAUNCH_UNAVAILABLE` | general | Starting with SteamVR can be changed only while SteamVR is running, in the installed app. | warning | 要 | あり |
 | `STEAMVR_AUTO_LAUNCH_FAILED` | general | SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now. | error |  | あり |
 | `MESSAGE_OUTPUT_FAILED` | general | One message output failed; other outputs continued. Resending may duplicate delivery. | warning |  | あり |

@@ -515,8 +515,7 @@ groups! {
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
-        /// The VR panel's route switches (#1077): which outputs take their input, and whether with
-        /// the translation.
+        /// The route switches (#1077): which outputs take their input, and whether with the translation.
         routes: RouteSwitches = ROUTE_SWITCHES,
         /// The conversation log.
         logger: bool = LOGGER_FEATURE,
@@ -553,13 +552,6 @@ groups! {
         desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
         desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
         io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,
-        vr_panel: bool = OVERLAY_VR_PANEL,
-        vr_panel_settings: Value = OVERLAY_VR_PANEL_SETTINGS,
-        vr_panel_locked: bool = OVERLAY_VR_PANEL_LOCKED,
-        vr_panel_font_size: i64 = OVERLAY_VR_PANEL_FONT_SIZE,
-        vr_launcher_settings: Value = OVERLAY_VR_LAUNCHER_SETTINGS,
-        vr_launcher_auto_hide: bool = OVERLAY_VR_LAUNCHER_AUTO_HIDE,
-        vr_tooltip: bool = OVERLAY_VR_TOOLTIP,
         /// The subtitles' font family; empty for automatic.
         font_family: String = OVERLAY_FONT_FAMILY,
         show_only_translated: bool = OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES,
