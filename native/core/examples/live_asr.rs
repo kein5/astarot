@@ -361,13 +361,6 @@ fn main() {
             let platform = player.clone();
             options.services.transcription.capture = Arc::new(move |_| Arc::new(platform.clone()) as Arc<dyn CapturePlatform>);
             let backend = Backend::start(options, sink);
-            let core = backend.core().clone();
-            std::thread::spawn(move || {
-                loop {
-                    core.feed_watchdog();
-                    std::thread::sleep(Duration::from_secs(2));
-                }
-            });
             ready.recv_timeout(Duration::from_secs(60)).expect("start-up ends within 60 s");
             let started = Instant::now();
             // As the queue does: a request that waits for start-up is tried again.
