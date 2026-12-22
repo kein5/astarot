@@ -1043,6 +1043,24 @@ fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::th
     (address, answer, server)
 }
 
+/// The server answers a handshake that comes long after the connection, longer than the 50 ms
+/// its loop waits in a read: on a busy machine the app's request can take that long.
+#[test]
+fn the_answering_server_takes_a_handshake_that_comes_late() {
+    use std::{net::TcpStream, thread, time::Duration};
+
+    let (address, answer, server) = answering_server();
+    let host = address.trim_start_matches("ws://").split('/').next().unwrap();
+    let stream = TcpStream::connect(host).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    let (mut socket, _) = tungstenite::client::client(address.as_str(), stream).unwrap();
+    let greeting = socket.read().unwrap();
+    assert!(greeting.to_text().unwrap().contains("session.created"), "{greeting}");
+    drop(answer);
+    server.join().unwrap();
+}
+
 /// Where the microphone comes from in [`the_microphone_is_checked_against_the_answer_s_output_on_every_path`].
 enum Mic {
     /// The Device page follows the system's default microphone, this one.
