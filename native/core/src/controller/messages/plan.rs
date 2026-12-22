@@ -663,9 +663,15 @@ impl Project {
 
     /// The languages of the language preset `tab`, whether or not it is in use.
     pub fn languages_of(&self, tab: &str) -> String {
-        let from = self.own.tab(tab).first().map_or("", |v| v.language.as_str());
-        let to = self.targets.tab(tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
-        format!("{from} → {}", to.join(", "))
+        let (yours, theirs) = self.sides_of(tab);
+        format!("{yours} → {theirs}")
+    }
+
+    /// Your language and the others' languages in the language preset `tab`.
+    fn sides_of(&self, tab: &str) -> (&str, String) {
+        let yours = self.own.tab(tab).first().map_or("", |v| v.language.as_str());
+        let theirs = self.targets.tab(tab).enabled().map(|(_, v)| v.language.as_str()).collect::<Vec<_>>();
+        (yours, theirs.join(", "))
     }
 
     fn valid_name(&self) -> bool {

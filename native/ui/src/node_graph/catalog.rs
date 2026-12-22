@@ -297,7 +297,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             if !translation_enabled(node, project) {
                 return tr!(ng::summary::TRANSLATE_OFF, tab = tab).to_string();
             }
-            let langs = project.languages_of(tab);
+            let langs = project.languages_at(node, tab);
             let engine = project.engine_of(tab);
             if langs.trim().is_empty() {
                 engine.to_owned()

@@ -560,7 +560,8 @@ impl NodeSettings {
             SettingId::LanguagePreset => {
                 let own = node.and_then(GraphNode::own_languages);
                 let tab = own.unwrap_or(&project.tab);
-                let options = TABS.iter().map(|tab| ((*tab).to_owned(), format!("{tab} {}", project.languages_of(tab)))).collect();
+                let languages = |tab: &str| node.map_or_else(|| project.languages_of(tab), |node| project.languages_at(node, tab));
+                let options = TABS.iter().map(|tab| ((*tab).to_owned(), format!("{tab} {}", languages(tab)))).collect();
                 NodeSetting {
                     hint: Some(tr!(ng::settings::TRANSLATOR, name = engine_label(project.engine_of(tab))).to_string()),
                     ..row(ng::LANGUAGE_TAB.to_string(), own.is_some(), SettingInput::Choice { value: tab.to_owned(), options })
@@ -747,8 +748,10 @@ impl NodeSettings {
                 if matches!(row.input, SettingInput::Switch(_)) {
                     layout.control_row(ui, &row.label, below.as_deref(), show);
                 } else {
+                    // Two languages and the number of their preset need more than a number does.
+                    let wide = if row.id == SettingId::LanguagePreset && !stacked { 1.1 } else { 1.0 };
                     let column = |ui: &mut Ui<'_>| {
-                        ui.column().w(layout.control_col_width).children(&mut show);
+                        ui.column().w(layout.control_col_width * wide).children(&mut show);
                     };
                     if stacked {
                         layout.stacked_row(ui, &row.label, below.as_deref(), column);

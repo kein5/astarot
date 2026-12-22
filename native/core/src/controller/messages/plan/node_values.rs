@@ -268,6 +268,18 @@ impl Project {
         node.own_languages().unwrap_or(&self.tab)
     }
 
+    /// The languages of the preset `tab` as the translation `node` takes them: from yours, or into
+    /// yours where only what others say reaches it.
+    pub fn languages_at(&self, node: &GraphNode, tab: &str) -> String {
+        let reached = |source: TextSource| self.graph.translations_of(source, false).iter().any(|reached| reached.id == node.id);
+        let others = reached(TextSource::Speaker) || reached(TextSource::Ocr);
+        if others && !reached(TextSource::Mic) && !reached(TextSource::Chat) {
+            let (yours, theirs) = self.sides_of(tab);
+            return format!("{theirs} → {yours}");
+        }
+        self.languages_of(tab)
+    }
+
     /// The language preset of what `source` says: of the translation it goes through, or the
     /// workflow's without one.
     pub fn preset_of(&self, source: TextSource) -> &str {
@@ -440,6 +452,9 @@ mod tests {
         assert!(node(&mut plan.graph, "tx.ocr").set_own(&NodeValue::Languages("3".into())));
         assert_eq!((presets(&plan), plan.presets_in_use()), (["1", "1", "2", "3"].map(String::from), vec!["1", "2", "3"]));
         assert_eq!(plan.languages(), ["1", "2", "3"].map(|tab| plan.languages_of(tab)).join(" / "));
+        // A translation of what others say goes the other way.
+        let at = |plan: &Project, id: &str| plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == id).unwrap(), "2");
+        assert_eq!(["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| at(&plan, id)), ["Japanese → English", "Japanese → English", "English → Japanese", "English → Japanese"]);
         // The workflow's preset moves the translations without one of their own.
         plan.tab = "3".into();
         plan.sync_graph();
@@ -479,6 +494,7 @@ mod tests {
         let instead = |plan: &Project, id: &str| plan.used_instead(id).map(|node| node.id.clone());
         assert_eq!((plan.preset_of(TextSource::Mic), instead(&plan, &second).as_deref()), ("1", Some("tx.mic")));
         assert_eq!(instead(&plan, "tx.mic"), None);
+        assert_eq!(plan.languages_at(plan.graph.nodes.iter().find(|node| node.id == second).unwrap(), "1"), plan.languages_of("1"));
         // With the same languages it makes no difference which one is used.
         node(&mut plan.graph, &second).set_own(&NodeValue::Languages("1".into()));
         assert_eq!(instead(&plan, &second), None);

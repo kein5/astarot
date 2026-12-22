@@ -660,20 +660,22 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let core = Arc::clone(desk.run.realtime.backend().core());
     let own = |desk: &Desk| ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| desk.node(id).own_languages());
     let option = |desk: &Desk, tab: &str| format!("{tab} {}", desk.project().languages_of(tab));
+    // Listening translates into your language.
+    let heard = |desk: &Desk, tab: &str| format!("{tab} {}", desk.project().languages_at(&desk.node("tx.speaker"), tab));
     let on_card = field(TRANSLATE, ng::LANGUAGE_TAB);
     let in_panel = ng::LANGUAGE_TAB.to_string();
-    let choose = |desk: &mut Desk, field: &str, tab: &str| {
+    let choose = |desk: &mut Desk, field: &str, option: &str| {
         desk.click_on(Role::ComboBox, field);
         desk.frames(20);
-        let option = option(desk, tab);
-        desk.click_on(Role::ListBoxOption, &option);
+        desk.click_on(Role::ListBoxOption, option);
         assert_eq!(shown(desk, Role::ComboBox, field), option);
     };
     desk.open(TRANSLATE);
     // The route's switch is not edited in the default workflow. The node's preset goes to a copy.
     let switch = desk.get(Role::Switch, &field(TRANSLATE, ng::settings::TRANSLATE));
     assert_eq!((switch.is_disabled(), switch.description()), (true, Some(ng::settings::READ_ONLY.to_string().as_str())));
-    choose(&mut desk, &on_card, "2");
+    let two = option(&desk, "2");
+    choose(&mut desk, &on_card, &two);
     assert_ne!(desk.app.node_graph().current_plan_id(), 0);
     assert_eq!((own(&desk), desk.project().tab.as_str()), ([Some("2"), None, None, None], "1"));
     save_offscreen_png(&desk.target, "accordion-preset-own.png");
@@ -681,8 +683,9 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let body = desk.on_card("tx.mic", 100.0, 100.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "2"), "the panel shows the preset of the card");
-    choose(&mut desk, &in_panel, "3");
-    assert_eq!(shown(&desk, Role::ComboBox, &on_card), option(&desk, "3"), "the card shows the preset of the panel");
+    let three = option(&desk, "3");
+    choose(&mut desk, &in_panel, &three);
+    assert_eq!(shown(&desk, Role::ComboBox, &on_card), three, "the card shows the preset of the panel");
     desk.click_on(Role::Button, &ng::settings::USE_WORKFLOW.to_string());
     assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (None, option(&desk, "1")));
     desk.key(Key::Undo);
@@ -694,8 +697,10 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     desk.frames(2);
     let body = desk.on_card("tx.speaker", 100.0, 100.0);
     desk.click(body);
-    assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "1"));
-    choose(&mut desk, &in_panel, "3");
+    assert_eq!(shown(&desk, Role::ComboBox, &in_panel), heard(&desk, "1"));
+    assert_ne!(heard(&desk, "1"), option(&desk, "1"));
+    let three = heard(&desk, "3");
+    choose(&mut desk, &in_panel, &three);
     assert_eq!(own(&desk), [Some("2"), None, Some("3"), None]);
 
     // Saved, applied, and opened again over the same files.
