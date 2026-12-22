@@ -1,5 +1,7 @@
 # astarot-audio-routing
 
+[日本語版](#astarot-audio-routing日本語版)
+
 Audio device enumeration, device identity, following the OS default devices, and
 voice routing, in Rust (issue #280). Windows uses WASAPI and the MMDevice API; Linux
 uses PipeWire through its native client API.
@@ -84,7 +86,7 @@ settled and are listed again under "Open questions".
 ## Open questions
 
 The questions about the Windows hosts, saved selections, the speaker ID prefix and
-the PipeWire dependency are item 4 of "判断が要ること" in
+the PipeWire dependency are item 4 of "Decisions needed" in
 `docs/records/core-integration.md`, with what the core does meanwhile (WASAPI
 only, saved choices from other hosts moved to the same WASAPI device). Still open
 here:
@@ -118,3 +120,70 @@ The Windows code type-checks with `cargo check --target x86_64-pc-windows-msvc`.
 (`voice-tests.yml`), its unit tests (`cargo test --lib`) run on Windows in `headless`, and the
 core's tests run it on Windows in `core-integration`; the playback to a Windows device was
 measured with `tests/wasapi_live.rs` (above).
+
+---
+
+# astarot-audio-routing（日本語版）
+
+音声デバイスの一覧、デバイスの識別、OSの既定のデバイスへの追従、声の経路を受け持つRustのクレートです（Issue #280）。WindowsではWASAPIとMMDevice APIを、LinuxではPipeWireのネイティブのクライアントAPIを使います。
+
+Rustのバックエンドの中核（`native/core`、#285）が、デバイスの一覧、マイクとスピーカーの選択、Auto Select、仮想マイクの案内に使います（`controller/audio_devices.rs`）。下の表は、以前のPythonのモジュールとRustの対応です。
+
+## 置き換えの対応
+
+| Python | Rust | 補足 |
+|---|---|---|
+| [`audio_device_identity.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/audio_device_identity.py) | `src/identity.rs` | 規則は同じ。仮の項目は識別を持たず、保存したIDは同じIDだけに一致し、古い名前は1つに決まるときだけ移す。 |
+| [`device_manager.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/device_manager.py) | `src/manager.rs`、`src/snapshot.rs` | 1つのスナップショットを丸ごと差し替える。変更のフラグとコールバック、監視の時間（下）は同じ。スピーカーのAuto Selectはピークの追跡で、マイクのAuto SelectはOSの既定だけで選ぶ。 |
+| [`active_endpoint_tracker.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/active_endpoint_tracker.py) | `src/tracker.rs` | 250 msごとの確認、3秒の窓、1秒続く2倍の比、無音では選択を保つこと、エンドポイントごとに1回だけ有効にするメーター、停止の上限の2秒は同じ。後始末が終わるまで再起動を待つ。 |
+| [`audio_routing/audio_router.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/audio_router.py) | `src/router.rs` | 開始の締め切りを持つ取り消しのトークン（[`speechcpp_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/speechcpp_tts.py)の`CancelToken`）を含む。 |
+| [`audio_routing/monitor_output.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/monitor_output.py) | `src/monitor.rs` | |
+| [`audio_routing/mute_state.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/mute_state.py) | `src/mute_state.rs` | ファイルと形式は同じ。 |
+| [`audio_routing/managed_route.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/managed_route.py) | `src/voice_route.rs` | |
+| [`audio_routing/windows_route.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/windows_route.py) | `src/windows_route.rs` | デバイスへのアクセスはトレイトの裏にあるので、キュー、停滞、ミュートの規則をどのOSでも試験できる。 |
+| [`audio_routing/devices_windows.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/devices_windows.py) | `src/naming.rs`（規則）、`src/wasapi/`（デバイス） | |
+| [`audio_routing/devices_pipewire.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/devices_pipewire.py) | `src/pipewire/output.rs`、`src/graph.rs` | `pw-cat`の代わりに、ネイティブの再生ストリームを使う。 |
+| [`audio_routing/pipewire_graph.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/pipewire_graph.py) | `src/graph_source.rs`、`src/pipewire/observer.rs` | `pw-dump`を実行する代わりに、レジストリにつないでサーバーとの往復で読む。 |
+| [`audio_routing/pipewire_graph_pipe.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/pipewire_graph_pipe.py) | `src/pipewire/feed.rs` | 送る形式は同じ。 |
+| [`audio_routing/pipewire_gate.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/pipewire_gate.py) | `src/graph.rs`（`parse_managed`）、`src/pipewire/gate.rs` | ミュートは今も`astarot-voice-gate`を通して変える。 |
+| [`audio_routing/managed_microphone.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/managed_microphone.py) | `src/pipewire/managed.rs` | Pythonと0.6.0の中核が書いたユニットは、利用者のものと見分けるために、今もバイト単位で同じものを作れる（`tests/data/managed_units_vrct.json`、Pythonの出力）。今の中核はASTAROTの名前で書き（`tests/data/managed_units_astarot.json`）、古いものを片付ける（ADR-014の2.8）。 |
+| [`audio_routing/source_bridge.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/source_bridge.py) | `src/graph.rs`（選択とリンク）、`src/pipewire/bridge.rs` | 今も`astarot-source-bridge`を監督する。 |
+| [`audio_routing/gc_guard.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/gc_guard.py) | — | Pythonでは循環ガベージコレクターが再生を止めることがあった。Rustにはない。 |
+| [`audio_routing/virtual_mic.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/virtual_mic.py) | `src/virtual_mic.rs`、`src/platform.rs` | 録音側は、PortAudioを通して元の形式で読むのではなく、WASAPIが変換した48 kHzのモノラルとして読む。 |
+| [`controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)のデバイスの選択（`_selectedAudioDevice`、`_audioTarget`、`_publishAudioDeviceLocked`のホスト） | `src/selection.rs` | Windowsのほかのホストで保存した選択を移す処理を足した（`migrate_mic`、`migrate_speaker`）。 |
+
+Pythonから変えていない時間は次のとおりです。監視のスレッドはOSの通知を最大2秒待ちます。通知がないとき（Linuxか、登録に失敗したとき）は、2秒の待ちが切れるたびに読み直します。通知があるときは、通知のたびにすぐ読み直し、見落としに備えて何もない間も1分に1回読み直します。停止はスレッドをすぐに起こします。
+
+## Pythonの実装との違い
+
+どれもネイティブのAPIを使うことによる違いです。**判断が要る**と書いたものは決まっておらず、「未解決の問い」にも挙げています。
+
+- **Windowsのマイクのホスト（判断が要る）**。PortAudioは、すべてのマイクを各ホスト（MME、DirectSound、WASAPI、WDM-KS）の下に並べ、既定のマイクはMMEから取っていました。WASAPIは各エンドポイントを1回だけ並べるので、一覧にあるホストは`Windows WASAPI`だけです。WASAPIの行のID（`mic:Windows WASAPI:<エンドポイントのID>`）は変わりません。ほかのホストで保存した選択は、もう見つかりません。
+- **WindowsのスピーカーのID（判断が要る）**。Pythonのループバックの行はPortAudioのホストの番号を持ち、IDは`speaker:<番号>:<エンドポイントのID>`でした。保存したIDが一致し続けるように、番号は2に固定しています（`PORTAUDIO_WASAPI_INDEX`。PyAudioWPatchのビルドではMME、DirectSound、WASAPI、WDM-KSの順）。実際のPCで保存した設定では確かめていません。
+- **Windowsでほかのホストの下に保存した出力（判断が要る）**。Pythonは、PortAudioが示す間はその出力を一覧に残し、そのホストで開いていました。ここでは、同じ名前のWASAPIの出力が1つだけある間は一覧に残し（MMEが31文字で切ることを考慮します）、そのWASAPIの出力を開きます。
+- **Windowsのサンプリング周波数とチャンネルの変換**。PortAudio、soxr、モノラルからステレオへの拡張の代わりに、WASAPIが変換します（`AUTOCONVERTPCM`）。
+- **Windowsのアンダーフロー**。仮想マイクの経路は、再生が始まったあとに再生バッファーが空になったことを、PortAudioの`exception_on_underflow`と同じく知らせます（`output_underflow`）。ストリームは100 msを持ち、いっぱいになってから（短い音声では終わりで）始めます。60 msのバッファーで最初の10 msを書いたあとに始めると、Steam Streamingのデバイスではすべてのメッセージが失敗しました。このデバイスのエンジンは一度に30 msを取り、開始の直後には2ブロックを取るためです（0.5.0-beta.5。`tests/wasapi_live.rs`で計測）。
+- **Windowsの直接ブリッジの録音**。Pythonのブリッジは音声認識の録音（[`capture_windows.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_windows.py)、このIssueの範囲外）を借りていました。ここでは、専用の小さなWASAPIの録音が48 kHzのモノラルを渡します。
+- **Windowsでネイティブのエンドポイントを持たなかった行**。WASAPIの行はどれもエンドポイントのIDを持つようになったので、Pythonが位置でしか識別できなかった行も、変わらないIDを持ちます。
+- **`getOpenedDevice`**（音声認識の録音のためにPortAudioの位置を解決する関数）は移植していません。PortAudioの録音に属するもので、音声認識の移行（#278）が置き換えます。
+- **Linuxの最初の一覧**。Pythonの管理は、最初の監視のあとで初めてLinuxの入力を並べていました。ここでは、どのOSでも作るときに1回列挙します。
+- **Linuxの出力のバッファー**。どの形式でも1ストリームあたり約85 msです（`pw-cat`へのパイプは4 KiBで、85 msになるのは24 kHzのモノラルのときだけでした）。周期ごとの大きさの指定には、PipeWire 0.3.49以降が要ります。対応するディストリビューションは1.0以降を配っています。
+- **診断**。メッセージとコードは、ホストが渡す`Reporter`へ送ります。デバイスのデータ、文章、音声は渡しません。
+
+## 未解決の問い
+
+Windowsのホスト、保存した選択、スピーカーのIDの接頭辞、PipeWireへの依存についての問いは、`docs/records/core-integration.md`の「判断が要ること」の4にあります。それまでの間に中核がすること（WASAPIだけを使い、ほかのホストで保存した選択を同じWASAPIのデバイスへ移す）も書いてあります。ここで残っているのは次の1つです。
+
+1. Cの補助プログラム`astarot-voice-gate`と`astarot-source-bridge`もRustに移すかどうか。#280の範囲の外で、すでにlibpipewireを直接使っています。
+
+## ビルド
+
+Linuxでは`libpipewire-0.3`の開発ファイルと、バインディングのためのlibclangが要ります。WindowsではMSVCのツールチェーンのほかに要るものはありません。PipeWireのクライアントは`pipewire`の機能で、既定で有効です。無効にすると（中核の試験のビルドのように`default-features = false`）、Linuxではデバイスを並べず、何も再生せず、ビルドにもPipeWireのものは要りません。
+
+## 検証
+
+`cargo test`は、Pythonの試験を移植したものを流します（識別、突き合わせ、代わりの時計での監視の時間、追跡のヒステリシスとメーターのキャッシュ、ルーターとモニター、管理された経路、本物のファイルでの管理されたマイクの用意、音源のブリッジの失敗、本物のパイプでのグラフの受け渡し）。OSへのアクセスはトレイトの裏にあるので、どのOSでも動きます。
+
+Linuxのデスクトップでは、`cargo test --test pipewire_live -- --ignored --test-threads=1`が、ネイティブのグラフを`pw-dump`と比べ、一時的なnull sinkに無音を再生してその取り外しが報せられることを確かめ、デバイスの管理の一覧をグラフと比べます。また、ミュートの補助プログラム自身のものなど短い寿命のストリームが出入りする間も、観測が新しいまま保たれることを確かめます。
+
+Windowsのコードは`cargo check --target x86_64-pc-windows-msvc`で型を検査します。CI（`voice-tests.yml`）では、単体の試験（`cargo test --lib`）が`headless`でWindowsの上で動き、中核の試験が`core-integration`でWindowsの上で動かします。Windowsのデバイスへの再生は`tests/wasapi_live.rs`で計測しました（上）。

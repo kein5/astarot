@@ -1,5 +1,7 @@
 # astarot-tts
 
+[日本語版](#astarot-tts日本語版)
+
 Speech synthesis for ASTAROT in Rust (issue #279): requests to a local speech.cpp
 server, one bounded speech worker, and the hand-off of streamed PCM to an output.
 It is the Rust counterpart of `src-python/models/tts/` and keeps its settings format,
@@ -85,7 +87,7 @@ cargo fmt --manifest-path native/tts/Cargo.toml --check
 ```
 
 The tests port the Python tests that exercised this module (removed with the Python backend in
-0.6.0; see the `v0.5.2` tag): `tests/voice/test_tts.py`,
+0.6.0; see the `v0.5.2` tag): [`tests/voice/test_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/tests/voice/test_tts.py),
 `test_scheduler.py`, `test_spoken_scheduler.py`, `test_tts_toggle.py` (the bus and the
 health check), `test_tts_model_options.py` (the client and the bus),
 `test_tts_listener_failure.py`, `test_tts_playback_ownership.py`,
@@ -98,3 +100,69 @@ them on Linux and Windows (`voice-tests.yml`, `core-integration`).
 The speech path through the backend core (the endpoints, the start delay, speech one
 after another, stops) is tested in `native/core/tests/voice.rs`. With a real speech.cpp
 server and output device, `native/core/examples/live_speech.rs` measures the same.
+
+---
+
+# astarot-tts（日本語版）
+
+ASTAROTの音声合成のRustのクレートです（Issue #279）。手元のspeech.cppのサーバーへの要求、上限のある1つの読み上げのワーカー、流れてくるPCMの出力への受け渡しを受け持ちます。`src-python/models/tts/`にあたるもので、設定の形式、エラーコード、順番待ち、割り込み、期限切れの規則は同じです。
+
+バックエンドの中核（`native/core`）が、アプリのプロセスの中でTTSに使います。つなぐものは下の「このクレートにないもの」にあります。
+
+## すること
+
+| Python | Rust | 内容 |
+|---|---|---|
+| [`settings.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/settings.py) | `src/settings.rs` | `VoiceSettings`（キーは同じで、値はすべて文字列。知らないキーは断る。ADR-008のインストール済みエンジンの欄も含む）、`local_url`、言語タグ、`engine_for`、`options_for`、`request_for` |
+| [`model_options.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/model_options.py) | `src/model_options.rs` | `/v1/models`の機能の読み取り。合成のモデルがちょうど1つであること、seedの範囲、指示 |
+| [`speechcpp_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/speechcpp_tts.py) | `src/client.rs`、`src/cancel.rs`、`src/http.rs` | 動いているかの確認、モデルの選択肢、PCMを流して受け取る`POST /v1/audio/speech`、開始の締め切りを持つ`CancelToken` |
+| [`listener_monitor.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/listener_monitor.py)、[`listener_table.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/listener_table.py) | `src/listener.rs` | PCMを再生している間に音声サーバーがいなくなったことに気づく。アプリが起動したサーバーではプロセスの終了で、ほかでは共有の20 msごとの確認（WindowsのTCPの表、次に接続の拒否）で知る |
+| [`tts_scheduler.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/tts_scheduler.py) | `src/scheduler.rs` | `VoiceEventBus`。容量、マイクよりチャットを先にすること、期限切れ、世代、停止・ミュート・有効化、読み上げのモニター、要求の時間切れ、日本語をインストール済みエンジンへ渡すこと |
+| `AudioRouter.play`（`audio_routing/`の中） | `src/playback.rs` | デバイスによらない部分。10 msのブロック、最初に音が出る書き込み、モニターへの写し、最後まで流すか捨てるか |
+| [`converted_router.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/converted_router.py) | `src/converted.rs`、`src/resample.rs` | 動いている声質変換を通す読み上げ（ADR-007）。48 kHzのモノラルで、ストリームごとに1つのリサンプラーを使う |
+| [`message_hook.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/message_hook.py) | `src/message_hook.rs` | パイプラインの値から作る、チャットとマイクの読み上げのイベント |
+| [`external_engine.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/external_engine.py)、[`voicevox_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/voicevox_tts.py)、[`coeiroink_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/coeiroink_tts.py)、[`engines.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/engines.py) | `src/engines.rs` | インストール済みエンジン（ADR-008）。VOICEVOX、SHAREVOX、AivisSpeech、COEIROINK v2。版、声の一覧、1文先まで取っておく文ごとのWAVの合成 |
+| [`voice_trace.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/voice_trace.py) | `src/trace.rs` | 有効にしたときだけ残す`ASTAROT_VOICE_TRACE`の時間の記録 |
+| （なし） | `src/onset.rs` | speech.cppの声を最初の音から始める。その前のほとんど無音の部分は落とす（#556） |
+| （なし） | `src/in_app_voicevox.rs` | アプリ内のVOICEVOX（ADR-019）。`astarot-voicevox-worker`（`native/voicevox`）の持ち主。専用のプロセスで区切りを計測し、その計測だけで決めて、区切りで読むか文を丸ごと読むワーカーを起動する。メッセージを文ごとに、再生より数区切り先まで読み、停止のときはワーカーの中で取り消す。停止しても終わりを確かめられなかったプロセスは、終わるまで一覧に残し、リソースの予算に数える（#2136） |
+
+ログには何も書きません。文章、指示、音声、サーバーの本文、デバイスの名前は、エラーにも状態にも時間の記録にも入れません。失敗は短い固定のコードです。
+
+## このクレートにないもの
+
+次のものはそれぞれの場所に残り、トレイトを通してつなぎます。
+
+| 要るもの | トレイト | 実装しているところ |
+|---|---|---|
+| 出力デバイスを開く | `playback::OutputFactory`、`playback::OutputSink` | 音声の経路（#280）。PipeWire、WASAPI、管理された経路 |
+| 読み上げのモニター（手元で聞く写し） | `playback::Monitor`、`scheduler::MonitorFactory` | 音声の経路（#280）の`MonitorTee` |
+| 動いている声質変換 | `converted::ConversionSpeaker` | 声質変換（`DirectVoice`） |
+| 起動したspeech.cppのプロセス | `listener::ProcessExit`、`ListenerMonitors::own`/`forget` | バックエンドの中核が、音声サーバーの`on_listener`のフックから渡す。起動した実行は、終わるまでそのアドレスを持つ |
+| アプリ内のVOICEVOXのワーカー、実行環境、音声モデルの場所と、プロセスの起動のしかた | `in_app_voicevox::Locate`、`in_app_voicevox::Launcher` | バックエンドの中核。同梱のワーカー、実行環境の準備、ダウンロード（`controller/voice/voicevox.rs`） |
+| 同梱サーバーのURL | `scheduler::ResolveServer` | バックエンドの中核が、音声サーバーの管理から渡す |
+| 失敗の報告、フローパネル | `BusOptions::on_failure`、`on_first_audio`、`on_monitor_error` | アプリの中核 |
+
+バックエンドの中核（`native/core`、`controller/voice/mod.rs`）が、バスを出力デバイス、speech.cppのサーバー、声質変換につなぎます。
+
+## Python版との違い
+
+- **先頭の無音**。speech.cppのモデルの音声は、ほとんど無音の部分から始まります（Qwen3-TTS 0.6Bで約0.43秒、Irodori-TTS v4.1で最大0.27秒）。Pythonはそのまま再生していました。ここでは、最初の大きな音より前にある64以下（約-54 dBFS）のサンプルを、最後の20 msを残し、最大1秒まで落とします（`src/onset.rs`）。そのぶん声が早く聞こえます。アプリ内のVOICEVOXも同じに扱います。そのAudioQueryは、VOICEVOXが声の前に置く0.1秒を残しているためです。インストール済みエンジンでは、エンジンの設定で先頭に置いた無音を残します。開始の締め切りは、この最初の音から数えるようになりました。
+
+- **変換のためのリサンプリング**。Pythonはsoxrの`HQ`のリサンプラーを使っていました。このクレートは、流しながら使える窓付きsincのリサンプラー（カイザー窓、通過帯域は低いほうのナイキスト周波数の95%まで）を自分で持ちます。出力の長さと時間は同じですが、サンプルの値はビット単位では一致しません。
+- **ガベージコレクターの診断**。Pythonは、インタープリターのGCの停止を時間の記録に残せました（`ASTAROT_VOICE_GC_DIAGNOSTICS=1`）。Rustにはコレクターがありません。記録の形を保つため、`gc_pauses`の欄は空で書きます。
+- **時計**。イベントの時刻にはOSの単調な時計（Linuxは`CLOCK_MONOTONIC`、Windowsはパフォーマンスカウンター）を使います。Linuxでは、Pythonの`time.monotonic_ns()`が読む時計と同じです。Windowsでは、使っているPythonの版によって違うことがあるので、2つの実行環境の時刻を混ぜてはいけません。
+- **HTTP**。`http.client`の代わりに小さなHTTP/1.1のクライアントを使います。受信は、Pythonの`InterruptibleSocket`と同じく、取り消しを確かめるまで最大20 ms待ちます。要求の本文はUTF-8のJSONです（PythonはASCIIでない文字を`\uXXXX`で書いていました）。読み取った値は同じです。
+- **モニターのコールバック**。Pythonは、（再入できる）ロックを持ったまま読み上げのモニターを閉じていました。ここではロックを放したあとで閉じるので、モニターは`close`の中からエラーを報告できます。
+- **型**。Pythonが実行時に確かめていた入力（`set_enabled(True)`、整数の世代）は、Rustでは型で表します。その検査は、要求を読み取るIPCの層の役目です。
+
+## 試験
+
+```sh
+cargo test --locked --manifest-path native/tts/Cargo.toml
+cargo clippy --manifest-path native/tts/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path native/tts/Cargo.toml --check
+```
+
+試験は、このモジュールを確かめていたPythonの試験を移植したものです（0.6.0でPythonのバックエンドと一緒に消しました。`v0.5.2`のタグにあります）。[`tests/voice/test_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/tests/voice/test_tts.py)、`test_scheduler.py`、`test_spoken_scheduler.py`、`test_tts_toggle.py`（バスと、動いているかの確認）、`test_tts_model_options.py`（クライアントとバス）、`test_tts_listener_failure.py`、`test_tts_playback_ownership.py`、`test_external_speech_engines.py`（設定とスケジューラー）、`test_voice_trace.py`、`test_listener_table_probe.py`、`test_speech_through_conversion.py`（ルーターとバス）、[`src-python/test/test_tts_listener_monitor.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_tts_listener_monitor.py)です。localhostに立てた偽のspeech.cppのサーバーを使い、モデルもGPUも音声デバイスも要りません。CIはLinuxとWindowsで流します（`voice-tests.yml`、`core-integration`）。
+
+バックエンドの中核を通る読み上げの経路（エンドポイント、始まるまでの遅れ、続けての読み上げ、停止）は`native/core/tests/voice.rs`で試験します。本物のspeech.cppのサーバーと出力デバイスでは、`native/core/examples/live_speech.rs`が同じことを計ります。

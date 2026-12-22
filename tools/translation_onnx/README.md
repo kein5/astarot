@@ -1,4 +1,276 @@
-# ONNX 版ローカル翻訳モデルの作成と比較
+# Building and comparing the ONNX local translation models
+
+[日本語版](#onnx-版ローカル翻訳モデルの作成と比較日本語版)
+
+These tools make the models that `native/translate-onnx` loads and compare their translations with the old backend's CTranslate2. The app does not use them when it runs.
+
+## Making a model
+
+Run these at the root of the repository. uv chooses a Python that fits `requires-python` in `pyproject.toml` (3.14 in `mise.toml`).
+
+```sh
+uv venv build/translation-onnx/venv
+uv pip install --python build/translation-onnx/venv/bin/python --index-strategy unsafe-best-match \
+    --extra-index-url https://download.pytorch.org/whl/cpu -r tools/translation_onnx/requirements.txt
+build/translation-onnx/venv/bin/python tools/translation_onnx/export.py m2m100_418M --output <output folder>
+```
+
+This makes the ONNX of the encoder and the decoder, the vocabulary matrix (`vocabulary.data`), `tokenizer.json`, `vocab.json` and `manifest.json` in `<output folder>/m2m100_418M-onnx-int8/` (or in `-onnx-<form>/` with `--variant`). `manifest.json` contains the SHA-256 of each file, the commit of the original model and the versions of the packages used.
+
+The graphs are written with `torch.onnx.export` (`graphs.py`).
+
+- The weights of each layer are used as they are in the model, and `graphs.py` contains only how they are connected. The decoder's cache is passed as tensors.
+- Before quantization, the graphs are compared with the calculation of transformers itself: the output of the encoder, and the logits of the decoder's first step and of each step with the cache. The largest error goes into `verified_max_difference` in `manifest.json`.
+- The two decoders (first step and with the cache) are quantized and then merged into one graph that switches by `use_cache_branch`. Weights that both have are stored once.
+- The matrices of the size of the vocabulary (the encoder's embedding, the decoder's embedding and the output layer) become the same bytes when quantized (the output layer is transposed). They are therefore stored once in `vocabulary.data`, and both graphs read them as external data (`graphs.share_vocabulary`).
+  - The output layer is a Transpose of the embedding. ONNX Runtime folds it into a constant when it loads the graph, so the matrix product stays an integer MatMulInteger.
+  - When the bytes do not match, the tool stops. It also checks that the encoder's output and the logits of each step for the comparison input are exactly the same before and after merging, and stops when they differ.
+- It used optimum before, but no longer does, because no version of optimum-onnx supports the transformers versions with the known vulnerabilities fixed (5.10 or later).
+- The `tokenizer.json` of M2M100 is built directly from the SentencePiece model, because the converter of the transformers 5 series fails on models of the BPE type. The result is byte for byte the same as the one made with the converter of transformers 4.57.
+
+- The commits of the original models are pinned in `export.py`.
+- As a guide, the memory needed is about 15 GB for 418M and 600M, 30 GB for 1.2B and 1.3B, and 55 GB for 3.3B. The intermediate files are several times the size of the original model too (about 27 GB for 3.3B). Point `--work` at a place on disk and not at `/tmp` on tmpfs. Quantization also makes temporary files of several GB, so for a large model point the environment variable `TMPDIR` at a place on disk as well.
+- `--variant` chooses the quantization form. One form is one folder (`<name>-onnx-<form>/`), and `variant` in `manifest.json` (schema 2) holds the name of the form. Every form is made from the same float32 graph that was compared above.
+
+  | Form | How it is made | Graph files | Suitable execution provider |
+  |---|---|---|---|
+  | `int8` (default) | Quantizes the weight of each MatMul dynamically to int8 (`quantize_dynamic`). The vocabulary matrix is stored once | `encoder_model_quantized.onnx`, `decoder_model_merged_quantized.onnx` | CPU |
+  | `float32` | No quantization. Above 2 GB, the weights are split off into `_data` | `encoder_model.onnx`, `decoder_model_merged.onnx` | GPU. Also used to verify decoding (`--float32` is the old way of writing the same thing) |
+  | `float16` | ONNX Runtime's `convert_float_to_float16` (`keep_io_types=True`). Inputs and outputs stay float32 | `encoder_model_fp16.onnx`, `decoder_model_merged_fp16.onnx` | GPU. The CPU execution provider has almost no float16 operations, so it is not run here |
+  | `int4` | ONNX Runtime's `MatMulNBitsQuantizer` (blocks of 32, symmetric). Only the weights become int4 | `encoder_model_int4.onnx`, `decoder_model_merged_int4.onnx` | CPU and CUDA. The largest difference from the float32 graph is written to `variant_max_difference` in `manifest.json` |
+
+  Only int8 has been made and measured with real models ("Results of the comparison" below). float32, float16 and int4 can be written with the same steps, but they have not been made with a real model yet. When one is made, compare it with CTranslate2 (`compare.py`) and measure its speed on each execution provider before using it. The table of which form works on which execution provider is in `native/translate-onnx/README.md`.
+- Every `Reshape` is written with `allowzero=0` (`graphs.clear_reshape_allowzero`), because the DirectML execution provider of ONNX Runtime refuses `allowzero=1`. The shapes in this graph are made of sizes that never become 0, so the results on the CPU do not change. A folder made before 2026-11-18 still has `allowzero=1` and does not work on DirectML.
+- For the float16 form, the nodes are put in order after the conversion and then written (`graphs.sort_nodes`). Before they were put in order, the `Cast` of an input came after the node that uses it, and the graph could not be written.
+
+### Making one from a model folder on your PC
+
+A model can also be made from a folder in the form of transformers (`config.json`, the weights and the tokenizer's files), such as an M2M100 or NLLB that has been trained further. The name becomes the name of the folder that is written, and the license is written to `manifest.json` as given. The resulting folder can be added with "Add a model of your own" in the translation catalog.
+
+```sh
+build/translation-onnx/venv/bin/python tools/translation_onnx/export.py my-m2m100 \
+    --source <model folder> --family m2m100 --license <license> --output <output folder> --variant int8
+```
+
+### Small models of random numbers
+
+`tiny.py` writes a small model with random weights (the form of NLLB, 2 layers, width 64, vocabulary 4400) in the same way as `export.py` and makes `<output folder>/tiny-nllb-onnx-<form>/` in the four forms. It downloads nothing. The translations and the speed mean nothing, but on any PC you can check whether the graph works on an execution provider and whether it gives the same translation IDs as the CPU (`a_device_decodes_as_the_cpu_does` in `tests/real.rs` of `native/translate-onnx`).
+
+```sh
+build/translation-onnx/venv/bin/python tools/translation_onnx/tiny.py --output <output folder>
+```
+
+## Publishing a model and listing it in the catalog
+
+`publish.py` covers everything from publishing a folder made by `export.py` to listing it in the catalog of model downloads. Publishing is an external action, done after a maintainer has checked it.
+
+```sh
+python tools/translation_onnx/publish.py stage <folder> --repo <owner>/<name> --out <folder to publish> [--license-file <license text>]
+python tools/translation_onnx/publish.py upload <folder to publish> --repo <owner>/<name>       # needs HF_TOKEN
+python tools/translation_onnx/publish.py catalog <folder> --repo <owner>/<name> --revision <commit> --write [--notice <name of the text>]
+```
+
+- `stage` compares each file with `manifest.json`, copies it and writes the model card (`README.md`). The card contains the original model and its version, the license (the changed model has the same license), what was changed, how it was made, and the SHA-256 of each file. For a CC-BY-NC-4.0 model it also says that the model is for non-commercial use. For an MIT model, the license text has to go with the copy, so `--license-file` is needed.
+- `upload` creates the repository with the write token in `HF_TOKEN`, uploads the folder to publish as one commit and prints that commit.
+- `catalog` reads the size and SHA-256 of the files in that commit from Hugging Face (small files are downloaded and calculated) and stops when they differ from `manifest.json`. With `--write` it writes the entry to `native/ops/data/translation_models.json`. After that, raise `CATALOG_VERSION` (`native/ops/data/README.md`). To show text for that model only on the confirmation screen, pass its name with `--notice` (a name in `TRANSLATION_NOTICES` in `catalog.rs`; the text is `model_downloads.notice_<name>` in `locales/`).
+- `kein5/m2m100_418M-onnx-int8` and `kein5/nllb-200-distilled-600M-onnx-int8` were published on 2026-11-19 ("Published models (2026-11-19, #687)" in `docs/internals/licensing.md`).
+- `kein5/nllb-200-distilled-1.3B-onnx-int8` was published on 2026-11-21 ("Publication of NLLB-200 distilled 1.3B (2026-11-21)" in `docs/internals/licensing.md`).
+- `kein5/m2m100_1.2B-onnx-int8` was published on 2026-12-03 ("Publication of M2M100 1.2B (2026-12-02)" in `docs/internals/licensing.md`). The results of exporting and checking it are in "Exporting M2M100 1.2B again (2026-12-02)" below.
+
+## Comparing with the old backend's CTranslate2
+
+The comparison uses the Python environment prepared in "Making a model". The versions of the dependencies, CTranslate2 and sacrebleu included, are in `tools/translation_onnx/requirements.txt`.
+
+```sh
+cargo build --profile release-lto --manifest-path native/translate-onnx/Cargo.toml
+python tools/translation_onnx/compare.py m2m100_418M \
+    --onnx <output folder>/m2m100_418M-onnx-int8 \
+    --cli target/release-lto/astarot-translate \
+    --out <results>.json
+```
+
+On the CTranslate2 side, it downloads the model of the version that the old backend used, checks it against the pinned values and translates with the same steps as `translation_translator.py`. What is compared is the first N sentences of each of the 8 directions of WMT20 (English to and from Japanese, Chinese, German and Russian). The results file contains only scores and counts, and no text.
+
+`--directions en-ja,ja-en`, for example, limits the directions.
+
+## Checking for regressions after changing how a model is stored
+
+After you change how a model is stored (where the weights are or how they are compressed), check with `regression.py` that the translations are the same as those of the bundle before the change. It does not use CTranslate2 and needs only sacrebleu.
+
+```sh
+python tools/translation_onnx/regression.py \
+    --cli target/release-lto/astarot-translate \
+    --before <bundle before the change> --after <bundle after the change> --sentences 100 --out <results>.json
+```
+
+The sentences are the same as in `compare.py` (the first N sentences of the 8 directions of WMT20). For each direction it writes the number of sentences whose output token IDs matched, the number of failures on each side, and BLEU and chrF against the reference translation. The exit code is 0 only when the IDs of all sentences matched.
+
+## Results of the comparison (2026-11-15)
+
+The results files are in `results/`. The models are those written with `graphs.py` (transformers 5.22.1, without optimum).
+
+- Environment: the CPU of Linux x86_64 (Ryzen 9 9900X), with 4 threads. The compute type of CTranslate2 is int8.
+- On the CTranslate2 side, the models pinned by the app ran on the same versions as in the app (ctranslate2 4.8.4, transformers 5.22.1). The scores of the CTranslate2 side were exactly the same as in the previous comparison for every model.
+- The sentences compared are the first ones of each of the 8 directions of WMT20: 100 sentences in each direction for 418M and 600M, and 50 for the others.
+- The directions were divided into several parts, run in parallel and joined afterwards (recorded in the `runs` field).
+- The ONNX versions compared are those before the vocabulary matrix was stored once. The models after that give the same output IDs for all of the same sentences ("Reducing the download size" below), so these results apply to the current models as they are.
+
+### int8 against int8
+
+| Model | Sentences | Difference in BLEU (average) | Difference in chrF (average) | Identical translations | Mismatched input IDs | Failures (CT2 / ONNX) |
+|---|---|---|---|---|---|---|
+| M2M100 418M | 800 | +0.14 | +0.06 | 326 | 0 | 0 / 0 |
+| M2M100 1.2B | 400 | +0.35 | +0.23 | 154 | 0 | 0 / 0 |
+| NLLB 600M | 800 | -0.06 | -0.11 | 244 | 0 | 1 / 1 |
+| NLLB 1.3B | 400 | -0.07 | -0.22 | 171 | 0 | 0 / 1 |
+| NLLB 3.3B | 400 | -0.58 | -0.18 | 149 | 0 | 0 / 0 |
+
+A difference is the ONNX value minus the CT2 value, and both were measured against the reference translation. Mismatches in decoding (a difference between the string that the app's tokenizer makes from the ONNX output IDs and the ONNX translation) were 0 for every model.
+
+- Every **failure** is a sentence for which no end token appeared within 256 tokens, the same condition that the app treats as a failure with CTranslate2. Which sentences fall into repetition changes with the method of quantization. The comparison counts a failure as an empty translation, so one sentence can lower BLEU by several points. zh→en of NLLB 1.3B (-3.32) is an example.
+- For **NLLB 3.3B**, all four directions into English were negative (BLEU -1.12 to -1.90). The previous run, exported with optimum, showed the same tendency. With 50 sentences in each direction the variation is large, but it has not been confirmed that there is no regression.
+  - Added on 2026-11-20: for English→Japanese and Japanese→English, no difference was visible with all sentences of WMT20 ("Checking English and Japanese (2026-11-20)"). German→English, Russian→English and Chinese→English have not been checked.
+
+### float32 against float32 (checking the search)
+
+ONNX and CTranslate2 (the original model converted in float32) were compared with M2M100 418M without quantization. **The translations of 399 of 400 sentences were identical.** In the remaining one (de→en), two candidates close to a tie changed places because of a difference in float32 rounding. So the difference seen with int8 comes from the method of quantization (CTranslate2's int8 and ONNX Runtime's dynamic int8) and not from the search.
+
+### Speed (for reference)
+
+| Model | Direction (30 sentences) | CT2 | ONNX |
+|---|---|---|---|
+| M2M100 418M | en→ja | 27.5 s | 40.5 s |
+| M2M100 418M | ja→en | 10.0 s | 12.1 s |
+| NLLB 600M | en→ja | 18.3 s | 20.4 s |
+| NLLB 600M | ja→en | 10.5 s | 11.0 s |
+
+- Conditions: the CPU of the same PC with 4 threads. The load average was 1 to 4 because of work in other sessions.
+- The time of ONNX includes starting the command and loading the model.
+- On the CPU, ONNX was 1.05 to 1.5 times slower. It was not measured on a GPU (DirectML).
+
+### Size of the models
+
+| Model | CT2 version | ONNX version (before storing once) | ONNX version (current form) |
+|---|---|---|---|
+| M2M100 418M | 500 MB | 768 MB | 506 MB |
+| M2M100 1.2B | 1,259 MB | 1,527 MB | 1,265 MB |
+| NLLB 600M | 647 MB | 1,168 MB | 643 MB |
+| NLLB 1.3B | 1,401 MB | 1,927 MB | 1,402 MB |
+| NLLB 3.3B | 3,379 MB | 4,429 MB | 3,380 MB |
+
+The earlier ONNX version was larger because it had three matrices of the size of the vocabulary (the encoder's embedding, the decoder's embedding and the output layer).
+
+- When the output layer shares the embedding before quantization, quantization does not turn it into an integer matrix product, and the vocabulary matrix is turned back into float at every step, which makes it about three times slower. `graphs.py` therefore gives the output layer its own weight, and `check_quantized` stops on a graph where this is not so.
+- After quantization the three are the same byte for byte, so they are stored once in `vocabulary.data` (the section "Making a model"). This brought the size close to that of the CT2 version.
+
+## Reducing the download size (2026-11-15)
+
+Three ways to reduce the download size of the ONNX models were compared. The measure for accepting one was that the translations before and after it are equivalent, checked with the same sentences as in the comparison above (100 sentences in each direction for 418M and 600M, and 50 for the others).
+
+| Method | Kind | M2M100 418M | NLLB 600M | Translations | Result |
+|---|---|---|---|---|---|
+| Store the vocabulary matrix once | Lossless | 768 → 506 MB (-34%) | 1,168 → 643 MB (-45%) | Output IDs match for all sentences of the 5 models (2,800 sentences) | **Adopted** |
+| Compress the distributed files with zstd -19 | Lossless (transfer only) | 506 → 416 MB (-18%) | 643 → 480 MB (-25%) | No change | Not implemented |
+| Make the weights of the layers 4-bit | Lossy | 506 → 374 MB (-26%) | 643 → 511 MB (-21%) | Matches: 156/800 sentences for 418M, 97/800 for 600M | Rejected |
+
+- **Storing the vocabulary matrix once**: the results are in `results/vocabulary-shared/` (the output of `regression.py`). 1.2B went from 1,527 to 1,265 MB, 1.3B from 1,927 to 1,402 MB and 3.3B from 4,429 to 3,380 MB. 3.3B no longer needs its files of external data either.
+  - The speed does not change (the last table of this section). The output layer is the transposed embedding, which ONNX Runtime makes a constant when it loads the graph, so the matrix product is calculated in integers as before. The peak memory (VmHWM while `astarot-translate` translates one sentence) went down from 1.38 GB to 1.12 GB for 418M.
+- **zstd -19**: the model itself does not change. The downloading side, however, would need to decompress and to pin the size and SHA-256 of the compressed files. It stays as an option for when the place of distribution and the download catalog are decided.
+- **Making the weights of the layers 4-bit**: this was a one-time trial made for 418M and 600M, and it is not in the tools.
+  - Settings: the matrix products of each layer of the encoder and decoder became ONNX Runtime's `MatMulNBits` (4-bit, blocks of 32, symmetric, accuracy level 4). The output layer and the embedding stayed int8, with the vocabulary matrix stored once.
+  - Translations: the output matched int8 for 156/800 sentences with 418M and 97/800 with 600M. The difference in BLEU against the reference translation averaged -0.39 for 418M (-1.16 to +0.33 by direction) and -1.10 for 600M (-2.63 to +0.10). With 600M, failures went from 1 sentence to 2.
+  - It does not meet the measure for acceptance (equivalent translations), so it is not adopted. Making the models smaller still would need a decision on whether to accept this difference in quality.
+
+### Speed before and after storing the vocabulary matrix once
+
+Measured with 30 sentences. The results are in `results/vocabulary-shared/speed/`.
+
+| Model | Direction | Before | After |
+|---|---|---|---|
+| M2M100 418M | en→ja | 42.5 s | 42.5 s |
+| M2M100 418M | ja→en | 12.0 s | 11.9 s |
+| NLLB 600M | en→ja | 19.9 s | 19.7 s |
+| NLLB 600M | ja→en | 10.9 s | 10.9 s |
+
+- The CPU of the same PC with 4 threads. The load average was 2.6 to 3.1 because of work in other sessions.
+- To remove the effect of the order, each was measured twice with the order of before and after swapped, and averaged. The time includes starting the command and loading the model.
+- All 30 sentences had the same output IDs.
+
+## Checking English and Japanese (2026-11-20)
+
+This is the record of comparing the three sizes of NLLB in English→Japanese and Japanese→English. It checked 3.3B into English (decision 77 in `docs/records/core-integration.md`), and 1.3B was measured with the same method. The results files are in `results/english-japanese/`. They contain only scores, counts and times, and no text.
+
+- What was compared: the ONNX version (int8) translated with `astarot-translate`, and the CTranslate2 version (int8) with the same steps as `compare.py`. Both used 4 threads of the CPU.
+- 600M of the ONNX version is the published one (`kein5/nllb-200-distilled-600M-onnx-int8`). 1.3B and 3.3B are the folders exported on 2026-11-15.
+- The folders of 2026-11-15 still have `Reshape` with `allowzero=1`. For 600M exported on the same day and the published 600M, the output IDs matched for all 200 sentences of English→Japanese and Japanese→English (`export-equivalence.json`). It was therefore judged that on the CPU they give the same translations as the current export.
+- The sentences are all of WMT20 (1,000 for English→Japanese, 993 for Japanese→English). BLEU splits Japanese by character and English with 13a. A failed translation counts as an empty one.
+- The interval of a difference is the 2.5th and 97.5th percentiles of 1,000 bootstrap runs that resample the sentences.
+- The environment is Linux x86_64, AMD Ryzen 9 9950X3D, ONNX Runtime 1.32.0 (PyPI), ctranslate2 4.9.0 and sacrebleu 2.6.0. The measurement of quality ran next to other work, so its time was not recorded.
+
+### Quality of the translations (ONNX version)
+
+| Direction | Measure | 600M | 1.3B | 3.3B |
+|---|---|---|---|---|
+| English→Japanese | BLEU | 29.18 | 31.11 | 32.34 |
+| English→Japanese | chrF | 25.67 | 27.27 | 28.19 |
+| Japanese→English | BLEU | 12.74 | 15.32 | 16.25 |
+| Japanese→English | chrF | 38.58 | 41.60 | 42.97 |
+
+| Difference in BLEU (95% interval) | English→Japanese | Japanese→English |
+|---|---|---|
+| 1.3B - 600M | +1.93 (+1.27 to +2.59) | +2.59 (+1.92 to +3.28) |
+| 3.3B - 1.3B | +1.23 (+0.65 to +1.83) | +0.93 (+0.30 to +1.59) |
+| 3.3B - 600M | +3.16 (+2.46 to +3.83) | +3.51 (+2.78 to +4.25) |
+
+Failed translations (no end token within 256 tokens) were 1 sentence in English→Japanese and 3 in Japanese→English for 600M, and 2 in Japanese→English for 3.3B. 1.3B had none.
+
+### Difference between the ONNX and CTranslate2 versions (decision 77)
+
+These are the BLEU of the ONNX version minus that of the CTranslate2 version. Every 95% interval includes 0. The -1.90 of 3.3B in Japanese→English that was seen with 50 sentences on 2026-11-15 did not appear again. German→English, Russian→English and Chinese→English have not been checked.
+
+| Model | English→Japanese | Japanese→English |
+|---|---|---|
+| 600M | +0.10 (-0.27 to +0.47) | +0.29 (-0.07 to +0.67) |
+| 1.3B | +0.15 (-0.21 to +0.48) | +0.07 (-0.30 to +0.45) |
+| 3.3B | -0.06 (-0.43 to +0.32) | -0.09 (-0.45 to +0.27) |
+
+### Speed and memory
+
+As in the app, one sentence was translated at a time. The models were loaded in the order 1.3B, 600M, 3.3B, 3.3B, 600M, 1.3B, and the values of both runs are given. The load average was 4 to 5, and the model files were in the page cache.
+
+| | 600M | 1.3B | 3.3B |
+|---|---|---|---|
+| Download size | 643 MB | 1,402 MB | 3,380 MB |
+| Loading (including the SHA-256 check) | 1.4 s | 2.3 to 2.6 s | 4.6 to 5.4 s |
+| Short sentence, English→Japanese (median) | 0.14 s | 0.26 to 0.27 s | 0.53 s |
+| Short sentence, Japanese→English (median) | 0.19 s | 0.31 s | 0.73 s |
+| First 30 sentences of WMT, English→Japanese (median, maximum) | 0.42 s, 1.8 s | 0.78 to 0.81 s, 3.1 to 3.2 s | 1.72 to 1.75 s, 7.3 s |
+| First 30 sentences of WMT, Japanese→English (median) | 0.34 s | 0.65 to 0.67 s | 1.43 s |
+| Per output token | 12 to 14 ms | 22 to 26 ms | 46 to 55 ms |
+| Peak memory (VmHWM, reached while loading) | 1.48 GiB | 2.65 GiB | 6.34 GiB |
+| Peak memory while translating (VmRSS read every 10 ms) | 1.12 GiB | 2.29 GiB | 5.52 GiB |
+
+- The short sentences are 30 sentences of WMT20 after the first 30 whose source has 6 to 16 tokens. That is close to the length of chat messages.
+- The memory values are from Linux. The app's guide (`native/ops/src/downloads/guidance.rs`) was measured with the working set of Windows, where 600M is 1.39 GiB (Windows 11, Intel Core i7-1255U). The two are not on the same basis.
+- These are values on this PC and do not guarantee the speed on another PC.
+
+## Exporting M2M100 1.2B again (2026-12-02)
+
+This is the record of exporting the int8 of M2M100 1.2B again with the current `export.py` to publish it, and of checking that it gives the same translations as the model used in the measurements (item 4 of what was decided in #565). The results files are in `results/m2m100-1.2B-republish/`. They contain only scores, counts and memory, and no text.
+
+The measurements of 2026-11-21 (#565) used the export of 2026-11-15, whose `Reshape` still had `allowzero=1`. That folder was no longer on this PC, so the output IDs were not compared directly.
+
+- **Export**: the original model, `facebook/m2m100_1.2B`@`7b361841`, which `export.py` pins, was downloaded again. The largest difference from the calculation of transformers was 8.1×10⁻⁶ (`verified_max_difference`). Every `Reshape` has `allowzero=0`.
+- **Differences from the export of 2026-11-15**: the SHA-256 of `vocabulary.data`, `tokenizer.json` and `vocab.json` matched the record in `results/vocabulary-shared/m2m100_1.2B.json`. The bytes of the graph files of the encoder and decoder changed because of `allowzero` and other differences.
+- **Agreement with the model used in the measurements**: all of WMT20 was translated with the current `astarot-translate` and compared with the results of 2026-11-21. English→Japanese (1,000 sentences) had BLEU 35.17 and chrF 30.01, and Japanese→English (993 sentences) had BLEU 14.19 and chrF 41.00. Both were the same to the second decimal place. For one sentence of Japanese→English, no end token appeared within 256 tokens.
+- **Difference from the 50-sentence record of 2026-11-15**: for the first 50 sentences of English→Japanese, the record of 2026-11-15 has BLEU 33.70, and the current export with the current `astarot-translate` had 33.88. The part that runs the model (`native/translate-onnx`) changed between 2026-11-15 and 2026-11-21, and this is thought to be the reason. It has not been checked with the old one.
+- **Comparison with CTranslate2** (`compare.py`, 100 sentences in each of 8 directions, 800 in all): the BLEU of ONNX minus that of CTranslate2 averaged +0.30 (-0.03 to +0.80 by direction), and the difference in chrF averaged +0.23. 312 sentences had identical translations. There were 0 mismatches of input IDs and of decoding, and neither side had a sentence that did not end within 256 tokens.
+- **Memory**: the folder to publish was loaded with `astarot-translate`, and the first 30 sentences each of English→Japanese and Japanese→English plus 61 short sentences were translated one at a time. The VmHWM of the two runs was 2,401,570,816 and 2,398,961,664 bytes (about 2.24 GiB), reached while loading. That is a little less than the record of 2026-11-21 (2.30 GiB). The app's guide (`guidance.rs`) has the larger one. The short sentences were chosen by the number of characters (20 to 70 for English, 8 to 25 for Japanese) and not by the number of tokens as for 1.3B.
+- The environment is Linux x86_64, AMD Ryzen 9 9950X3D, 4 threads of the CPU, ONNX Runtime 1.32.0 (PyPI), ctranslate2 4.9.0 and sacrebleu 2.6.0. It ran next to other work, so the times were not recorded.
+
+---
+
+# ONNX 版ローカル翻訳モデルの作成と比較（日本語版）
 
 `native/translate-onnx` が読み込むモデルを作り、旧バックエンドの CTranslate2 と訳文を比べるための道具です。アプリの実行時には使いません。
 
