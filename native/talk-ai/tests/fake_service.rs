@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use astarot_net_transport::{Cancel, Socket};
 use astarot_talk_ai::{Closed, Event, Failure, Key, Network, OpenError, Options, Service, SessionSettings, Status, Talk, Turns, Update};
 
 enum Script {
@@ -59,11 +60,14 @@ impl FakeService {
                     None => Ok(response),
                 }
             };
-            let mut socket = match tungstenite::accept_hdr(stream, check) {
+            let mut socket = match tungstenite::accept_hdr(Socket::new(stream, Cancel::new()), check) {
                 Ok(socket) => socket,
                 Err(error) => return format!("the handshake failed: {error}"),
             };
-            socket.get_mut().set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+            // The wait for the app's next event is the shared transport's, which polls. On Windows
+            // a read given up by a short receive timeout can fail with an error of its own when
+            // data comes as the time runs out, and this thread would end there.
+            socket.get_mut().set_read_wait(Some(Duration::from_millis(10)));
             let _ = socket.send(Message::text(json!({ "type": "session.created", "session": { "id": "sess_1", "type": "realtime" } }).to_string()));
             loop {
                 while let Ok(step) = scripted.try_recv() {
