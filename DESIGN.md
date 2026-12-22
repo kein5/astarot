@@ -274,7 +274,7 @@ Keep GPU measurements and limits on Resources. When the live caption preview can
 
 ### Log
 
-One list shows what went in and out in order of time, with the newest at the end. Each kind has an icon: mic input, typed messages, Listening, Chat reading and notifications. The same icons above the list choose the kinds it shows.
+One list shows what went in and out in order of time, with the newest at the end. Each kind has an icon: mic input, typed messages, Listening, Chat reading, Talk AI's answers and notifications. The same icons above the list choose the kinds it shows. Talk AI's is there only while the feature is on or the list has an answer.
 
 A row stays one line high. A result that arrives later fills the space kept for it and moves nothing. A result has a color and a sign only when it needs attention. Pressing a row opens the full text, the reason and the times below it.
 
@@ -759,7 +759,7 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 ### ログ
 
-入力と出力の記録を1つの一覧に時刻順で並べ、いちばん新しいものを末尾に置きます。マイク、手入力、聞き取り、チャット読み取り、通知にはそれぞれアイコンがあります。一覧の上に同じアイコンのボタンを並べ、出す種類を選べるようにします。
+入力と出力の記録を1つの一覧に時刻順で並べ、いちばん新しいものを末尾に置きます。マイク、手入力、聞き取り、チャット読み取り、おしゃべりAIの応答、通知にはそれぞれアイコンがあります。一覧の上に同じアイコンのボタンを並べ、出す種類を選べるようにします。おしゃべりAIのボタンは、機能がオンのときか、一覧に応答があるときだけ出します。
 
 行の高さは1行分のまま変えません。結果はあとから届いても、空けておいた場所に入るので何も動きません。結果に色と印を付けるのは、利用者に見てほしいときだけです。行を押すと、全文、理由、時間がその下に開きます。
 

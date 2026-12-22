@@ -302,6 +302,43 @@ impl Ui {
     }
 }
 
+/// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.
+pub fn files_holding(dir: &Path, texts: &[&str]) -> Vec<PathBuf> {
+    let escaped = |text: &str| -> String {
+        text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{:04x}", u32::from(c)) }).collect()
+    };
+    let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
+    // unread, and then the test cannot say the conversation is not there.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(error) => panic!("cannot read {}: {error}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if gone(&error) => continue,
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            if forms.iter().any(|form| text.contains(form.as_str())) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 pub fn error_code(answer: &Value) -> &str {
     answer["result"]["error_code"].as_str().unwrap_or_default()
 }

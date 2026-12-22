@@ -196,6 +196,12 @@ impl Review {
         }
     }
 
+    /// Whether what the answer of `turn` says next goes to the draft the user asked for. Only the
+    /// review shows a draft.
+    pub(super) fn drafts(&self, turn: u64) -> bool {
+        self.request.as_ref().is_some_and(|r| r.spoke && r.answer.is_none_or(|answer| answer == turn))
+    }
+
     pub(super) fn observe(&mut self, event: Observation<'_>) {
         match event {
             Observation::Usage(turn, usage) => {
@@ -538,7 +544,10 @@ mod tests {
                     text: String::new(),
                 });
             }
+            assert_eq!(r.drafts(3), case != "unrequested", "{case}");
             r.observe(Observation::Audio(3));
+            assert_eq!(r.drafts(3), case != "unrequested", "{case}");
+            assert!(!r.drafts(4), "{case}: another answer is no draft");
             if !matches!(case, "missing" | "late-only") {
                 r.observe(Observation::Text(3, "draft"));
             }

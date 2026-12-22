@@ -16,7 +16,7 @@ use common::fake_capture::{FakeCapture, Sound, quiet, speech};
 use common::fake_tts::FakeTts;
 use common::fake_voice::{FakeVoice, source};
 use common::net::eventually;
-use common::{Setup, Ui, error_code, rvc_files};
+use common::{Setup, Ui, error_code, files_holding, rvc_files};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -322,6 +322,8 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     ui.ok("/set/data/talk_ai_proxy_clear_transcript", None);
     assert_eq!(transcript()["entries"], json!([]));
 
+    // The answers of a conversation, which the log page shows: none of a proxy's are among them.
+    assert!(ui.on(0, "/run/talk_ai_answer").is_empty(), "the proxy's words came as a conversation's");
     // Nothing that was heard or said reaches the log.
     ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
@@ -336,43 +338,6 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     ui.stop();
     let kept = files_holding(folder.path(), &["みおは今、席を外しています", "みお、いる"]);
     assert!(kept.is_empty(), "the conversation reached {kept:?}");
-}
-
-/// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.
-fn files_holding(dir: &std::path::Path, texts: &[&str]) -> Vec<std::path::PathBuf> {
-    let escaped = |text: &str| -> String {
-        text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{:04x}", u32::from(c)) }).collect()
-    };
-    let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
-    let mut found = Vec::new();
-    let mut folders = vec![dir.to_path_buf()];
-    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
-    // unread, and then the test cannot say the conversation is not there.
-    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
-    while let Some(folder) = folders.pop() {
-        let entries = match std::fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(error) if gone(&error) => continue,
-            Err(error) => panic!("cannot read {}: {error}", folder.display()),
-        };
-        for entry in entries {
-            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
-            if path.is_dir() {
-                folders.push(path);
-                continue;
-            }
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(error) if gone(&error) => continue,
-                Err(error) => panic!("cannot read {}: {error}", path.display()),
-            };
-            let text = String::from_utf8_lossy(&bytes).to_lowercase();
-            if forms.iter().any(|form| text.contains(form.as_str())) {
-                found.push(path);
-            }
-        }
-    }
-    found
 }
 
 /// #1746: a saved phrase of audio only, pressed while the proxy answers, is the user stepping in.

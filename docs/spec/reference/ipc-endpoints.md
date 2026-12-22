@@ -669,7 +669,7 @@ The core takes these from the VR panel (`dispatch::vr_panel_endpoints`, `relay` 
 | `/run/vr_panel_tooltip`<br>`/set/data/overlay_vr_panel_anchor`<br>`/set/data/overlay_vr_panel_opacity`<br>`/set/data/overlay_vr_panel_font_size`<br>`/set/enable/overlay_vr_panel_locked`<br>`/set/disable/overlay_vr_panel_locked`<br>`/set/data/overlay_vr_launcher_hand`<br>`/set/enable/overlay_vr_launcher_auto_hide`<br>`/set/disable/overlay_vr_launcher_auto_hide`<br>`/set/enable/overlay_vr_tooltip`<br>`/set/disable/overlay_vr_tooltip` | The windows, the launcher and the tooltip of the VR panel | judged from the code |
 | `/set/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_type` | The translation device. The settings of the CPUI app write it through the core's `Config` | judged from the code |
 
-## Notifications (core to UI, 95)
+## Notifications (core to UI, 96)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -765,6 +765,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |
 | `enable_osc_query` | `/run/enable_osc_query` |
@@ -1440,7 +1441,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/run/vr_panel_tooltip`<br>`/set/data/overlay_vr_panel_anchor`<br>`/set/data/overlay_vr_panel_opacity`<br>`/set/data/overlay_vr_panel_font_size`<br>`/set/enable/overlay_vr_panel_locked`<br>`/set/disable/overlay_vr_panel_locked`<br>`/set/data/overlay_vr_launcher_hand`<br>`/set/enable/overlay_vr_launcher_auto_hide`<br>`/set/disable/overlay_vr_launcher_auto_hide`<br>`/set/enable/overlay_vr_tooltip`<br>`/set/disable/overlay_vr_tooltip` | VRパネルのウィンドウ、ランチャー、ツールチップ | コードからの判断 |
 | `/set/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_type` | 翻訳の計算装置。CPUIの設定画面は中核の`Config`で書く | コードからの判断 |
 
-## 通知（中核からUIへ、95件）
+## 通知（中核からUIへ、96件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1536,6 +1537,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |
 | `enable_osc_query` | `/run/enable_osc_query` |

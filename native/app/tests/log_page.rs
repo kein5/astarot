@@ -9,6 +9,7 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Core;
 use astarot_core::errors::{ErrorReply, UiErrorCode};
+use astarot_i18n::keys::config_page::side_menu_labels;
 use astarot_i18n::keys::{io_flow, node_graph as ng};
 use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
@@ -28,6 +29,10 @@ struct Run {
 
 impl Run {
     fn start(scale: u32) -> Self {
+        Self::with_talk_ai(scale, false)
+    }
+
+    fn with_talk_ai(scale: u32, on: bool) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing leaves the process, and no window opens over the page.
         let settings = json!({
@@ -36,6 +41,7 @@ impl Run {
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
             "UI_SCALING": scale,
+            "EXPERIMENTAL_FEATURES": { "talk_ai_conversation": on },
         });
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = CoreOptions::new(Environment {
@@ -104,6 +110,10 @@ fn traced(core: &Core, id: &str, text: &str, stages: Value, outputs: Value) {
     core.run(200, "/run/io_trace", json!({
         "id": id, "input": "chat", "text": text, "translations": [], "origin": "send", "stages": stages, "outputs": outputs,
     }));
+}
+
+fn answered(core: &Core, id: u64, text: &str, cut: bool) {
+    core.run(200, "/run/talk_ai_answer", json!({ "session_id": 1, "id": id, "text": text, "cut": cut }));
 }
 
 /// One realtime line of the microphone or of Listening, from its final text to its outcome.
@@ -244,6 +254,60 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     assert!(stage.says("記録はまだありません（チャット読み取り）"));
     press(&mut stage, &words::ALL.to_string());
     assert_eq!(rows(&stage).len(), 4);
+}
+
+/// Whether something to press has the name.
+fn offers(stage: &Stage<SettingsApp>, name: &str) -> bool {
+    stage.ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(name) && n.role() != Role::Label)
+}
+
+#[test]
+fn the_answers_of_talk_ai_are_listed_and_their_kind_is_offered_while_there_is_use_for_it() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let talk = side_menu_labels::TALK_AI.to_string();
+    let tells = |stage: &Stage<SettingsApp>| {
+        let note = words::KEPT_TALK_AI.to_string();
+        stage.ctx.accessibility().nodes.iter().any(|(_, n)| n.description().is_some_and(|text| text.contains(&note)))
+    };
+    {
+        let run = Run::start(100);
+        let mut stage = run.stage(1280.0, 720.0);
+        open(&mut stage);
+        assert!(!offers(&stage, &talk) && !tells(&stage), "Talk AI is off");
+        // Answers from before it was turned off stay, and so does the way to list them alone.
+        heard(run.core(), "Hello there");
+        answered(run.core(), 1, "雨は夕方にはやみそうです。", false);
+        stage.frames(3);
+        assert_eq!(rows(&stage), ["聞き取り  Hello there  ", "おしゃべりAI  雨は夕方にはやみそうです。  "]);
+        press(&mut stage, &talk);
+        assert_eq!(rows(&stage), ["おしゃべりAI  雨は夕方にはやみそうです。  "]);
+        // The answer is stopped while it plays.
+        answered(run.core(), 1, "雨は夕方にはやみそうです。", true);
+        stage.frames(3);
+        assert_eq!(rows(&stage), ["おしゃべりAI  雨は夕方にはやみそうです。    途中まで"]);
+        // As many other entries as the log keeps take its place, and the list is not left empty.
+        for i in 0..astarot_ui::io_log::KEEP {
+            heard(run.core(), &i.to_string());
+            if i % 100 == 99 {
+                stage.app.sync_voice();
+            }
+        }
+        stage.frames(3);
+        assert!(!offers(&stage, &talk));
+        assert!(stage.says("500件") && !rows(&stage).is_empty());
+    }
+    let run = Run::with_talk_ai(100, true);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    assert!(offers(&stage, &talk) && tells(&stage), "it is offered before the first answer");
+    evening(run.core());
+    answered(run.core(), 1, "このワールドは、塔の上から街全体を見渡せるのが特徴です。夜は花火が上がることもあります。", false);
+    answered(run.core(), 2, "ほかにおすすめするなら、", true);
+    stage.frames(3);
+    let cut = row(&stage, "ほかにおすすめ");
+    stage.click(Role::Button, &cut);
+    assert!(stage.says(&words::CUT_SHORT.to_string()));
+    shot(&stage, "log-talk-ai.png");
 }
 
 #[test]
@@ -569,19 +633,21 @@ fn the_list_follows_new_entries_until_the_reader_goes_back_or_opens_one() {
 
 #[test]
 fn every_part_of_the_page_stays_inside_it_at_each_size_and_language() {
-    for (name, lang, width, height, scale) in [
-        ("1280-200", "ja", 1280., 720., 200),
-        ("1280-en", "en", 1280., 720., 100),
-        ("1280-en-200", "en", 1280., 720., 200),
-        ("800", "ja", 800., 600., 100),
-        ("640", "ja", 640., 720., 100),
-        ("640-200", "ja", 640., 720., 200),
-        ("400", "ja", 400., 400., 100),
-        ("400-200", "ja", 400., 400., 200),
-        ("1920", "ja", 1920., 1080., 100),
+    for (name, lang, width, height, scale, talk_ai) in [
+        ("1280-200", "ja", 1280., 720., 200, false),
+        ("1280-en", "en", 1280., 720., 100, false),
+        ("1280-en-200", "en", 1280., 720., 200, true),
+        ("800", "ja", 800., 600., 100, false),
+        ("800-talk", "ja", 800., 600., 100, true),
+        ("640", "ja", 640., 720., 100, true),
+        ("640-200", "ja", 640., 720., 200, true),
+        ("400", "ja", 400., 400., 100, false),
+        ("400-talk", "ja", 400., 400., 100, true),
+        ("400-200", "ja", 400., 400., 200, true),
+        ("1920", "ja", 1920., 1080., 100, false),
     ] {
         let _lang = astarot_i18n::testing::use_language(lang);
-        let run = Run::start(scale);
+        let run = Run::with_talk_ai(scale, talk_ai);
         let mut stage = run.stage(width, height);
         open(&mut stage);
         shot(&stage, &format!("log-{name}-empty.png"));
@@ -596,6 +662,7 @@ fn every_part_of_the_page_stays_inside_it_at_each_size_and_language() {
             .and_then(|(_, n)| n.bounds()).expect("the title");
         let tools: Vec<_> = [words::ALL, io_flow::FILE_MIC, io_flow::FILE_CHAT, io_flow::FILE_SPEAKER, io_flow::FILE_OCR, ng::NOTIFICATIONS, words::LATEST]
             .iter()
+            .chain(talk_ai.then_some(&side_menu_labels::TALK_AI))
             .map(|key| {
                 let name = key.to_string();
                 page.nodes.iter().find(|(_, n)| n.label() == Some(&name) && n.role() != Role::Label && n.bounds().is_some_and(|b| b.x0 >= title.x0 - 9.))

@@ -1,5 +1,6 @@
 //! The log of what went in and out: what the microphone, the message box, Listening and Chat
-//! reading took, where the app sent it, and the notifications, in one order of time.
+//! reading took, where the app sent it, what Talk AI answered, and the notifications, in one order
+//! of time.
 //!
 //! It is put together from the lines the core sends by itself, read once a frame whether the log
 //! page is open or not:
@@ -14,8 +15,12 @@
 //! - `/run/word_filter` says which line the word filter took. Of a recorder's line and one read in
 //!   the chat it is all there is.
 //!
-//! An outcome is not changed once it is known. The conversation of Talk AI is no part of the log:
-//! it is private to its own window.
+//! - `/run/talk_ai_answer` has one answer of a conversation with Talk AI, once the service has
+//!   finished it, and again if it is stopped while it plays. What the user says to Talk AI is not
+//!   written down anywhere, so it is no entry.
+//!
+//! An outcome is not changed once it is known, except that of an answer stopped while it plays. The
+//! proxy conversation is no part of the log: it is private to its own page.
 //!
 //! The log is kept in memory only, [`KEEP`] entries of it, and is gone when the app ends.
 
@@ -23,6 +28,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use astarot_core::local_time::{self, LocalTime};
+use astarot_i18n::keys::config_page::side_menu_labels;
 use astarot_i18n::keys::io_flow as flow;
 use astarot_i18n::keys::main_page::message_log as said;
 use astarot_i18n::keys::node_graph::{self as ng, log as text};
@@ -50,11 +56,13 @@ pub enum Kind {
     Typed,
     Heard,
     Read,
+    /// What Talk AI answered.
+    Talk,
     Notice,
 }
 
 impl Kind {
-    pub const ALL: [Self; 5] = [Self::Mic, Self::Typed, Self::Heard, Self::Read, Self::Notice];
+    pub const ALL: [Self; 6] = [Self::Mic, Self::Typed, Self::Heard, Self::Read, Self::Talk, Self::Notice];
 
     pub fn name(self) -> Key {
         match self {
@@ -62,6 +70,7 @@ impl Kind {
             Self::Typed => flow::FILE_CHAT,
             Self::Heard => flow::FILE_SPEAKER,
             Self::Read => flow::FILE_OCR,
+            Self::Talk => side_menu_labels::TALK_AI,
             Self::Notice => ng::NOTIFICATIONS,
         }
     }
@@ -72,6 +81,7 @@ impl Kind {
             Self::Typed => IconName::Keyboard,
             Self::Heard => IconName::Headphones,
             Self::Read => IconName::Eye,
+            Self::Talk => IconName::Sparkle,
             Self::Notice => IconName::Bell,
         }
     }
@@ -120,6 +130,8 @@ pub enum Outcome {
     /// The same, with sending to VRChat off.
     ChatboxOff,
     Withheld(Reason),
+    /// An answer of Talk AI that stopped before its end.
+    CutShort,
     Failed,
 }
 
@@ -188,7 +200,7 @@ impl Entry {
             Outcome::Done | Outcome::ChatboxOff => {
                 self.speech() == Some("queued") && matches!(self.chatbox(), None | Some("off"))
             }
-            Outcome::Withheld(_) | Outcome::Failed => false,
+            Outcome::Withheld(_) | Outcome::CutShort | Outcome::Failed => false,
         }
     }
 
@@ -218,6 +230,7 @@ impl Entry {
         Some(match self.outcome {
             Outcome::Working => Mark::new(Plain, said::PROCESSING),
             Outcome::Failed => Mark::new(Failed, text::mark::FAILED),
+            Outcome::CutShort => Mark::new(Plain, text::mark::CUT_SHORT),
             Outcome::Withheld(Reason::Held) => Mark::new(Plain, text::mark::HELD),
             Outcome::Withheld(Reason::CaptionsOnly) => Mark::new(Plain, text::mark::CAPTIONS_ONLY),
             Outcome::Withheld(Reason::Filtered) => Mark::new(Plain, text::mark::FILTERED),
@@ -265,6 +278,7 @@ impl Entry {
             },
             Outcome::Working | Outcome::Done | Outcome::ChatboxOff => return None,
             Outcome::Failed => said::PROCESSING_FAILED,
+            Outcome::CutShort => text::CUT_SHORT,
             Outcome::Withheld(Reason::Filtered) => if own { said::NOT_SENT_FILTERED } else { text::FILTERED },
             Outcome::Withheld(_) if !own => said::PROCESSING_STOPPED,
             Outcome::Withheld(reason) => match reason {
@@ -376,6 +390,7 @@ impl IoLog {
             "/run/realtime_caption" => self.step(result, at),
             "/run/word_filter" => self.filtered(result, at),
             "/run/io_trace" => self.traced(result, at),
+            "/run/talk_ai_answer" => self.answered(result, at),
             _ => {}
         }
     }
@@ -488,6 +503,23 @@ impl IoLog {
             entry.outcome = outcome;
             entry.line = line.map(str::to_owned);
         }
+    }
+
+    /// An answer of Talk AI, or the end of one listed already: stopped while it played.
+    fn answered(&mut self, result: &Value, at: &LocalTime) {
+        let (Some(session), Some(id), Some(said)) = (result["session_id"].as_u64(), result["id"].as_u64(), result["text"].as_str()) else { return };
+        if said.trim().is_empty() {
+            return;
+        }
+        let outcome = if result["cut"] == true { Outcome::CutShort } else { Outcome::Done };
+        let line = format!("talk_ai:{session}:{id}");
+        if let Some(entry) = self.of_line(&line) {
+            entry.outcome = outcome;
+            return;
+        }
+        let entry = self.add(Kind::Talk, said, at.clone());
+        entry.outcome = outcome;
+        entry.line = Some(line);
     }
 
     /// Where a line of the user's own went. A recorder's line has no id, and is told by its text.
@@ -702,6 +734,30 @@ mod tests {
         heard(&mut log, &[trace("cpui-message-2", "chat", &long, json!({ "chatbox": { "state": "failed", "at_ms": null } }))]);
         assert_eq!(log.entries()[1].text, long);
         assert_eq!(mark(&log, 1), Some(("送信失敗".into(), Tone::Failed)));
+    }
+
+    #[test]
+    fn an_answer_of_talk_ai_is_an_entry_and_the_proxy_conversation_is_none() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut log = IoLog::default();
+        let answer = |session: u64, id: u64, text: &str, cut: bool| ("/run/talk_ai_answer", json!({ "session_id": session, "id": id, "text": text, "cut": cut }));
+        heard(&mut log, &[
+            answer(3, 1, "雨は夕方にはやみそうです。", false),
+            answer(3, 2, "明日は", true),
+            answer(3, 3, " ", false),
+            ("/run/talk_ai_proxy_transcript", json!({ "session_id": 4, "silent": 0, "entries": [{ "id": 1, "at_ms": 1, "role": "proxy", "speaker": null, "text": "席を外しています", "outcome": null }] })),
+        ]);
+        let texts: Vec<_> = log.entries().iter().map(|entry| (entry.kind, entry.text.as_str())).collect();
+        assert_eq!(texts, [(Kind::Talk, "雨は夕方にはやみそうです。"), (Kind::Talk, "明日は")]);
+        assert_eq!((mark(&log, 0), log.entries()[0].explanation(Instant::now())), (None, None));
+        assert_eq!(mark(&log, 1), Some(("途中まで".into(), Tone::Plain)));
+        // Stopped while it plays: the same entry. The next conversation counts from 1 again.
+        heard(&mut log, &[answer(3, 1, "雨は夕方にはやみそうです。", true), answer(5, 1, "こんばんは。", false)]);
+        assert_eq!(log.entries().len(), 3);
+        assert_eq!(mark(&log, 0), Some(("途中まで".into(), Tone::Plain)));
+        assert_eq!(log.entries()[0].explanation(Instant::now()).as_deref(), Some("途中で止まった応答です。再生されなかった部分も含むことがあります。"));
+        assert_eq!(mark(&log, 2), None);
+        assert!(!log.waits(Instant::now()));
     }
 
     #[test]

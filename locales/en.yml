@@ -5405,6 +5405,8 @@ node_graph:
     log:
         title: "Log"
         kept: "What you said and typed, what Listening and Chat reading picked up, and your notifications. Past {{count}} entries, the oldest are removed. This log is not saved to a file and is cleared when you quit the app."
+        # Added to `kept` while Talk AI is on.
+        kept_talk_ai: "Of Talk AI, only the answers are logged. What you say to it, drafts of VRChat replies and proxy conversations are not."
         all: "All"
         latest: "Go to the latest entry"
         latest_new: "Go to the latest entry ({{count}} new)"
@@ -5433,6 +5435,8 @@ node_graph:
         time_guide: "The dashed outline is a guide: the recent median, not a measurement of this message. The time in the row leaves it out."
         captions_only: "Shown in captions only, not sent"
         filtered: "Removed by the word filter"
+        # An answer of Talk AI that was interrupted, or that its service did not finish.
+        cut_short: "This answer stopped partway. The text may go on past what was played."
         send_failed: "Could not send to VRChat"
         speech_failed: "Could not read this aloud"
         sent_not_spoken: "Sent to VRChat, but could not be read aloud"
@@ -5449,6 +5453,7 @@ node_graph:
             failed: "Failed"
             held: "In message box"
             captions_only: "Captions only"
+            cut_short: "Cut short"
             filtered: "Filtered"
             cancelled: "Cancelled"
             unknown: "Unknown"

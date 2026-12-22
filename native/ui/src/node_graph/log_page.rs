@@ -37,6 +37,8 @@ const STRIP: f32 = 96.;
 #[derive(Debug, Default)]
 pub(super) struct LogPage {
     pub(super) log: IoLog,
+    /// Whether Talk AI is on. Off, its kind is offered only while the log has an answer of it.
+    pub(super) talk_ai: bool,
     /// The kinds listed. None chosen lists them all.
     kinds: Vec<Kind>,
     /// The entry whose details are open.
@@ -116,6 +118,7 @@ impl Columns {
             words::mark::SENDING_OFF,
             words::mark::NOT_SENT,
             words::mark::CAPTIONS_ONLY,
+            words::mark::CUT_SHORT,
             flow_text::state::QUEUED,
         ];
         let height = ui.theme().row_height;
@@ -169,8 +172,17 @@ impl LogPage {
         self.kinds.is_empty() || self.kinds.contains(&entry.kind)
     }
 
+    /// The kinds there is a button for.
+    fn offered(&self) -> impl Iterator<Item = Kind> + use<> {
+        let talk = self.talk_ai || self.log.entries().iter().any(|entry| entry.kind == Kind::Talk);
+        Kind::ALL.into_iter().filter(move |kind| talk || *kind != Kind::Talk)
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) {
         let inset = pane_inset(theme);
+        // A kind without a button could not be left again.
+        let offered: Vec<_> = self.offered().collect();
+        self.kinds.retain(|kind| offered.contains(kind));
         let now = Instant::now();
         if self.log.waits(now) {
             ui.request_repaint_after(LOOK_AGAIN);
@@ -194,13 +206,17 @@ impl LogPage {
     fn header(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) {
         let mut controls = ui.theme();
         controls.control_height_sm = controls.control_height_sm.min(48.);
-        let count_of_buttons = (Kind::ALL.len() + 2) as f32;
-        let gaps = (count_of_buttons - 1.) * TOOL_GAP + GAP;
-        let buttons = count_of_buttons * controls.control_height_sm + gaps;
+        let count_of_kinds = (self.offered().count() + 1) as f32;
+        let gaps = (count_of_kinds - 1.) * TOOL_GAP;
+        let buttons = (count_of_kinds + 1.) * controls.control_height_sm + gaps + GAP;
         let count = self.log.entries().iter().filter(|entry| self.lists(entry)).count();
         let count = tr!(words::COUNT, count = count).to_string();
+        let mut kept = tr!(words::KEPT, count = KEEP).to_string();
+        if self.talk_ai {
+            kept = format!("{kept}\n{}", words::KEPT_TALK_AI);
+        }
         let title = |ui: &mut Ui<'_>| {
-            section_header(ui, theme, &words::TITLE.to_string(), Some(&tr!(words::KEPT, count = KEEP).to_string()));
+            section_header(ui, theme, &words::TITLE.to_string(), Some(&kept));
         };
         let count = |ui: &mut Ui<'_>| {
             ui.text(&count).tabular_nums(true).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
@@ -208,37 +224,37 @@ impl LogPage {
         // The icons are as large as the rows' own, as far as a button has room.
         let icon = (16. * theme.ui_scaling_percent as f32 / 100.).max(16.);
         let width = ui.available_width();
-        if width >= buttons + 14. * theme.typography.body {
-            ui.row().w_fill().pl(INSET).gap(GAP).items_center().children(|ui| {
-                ui.row().w_fill().children(title);
-                count(ui);
-                controls.font_size_sm = icon.min((0.6 * controls.control_height_sm).round());
-                let tools = ui.with_theme(controls, |ui| self.tools(ui, theme, blocked));
-                tools.finish(ui);
-            });
-        } else {
-            ui.row().w_fill().px(INSET).gap(GAP).items_center().children(|ui| {
-                ui.row().w_fill().children(title);
-                count(ui);
-            });
+        let wide = width >= buttons + 14. * theme.typography.body;
+        if !wide {
             // Smaller buttons on one row leave more of a small window to the entries.
-            let side = ((width - gaps) / count_of_buttons).floor();
+            let side = ((width - gaps) / count_of_kinds).floor();
             controls.control_height_sm = controls.control_height_sm.min(side.max(32.));
-            controls.font_size_sm = icon.min((0.6 * controls.control_height_sm).round());
-            let tools = ui.with_theme(controls, |ui| self.tools(ui, theme, blocked));
-            tools.finish(ui);
         }
+        controls.font_size_sm = icon.min((0.6 * controls.control_height_sm).round());
+        // One hint is open at a time, in the text size of the other hints.
+        let mut tools = IconTools::default();
+        ui.row().w_fill().pl(INSET).gap(GAP).items_center().children(|ui| {
+            ui.row().w_fill().children(title);
+            count(ui);
+            ui.with_theme(controls, |ui| {
+                if wide {
+                    self.kind_tools(ui, theme, &mut tools, blocked);
+                }
+                self.latest_tool(ui, theme, &mut tools, blocked);
+            });
+        });
+        if !wide {
+            ui.with_theme(controls, |ui| self.kind_tools(ui, theme, &mut tools, blocked));
+        }
+        tools.finish(ui);
     }
 
-    /// The kinds to list, and the way back to the newest entry, which says when there are new ones
-    /// below. The caller opens their hint, in the text size of the other hints.
-    #[must_use]
-    fn tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) -> IconTools {
-        let mut tools = IconTools::default();
+    /// The kinds to list.
+    fn kind_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, tools: &mut IconTools, blocked: bool) {
         ui.flow().gap(TOOL_GAP).items_center().children(|ui| {
             let mut all = self.kinds.is_empty();
             let mut chosen = tools.toggle(ui, theme, IconName::List, &words::ALL.to_string(), &mut all).changed().then(Vec::new);
-            for kind in Kind::ALL {
+            for kind in self.offered() {
                 let mut on = self.kinds.contains(&kind);
                 if tools.toggle(ui, theme, kind.icon(), &kind.name().to_string(), &mut on).changed() {
                     let mut kinds = self.kinds.clone();
@@ -252,26 +268,30 @@ impl LogPage {
                 self.to_end = true;
                 ui.request_repaint();
             }
-            let there = self.at_end.then(|| words::AT_LATEST.to_string());
-            let new = if self.at_end { 0 } else { self.log.entries().iter().filter(|entry| entry.id > self.seen && self.lists(entry)).count() };
-            let name = if new > 0 { tr!(words::LATEST_NEW, count = new).to_string() } else { words::LATEST.to_string() };
-            let latest = ui.row().pl(GAP).children(|ui| tools.command(ui, IconName::ArrowDown, &name, there.as_deref()));
-            if new > 0 {
-                let button = latest.rect();
-                ui.overlay(cpui::Place::At(button.x + button.w - 10., button.y + 4.))
-                    .w(7.)
-                    .h(7.)
-                    .rounded(4.)
-                    .bg(theme.palette.primary_hover)
-                    .children(|_| {});
-            }
-            if latest.clicked() && !blocked && !self.at_end {
-                self.open = None;
-                self.to_end = true;
-                ui.request_repaint();
-            }
         });
-        tools
+    }
+
+    /// The way back to the newest entry, which says when there are new ones below. It is at the end
+    /// of the heading at every width.
+    fn latest_tool(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, tools: &mut IconTools, blocked: bool) {
+        let there = self.at_end.then(|| words::AT_LATEST.to_string());
+        let new = if self.at_end { 0 } else { self.log.entries().iter().filter(|entry| entry.id > self.seen && self.lists(entry)).count() };
+        let name = if new > 0 { tr!(words::LATEST_NEW, count = new).to_string() } else { words::LATEST.to_string() };
+        let latest = tools.command(ui, IconName::ArrowDown, &name, there.as_deref());
+        if new > 0 {
+            let button = latest.rect();
+            ui.overlay(cpui::Place::At(button.x + button.w - 10., button.y + 4.))
+                .w(7.)
+                .h(7.)
+                .rounded(4.)
+                .bg(theme.palette.primary_hover)
+                .children(|_| {});
+        }
+        if latest.clicked() && !blocked && !self.at_end {
+            self.open = None;
+            self.to_end = true;
+            ui.request_repaint();
+        }
     }
 
     fn empty(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {

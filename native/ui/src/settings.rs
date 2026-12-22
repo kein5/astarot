@@ -2553,7 +2553,8 @@ impl SettingsApp {
         }
         self.follow_avatar(link);
         let read = self.notices.seq();
-        self.node_graph.hear(link, read, self.notices.take_history().collect());
+        let talk_ai = self.config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled();
+        self.node_graph.hear(link, read, self.notices.take_history().collect(), talk_ai);
     }
 
     /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech

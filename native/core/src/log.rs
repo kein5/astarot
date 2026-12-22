@@ -6,7 +6,7 @@
 //!   written as `***MASKED***`, and so are such keys inside an aggregate answer.
 //! - Conversation text (chat, transcripts, translations, OCR) is never written: the fields that
 //!   carry it are replaced with `***CONVERSATION***`, and the high-rate or private notifications
-//!   (`/run/realtime_caption`, `/run/io_trace`, ...) are not logged at all.
+//!   (`/run/realtime_caption`, `/run/io_trace`, `/run/talk_ai_answer`, ...) are not logged at all.
 //! - Successful answers to the states the UI polls, and the volume meters, are not logged.
 //! - URLs lose their user info and their query values.
 //! - A file over 10 MB is emptied and written again from the start.
@@ -71,7 +71,8 @@ pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 17] = [
 ];
 
 /// Notifications that are never written to the log.
-pub const UNLOGGED_ENDPOINTS: [&str; 4] = ["/run/vr_panel_pointer", "/run/realtime_caption", "/run/word_filter", "/run/io_trace"];
+pub const UNLOGGED_ENDPOINTS: [&str; 5] =
+    ["/run/vr_panel_pointer", "/run/realtime_caption", "/run/word_filter", "/run/io_trace", "/run/talk_ai_answer"];
 
 /// States the UI asks for every 0.5 to 2 s (the flow panel's route map and GPU memory only
 /// while it is shown).
