@@ -1239,7 +1239,7 @@ mod tests {
     /// and keeps its fields; the inputs name the same fields.
     #[test]
     fn each_object_input_has_the_fields_of_its_settings_default() {
-        let defaults = crate::config::schema::defaults(&environment());
+        let defaults = crate::config::schema::defaults(&environment(), &[]);
         let fields = |key: &str| defaults[key].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(fields("OVERLAY_SMALL_LOG_SETTINGS"), LogWindow::FIELDS);
         assert_eq!(fields("OVERLAY_LARGE_LOG_SETTINGS"), LogWindow::FIELDS);
