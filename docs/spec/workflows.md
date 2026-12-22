@@ -107,13 +107,14 @@ In the one-column view, the width keys, C and the zoom keys do nothing. Escape c
 The details stand at the right of the graph, or at the bottom in a window narrower than 960 px. They hold the node's switch, the reason when it cannot run, and these sections:
 
 - "Overview": the destination of the output.
-- "Route & behavior": whether the route is on. A translation node also has whether it translates and the language preset (1 to 3).
+- "Main settings": the node's own settings, the same as on its opened card. A translation node has its language preset (1 to 3) here.
+- "Route & behavior": whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
 
 "Route & behavior" and "File outputs" appear only for the built-in input, recognition and translation nodes of the default workflow and its copies, not for nodes from a template or added nodes.
 
-Devices, engines, models and voices are set on the settings pages. The card shows the choice in use.
+Engines and models are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
 
 ### Language preset of the workflow
 
@@ -328,13 +329,14 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 詳細はグラフの右に出る。ウィンドウの幅が960px未満のときは下に出る。ノードのスイッチ、動かせない理由と、次の項目がある。
 
 - 「概要」：出力先。
-- 「経路と動作」：経路を使うか。翻訳のノードでは、翻訳するかと言語プリセット（1〜3）も選ぶ。
+- 「主な設定」：そのノードだけの設定。開いたカードにも同じ項目がある。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
+- 「経路と動作」：経路を使うか。翻訳のノードでは翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
 
 「経路と動作」と「ファイル出力」が出るのは、既定のワークフローとその複製にある組み込みの入力、認識、翻訳のノードだけである。テンプレートのノードと追加したノードには出ない。
 
-機器、エンジン、モデル、声は設定のページで決める。カードには今の選択を表示する。
+エンジンとモデルは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
 
 ### ワークフローの言語プリセット
 
