@@ -5202,6 +5202,7 @@ node_graph:
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "Quick settings"
+        all: "All settings"
         count: "{{count}}"
         show: "Show settings of {{name}}"
         hide: "Hide settings of {{name}}"

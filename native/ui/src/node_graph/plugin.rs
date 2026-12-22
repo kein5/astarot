@@ -68,6 +68,8 @@ impl Panel {
                     )
                 })
             };
+            // Its permission is kept on the device and not in the workflow.
+            m.confirmed = cause.is_none();
             if let Some(cause) = cause {
                 m.card_state = NodeCardState::SelfOff;
                 m.attention = Some(cause.clone());

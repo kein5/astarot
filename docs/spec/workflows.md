@@ -95,6 +95,7 @@ Duplicating a workflow also makes a draft. The copy keeps the nodes, wires and w
 | Press the name on a card | Renames the node in place |
 | Press the switch on a card | Turns the node on or off in the draft |
 | Press "Quick settings" at the foot of a card | Shows or hides the main settings of the node in the card. Only the kinds that have some carry it |
+| Press "All settings" under the quick settings | Opens the [details](#node-details) of the node |
 | Drag a card | Moves it |
 | Drag the right edge of a card | Changes its width |
 | Drag from a port to another port | Connects them. The wire snaps to a port that can take it |
@@ -188,7 +189,7 @@ Removing a node also removes its wires and does not join the nodes on its two si
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission.
+Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns one on, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin it asks every time, because turning the node off drops its permission. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
 The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC, apart from the workflow. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
@@ -367,6 +368,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | カードの名前を押す | その場で名前を変える |
 | カードのスイッチを押す | 下書きのノードをオンかオフにする |
 | カードの下端の「簡易設定」を押す | ノードの主な設定をカードの中に出す、しまう。設定のある種類にだけ付く |
+| 簡易設定の下の「すべての設定」を押す | ノードの[詳細](#ノードの詳細)を開く |
 | カードをドラッグする | 動かす |
 | カードの右端をドラッグする | 幅を変える |
 | ポートから別のポートへドラッグする | つなぐ。線は、つなげるポートに吸い付く |
@@ -460,7 +462,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。
+おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインは、オフにすると許可が消えるので、オンにするたびに聞く。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
 おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可はワークフローとは別にそのPCに保存する。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 

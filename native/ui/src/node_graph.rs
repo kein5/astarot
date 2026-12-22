@@ -3332,7 +3332,7 @@ pub(crate) mod tests {
         }
         view.canvas.taller = view.settings.heights(&catalog, &SegalTheme::dark_studio());
         // An opened card is taller by its rows, the others with settings by the bar that opens them.
-        let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_ADDS;
+        let bar = |node: &str| view.canvas.taller[node] == card_frame::DRAWER_BAR_HEIGHT;
         assert!(["in.mic", "rvc.self", "out.audio"].iter().all(|node| !bar(node)) && bar("tts.self"), "{:?}", view.canvas.taller);
         view.fit_view(&project, true);
         let cards = |canvas: &GraphCanvas| project.graph.nodes.iter().map(|node| {

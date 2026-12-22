@@ -50,6 +50,8 @@ pub struct NodeMeta {
     pub level: Option<f32>,
     pub card_state: NodeCardState,
     pub needs_confirm: bool,
+    /// Whether a node that asks before it is switched on has been confirmed.
+    pub confirmed: bool,
     pub lane: NodeLane,
     pub primary_port: PortKind,
     pub enabled: bool,
@@ -327,6 +329,7 @@ fn describe_node(
         level: None,
         card_state,
         needs_confirm,
+        confirmed: node.consent_confirmed(),
         lane,
         primary_port,
         enabled,

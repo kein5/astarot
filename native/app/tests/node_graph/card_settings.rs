@@ -51,9 +51,13 @@ impl Desk {
     }
 
     fn sized(width: f32, height: f32, scaling: u32) -> Self {
+        Self::with_motion(width, height, scaling, false)
+    }
+
+    fn with_motion(width: f32, height: f32, scaling: u32, moves: bool) -> Self {
         let run = TestRealtime::with_options(|options| options.services.audio = Arc::new(Devices));
         run.realtime.backend().core().config().set("UI_SCALING", json!(scaling)).unwrap();
-        let app = run.build_app();
+        let app = run.build_app_with_motion(!moves);
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
         let library = sidebar_host(&run).projects;
@@ -832,6 +836,59 @@ fn a_second_press_on_a_chevron_closes_the_card_again() {
     assert_eq!((graph.selected_node_id(), &graph.drawer), (None, &DetailDrawer::Closed));
     assert!(graph.canvas.inline_rename.is_none(), "the name of the card is not the one pressed");
     desk.done();
+}
+
+#[test]
+fn the_settings_slide_open_and_take_nothing_more_once_they_are_closing() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for moves in [true, false] {
+        let mut desk = Desk::with_motion(1280.0, 720.0, 100, moves);
+        desk.go_to(&show(MIC));
+        let auto = field(MIC, device_text::LABEL_AUTO_SELECT);
+        let closing = |desk: &Desk| desk.find(Role::Switch, &auto).map(|node| node.is_disabled());
+        // The press ends two frames before these are read, and the slide takes twelve.
+        desk.click_on(Role::Button, &show(MIC));
+        assert_eq!(closing(&desk), Some(false), "an opening card takes presses at once");
+        desk.frames(14);
+        let before = on(&desk, &auto);
+        let at = Desk::center(&desk.get(Role::Switch, &auto));
+        desk.click_on(Role::Button, &hide(MIC));
+        assert_eq!(closing(&desk), moves.then_some(true), "without motion the settings are gone at once");
+        desk.click(at);
+        desk.frames(14);
+        assert_eq!(closing(&desk), None);
+        desk.open_as_it_is(MIC);
+        assert_eq!(on(&desk, &auto), before, "a press on a closing setting changed it");
+        desk.done();
+    }
+}
+
+#[test]
+fn all_settings_under_a_card_opens_the_details_of_its_node() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for keyboard in [false, true] {
+        let mut desk = Desk::new();
+        desk.open(OUTPUT);
+        let all = field(OUTPUT, ng::settings::ALL);
+        assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
+        if keyboard {
+            for _ in 0..80 {
+                if focused_label(&desk.ctx) == all {
+                    break;
+                }
+                desk.key(Key::Tab);
+            }
+            assert_eq!(focused_label(&desk.ctx), all);
+            desk.key(Key::Enter);
+        } else {
+            desk.click_on(Role::Button, &all);
+        }
+        desk.frames(3);
+        let graph = desk.app.node_graph();
+        assert_eq!((graph.selected_node_id(), &graph.drawer), (Some("out.audio"), &DetailDrawer::Node("out.audio".into())));
+        assert!(desk.find(Role::Button, &hide(OUTPUT)).is_some(), "the card stays open");
+        desk.done();
+    }
 }
 
 #[test]

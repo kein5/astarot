@@ -29,7 +29,7 @@ use cpui::{Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
 use serde_json::Value;
 
-use super::card_frame::{CardField, CardSettingsLayout, DRAWER_BAR_ADDS, card_setting_row};
+use super::card_frame::{CardField, CardSettingsLayout, DRAWER_BAR_HEIGHT, card_setting_row, card_settings_foot};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -169,6 +169,8 @@ pub(super) struct RowsUse {
     pub leave: bool,
     /// The keyboard pressed the bar that opens and closes the settings.
     pub keyed: bool,
+    /// The way to all settings of the node was pressed.
+    pub all: bool,
 }
 
 /// The settings of the cards for one frame of the graph.
@@ -320,7 +322,7 @@ impl NodeSettings {
     pub(super) fn added_height(&self, meta: &NodeMeta, layout: CardSettingsLayout) -> f32 {
         let fields = self.fields(meta);
         let rows = if self.is_open(&meta.id) { layout.height(&fields) } else { 0.0 };
-        if fields.is_empty() { 0.0 } else { DRAWER_BAR_ADDS + rows }
+        if fields.is_empty() { 0.0 } else { DRAWER_BAR_HEIGHT + rows }
     }
 
     /// The fields on the card of a node, for the space they take.
@@ -646,7 +648,8 @@ impl NodeSettings {
         }
     }
 
-    /// Draws the rows of an opened card under its bar, in the card's own coordinates. `keyboard`
+    /// Draws the rows of an opened card under its bar, in the card's own coordinates, and the way to
+    /// all settings of the node. `keyboard`
     /// makes the fields stops of Tab.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_on_card(
@@ -677,6 +680,11 @@ impl NodeSettings {
             seen.focused |= response.focused();
             seen.leave |= leave;
         }
+        let words = ng::settings::ALL.to_string();
+        let foot = card_settings_foot(ui, layout, width, &words, &format!("{}: {words}", meta.title), keyboard);
+        seen.hovered |= foot.hovered();
+        seen.focused |= foot.focused();
+        seen.all = foot.clicked();
         // A press on a field makes its card the one that Tab goes through.
         seen.focused |= seen.hovered && ui.input().pressed;
         if seen.focused {

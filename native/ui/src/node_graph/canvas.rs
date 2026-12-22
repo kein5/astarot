@@ -21,8 +21,8 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    DRAWER_BAR_HEIGHT, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
-    card_drawer_bar, card_height, drawer_bar_top,
+    CARD_RADIUS, DRAWER_BAR_HEIGHT, DRAWER_SECONDS, DrawerWords, PORT_OVERHANG, PortDirection, PortVisualState, STATUS_TEXT_X, TITLE_W, TITLE_X, TITLE_Y,
+    card_drawer_bar, card_height,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
 use super::catalog::{
@@ -917,6 +917,10 @@ impl GraphCanvas {
                             if rows.leave {
                                 self.request_focus_node(meta.id.clone());
                             }
+                            if rows.all {
+                                self.multi_selected.clear();
+                                events.push(CanvasEvent::SelectNode { id: meta.id.clone(), focus_inspector: true });
+                            }
                             if toggled {
                                 self.roving_focus_id = Some(meta.id.clone());
                                 let opened = settings.state.toggle_open(&meta.id);
@@ -1752,7 +1756,7 @@ fn find_nearest_compatible_port_visible(
 /// Accessible label carrying number, name, destination, status line, confirm requirement, and selection.
 pub fn node_aria_label(meta: &NodeMeta, selected: bool) -> String {
     let sel = if selected { ng::STATUS_SELECTED } else { ng::STATUS_NOT_SELECTED };
-    let state_desc = if meta.needs_confirm {
+    let state_desc = if meta.needs_confirm && !meta.confirmed {
         format!("{} ({})", meta.status_line, ng::stage2::STATUS_CONFIRM_ARIA)
     } else {
         meta.status_line.clone()
@@ -1860,9 +1864,12 @@ fn render_node_widget(
     let count = settings.state.ids(meta).len();
     let has_settings = count > 0;
     let open = has_settings && settings.state.is_open(&meta.id);
-    let rows = if open { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
+    // The settings take a moment to open and to close. Where the cards stand, and what a fit shows,
+    // goes by their full height at once.
+    let grown = ui.animate_with("card-drawer", f32::from(open), cpui::Motion::new(DRAWER_SECONDS));
+    let rows = if grown > 0.0 { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
     let layout = CardSettingsLayout::new(theme);
-    let problem = settings.state.first_problem(&rows);
+    let problem = if open { settings.state.first_problem(&rows) } else { None };
     let show_detail = zoom >= LOD_DETAIL_THRESHOLD;
     let (mark, status_line) = match &problem {
         Some(problem) => (ItemMark::Attention, problem.as_str()),
@@ -1871,7 +1878,7 @@ fn render_node_widget(
     let toggle_on = meta.enabled;
     let turn = segal_cpui::mark_turn(ui, theme, mark);
     let feedback = CardFeedback::sample(ui, selected, toggle_on);
-    let needs_confirm = meta.needs_confirm;
+    let confirmed = meta.needs_confirm.then_some(meta.confirmed);
     let mut theme_copy = *theme;
     // Keep the status line readable as port labels appear at 55%.
     let size = theme.typography.description.max((10. / zoom).min(20.));
@@ -1882,10 +1889,9 @@ fn render_node_widget(
         theme_copy.typography.subheading = theme.typography.subheading.max((10. / zoom).min(34.));
     }
 
-    let fields = if open { settings.state.fields(meta) } else { Vec::new() };
-    let settings_h = layout.height(&fields);
-    let full_h = card_h + settings.state.added_height(meta, layout);
-    let bar_top = drawer_bar_top(in_specs.len(), out_specs.len());
+    let settings_full = layout.height(&settings.state.fields(meta));
+    let settings_h = settings_full * grown;
+    let full_h = if has_settings { card_h + DRAWER_BAR_HEIGHT + settings_h } else { card_h };
     let mut result = None;
     let mut used = RowsUse::default();
     let mut toggled = false;
@@ -1894,6 +1900,8 @@ fn render_node_widget(
         .left(node.xy[0] as f32 - PORT_OVERHANG)
         .top(node.xy[1] as f32)
         .children(|ui| {
+            let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
+            ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
             let mut canvas = ui
                 .canvas(width + 2. * PORT_OVERHANG, full_h)
                 .aria_role(Role::Button)
@@ -1938,7 +1946,7 @@ fn render_node_widget(
                     width,
                     title: label,
                     icon_color,
-                    needs_confirm_badge: needs_confirm,
+                    confirmed,
                     toggle_on,
                     // What has to be put right stays as clear as what runs.
                     inactive_dimmed: mark == ItemMark::Off,
@@ -1981,8 +1989,8 @@ fn render_node_widget(
                 let name = name.message().arg("name", meta.title.as_str()).to_string();
                 let (title, count) = (ng::settings::BAR.to_string(), tr!(ng::settings::COUNT, count = count).to_string());
                 let words = DrawerWords { name: &name, title: &title, count: &count };
-                ui.column().absolute().left(PORT_OVERHANG).top(bar_top).children(|ui| {
-                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, open, words, show_detail, roving_tab_stop);
+                ui.column().absolute().left(PORT_OVERHANG).top(card_h).children(|ui| {
+                    let (bar, pressed) = card_drawer_bar(ui, &theme_copy, width, grown, words, show_detail, roving_tab_stop);
                     toggled = pressed;
                     used.keyed = pressed && !bar.clicked();
                     used.hovered = bar.hovered();
@@ -1992,13 +2000,18 @@ fn render_node_widget(
                     }
                 });
             }
-            if open {
-                ui.column().absolute().left(PORT_OVERHANG + CardSettingsLayout::INSET).top(bar_top + DRAWER_BAR_HEIGHT).children(|ui| {
-                    ui.with_theme(layout.field_theme(ui.theme()), |ui| {
-                        let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop, actions);
-                        used.hovered |= seen.hovered;
-                        used.focused |= seen.focused;
-                        used.leave = seen.leave;
+            if grown > 0.0 {
+                let area = ui.stack().absolute().left(PORT_OVERHANG).top(card_h + DRAWER_BAR_HEIGHT).w(width).h(settings_h);
+                // Settings on their way out take nothing more.
+                area.overflow_hidden().disabled(!open).children(|ui| {
+                    ui.column().w(width).h(settings_full).pl(CardSettingsLayout::INSET).children(|ui| {
+                        ui.with_theme(layout.field_theme(ui.theme()), |ui| {
+                            let seen = settings.state.show_on_card(ui, theme, meta, layout, width, &rows, roving_tab_stop && open, actions);
+                            used.hovered |= seen.hovered;
+                            used.focused |= seen.focused;
+                            used.leave = seen.leave;
+                            used.all = seen.all;
+                        });
                     });
                 });
             }

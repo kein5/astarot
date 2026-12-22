@@ -5188,6 +5188,7 @@ node_graph:
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "簡易設定"
+        all: "すべての設定"
         count: "{{count}}項目"
         show: "「{{name}}」の設定を開く"
         hide: "「{{name}}」の設定を閉じる"
