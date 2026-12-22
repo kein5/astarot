@@ -28,6 +28,7 @@ To find what to read for a change, start from the table in [`AGENTS.md`](../AGEN
 | [`release-draft-template.md`](release-draft-template.md) | The checklist put into each release draft | Current |
 | [`typescript-migration.md`](typescript-migration.md) | The move of the former React UI to TypeScript | Record |
 | [`ocr_model_license.md`](ocr_model_license.md) | The upstream chat bubble detection model that was removed in 0.2.0 | Record |
+| `README.md` of a crate in `native/` or a tool in `tools/`, for example [`native/core`](../native/core/README.md) | What that crate or tool does, how to run it and its tests | Current. Sections with a date describe that date. Not every crate or tool has one |
 
 ## Documents in `internals/`
 
@@ -109,6 +110,7 @@ Add it to the table of its folder here. A document without a row or a link from 
 | [`release-draft-template.md`](release-draft-template.md) | リリースの下書きに入れる確認事項 | 現行 |
 | [`typescript-migration.md`](typescript-migration.md) | 以前のReactの画面をTypeScriptへ移した計画 | 記録 |
 | [`ocr_model_license.md`](ocr_model_license.md) | 0.2.0で外した、上流のチャット吹き出し検出モデル | 記録 |
+| `native/`のクレートと`tools/`の道具の`README.md`。例: [`native/core`](../native/core/README.md) | そのクレートや道具がすること、動かし方、試験 | 現行。日付のある節はその日の状態。README のないクレートや道具もある |
 
 ## `internals/` の文書
 

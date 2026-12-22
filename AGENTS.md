@@ -37,7 +37,7 @@ Reading only what is relevant is enough. You do not need to read everything ever
 
 ## English and Japanese
 
-For every document in this repository that people read, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md` and `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included). Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
+For every document in this repository that people read, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included) and the `README.md` files of the crates in `native/` and of the tools in `tools/` (decision of 2026-12-23). Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
 
 - The documents that only agents read are in English only and have no Japanese version (decisions of 2026-12-09). These are this file, the skills in `skills/` and the list of the tools agents use (`docs/agent-tools.md`). The one exception is the `jp-writing` skill: its title and its body are in Japanese, because a skill for writing Japanese reads more naturally in Japanese. Its description is in English, as every skill's is.
 - Make a change in the English version first. The Japanese version follows in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
