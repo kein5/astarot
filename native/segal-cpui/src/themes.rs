@@ -1,18 +1,18 @@
 //! The app's themes: a few presets and the user's own, each made of two colors.
 //!
-//! A port of `src-ui/logics/theme/themes.ts` and `palette.ts`, so a saved `THEME` setting gives
-//! the same colors here as in the shipping UI. The base color gives the grounds, the greys and
-//! the text their hue; the accent color gives the primary actions, the selection, the active
+//! A port of 0.8.x's `src-ui/logics/theme/themes.ts` and `palette.ts` (v0.8.0), so a saved `THEME`
+//! setting gives the same colors here as it gave there. The base color gives the grounds, the
+//! greys and the text their hue; the accent color gives the primary actions, the selection, the active
 //! state and the keyboard focus theirs. Every derived step keeps the lightness it has in the
 //! default theme (`DESIGN.md` "Colors"), so a theme changes hues, never what is light or dark: no
 //! theme is a light one. A step that misses a contrast `DESIGN.md` asks for is then made lighter
 //! or darker within its hue until it reaches it. Warning, failed and the destructive fills keep
 //! their colors in every theme: they carry a meaning, not the theme's look.
 //!
-//! The tokens keep the names of the CSS variables in
+//! The tokens keep the names of the CSS variables in 0.8.x's
 //! `src-ui/views/app/_index_css/variables.css`. `tests/data/theme_tokens.txt` holds what the
-//! TypeScript code derives (its `themes.test.ts` writes and checks the file), and the tests here
-//! compare against it.
+//! TypeScript code derived (its `themes.test.ts` wrote the file; both went with the browser UI),
+//! and the tests here compare against it.
 
 use cpui::Color;
 
@@ -386,7 +386,7 @@ impl SegalTheme {
     }
 }
 
-/// The colors of the Vitest sweep (`themes.test.ts`): greys, the corners of the sRGB cube and
+/// The colors of the sweep `themes.test.ts` of 0.8.x made: greys, the corners of the sRGB cube and
 /// eight hues at three lightnesses.
 #[cfg(test)]
 pub(crate) fn sample_seeds() -> Vec<Rgb> {
@@ -413,7 +413,7 @@ mod tests {
     use crate::color::hue_apart;
     use crate::tokens::{SegalMotion, SegalSpacing, SegalTypography, contrast_ratio};
 
-    /// What `src-ui/logics/theme` derives, written by its `themes.test.ts`.
+    /// What 0.8.x's `src-ui/logics/theme` derived, as its `themes.test.ts` wrote it.
     const FROM_TYPESCRIPT: &str = include_str!("../tests/data/theme_tokens.txt");
 
     fn lines(kind: &str) -> Vec<Vec<&'static str>> {
