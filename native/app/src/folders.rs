@@ -50,26 +50,6 @@ pub fn settle_folders(executable: &Path, started_in: Option<&Path>) -> (AppFolde
     )
 }
 
-/// The folders for `executable` as they are, moving and rewriting nothing: beside the
-/// executable, or where the variables say. For tests and tools; the app's start uses
-/// [`settle_folders`].
-pub fn folders_in_place(executable: &Path) -> AppFolders {
-    use astarot_app_identity::env::{CONFIG_DIR, DATA_DIR};
-    settle_with(
-        executable,
-        CONFIG_DIR.value_os().map(PathBuf::from),
-        #[cfg(target_os = "linux")]
-        false,
-        DATA_DIR.value_os().map(PathBuf::from),
-        #[cfg(target_os = "linux")]
-        |_| None,
-        #[cfg(target_os = "linux")]
-        || astarot_core::storage::linux::Others::Unknown,
-        false,
-    )
-    .0
-}
-
 /// [`settle_folders`] with everything it reads from the process handed in.
 pub(crate) fn settle_with(
     executable: &Path,

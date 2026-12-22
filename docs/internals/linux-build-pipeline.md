@@ -43,7 +43,7 @@ Xcursor, Xi and fontconfig; `DISPLAY` in `tools/linux_packages.py`) and recommen
 chat reading from the SteamVR mirror needs. The Vulkan loader (`libvulkan1`, `vulkan-loader`), the Mesa Vulkan drivers and the
 PipeWire tools are recommended: the Vulkan build of speech.cpp loads the loader from the system,
 and the CPU build in the same package runs without it (decision 48 in
-[core integration](core-integration.md)). `tools/ci/check_linux_package.sh` installs each package in a
+[core integration](../records/core-integration.md)). `tools/ci/check_linux_package.sh` installs each package in a
 clean Ubuntu 24.04, Debian 13 or Fedora 44 container without recommended packages and checks
 that the GUI binary's libraries resolve (for the CPUI app, also that the libraries it loads at run
 time are installed), the CPU build starts without Vulkan, the Vulkan build
@@ -158,7 +158,7 @@ cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DI
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
 Since 0.5.0 the Rust core does not read `HF_HOME`. See [Data and persistence](../spec/data-and-persistence.md). Existing development/Windows paths are unchanged.
 
-Managed audio still needs the explicit PipeWire setup in `local-setup-linux.md`.
+Managed audio still needs the explicit PipeWire setup in [Linux audio route](../../site/en/guide/linux-audio.mdx).
 The package carries the template at `_internal/config/pipewire/90-astarot-managed.conf`;
 it does not install it or restart the user's audio service. Owned audio workers
 require Linux >=6.9 (`PIDFD_THREAD`), in addition to a supported PipeWire runtime.
@@ -184,7 +184,7 @@ Set `ASTAROT_TEST_CPUI_GUI=1` with `ASTAROT_TEST_LINUX_ARCHIVE` to check that th
 The CPUI test isolates settings with `ASTAROT_CONFIG_DIR`, so it skips the single-instance guard. To test the guard separately, close ASTAROT and run `unset ASTAROT_CONFIG_DIR VRCT_CONFIG_DIR` in a test account. Start the same release binary twice from that shell in the same desktop D-Bus session. Leave the first instance running and hide its window before the second launch. Check that the first window reopens, the second process exits and only one instance remains. Without the session bus the file lock alone cannot bring the first window back.
 
 On a physical desktop run under `tools/display_power_guard.py` via system Python/Gio.
-CI explicitly uses `ASTAROT_TEST_XVFB=1` with Xvfb, checks its server and real rendering.
+CI runs them on Xvfb and checks real rendering.
 Ubuntu 24.04 CI runs these smoke cases and does not claim audio-graph acceptance.
 None of these tests record the physical microphone, contact VRChat, or load inference models.
 
@@ -237,7 +237,7 @@ These are the gates that still apply; the first releases have been published.
 
 マニフェストの `app` には `cpui` を記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
 
-CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
+CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](../records/core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 
 GitHub Actionsのワークフロー`Release: Linux candidate`はUbuntu 24.04を対象にします。`release/*`向けの全PRとほかのブランチ向けの関係するPRか手動実行で動き、再配置したパッケージとAppImageの展開による代わりの起動を試験します。そのあと、成功した候補を7日間保存します。候補のジョブには`contents: read`に加えて来歴証明用の`id-token: write`と`attestations: write`があります。公開のための資格情報もリリースやAURへの操作もありません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースのLinuxのパッケージは、このワークフローの候補で、[リリースの下書きの検査](release-candidates.md)を通して公開しました。手元でビルドしたものは公開していない候補です。
 
@@ -291,7 +291,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 
 Linuxの配布版では、設定とログを`state_dir`（`$XDG_CONFIG_HOME/astarot`、既定は`~/.config/astarot`）に置きます。アプリで取得したモデルは、`config.json`と同じ場所にある`state_dir/downloaded_models`に保存します。`telemetry_state.json`などは`data_dir`（`$XDG_DATA_HOME/astarot`、既定は`~/.local/share/astarot`）に保存します。アプリは`vrct-vox`から`astarot`へ[フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)すると、元の場所にリンクを残します。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
 
-管理対象の音声には引き続き`local-setup-linux.md`にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
+管理対象の音声には引き続き[Linuxの音声経路](../../site/ja/guide/linux-audio.mdx)にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
 
 ## 受け入れ試験と除外
 
@@ -307,7 +307,7 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
 
 CPUIの試験は`ASTAROT_CONFIG_DIR`で設定を分けるため、二重起動防止は働きません。別途確認するには、試験用アカウントでASTAROTを終了し、`unset ASTAROT_CONFIG_DIR VRCT_CONFIG_DIR`を実行します。同じデスクトップのD-Busセッションで、そのシェルから同じ配布版を2回起動します。1回目はアプリを終了せずにウィンドウを隠します。2回目の起動で最初のウィンドウが再表示され、2つ目のプロセスが終了して1つだけ残ることを確かめます。セッションバスがない場合、ファイルロックだけでは最初のウィンドウを再表示できません。
 
-実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIは`ASTAROT_TEST_XVFB=1`を明示してXvfbを使い、そのサーバーと実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
+実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIはXvfbで実行し、実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
 
 収集の処理と、最後のツリーとtarの検査は、OCRの重み、Mia2026の素材、安全でないリンク、パスのトラバーサル、重複したパス、特殊ファイル、中を検査できない入れ子のアーカイブを拒否します。これらはパスと種類の検査で、わざと名前を変えた重みを見つけるものではありません。元のライセンスと通知文書は残します。`astarot`、`astarot-rvc-worker`、`astarot-voicevox-worker`に組み込んだRustのクレートは、ライセンスの文書と一緒に`_internal/licenses/rust/`に一覧にします（`tools/rust_licenses.py`。Cargoのレジストリのソースが要るので、`--offline`のビルドではソースをキャッシュしておく必要があります）。クレートがライセンスの文書を公開しておらず、`licenses/rust/supplements.json`に確認済みの項目もないときは、ビルドが止まります。Silero v5のVADのファイルとPythonのパッケージの通知文書は、Pythonのバックエンドと一緒になくなりました。OCRの重みはいずれにしても除外します。
 

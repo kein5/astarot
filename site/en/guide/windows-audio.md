@@ -33,10 +33,12 @@ It adds "CABLE Input" to your output (playback) devices and "CABLE Output" to yo
 2. In VRChat, choose "CABLE Output" as your microphone.
 3. Turn on "Text to speech (TTS)" on the main screen and send a short line. If VRChat's microphone meter moves, it is connected.
 
-The voice changer (RVC) plays your changed voice to the same "Output device". Windows mixes the speech and the changed voice into the cable.
+The voice changer (RVC) plays your changed voice to the same "Output device". Windows mixes the speech and the changed voice into the cable. Do not send your microphone straight into the cable with Windows' own settings as well.
+
+The list of output devices shows WASAPI devices only. If an earlier version saved an MME or DirectSound device, it stays in the list and keeps working while the device is there.
 
 ::: warning Do not pick the cable's recording end as an input
-If "Input to forward" for the voice changer is "CABLE Output", it does not start, because your voice would loop back to you. Realtime captions do not read the cable that carries your voice either.
+If "Input to forward" for the voice changer is "CABLE Output", it does not start, because your voice would loop back to you. Realtime captions do not read the cable that carries your voice either. A cable you use for something else can be captioned.
 :::
 
 ## Hear it yourself

@@ -24,7 +24,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `check:voice`, `check:ui`, `check:rust`, `check:rustdoc`, `check:integration`, `check:workflows`, `check:crates`, `check:links`, `check:hooks` | `python tools/dev.py check --scope <name>` |
 | `check:commits`, `check:secrets` | `python tools/dev.py check --scope <name> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns` (queries osv.dev) |
-| `setup:headless`, `setup:ui`, `setup:browser`, `setup:rust`, `setup:resources`, `setup:integration`, `setup:hooks` | `python tools/dev.py setup --scope <name>` |
+| `setup:headless`, `setup:ui`, `setup:rust`, `setup:resources`, `setup:integration`, `setup:hooks` | `python tools/dev.py setup --scope <name>` |
 | `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list `tools/spec_core_catalog.json` and the core answers `tests/contracts/core_payloads.json`, then runs `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) |
 | `adr` | Rebuilds the ADR index table (`python tools/adr_catalog.py --write`) |
 | `component-map` | Rebuilds the [component map](spec/reference/component-map.md) (`python tools/component_map.py --write`) |
@@ -53,7 +53,7 @@ npm used to have the same shortcuts, and they disagreed with mise (npm's `check:
 | `npm run check`, `npm run check:all` | `mise run check`, `mise run check:all` |
 | `npm run check:commits` | `mise run check:commits` |
 | `npm run test:voice`, `npm run test:ui`, `npm run test:integration` | `mise run check:voice`, `mise run check:ui`, `mise run check:integration` |
-| `npm run setup:headless`, `npm run setup:browser` | `mise run setup:headless`, `mise run setup:browser` |
+| `npm run setup:headless` | `mise run setup:headless` |
 
 `check:commits` compares against `origin/HEAD` (which points to `origin/main` in a fresh clone; after a default-branch switch, run `git remote set-head origin -a`). When your remote has another name, add `--base` after the task, as in `mise run check:commits --base <remote>/main`, and that one is used. `tests/devtools/test_dev_shortcuts.py` checks that the task names match the scopes and that the repository has no root npm manifest.
 
@@ -126,15 +126,14 @@ On Linux the portal tests in `native/platform` start a private bus with `dbus-da
 | --- | --- |
 | `headless` | Syncs only the `voice-test` group of `uv.lock` into `build/dev/headless-venv` |
 | `ui` | Fetch locked Cargo dependencies for the workspace |
-| `browser` | Syncs the `voice-ui-test` group of `uv.lock` into `build/dev/browser-venv`. Can also add to an existing venv |
 | `rust` | Fetch locked Cargo dependencies for the workspace |
 | `resources` | Stage available files in `build/_internal` |
 | `integration` | Fetch locked Cargo dependencies for the workspace |
 | `hooks` | Installs the Git hooks in `hk.pkl` into this clone with `hk install` ([Git hooks](#git-hooks)). No other scope installs them |
 
-Each dedicated venv stores an ownership marker. If an existing directory or symbolic link without the marker is in the same place, `setup` stops and does not delete it. Every Python scope checks, with `tools/check_python_lock.py`, the SHA-256 of every archive in the lock and the full commit SHA of every Git dependency. It then writes a list with hashes and indirect dependencies from `uv.lock` to `build/dev/<scope>-requirements.txt` with `uv export`, and syncs the dedicated venv with `uv pip sync`. uv compares the hashes in the list and stops on a mismatch. It installs wheels only (`--no-build`), as CI does: building a source distribution would run the package's own scripts, so a Python or system that the lock's wheels do not cover stops the setup instead. Git dependencies need no archive hash; they use the pinned commit. When `--python` names an existing venv (`browser` only), the packages are added with `uv pip install -r` and no other package is removed. See [uv's environment selection](https://docs.astral.sh/uv/pip/environments/) and [locking and syncing dependencies](https://docs.astral.sh/uv/pip/compile/).
+The dedicated venv stores an ownership marker. If an existing directory or symbolic link without the marker is in the same place, `setup` stops and does not delete it. The `headless` scope checks, with `tools/check_python_lock.py`, the SHA-256 of every archive in the lock and the full commit SHA of every Git dependency. It then writes a list with hashes and indirect dependencies from `uv.lock` to `build/dev/headless-requirements.txt` with `uv export`, and syncs the dedicated venv with `uv pip sync`. uv compares the hashes in the list and stops on a mismatch. It installs wheels only (`--no-build`), as CI does: building a source distribution would run the package's own scripts, so a Python or system that the lock's wheels do not cover stops the setup instead. Git dependencies need no archive hash; they use the pinned commit. See [uv's environment selection](https://docs.astral.sh/uv/pip/environments/) and [locking and syncing dependencies](https://docs.astral.sh/uv/pip/compile/).
 
-On Windows too, `headless`, `ui`, `browser`, `rust` and `resources` use the same entry point. The Python backend and the steps that built its environments (`mise run setup:app` and `bat\install.bat`, which created `.venv`, `.venv_cuda` and `.venv_linux`) were removed in 0.6.0 (#285). Only the dependencies of the tools and tests remain in `uv.lock`.
+On Windows too, `headless`, `ui`, `rust` and `resources` use the same entry point. The Python backend and the steps that built its environments (`mise run setup:app` and `bat\install.bat`, which created `.venv`, `.venv_cuda` and `.venv_linux`) were removed in 0.6.0 (#285). Only the dependencies of the tools and tests remain in `uv.lock`.
 
 ## Choosing what to check
 
@@ -152,7 +151,7 @@ python tools/dev.py check --scope integration
 | `tooling` | Tests `tests/devtools` with the standard library's unittest. This includes the [check of the bilingual documents](#checking-bilingual-documents) (`tools/bilingual_docs.py`). Then names, as a warning that does not stop the plan, the ADRs whose implementation was last checked long ago (`python tools/adr_catalog.py --stale`) |
 | `text` | Rust text gates and their tests |
 | `lint` | Checks `LINT_PATHS` in `tools/dev.py` (`tests/voice`, `tests/devtools` and the audio, distribution and development tools) with Ruff. No automatic fixes. The voice CI runs the same scope |
-| `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the two standalone tests in `tests/platform` |
+| `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the standalone tests in `tests/platform/test_display_power_guard.py` |
 | `ui` | Text gates, Biome lint and format |
 | `rust` | First run `cargo check` on `native/app`. Test binaries that require features, including the RVC and VOICEVOX workers, separately with those features enabled. Run `cargo nextest run` and library doctests offline for `native/app-identity`, `native/net-transport`, `native/server-runner`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/graph-cli`, `native/model-catalog`, `native/llama-server`, `native/voicevox`, `native/platform`, `native/i18n`, `native/segal-cpui`, `native/ui`, `native/ui-vr`, `native/overlay`, `native/app` |
 | `rustdoc` | Check links across the workspace with the transcription test doubles enabled |
@@ -321,9 +320,11 @@ mise run mutation:changed -- --dry-run                    # only show what would
 
 Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the following (2026-11-23, decision in PR #975). Mutation testing does not run in CI.
 
+On 2026-12-15 the condition for finishing Phase 3 changed. It is no longer the milestone measurement of the earlier interface and the list below. It is to choose targets from the present `native/ui` and `native/core`, and to run them again. #550 tracks choosing the targets and running them. Until the new targets are chosen, the list below is the one to run at a milestone.
+
 - For a pull request that changes the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). A pull request that does not run it does not have to say why (decision of 2026-12-09).
 - Before a stable release, run all of the main Rust crates (the list below) (the release skill). Do not run it for betas.
-  - Rust: run the whole list of main crates at each milestone (2026-11-23, decision in PR #982). The list is the pure logic, independent of time and waiting, that #871 and `native/translation/.cargo/mutants.toml` have targeted. To change the list, edit this table.
+  - Rust: run the whole list of main crates at each milestone (2026-11-23, decision in PR #982). The list is the pure logic, independent of time and waiting, that #871 and `native/translation/.cargo/mutants.toml` have targeted. It has nothing from `native/ui` yet. When #550 settles the new targets, replace this table with them.
 
     | Crate | Targets | Tests run | Command (in the crate's folder) |
     |---|---|---|---|
@@ -333,11 +334,11 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
     | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`, which leaves out ten mutants that grow memory without bound) | All | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
     | `native/net-transport` | `src/url.rs`, `src/proxy.rs` (`--exclude-re` leaves out the two mutants of `percent_decoded` that grow memory without bound) | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -f native/net-transport/src/proxy.rs --exclude-re 'replace \+= with \*= in percent_decoded' -- --lib` |
-- Keep the results of full runs in issues. For now, comment on #550; after #550 is closed, open a record issue for each milestone. Do not put the results in the repository's documents. The figures depend on the measurement conditions (version, parallelism, hardware), and a document makes them easy to read as a guarantee. A report gives the target range and the conditions, and does not present the score as a guarantee of quality.
+- Keep the results of full runs in issues. For now, comment on #550; after #550 is closed, open a record issue for each milestone. Do not put the results in the repository's documents. The figures depend on the measurement conditions (version, parallelism, hardware), and a document makes them easy to read as a guarantee. The one exception is the score behind the README's shield, which stands with its date and conditions in [the overview of tests](testing/overview.md). A report gives the target range and the conditions, and does not present the score as a guarantee of quality.
 
 ## Checking UI text and translations
 
-Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. Linux CI checks translations against the Segal revision pinned in Cargo.toml. The four old frontend checks run only on test fixtures.
+Edit `locales/en.yml` and `locales/ja.yml` together. The build of `native/i18n` converts the YAML to Fluent. Run `cargo run --locked -p text-gates -- i18n` for missing keys, empty values, interpolation variables and untranslated Rust strings. Record the reason for each intentional exception in the gate's exception list. The check for untranslated strings also reads the UI kit in `native/segal-cpui`. The four old frontend checks run only on test fixtures.
 
 ## Checking prose (docs/writing)
 
@@ -380,7 +381,7 @@ The English version of each document that people read is authoritative, and the 
 python tools/bilingual_docs.py --check
 ```
 
-- It reads the root `*.md` and the Markdown in `docs/` and `skills/`. Each bilingual file has the English version, a `---` line and the Japanese version under `# <title>（日本語版）`, in that order, and a link from under the English title to the Japanese title.
+- It reads the root `*.md`, the Markdown in `docs/` and `skills/`, and the `README.md` files in `native/` and `tools/`. Each bilingual file has the English version, a `---` line and the Japanese version under `# <title>（日本語版）`, in that order, and a link from under the English title to the Japanese title.
 - Below the two titles, the headings pair off one to one in the same order. Each pair has the same level, the same section number when the English heading starts with one, the same inline code and the same emoji. The English headings contain no kana.
 - `AGENTS.md`, the skills and `docs/agent-tools.md` are not compared with anything (`AGENT_ONLY`, as path patterns). The check fails when one of them carries a Japanese version (a title ending in `（日本語版）`) or a heading in Japanese. The `jp-writing` skill is listed apart (`JAPANESE_ONLY`): its title does not end in `（日本語版）`, and its body is in Japanese. For every skill, the `jp-writing` skill included, the description in the front matter is not empty, is in English and stays within 1,024 characters. Unless it is quoted or a block (`>` or `|` and the indented lines after it), it holds no `: ` or ` #` and does not start with one of YAML's indicators (`[`, `]`, `{`, `}`, `,`, `#`, `&`, `*`, `!`, `%`, `@`, a backquote, a `|` or `>` that opens no block, or `-`, `?` or `:` before a space); a description that opens with a quote closes it at the end of the value. The check reads the value whole, over the lines it runs over, whether it is quoted, plain or a block, and whether it starts on the `description:` line or on the line after it. It does not parse the front matter as YAML, so other mistakes in it pass (a line indented with a tab is one), and it is stricter than YAML in places (a comment after the value, which YAML drops, fails it). The check tells Japanese by its kana (hiragana and katakana) alone, so a heading or a description written in kanji only, such as `## 設定`, passes it. It does not read the body text of these files either, so a paragraph in the other language passes it. Review covers the headings, the descriptions, the body text and the rest of the front matter.
 - It cannot check whether the two versions say the same thing. A pattern cannot tell whether two sentences in different languages mean the same, so the check stops at the structure. The rule (change the English first, and the Japanese in the same pull request) and review cover the meaning. Read the two versions side by side before you open a pull request.
@@ -569,7 +570,7 @@ mise run check               # 軽量チェック
 | `check:voice`、`check:ui`、`check:rust`、`check:rustdoc`、`check:integration`、`check:workflows`、`check:crates`、`check:links`、`check:hooks` | `python tools/dev.py check --scope <名前>` |
 | `check:commits`、`check:secrets` | `python tools/dev.py check --scope <名前> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns`（osv.devに問い合わせる） |
-| `setup:headless`、`setup:ui`、`setup:browser`、`setup:rust`、`setup:resources`、`setup:integration`、`setup:hooks` | `python tools/dev.py setup --scope <名前>` |
+| `setup:headless`、`setup:ui`、`setup:rust`、`setup:resources`、`setup:integration`、`setup:hooks` | `python tools/dev.py setup --scope <名前>` |
 | `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`、中核の応答`tests/contracts/core_payloads.json`を書き直してから`python tools/spec_catalog.py --write`と`python tools/spec_diagrams.py --write`） |
 | `adr` | ADR の索引の表を作り直す（`python tools/adr_catalog.py --write`） |
 | `component-map` | [構成図](spec/reference/component-map.md#astarotの構成図日本語版)を作り直す（`python tools/component_map.py --write`） |
@@ -598,7 +599,7 @@ mise run check               # 軽量チェック
 | `npm run check`、`npm run check:all` | `mise run check`、`mise run check:all` |
 | `npm run check:commits` | `mise run check:commits` |
 | `npm run test:voice`、`npm run test:ui`、`npm run test:integration` | `mise run check:voice`、`mise run check:ui`、`mise run check:integration` |
-| `npm run setup:headless`、`npm run setup:browser` | `mise run setup:headless`、`mise run setup:browser` |
+| `npm run setup:headless` | `mise run setup:headless` |
 
 `check:commits` は、既定の `origin/HEAD`（新しくcloneした環境では `origin/main` を指します。既定ブランチを切り替えた後は `git remote set-head origin -a` を実行します）と比べます。リモートの名前が違うときは、`mise run check:commits --base <リモート>/main` のように後ろに `--base` を書くと、そちらが使われます。`tests/devtools/test_dev_shortcuts.py` が、タスク名と範囲の対応と、ルートにnpmのマニフェストがないことを確かめます。
 
@@ -671,15 +672,14 @@ Linuxでは、`native/platform`のポータル試験で`dbus-daemon`を使って
 | --- | --- |
 | `headless` | `uv.lock` の `voice-test` グループだけを `build/dev/headless-venv` に同期 |
 | `ui` | ワークスペースの Cargo.lock に従って依存を取得 |
-| `browser` | `uv.lock` の `voice-ui-test` グループを `build/dev/browser-venv` に同期。既存venvへの追加も可 |
 | `rust` | ワークスペースの Cargo.lock に従って依存を取得 |
 | `resources` | 用意できた資源を `build/_internal` に配置 |
 | `integration` | ワークスペースの Cargo.lock に従って依存を取得 |
 | `hooks` | `hk.pkl` のGitのフックを `hk install` でこの複製に入れる（[Gitのフック](#gitのフック)）。ほかのスコープでは入れない |
 
-専用venvには所有マーカーを保存します。同じ場所にマーカーのない既存ディレクトリやシンボリックリンクがある場合は停止し、削除しません。Pythonのスコープはいずれも、`tools/check_python_lock.py`でロック全体のアーカイブのSHA-256とGit依存の完全なcommit SHAを検査します。続いて、`uv.lock` からハッシュと間接依存を含む一覧を `uv export` で `build/dev/<scope>-requirements.txt` に書き出し、専用venvへ `uv pip sync` で同期します。uvは一覧にあるハッシュを照合し、不一致なら停止します。CIと同じくホイールだけを入れます（`--no-build`）。ソース配布物からビルドするとそのパッケージのスクリプトが動くので、ロックのホイールが合わないPythonやシステムでは、ビルドせずに停止します。Git依存にはアーカイブのハッシュを要求せず、固定commitを使います。`--python` で既存venvを指定した場合（`browser` のみ）は `uv pip install -r` で追加し、ほかのパッケージは削除しません。[uvの環境指定](https://docs.astral.sh/uv/pip/environments/)と[依存の固定・同期](https://docs.astral.sh/uv/pip/compile/)を参照してください。
+専用venvには所有マーカーを保存します。同じ場所にマーカーのない既存ディレクトリやシンボリックリンクがある場合は停止し、削除しません。`headless` のスコープは、`tools/check_python_lock.py`でロック全体のアーカイブのSHA-256とGit依存の完全なcommit SHAを検査します。続いて、`uv.lock` からハッシュと間接依存を含む一覧を `uv export` で `build/dev/headless-requirements.txt` に書き出し、専用venvへ `uv pip sync` で同期します。uvは一覧にあるハッシュを照合し、不一致なら停止します。CIと同じくホイールだけを入れます（`--no-build`）。ソース配布物からビルドするとそのパッケージのスクリプトが動くので、ロックのホイールが合わないPythonやシステムでは、ビルドせずに停止します。Git依存にはアーカイブのハッシュを要求せず、固定commitを使います。[uvの環境指定](https://docs.astral.sh/uv/pip/environments/)と[依存の固定・同期](https://docs.astral.sh/uv/pip/compile/)を参照してください。
 
-Windowsでも `headless`、`ui`、`browser`、`rust`、`resources` は同じ入口です。Pythonのバックエンドと、その環境を作る手順（`.venv`、`.venv_cuda`、`.venv_linux` を作っていた `mise run setup:app` と `bat\install.bat`）は0.6.0で消しました（#285）。`uv.lock` には道具と試験の依存だけが残っています。
+Windowsでも `headless`、`ui`、`rust`、`resources` は同じ入口です。Pythonのバックエンドと、その環境を作る手順（`.venv`、`.venv_cuda`、`.venv_linux` を作っていた `mise run setup:app` と `bat\install.bat`）は0.6.0で消しました（#285）。`uv.lock` には道具と試験の依存だけが残っています。
 
 ## 検証する対象を選ぶ
 
@@ -697,7 +697,7 @@ python tools/dev.py check --scope integration
 | `tooling` | 標準ライブラリのunittestで `tests/devtools` を検証。[2か国語の文書の検査](#2か国語の文書の検査)（`tools/bilingual_docs.py`）もここに含まれる。続けて、実装を確かめた日の古い ADR を、計画を止めない警告で挙げる（`python tools/adr_catalog.py --stale`） |
 | `text` | Rust の翻訳・文章検査とそのテスト |
 | `lint` | `tools/dev.py` の `LINT_PATHS`（`tests/voice`、`tests/devtools`、音声・配布・開発の道具）をRuffで検査。自動修正なし。voice CIも同じスコープを実行する |
-| `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform`にある単体の試験2件 |
+| `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform/test_display_power_guard.py`の単体の試験 |
 | `ui` | 翻訳・文章検査と Biome の lint・整形検査 |
 | `rust` | 最初に`native/app`で`cargo check`を実行します。RVCやVOICEVOXのワーカーなど、機能フラグが必要な実行ファイルは、そのフラグを付けて個別に試験します。次のクレートで `cargo nextest run` とライブラリーの文書テストをオフラインで実行します。`native/app-identity`、`native/net-transport`、`native/server-runner`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/graph-cli`、`native/model-catalog`、`native/llama-server`、`native/voicevox`、`native/platform`、`native/i18n`、`native/segal-cpui`、`native/ui`、`native/ui-vr`、`native/overlay`、`native/app` |
 | `rustdoc` | 音声認識のテスト用の代替実装を有効にして全クレートの文書リンクを検査 |
@@ -866,9 +866,11 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
 
 [Issue #550](https://github.com/kein5/astarot/issues/550) の Phase 3 で、次のように決まりました（2026-11-23、PR #975 の判断）。CIでは回しません。
 
+2026-12-15 に、Phase 3 を終える条件が変わりました。以前の画面と下の一覧を節目に計測することではなく、いまの `native/ui` と `native/core` から対象を選び、回し直すことが条件です。対象の選定と実行は #550 で続けます。新しい対象が決まるまで、節目には下の一覧を回します。
+
 - **PR**: Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます（pull-requestスキル）。回さなかったPRは、その理由を書かなくてかまいません（2026-12-09の決定）。
 - **正式版の前**: Rustの主なクレート（下の一覧）の全部を回します（releaseスキル）。ベータでは回しません。
-  - Rust: 主なクレートの一覧を、節目ごとに全部回します（2026-11-23、PR #982 の判断）。一覧は、#871 と `native/translation/.cargo/mutants.toml` で対象にしてきた、時刻や待ちに頼らない純粋なロジックです。一覧を変えるときは、この表を直します。
+  - Rust: 主なクレートの一覧を、節目ごとに全部回します（2026-11-23、PR #982 の判断）。一覧は、#871 と `native/translation/.cargo/mutants.toml` で対象にしてきた、時刻や待ちに頼らない純粋なロジックです。`native/ui` の対象はまだ入っていません。#550 で新しい対象が決まったら、この表を置き換えます。
 
     | クレート | 対象 | 流す試験 | コマンド（クレートのフォルダーで） |
     |---|---|---|---|
@@ -878,11 +880,11 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
     | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`。メモリを際限なく使う 10 個の変異は外す） | 全部 | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
     | `native/net-transport` | `src/url.rs`、`src/proxy.rs`（`--exclude-re` で、メモリを際限なく使う `percent_decoded` の 2 個の変異は外す） | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -f native/net-transport/src/proxy.rs --exclude-re 'replace \+= with \*= in percent_decoded' -- --lib` |
-- **結果の置き場**: 全体を回した結果は Issue に残します。いまは #550 にコメントし、#550 を閉じたあとは、節目ごとに記録の Issue を立てます。リポジトリの文書には置きません。数字は計測した条件（版、並列数、機材）に左右され、文書に置くと保証のように読まれやすいためです。報告には対象の範囲と条件を添え、スコアを品質の保証として書きません。
+- **結果の置き場**: 全体を回した結果は Issue に残します。いまは #550 にコメントし、#550 を閉じたあとは、節目ごとに記録の Issue を立てます。リポジトリの文書には置きません。数字は計測した条件（版、並列数、機材）に左右され、文書に置くと保証のように読まれやすいためです。例外は README のシールドに出すスコアだけで、[テストの概要](testing/overview.md)に計測日と条件を添えて載せます。報告には対象の範囲と条件を添え、スコアを品質の保証として書きません。
 
 ## UIの文言と翻訳の検査
 
-`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。Linux の CI は Cargo.toml で固定した Segal の翻訳も確認します。旧画面専用の検査4件は試験用の入力だけに適用します。
+`locales/en.yml` と `locales/ja.yml` を一緒に更新します。`native/i18n` のビルドで YAML から Fluent に変換します。`cargo run --locked -p text-gates -- i18n` でキーの欠落、空の値、埋め込み変数と Rust の未翻訳文字列を確認します。意図的に訳さない場合は検査の除外リストに理由を残します。未翻訳の文字列の検査は、画面の部品のキット（`native/segal-cpui`）のソースも対象にします。旧画面専用の検査4件は試験用の入力だけに適用します。
 
 ## 文章の検査（docs/writing）
 
@@ -925,7 +927,7 @@ cargo run --locked -p text-gates -- writing --file <ファイル>     # PRの本
 python tools/bilingual_docs.py --check
 ```
 
-- 読むのは、ルートの `*.md` と、`docs/` と `skills/` の Markdown です。2か国語のファイルはどれも、英語版、`---` の行、`# <題>（日本語版）` で始まる日本語版の順に並び、英語版の題の下から日本語版の題へリンクします。
+- 読むのは、ルートの `*.md`、`docs/` と `skills/` の Markdown、`native/` と `tools/` の `README.md` です。2か国語のファイルはどれも、英語版、`---` の行、`# <題>（日本語版）` で始まる日本語版の順に並び、英語版の題の下から日本語版の題へリンクします。
 - 2つの題より下の見出しは、同じ順に1つずつ対になります。対の見出しは、階層が同じで、英語の見出しが番号で始まればその番号が同じで、インラインのコードと絵文字も同じです。英語版の見出しには仮名を使いません。
 - `AGENTS.md`、スキル、`docs/agent-tools.md` は、何とも比べません（`AGENT_ONLY`。パスのパターンで挙げます）。日本語版（`（日本語版）` で終わる題）か日本語の見出しがあると、検査が失敗します。`jp-writing` スキルは別に挙げてあります（`JAPANESE_ONLY`）。題は `（日本語版）` で終わらず、本文は日本語です。どのスキルも（`jp-writing` スキルも含みます）、front matter の description を空にせず、英語で書き、1,024 文字に収めます。引用符で囲まず、ブロック（`>` か `|` と、そのあとの字下げした行）でもないときは、`: ` と ` #` を入れず、YAML の記号（`[`、`]`、`{`、`}`、`,`、`#`、`&`、`*`、`!`、`%`、`@`、バッククォート、ブロックを始めない `|` と `>`、空白の前の `-`、`?`、`:`）で始めません。引用符で始めた description は、値の終わりで同じ引用符を閉じます。検査は、引用符で囲んだ値も、囲まない値も、ブロックの値も、複数の行にわたる全体を読みます。値が `description:` の次の行から始まるときも同じです。front matter を YAML として解析するわけではないので、ほかの間違いは通ります（タブで字下げした行がその例です）。YAML より厳しい所もあります（値のあとのコメントは、YAML では捨てられますが、検査は失敗にします）。この検査は、日本語かどうかを仮名（ひらがなとカタカナ）だけで見分けます。`## 設定` のように漢字だけで書いた見出しや description は通ります。本文も読まないので、本文にもう一方の言語の段落が入っても通ります。見出し、description、本文、front matter のほかの部分は、レビューで確かめます。
 - 2つの版が同じことを言っているかは確かめられません。言語の違う2つの文が同じ意味かを形で判断することはできないので、検査は構成までです。意味は、決まり（まず英語を変え、日本語を同じPRで合わせる）とレビューで担います。PRを出す前に、2つの版を読み比べます。

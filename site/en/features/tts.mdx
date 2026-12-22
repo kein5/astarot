@@ -38,6 +38,16 @@ A new installation starts with "Translation" under "Used for", which hides the s
 
 Japanese and the other languages start on the bundled server. With a bundled server selected, turning it on from the main screen also starts the server. To use a server you started yourself, choose "External server" and enter its URL under "External servers and engines" lower on the page. An update from an earlier version keeps the server you used.
 
+With "Japanese voice name" set to `none`, Irodori-TTS speaks in its standard voice. While the server runs, the field lists the voices the server has. You can also type the name of a voice registered with your own server.
+
+Text to speech reads the messages you send and, if you turn that on, what you say into the microphone. It does not read messages from other people or text found by chat reading.
+
+#### Try it with your own earphones (Linux) {#try-with-earphones}
+
+1. Under Settings → "Device" → "More settings", set "Audio route" to "Existing external cable".
+2. On the "Text to speech (TTS)" page, choose your earphones or speakers as "Output device". On this route, any playback device works.
+3. When it sounds right, set "Audio route" back to "Managed virtual microphone (Linux)" so that VRChat hears you.
+
 [First-run setup](../guide/first-setup) can also choose and download the speech model.
 
 ### Read Japanese with VOICEVOX in the app
@@ -103,7 +113,26 @@ Why a virtual microphone is needed is in [How voice and text flow](../guide/how-
 
 "Low-latency standby (Irodori-TTS on GPU)" shortens the time before speech starts. It is off by default.
 
-While nothing is being spoken, it keeps running short calculations on the GPU so that speech can start right away. That uses more power and can compete with the game for the GPU.
+While nothing is being spoken, it keeps running short calculations on the GPU so that speech can start right away. That uses more power and can compete with the game for the GPU. The sound from these calculations is thrown away and never reaches the output.
+
+> **0.8.0** This setting is on the 0.8.0 screens. 0.9.0 has no switch for it.
+
+1. Turn off "Text to speech (TTS)" on the main screen. The setting can be changed only while the Japanese server is stopped.
+2. Under "Models and servers", set "Inference device" to the GPU and turn on "Low-latency standby (Irodori-TTS on GPU)".
+3. Turn on "Text to speech (TTS)", and wait until the server shows "Low-latency standby active".
+
+Turning off "Text to speech (TTS)" stops the server and the standby with it. If the server was started in advance when ASTAROT launched, the standby goes on until you turn text to speech on and off, or quit ASTAROT.
+
+### Set the seed and the way of speaking {#seed-and-instruction}
+
+> **0.8.0** These fields are on the 0.8.0 screens. 0.9.0 has no fields for them.
+
+Under Settings → "Text to speech (TTS)" → "More settings", each language has its own fields.
+
+- "Seed mode" is "Random / server default" at first. Choose "Specify a value" to enter an integer from 0. If the value is outside the range the model takes, the page shows the range.
+- "Instruction" tells the model how to voice the speech, for example "Speak calmly and a little slowly". It is sent apart from your text and is not read aloud.
+
+Not every model takes a seed or an instruction. While the server runs, the page shows which of them the model supports. Go back to "Random / server default" or clear "Instruction" if the model does not support it.
 
 ### Use tags in Japanese speech (Irodori-TTS v5)
 
@@ -147,7 +176,8 @@ Play a sample to hear the voice. If you want others to hear it in VRChat, also c
 
 Under "More settings" → "Monitor", turn on "Hear it on my speakers" and choose a "Monitor output" to play the same speech that goes to VRChat on your own speakers or headphones.
 
-- What VRChat receives does not change.
+- What VRChat receives does not change. If the monitor output cannot be used, the voice still goes to VRChat.
+- "Monitor volume" changes only what you hear.
 - Use headphones, so your microphone does not pick up the sound from your speakers.
 
 ### Play a sample of the voice
@@ -171,5 +201,6 @@ You can hear the voice of the model in use on your own, without turning speech o
 - If VRChat does not hear it, see [Troubleshooting](../guide/troubleshooting#vrchat-does-not-hear-the-speech).
 - If the same text is spoken twice, turn off the other tool that reads the same chat, such as VRCT-TTS by upstream VRCT's author.
 - If a model you brought does not work, see [Use your own models](../guide/custom-models#tts).
+- If a message is not read aloud or a code such as `first_audio_timeout` appears, see [Error messages and codes](../guide/error-messages#tts).
 
 See [Troubleshooting](../guide/troubleshooting) for fixes by symptom.

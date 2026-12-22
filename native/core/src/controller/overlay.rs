@@ -63,7 +63,7 @@ fn mirror_hand(position: &Value) -> Value {
 }
 
 /// The subtitle fonts: the system's. No font is bundled; the family chosen in the settings
-/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/internals/core-integration.md`).
+/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/records/core-integration.md`).
 pub fn default_fonts(_environment: &crate::config::Environment) -> Arc<FontLibrary> {
     Arc::new(FontLibrary::new(Vec::new()))
 }
@@ -648,15 +648,6 @@ impl Core {
             result == Ok(Some(true))
         }).map_err(|_| ())?;
         result.map(|_| ())
-    }
-
-    /// Shows a sent, received or read message on the logs that are on (the message pipeline's
-    /// `small_overlay` and `large_overlay` sinks). `current` says whether the message is still
-    /// wanted (it turns false when the pipeline was cancelled). Returns when it was shown or
-    /// dropped; a large log not shown keeps the message out of its history.
-    #[allow(dead_code)]
-    pub(crate) fn show_overlay_message(&self, message: &OverlayMessage, current: &dyn Fn() -> bool) {
-        let _ = self.show_overlay_logs(message, true, true, current);
     }
 
     /// One log's sink of the message pipeline (`small_overlay` or `large_overlay` in

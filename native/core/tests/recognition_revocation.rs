@@ -14,7 +14,7 @@
 //! `realtime_mute_during_translation_revokes_every_late_output`,
 //! `mic_mute_does_not_revoke_other_sources`, `vrc_mute_sync_off_leaves_mic_delivery_unchanged`,
 //! `realtime_muted_captions_and_new_results_after_unmute`). Text admitted before a mute stays
-//! undelivered once the mute is lifted (decision 55 of `docs/internals/core-integration.md`), and
+//! undelivered once the mute is lifted (decision 55 of `docs/records/core-integration.md`), and
 //! so is what the recognition service is asked about, or what waits to be asked about, when the
 //! mute comes; what waits is not sent to the service at all (RR-02, #1999).
 //! Closing Settings after mute sync was lost does not turn Mic input on again (#1999).
