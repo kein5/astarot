@@ -36,9 +36,14 @@ pub fn use_development_checkout(root: PathBuf) {
 
 /// The folders searched, in order.
 pub fn folders(app_dir: &Path) -> Vec<PathBuf> {
+    folders_from(DEVELOPMENT_CHECKOUT.get().map(PathBuf::as_path), app_dir)
+}
+
+/// [`folders`] from its inputs.
+fn folders_from(checkout: Option<&Path>, app_dir: &Path) -> Vec<PathBuf> {
     let mut folders = Vec::new();
-    if let Some(root) = DEVELOPMENT_CHECKOUT.get() {
-        folders.push(root.clone());
+    if let Some(root) = checkout {
+        folders.push(root.to_path_buf());
     }
     folders.push(app_dir.join(FOLDER));
     if cfg!(target_os = "linux") {
@@ -55,7 +60,12 @@ pub fn folders(app_dir: &Path) -> Vec<PathBuf> {
 /// `<app>/<relative>` when none does (a source checkout run from its root), so that the caller
 /// reports the path it looked for.
 pub fn locate(app_dir: &Path, relative: &str) -> PathBuf {
-    folders(app_dir)
+    locate_in(folders(app_dir), app_dir, relative)
+}
+
+/// [`locate`] in `folders`.
+fn locate_in(folders: Vec<PathBuf>, app_dir: &Path, relative: &str) -> PathBuf {
+    folders
         .into_iter()
         .map(|folder| folder.join(relative))
         .find(|path| path.exists())
@@ -75,6 +85,24 @@ mod tests {
         std::fs::create_dir_all(app.join("_internal/build/speechcpp")).unwrap();
         assert_eq!(locate(&app, "build/speechcpp"), app.join("_internal/build/speechcpp"));
         assert_eq!(locate(&app, "build/missing"), app.join("build/missing"), "the path looked for");
+    }
+
+    #[test]
+    fn a_debug_build_reads_the_checkouts_build_folder_before_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        // The debug build runs from the checkout's target/debug.
+        let app = checkout.join("target/debug");
+        let own = app.join("_internal");
+        std::fs::create_dir_all(own.join("build/speechcpp")).unwrap();
+        std::fs::create_dir_all(own.join("build/speechcpp-cpu")).unwrap();
+        std::fs::create_dir_all(checkout.join("build/speechcpp")).unwrap();
+        let found = |relative: &str| locate_in(folders_from(Some(&checkout), &app), &app, relative);
+        assert_eq!(found("build/speechcpp"), checkout.join("build/speechcpp"));
+        assert_eq!(found("build/speechcpp-cpu"), own.join("build/speechcpp-cpu"), "what the checkout does not have");
+        assert_eq!(found("build/missing"), app.join("build/missing"), "the path looked for");
+        // Without the checkout, as in a package, its build/ is not looked at.
+        assert_eq!(locate_in(folders_from(None, &app), &app, "build/speechcpp"), own.join("build/speechcpp"));
     }
 
     #[test]
