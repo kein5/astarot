@@ -125,8 +125,9 @@ fn without_a_server_set_up_a_switch_is_not_turned_on_and_a_saved_one_is_kept() {
     assert_eq!(answer["result"]["data"], false);
     assert_eq!(answer["result"]["details"]["reason"], "realtime_asr_model_missing");
     assert_eq!(run.ui.ok("/get/data/mic_vad_filter", None), false);
-    eventually("the switch is saved off", || run.ui.saved()["MIC_ENABLE_VAD"] == false);
-    assert_eq!(run.ui.saved()["SPEAKER_ENABLE_VAD"], true, "the other switch is untouched");
+    let saved = run.ui.saved_changes();
+    assert_eq!(saved["MIC_ENABLE_VAD"], false);
+    assert_eq!(saved["SPEAKER_ENABLE_VAD"], true, "the other switch is untouched");
 
     // A server set up later (an external one here, which answers) is told to the UI, and the
     // switch turns on.
@@ -160,7 +161,7 @@ fn the_recorder_cuts_where_the_speech_cpp_server_hears_speech() {
     let turn = run.asr.turn_detection.lock().unwrap().last().cloned().unwrap();
     assert_eq!(turn, json!({ "type": "server_vad", "threshold": 0.25, "prefix_padding_ms": 160, "silence_duration_ms": 768 }));
     assert!(run.ui.on(mark, "/run/vad_unavailable").is_empty(), "nothing to tell");
-    eventually("the switch is saved on", || run.ui.saved()["SPEAKER_ENABLE_VAD"] == true);
+    assert_eq!(run.ui.saved_changes()["SPEAKER_ENABLE_VAD"], true);
 
     // The volume meter alone needs no detection.
     assert_eq!(run.ui.ok("/set/enable/check_speaker_threshold", None), true);
@@ -199,7 +200,7 @@ fn an_engine_of_the_services_reaches_the_recorder_of_its_source_only() {
     assert_eq!(run.ui.ok("/set/enable/speaker_vad_filter", None), true);
     run.hears_a_message("こんばんは");
     assert_eq!(*engine.made.lock().unwrap(), vec![(44100, 2, 7.0)]);
-    eventually("the switch is saved on", || run.ui.saved()["SPEAKER_ENABLE_VAD"] == true);
+    assert_eq!(run.ui.saved_changes()["SPEAKER_ENABLE_VAD"], true);
     run.ui.stop();
 }
 
