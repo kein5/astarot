@@ -144,6 +144,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(conditions, ["if: github.event_name == 'pull_request'"])
         self.assertNotRegex(self.text, r"(?m)^\s+(paths|paths-ignore|branches|branches-ignore):")
 
+    def test_the_documents_name_the_label_and_the_check(self):
+        for name in ("CONTRIBUTING.md", "skills/pull-request/SKILL.md"):
+            with self.subTest(document=name):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                for word in (subject.LABEL, "code-owner-label"):
+                    self.assertTrue(f"`{word}`" in text, f"no `{word}` in {name}")
+
 
 if __name__ == "__main__":
     unittest.main()

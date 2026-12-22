@@ -1,7 +1,7 @@
 """The checks the branch rulesets require, by the names GitHub gives the jobs. A job renamed
 without its ruleset leaves every pull request waiting for a check that never comes. The trunk
-requires the first four; release/* branches also require the two candidates (decision 7 of #1541
-named the Linux candidate; ADR-020)."""
+requires the first six; release/* branches require code-owner-label and the two candidates
+(decision 7 of #1541 named the Linux candidate; ADR-020)."""
 from pathlib import Path
 
 import yaml
@@ -9,6 +9,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = {
     "headless (ubuntu-latest)", "headless (windows-latest)", "commit-conventions", "dependency-review",
+    "checks", "code-owner-label",
     "Linux candidate (not a release)", "Windows candidate (not a release)",
 }
 
