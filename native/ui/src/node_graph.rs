@@ -2837,8 +2837,21 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
 }
 
 // Match the two panes without crowding the workflow rows at high text scales.
-fn pane_inset(theme: &SegalTheme) -> f32 {
+pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
+}
+
+/// The width of the sidebar in a window `width` wide, while it is not folded. The settings give
+/// their left pane the same one.
+pub(crate) fn sidebar_width(theme: &SegalTheme, width: f32) -> f32 {
+    if width < RIGHT_DRAWER_BREAKPOINT {
+        return 230.;
+    }
+    // Reserve the original 250 px of content, excluding the two insets.
+    let base = 250. + 2. * pane_inset(theme);
+    let available = (width * 0.25).max(base);
+    // Make room for scaled row controls without crowding the canvas.
+    (base * (theme.ui_scaling_percent as f32 / 100.).max(1.)).min(available)
 }
 
 fn has_mic_recognition(project: &Project) -> bool {

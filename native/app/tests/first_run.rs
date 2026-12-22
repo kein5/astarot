@@ -719,9 +719,9 @@ mod walkthrough {
             stage.frame();
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Existing user: never auto-opens, stays on Translation page, language untouched.
+        // Existing user: never auto-opens, stays on the first page of the settings, language untouched.
         assert!(!stage.app.first_run_mut().is_open());
-        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Translation);
+        assert_eq!(stage.app.settings_frame_mut().page(), PageId::Appearance);
         assert_eq!(config.read(keys::UI_LANGUAGE), "en");
 
         // Reopen from permanent sidebar entry -> advance to Step 2 -> click "End setup guide".

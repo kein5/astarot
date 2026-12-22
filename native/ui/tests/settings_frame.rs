@@ -18,7 +18,7 @@ use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, U
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
-    FrameContext, NARROW_WIDTH_BASE, PAGES, PageGroup, PageId, PageUi, SettingsFrame, sections,
+    FrameContext, MENU, NARROW_WIDTH_BASE, PAGES, PageGroup, PageId, PageUi, SettingsFrame, rail_width, sections,
 };
 use cpui::accesskit::{AriaCurrent, Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -336,6 +336,14 @@ fn label(page: PageId) -> String {
 
 const VISIBLE_PAGES: usize = 17;
 
+/// Every page, in the order of the menu.
+fn menu_pages() -> impl Iterator<Item = PageId> {
+    MENU.into_iter().flat_map(|(_, pages)| pages.iter().copied())
+}
+
+/// The page the settings open on.
+const FIRST_PAGE: PageId = PageId::Appearance;
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).expect("repository root").to_path_buf()
 }
@@ -347,25 +355,26 @@ fn every_page_is_reached_from_the_menu_in_both_languages() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let mut stage = Stage::tall();
-        // The menu is a navigation landmark, and its pages are the catalog's, in its order.
+        // The menu is a navigation landmark, and has every page of the catalog in its own order.
         let menu = astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string();
         assert!(stage.find(Role::Navigation, &menu).is_some(), "{language}: the menu is named {menu}");
-        let visible: Vec<PageId> = PageId::all().filter(|page| !page.spec().hidden).collect();
+        let visible: Vec<PageId> = menu_pages().filter(|page| !page.spec().hidden).collect();
         let all: Vec<String> = visible.iter().copied().map(label).collect();
         assert_eq!(stage.labels(Role::Link), all, "{language}");
         assert_eq!(all.len(), VISIBLE_PAGES);
         assert!(stage.find(Role::Link, &label(PageId::TalkAi)).is_some());
         // Its groups carry their names, in their order.
-        for group in PageGroup::ALL {
+        for (group, pages) in MENU {
             let name = group.label().to_string();
             let node = stage.node(Role::Group, &name);
             // The group's name and its visible pages.
-            let count = group.pages().filter(|page| !page.spec().hidden).count();
+            let count = pages.iter().filter(|page| !page.spec().hidden).count();
             assert_eq!(node.children().len(), 1 + count, "{language}: {name}");
         }
 
         // The settings open on the first page of the menu.
-        assert_eq!(stage.frame().page(), PageId::Translation);
+        assert_eq!(stage.frame().page(), visible[0]);
+        assert_eq!(visible[0], FIRST_PAGE);
         for page in visible.into_iter().rev() {
             let name = label(page);
             stage.click(Role::Link, &name);
@@ -389,7 +398,8 @@ fn every_page_is_reached_from_the_menu_in_both_languages() {
 fn a_page_without_content_says_that_its_settings_are_not_ready() {
     for (language, words) in [("ja", "このページの設定は、まだ用意できていません。"), ("en", "The settings of this page are not ready yet.")] {
         let _language = astarot_i18n::testing::use_language(language);
-        let mut stage = Stage::new();
+        let mut stage = Stage::tall();
+        stage.open(PageId::Translation);
         // The translation page has content: nothing is said there.
         assert!(!stage.says(words), "{language}");
         assert!(stage.find(Role::TextInput, FIELD).is_some());
@@ -571,7 +581,7 @@ fn escape_puts_the_results_away_and_stays_in_the_field() {
     assert!(stage.labels(Role::ListBoxOption).is_empty(), "the results are away");
     assert!(stage.is_focused(Role::TextInput, search), "{:?}", stage.focused());
     assert_eq!(stage.frame().query(), "text", "the words stay");
-    assert_eq!(stage.frame().page(), PageId::Translation);
+    assert_eq!(stage.frame().page(), FIRST_PAGE);
     // Typing brings the results back.
     stage.type_text(" on");
     assert_eq!(stage.labels(Role::ListBoxOption), ["Font family"]);
@@ -598,6 +608,7 @@ fn a_section_the_host_does_not_draw_is_not_found() {
 fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::tall();
+    stage.open(PageId::Translation);
     let config = Arc::clone(&stage.app.config);
     let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
     assert_eq!(stage.labels(Role::Link).len(), VISIBLE_PAGES);
@@ -626,10 +637,7 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     assert_eq!(config.read(keys::USAGE_PRESETS), ["voice_changer"]);
     let pages = |stage: &Stage| -> Vec<String> { stage.labels(Role::Link) };
     let expected = |ids: &[PageId]| -> Vec<String> {
-        let mut pages = ids.to_vec();
-        let before = pages.iter().position(|page| *page == PageId::SavedPhrases).unwrap();
-        pages.insert(before, PageId::TalkAi);
-        pages.into_iter().map(label).collect()
+        menu_pages().filter(|page| *page == PageId::TalkAi || ids.contains(page)).map(label).collect()
     };
     use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Resources, Rvc, SavedPhrases, Translation, Updater};
     // The page open now stays in the menu, though the use does not show it. So does
@@ -641,8 +649,8 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     stage.click(Role::Link, &label(Rvc));
     let without_more = expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, Resources, ExperimentalFeatures, AboutVrct]);
     assert_eq!(pages(&stage), without_more);
-    // A group left without a page has no heading: only the voice changer is left in its group.
-    assert_eq!(stage.node(Role::Group, "Voice and reading").children().len(), 2);
+    // The group's name, the devices and the voice changer are left in this group.
+    assert_eq!(stage.node(Role::Group, "Voice and reading").children().len(), 3);
 
     // Advanced waits behind "More pages", which shows it in its group.
     let more = "More pages (1)";
@@ -703,6 +711,7 @@ fn a_page_with_a_setting_the_user_changed_stays_in_the_menu() {
 fn the_folds_open_and_close_and_keep_their_state() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::tall();
+    stage.open(PageId::Translation);
     let more = "詳細設定";
     // Closed at first: its content is not on the page.
     assert_eq!(stage.node(Role::Button, more).is_expanded(), Some(false));
@@ -745,6 +754,7 @@ fn a_fold_opens_at_once_under_reduced_motion_and_over_some_frames_without_it() {
     let opened_after_one_frame = |reduced: bool| -> (bool, bool) {
         let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
         let mut stage = Stage::with(theme, 870.0, 654.0, false);
+        stage.open(PageId::Translation);
         let r = stage.rect(Role::Button, more);
         stage.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
         stage.frames(1);
@@ -776,14 +786,14 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     let mut stage = Stage::new();
     // Only three pages in the menu beside the ones always shown, to keep the round short.
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
-    stage.frames(3);
+    stage.open(PageId::Translation);
     // Start from nothing focused: a press on the page's ground.
     let (width, height) = stage.window();
     stage.press_at(width - 4.0, height - 4.0);
     stage.ctx.input.pointer = None;
     stage.frames(2);
 
-    let unscrolled = stage.rect(Role::Link, "Translation").y;
+    let unscrolled = stage.rect(Role::Link, "Device").y;
     let mut round = Vec::new();
     for _ in 0..40 {
         stage.key(Key::Tab);
@@ -797,13 +807,6 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     let uses = "Used for: VR and desktop · Voice changer (RVC). Choose which settings to show";
     let expected = vec![
         "Search settings",
-        uses,
-        // The page open now, though the use picked does not show it.
-        "Translation",
-        "Talk AI",
-        "Saved phrases",
-        "Voice changer (RVC)",
-        "Device",
         "Appearance",
         "Hotkeys",
         "Updater",
@@ -811,6 +814,14 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
         // An experimental feature is on, so its page stays in the menu.
         "Experimental",
         "About ASTAROT",
+        // The uses choose the pages under them.
+        uses,
+        // The page open now, though the use picked does not show it.
+        "Translation",
+        "Talk AI",
+        "Saved phrases",
+        "Device",
+        "Voice changer (RVC)",
         "More pages (1)",
         "First-run setup",
         FIELD,
@@ -818,12 +829,12 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     ];
     assert_eq!(
         names, expected,
-        "the search, the uses, the menu (every page, though the menu scrolls), then the page and its fold"
+        "the search, the menu (every page, though the menu scrolls) with the uses in it, then the page and its fold"
     );
     assert_eq!(round[0].0, Role::TextInput);
-    assert_eq!(round[2].0, Role::Link);
+    assert_eq!(round[1].0, Role::Link);
     // The menu is higher than its place in this window: it scrolled to bring its foot into view.
-    assert!(stage.rect(Role::Link, "Translation").y < unscrolled);
+    assert!(stage.rect(Role::Link, "Device").y < unscrolled);
 
     // Shift+Tab goes the same way back.
     stage.tab_to(Role::TextInput, FIELD);
@@ -831,8 +842,7 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
     assert!(stage.is_focused(Role::Button, "First-run setup"), "{:?}", stage.focused());
     stage.shift_tab();
     assert!(stage.is_focused(Role::Button, "More pages (1)"), "{:?}", stage.focused());
-    stage.shift_tab();
-    assert!(stage.is_focused(Role::Link, "About ASTAROT"), "{:?}", stage.focused());
+    stage.tab_to(Role::Link, "About ASTAROT");
     // Tab only moves the keyboard: the page open stays, and Enter opens the page focused.
     assert_eq!(stage.frame().page(), PageId::Translation);
     stage.key(Key::Enter);
@@ -867,15 +877,18 @@ fn a_page_opens_from_its_top() {
     let mut stage = Stage::tall();
     stage.target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     stage.open(PageId::Appearance);
-    let top = stage.rect(Role::Heading, &label(PageId::Appearance)).y;
-    // A setting at the page's end is opened, which scrolls the page.
+    let name = stage.rect(Role::Heading, &label(PageId::Appearance)).y;
+    let content = |stage: &Stage| stage.rect(Role::Button, DISPLAY_BUTTON).y;
+    let top = content(&stage);
+    // A setting at the page's end is opened, which scrolls the page. Its name stays in place.
     assert!(stage.app.frame.open_setting("display.font"));
     stage.frames(3);
-    assert!(stage.rect(Role::Heading, &label(PageId::Appearance)).y < top, "the page is scrolled");
-    stage.click(Role::Link, &label(PageId::Translation));
-    assert_eq!(stage.rect(Role::Heading, &label(PageId::Translation)).y, top);
+    assert!(content(&stage) < top, "the page is scrolled");
+    assert_eq!(stage.rect(Role::Heading, &label(PageId::Appearance)).y, name, "the page's name does not scroll away");
+    stage.open(PageId::Translation);
+    assert_eq!(stage.rect(Role::Heading, &label(PageId::Translation)).y, name);
     stage.open(PageId::Appearance);
-    assert_eq!(stage.rect(Role::Heading, &label(PageId::Appearance)).y, top, "and from its top again");
+    assert_eq!(content(&stage), top, "and from its top again");
 }
 
 // ---- Narrow windows and UI scales ----
@@ -895,17 +908,19 @@ fn the_menu_and_the_page_stay_inside_the_window_at_every_size_and_scale() {
             let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
             let scale = percent as f32 / 100.0;
             let in_scroll = too_low(height, scale);
-            let stage = Stage::with(theme, width, height, in_scroll);
+            let mut stage = Stage::with(theme, width, height, in_scroll);
+            stage.open(PageId::Translation);
             let layout = stage.frame().layout();
             let at = format!("{width}x{height} at {percent}%: {layout:?}");
 
             let narrow = width <= NARROW_WIDTH_BASE * scale;
             assert_eq!(layout.narrow, narrow, "{at}");
             assert_eq!(layout.compact, narrow, "{at}: the icon rail while the window is narrow");
-            let rail = if narrow { sidebar_compact_width(&theme) } else { sidebar_width(&theme) };
-            assert_eq!(layout.menu.w, rail, "{at}");
+            let rail = if narrow { sidebar_compact_width(&theme) } else { rail_width(&theme, width) };
+            assert_eq!(layout.rail.w, rail, "{at}");
+            assert!(layout.menu.x >= layout.rail.x && layout.menu.x + layout.menu.w <= layout.rail.x + layout.rail.w + 0.5, "{at}");
             // Side by side, neither over the other, both inside the window's width.
-            assert!(layout.menu.x >= 0.0 && layout.page.x >= layout.menu.x + layout.menu.w, "{at}");
+            assert!(layout.menu.x >= 0.0 && layout.page.x >= layout.rail.x + layout.rail.w, "{at}");
             assert!(layout.page.x + layout.page.w <= width + 0.5, "{at}");
             assert!(layout.page.w >= 100.0, "{at}: the page keeps a usable width");
             assert!(layout.search.w > 0.0 && layout.search.x + layout.search.w <= width + 0.5, "{at}");
@@ -970,13 +985,13 @@ fn the_icon_rail_widens_under_the_pointer_and_a_press_does_not_keep_it_wide() {
     let mut stage = Stage::with(theme, 640.0, 654.0, false);
     let (compact, full) = (sidebar_compact_width(&theme), sidebar_width(&theme));
     let rest = stage.frame().layout();
-    let row = stage.rect(Role::Link, &label(PageId::Vrchat));
+    let row = stage.rect(Role::Link, &label(PageId::Hotkeys));
     stage.move_to(row.x + row.w / 2.0, row.y + row.h / 2.0);
     assert_eq!(stage.frame().layout().menu.w, full, "the pointer is on the rail");
     // A press opens the page; the rail stays wide while the pointer is on it.
-    let row = stage.rect(Role::Link, &label(PageId::Vrchat));
+    let row = stage.rect(Role::Link, &label(PageId::Hotkeys));
     stage.press_at(row.x + row.w / 2.0, row.y + row.h / 2.0);
-    assert_eq!(stage.frame().page(), PageId::Vrchat);
+    assert_eq!(stage.frame().page(), PageId::Hotkeys);
     assert_eq!(stage.frame().layout().menu.w, full);
     // The pointer leaves: focus from the press does not keep the rail over the page.
     stage.move_to(rest.page.x + rest.page.w / 2.0, rest.page.y + rest.page.h / 2.0);
@@ -1110,6 +1125,37 @@ fn the_settings_window_never_leaves_its_page_without_height() {
             let frame = app.settings_frame().layout();
             assert!(frame.page.h > 0.0 && frame.page.w >= 100.0 && frame.menu.h > 0.0, "{at}: {frame:?}");
             assert!(frame.page.x + frame.page.w <= width + 0.5, "{at}: {frame:?}");
+        }
+    }
+    config.close();
+}
+
+/// The rows of a page take their width from the frame before, so a page that asks for more than
+/// its pane could hold the pane wide, or widen it on every frame.
+#[test]
+fn a_page_settles_inside_the_window_at_every_scale() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    for percent in [40, 100, 150, 200] {
+        config.write(keys::UI_SCALING, percent).expect("scaling");
+        for page in PageId::all().filter(|page| !page.spec().hidden) {
+            let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+                .with_close_config_on_exit(false)
+                .with_bench_disabled();
+            app.settings_frame_mut().open_page(page);
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            for width in [1280.0, 870.0] {
+                let mut target = Offscreen::new(width, 720.0, 1.0).expect("offscreen");
+                let mut widths = Vec::new();
+                for _ in 0..6 {
+                    let _ = ctx.frame(&mut target, &mut app);
+                    let layout = app.settings_frame().layout();
+                    widths.push(layout.page.x + layout.page.w);
+                }
+                assert!(widths[2..].iter().all(|right| *right <= width + 0.5), "{} at {width} and {percent}%: {widths:?}", page.id());
+            }
         }
     }
     config.close();
@@ -1570,13 +1616,20 @@ fn narrow_short_window_can_still_open_and_change_the_uses() {
     let mut stage = Stage::with(theme, 400.0, 300.0, true);
     assert!(stage.frame().layout().compact);
     let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
+    // Its button is under the pages of the app: the keyboard brings it into view.
+    stage.tab_to(Role::Button, uses);
     stage.click(Role::Button, uses);
     assert!(stage.find(Role::RadioGroup, "Where").is_some(), "uses radio group opens in compact+scroll mode");
+    let (_, height) = stage.window();
+    let first = stage.rect(Role::RadioButton, "VR");
+    assert!(first.y >= 0.0 && first.y + first.h <= height, "the lists come into view: {first:?}");
     assert!(stage.find(Role::Group, "What for").is_some(), "uses purpose group opens in compact+scroll mode");
     stage.click(Role::RadioButton, "Desktop");
     assert_eq!(stage.app.config.read(keys::USAGE_ENVIRONMENT), "desktop");
     // Clicking the uses button again closes the panel (its label now names Desktop).
-    stage.click(Role::Button, "Used for: Desktop · Everything. Choose which settings to show");
+    let uses = "Used for: Desktop · Everything. Choose which settings to show";
+    stage.tab_to(Role::Button, uses);
+    stage.click(Role::Button, uses);
     assert!(stage.find(Role::RadioGroup, "Where").is_none());
 }
 
@@ -1625,7 +1678,7 @@ fn enter_does_not_open_another_setting_when_the_selected_result_disappears() {
     stage.app.absent_sections = vec![sections::VOICE_ROUTE];
     stage.frames(2);
     stage.key(Key::Enter);
-    assert_eq!(stage.frame().page(), PageId::Translation, "must not open a different setting on stale selection");
+    assert_eq!(stage.frame().page(), FIRST_PAGE, "must not open a different setting on stale selection");
     assert!(stage.frame().revealed_setting().is_none());
     assert_eq!(stage.frame().query(), "start");
     let remaining = stage.labels(Role::ListBoxOption);

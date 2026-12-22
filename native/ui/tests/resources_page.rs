@@ -777,6 +777,8 @@ fn resource_review_views() {
         ("reserve-six", 1280., 720., 100, snap_multi_models()),
         ("idle", 1280., 720., 100, snap_no_models()),
         ("held", 1280., 720., 100, snap_over_budget()),
+        ("whole", 1280., 1560., 100, snap_over_budget()),
+        ("whole-narrow", 640., 1800., 100, snap_over_budget()),
         ("missing", 1280., 720., 100, snap_no_models()),
         ("large", 1280., 720., 200, snap_over_budget()),
         ("short", 860., 400., 100, snap_over_budget()),

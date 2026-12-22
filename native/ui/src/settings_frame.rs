@@ -64,7 +64,8 @@
 //!
 //! # Keyboard
 //!
-//! Tab goes through the search, the uses, the menu and the page in that order. In the search,
+//! Tab goes through the search, the menu and the page in that order; the button of the uses stands
+//! in the menu, above the groups it chooses pages of. In the search,
 //! Down and Up move through the results, Enter opens the one marked (the first when none is) and
 //! Escape puts the results away and stays in the field. A result opens its page with the folds
 //! around the setting opened, brings the setting's section into view, marks it for a moment and
@@ -85,15 +86,21 @@ use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Ui, Widget};
 use segal_cpui::{
-    ReadoutTone, SegalTheme, SidebarEntry, fold, setting_content_max_width, sidebar_action, sidebar_compact_width,
+    ReadoutTone, SegalTheme, SidebarEntry, fold, separator, setting_content_max_width, sidebar_action, sidebar_compact_width,
     sidebar_entry, sidebar_group_rule, sidebar_width, status_readout,
 };
+
+/// The room the host leaves left and right of the frame, together.
+const HOST_PADDING: f32 = 24.0;
+
+/// The corner radius of the frame's two panes, the graph's.
+const PANE_RADIUS: f32 = 10.0;
 
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
 use crate::tab_stops::TabStops;
 
-pub use pages::{PAGES, PageGroup, PageId, PageSpec, split_feature_label};
+pub use pages::{FIRST_NODE_GROUP, MENU, PAGES, PageGroup, PageId, PageSpec, split_feature_label};
 pub use search::{SETTINGS, SettingEntry, sections};
 pub use usage::{Environment, Purpose, Usage};
 
@@ -145,7 +152,21 @@ pub struct FrameLayout {
     pub search: Rect,
     /// The menu, as wide as it was drawn.
     pub menu: Rect,
+    /// The pane on the left: the host's lead, the search and the menu, or the icon rail's place.
+    pub rail: Rect,
+    /// The pane on the right.
     pub page: Rect,
+}
+
+/// What the host adds to the frame's panes. Each closure is called once a frame, and may draw
+/// nothing.
+pub struct FrameParts<'a> {
+    /// Above the search: the way out and the heading of the settings.
+    pub lead: &'a mut dyn FnMut(&mut Ui<'_>),
+    /// At the end of the row with the page's name.
+    pub actions: &'a mut dyn FnMut(&mut Ui<'_>),
+    /// Under that row: what holds for the page as a whole, such as a change that waits for a restart.
+    pub notices: &'a mut dyn FnMut(&mut Ui<'_>),
 }
 
 /// A setting a search result led to: its section is brought into view, marked, and takes the
@@ -178,6 +199,8 @@ pub struct SettingsFrame {
     results_pointer: Option<(f32, f32)>,
     results_hovered: Option<&'static str>,
     usage_open: bool,
+    /// The lists of the uses were just opened in the page column: they come into view.
+    show_usage_panel: bool,
     /// Set when the frame successfully writes a usage setting (`USAGE_ENVIRONMENT` or
     /// `USAGE_PRESETS`), so the host can refresh cached views such as developer tools.
     usage_written: bool,
@@ -333,6 +356,19 @@ impl SettingsFrame {
         cx: &FrameContext<'_>,
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
+        let parts = FrameParts { lead: &mut |_| {}, actions: &mut |_| {}, notices: &mut |_| {} };
+        self.show_with(ui, cx, parts, content);
+    }
+
+    /// [`Self::show`], with what the host adds to the two panes.
+    pub fn show_with(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &FrameContext<'_>,
+        parts: FrameParts<'_>,
+        content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
+    ) {
+        let FrameParts { lead, actions, notices } = parts;
         let theme = cx.theme;
         self.set_absent_sections(cx.absent_sections);
         let mut usage = Usage::read(cx.config);
@@ -381,22 +417,32 @@ impl SettingsFrame {
         let outer = if cx.in_scroll { ui.column().w_fill() } else { ui.column().fill() };
         outer.gap(gap).children(|ui| {
             if narrow {
+                lead(ui);
                 (layout.search, results) = self.search_field(ui, cx, &usage);
                 let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
                     layout.menu = self.menu(ui, cx, &usage, compact, floats);
-                    layout.page = self.page_area(ui, cx, &usage, usage_in_page, content);
+                    layout.rail = layout.menu;
+                    layout.page = self.page_area(ui, cx, &usage, usage_in_page, actions, notices, content);
                 });
             } else {
                 let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
-                    let side = ui.column().w(sidebar_width(theme)).gap(gap);
+                    let side = ui
+                        .column()
+                        .w(rail_width(theme, cx.width))
+                        .p(crate::node_graph::pane_inset(theme))
+                        .gap(gap)
+                        .bg(theme.palette.canvas)
+                        .rounded(PANE_RADIUS);
                     let side = if cx.in_scroll { side } else { side.h_fill() };
-                    side.children(|ui| {
+                    let (_, rail) = side.children_with_response(|ui| {
+                        lead(ui);
                         (layout.search, results) = self.search_field(ui, cx, &usage);
                         layout.menu = self.menu(ui, cx, &usage, false, false);
                     });
-                    layout.page = self.page_area(ui, cx, &usage, false, content);
+                    layout.rail = rail.rect();
+                    layout.page = self.page_area(ui, cx, &usage, false, actions, notices, content);
                 });
             }
         });
@@ -610,12 +656,13 @@ impl SettingsFrame {
             let (_, slot) = ui.column().w(sidebar_compact_width(theme)).h_fill().children_with_response(|_| {});
             let place = slot.rect();
             if place.h > 0.0 {
-                let rail = ui.overlay(Place::At(place.x, place.y)).w(width).h(place.h).bg(theme.palette.rail);
+                let rail = ui.overlay(Place::At(place.x, place.y)).w(width).h(place.h).bg(theme.palette.canvas).rounded(PANE_RADIUS);
                 let rail = if compact { rail } else { rail.shadow(16.0, 4.0, theme.palette.shadow) };
                 rail.children(|ui| {
                     ui.scroll().fill().p(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
                         focused = self.menu_items(ui, cx, usage, compact, floats);
                     });
+                    ui.column().w_fill().p(theme.spacing.small).children(|ui| focused |= self.setup_entry(ui, theme, compact));
                 });
             } else {
                 // Its place is known from the next frame on.
@@ -623,14 +670,24 @@ impl SettingsFrame {
             }
             Rect::new(place.x, place.y, width, place.h)
         } else if cx.in_scroll {
-            let rail = ui.column().w(width).bg(theme.palette.rail).p(theme.spacing.small).gap(theme.spacing.small);
-            let (_, response) = rail.children_with_response(|ui| focused = self.menu_items(ui, cx, usage, compact, floats));
+            let rail = if compact {
+                ui.column().w(width).bg(theme.palette.canvas).rounded(PANE_RADIUS).p(theme.spacing.small)
+            } else {
+                ui.column().w_fill()
+            };
+            let (_, response) = rail.gap(theme.spacing.small).children_with_response(|ui| {
+                focused = self.menu_items(ui, cx, usage, compact, floats);
+                focused |= self.setup_entry(ui, theme, compact);
+            });
             response.rect()
         } else {
-            let (_, response) = ui.column().w_fill().h_fill().bg(theme.palette.rail).children_with_response(|ui| {
-                ui.scroll().fill().p(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+            let (_, response) = ui.column().w_fill().h_fill().gap(theme.spacing.small).children_with_response(|ui| {
+                ui.scroll().fill().gap(theme.spacing.small).children(|ui| {
                     focused = self.menu_items(ui, cx, usage, compact, floats);
                 });
+                // The line says that the rows above it scroll on.
+                separator(ui, theme);
+                focused |= self.setup_entry(ui, theme, compact);
             });
             response.rect()
         };
@@ -653,7 +710,6 @@ impl SettingsFrame {
         let theme = cx.theme;
         // Every control of the menu that takes the keyboard, in the order Tab goes through them.
         let mut stops: Vec<Response> = Vec::new();
-        self.usage_selector(ui, cx, usage, compact, floats, &mut stops);
         let shown = usage.menu_pages(self.page, self.more_pages);
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
@@ -665,8 +721,14 @@ impl SettingsFrame {
         let name = tr!(menu_text::SIDE_MENU_LABEL).to_string();
         let style = Style::column().w_fill().gap(theme.spacing.small + theme.spacing.xsmall);
         block(ui, style, Role::Navigation, &name, |ui| {
-            for group in PageGroup::ALL {
-                let in_group: Vec<PageId> = shown.iter().copied().filter(|page| page.spec().group == group).collect();
+            for (group, pages) in MENU {
+                if group == FIRST_NODE_GROUP {
+                    // It chooses among the pages under it, not the ones above.
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        self.usage_selector(ui, cx, usage, compact, floats, &mut stops);
+                    });
+                }
+                let in_group: Vec<PageId> = pages.iter().copied().filter(|page| shown.contains(page)).collect();
                 // A group left without a page is left out: no heading stands over nothing.
                 if in_group.is_empty() {
                     continue;
@@ -691,12 +753,7 @@ impl SettingsFrame {
                     sidebar_group_rule(ui, theme, &heading, &mut entries);
                 } else {
                     block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::Group, &heading, |ui| {
-                        ui.row().w_fill().min_h((24. * scale(theme)).round()).px(8.).items_center().children(|ui| {
-                            ui.text(&heading)
-                                .text_size((theme.typography.description - scale(theme)).max(12. * scale(theme)))
-                                .text_color(theme.palette.description_text)
-                                .truncate();
-                        });
+                        menu_heading(ui, theme, &heading);
                         entries(ui);
                     });
                 }
@@ -714,17 +771,6 @@ impl SettingsFrame {
                 let (response, pressed) = sidebar_action(ui, theme, entry, &hint);
                 stops.push(response);
                 toggle_more = pressed;
-            }
-            // Permanent quiet entry to reopen First-run setup from any page, even after closing
-            // or completing it.
-            let setup_words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
-            let setup_hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
-            let setup_entry = SidebarEntry { label: &setup_words, name: &setup_words, icon: Some(IconName::Settings), compact };
-            let (setup_response, setup_pressed) = sidebar_action(ui, theme, setup_entry, &setup_hint);
-            stops.push(setup_response);
-            if setup_pressed {
-                self.open_first_run = true;
-                ui.request_repaint();
             }
         });
         if toggle_more {
@@ -751,6 +797,23 @@ impl SettingsFrame {
             ui.request_repaint();
         }
         stops.iter().any(Response::focused)
+    }
+
+    /// The permanent quiet entry at the menu's foot, outside what scrolls: it reopens First-run
+    /// setup from any page, even after closing or completing it. Returns whether it has the
+    /// keyboard.
+    fn setup_entry(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, compact: bool) -> bool {
+        let words = tr!(astarot_i18n::keys::first_run_setup::TITLE).to_string();
+        let hint = tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT).to_string();
+        let entry = SidebarEntry { label: &words, name: &words, icon: Some(IconName::Settings), compact };
+        let mut muted = *theme;
+        muted.palette.text = theme.palette.secondary_text;
+        let (response, pressed) = sidebar_action(ui, &muted, entry, &hint);
+        if pressed {
+            self.open_first_run = true;
+            ui.request_repaint();
+        }
+        response.focused()
     }
 
     /// The button that names the uses picked and, under it while open, the two lists: where the
@@ -783,20 +846,21 @@ impl SettingsFrame {
                 self.usage_open = false;
             }
         } else {
-            ui.text(tr!(usage_presets::TITLE))
-                .text_size(theme.typography.description)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.palette.secondary_text);
+            menu_heading(ui, theme, &tr!(usage_presets::TITLE).to_string());
         }
         let open = !compact && self.usage_open && usage.purposes.is_some();
         // A row of the rail, which names the uses picked on one line and keeps to the rail's
         // width; what the uses do is its tooltip.
         let entry = SidebarEntry { label: &summary, name: &name, icon: Some(IconName::Filter), compact };
         let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
-        let (response, pressed) = sidebar_action(ui, theme, entry, &help);
+        // As quiet as the pages that are not shown.
+        let mut muted = *theme;
+        muted.palette.text = theme.palette.secondary_text;
+        let (response, pressed) = sidebar_action(ui, &muted, entry, &help);
         stops.push(response);
         if pressed && usage.purposes.is_some() {
             self.usage_open = !self.usage_open;
+            self.show_usage_panel = self.usage_open && compact;
             ui.request_repaint();
         }
         if open {
@@ -905,6 +969,8 @@ impl SettingsFrame {
         cx: &FrameContext<'_>,
         usage: &Usage,
         usage_in_page: bool,
+        actions: &mut dyn FnMut(&mut Ui<'_>),
+        notices: &mut dyn FnMut(&mut Ui<'_>),
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) -> Rect {
         let theme = cx.theme;
@@ -918,37 +984,50 @@ impl SettingsFrame {
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
-        let last_page_w = self.layout.page.w;
         self.anchor_reset = to_top;
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
+        // The page's name stays in place over what scrolls, with the host's controls at its end.
+        let mut head = |ui: &mut Ui<'_>| {
+            let height = ui.theme().control_height_sm;
+            ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center().children(|ui| {
+                // The page's own name, the bracket included, which assistive technology reads as
+                // the heading.
+                let heading = ui
+                    .heading(page.label())
+                    .w_fill()
+                    .text_size(theme.typography.title)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.text)
+                    .response();
+                if to_top && cx.in_scroll {
+                    // The host's scroll area: the page's head comes into view.
+                    ui.scroll_into_view(&heading);
+                }
+                actions(ui);
+            });
+            notices(ui);
+        };
         let mut body = |ui: &mut Ui<'_>| {
             if show_usage_panel {
-                ui.column()
+                let panel = ui
+                    .column()
                     .w_fill()
                     .p(theme.spacing.small)
                     .gap(theme.spacing.small)
                     .bg(theme.palette.surface)
                     .rounded(theme.radii.group)
-                    .children(|ui| {
+                    .children_with_response(|ui| {
                         ui.text(tr!(usage_presets::TITLE))
                             .text_size(theme.typography.description)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.palette.secondary_text);
                         self.usage_lists(ui, cx, usage, None);
-                    });
-            }
-            // The page's own name, the bracket included, which assistive technology reads as
-            // the heading.
-            let heading = ui
-                .heading(page.label())
-                .w_fill()
-                .text_size(theme.typography.title)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.palette.text)
-                .response();
-            if to_top && cx.in_scroll {
-                // The host's scroll area: the page's head comes into view.
-                ui.scroll_into_view(&heading);
+                    })
+                    .1;
+                // Its button stands far down the rail, and the lists at the page's top.
+                if std::mem::take(&mut self.show_usage_panel) {
+                    ui.scroll_into_view(&panel);
+                }
             }
             // Each page keeps the state of its own widgets.
             ui.key(("settings-page", page.id()), |ui| {
@@ -977,38 +1056,37 @@ impl SettingsFrame {
                 self.reveal = None;
             }
         };
-        let max_w = setting_content_max_width(theme);
-        let side = if usage_in_page || cx.width <= NARROW_WIDTH_BASE * scale(theme) {
-            sidebar_compact_width(theme)
-        } else {
-            sidebar_width(theme)
-        };
-        let estimated_page_w = (cx.width - side - theme.spacing.small - 24.0).max(0.0);
-        let page_w = if last_page_w > 0.0 {
-            last_page_w.min(estimated_page_w)
-        } else {
-            estimated_page_w
-        };
-        let centered_pad = if page_w > max_w + 2.0 * theme.spacing.medium {
-            ((page_w - max_w) * 0.5).floor()
-        } else {
-            0.0
+        let inset = crate::node_graph::pane_inset(theme);
+        let gap = theme.spacing.medium;
+        // The name, the notices and the content share one column, in the middle of a wide pane.
+        let column = |ui: &mut Ui<'_>, gap: f32, content: &mut dyn FnMut(&mut Ui<'_>)| {
+            ui.column().w_fill().max_w(setting_content_max_width(theme)).gap(gap).children(|ui| content(ui));
         };
         if cx.in_scroll {
-            let mut col = ui.column().w_fill().gap(theme.spacing.medium);
-            if centered_pad > 0.0 {
-                col = col.pl(centered_pad).pr(centered_pad);
-            }
-            let (_, response) = col.children_with_response(&mut body);
+            // The host's scroll area does not hold its content to the window's width: a line that
+            // was wrapped for a wider window would keep the pane that wide.
+            let side = if cx.width <= NARROW_WIDTH_BASE * scale(theme) {
+                sidebar_compact_width(theme)
+            } else {
+                rail_width(theme, cx.width)
+            };
+            let width = (cx.width - side - theme.spacing.small - HOST_PADDING).max(0.0);
+            let pane = ui.column().w(width).p(inset).items_center().bg(theme.palette.canvas).rounded(PANE_RADIUS);
+            let (_, response) = pane.children_with_response(|ui| {
+                column(ui, gap, &mut |ui| {
+                    head(ui);
+                    body(ui);
+                });
+            });
             return response.rect();
         }
-        let (area, outer) = ui.column().fill().children_with_response(|ui| {
+        let pane = ui.column().fill().bg(theme.palette.canvas).rounded(PANE_RADIUS);
+        let (area, outer) = pane.children_with_response(|ui| {
+            let top = ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.small).items_center();
+            top.children(|ui| column(ui, theme.spacing.xsmall, &mut head));
             ui.scroll().fill().children_with_response(|ui| {
-                let mut col = ui.column().w_fill().gap(theme.spacing.medium);
-                if centered_pad > 0.0 {
-                    col = col.pl(centered_pad).pr(centered_pad).py(theme.spacing.small);
-                }
-                col.children(&mut body);
+                let rest = ui.column().w_fill().px(inset).pt(theme.spacing.small).pb(2.0 * inset).items_center();
+                rest.children(|ui| column(ui, gap, &mut body));
             }).1
         });
         self.page_stops.end_in(ui, &area);
@@ -1098,7 +1176,8 @@ impl<'f> PageUi<'f> {
         }
         self.waiting_for_content = false;
         let (result, response) = ui.key(("settings-section", name), |ui| {
-            let container = ui.column().w_fill();
+            // Notices, groups and buttons of a part stand as far apart as the parts themselves.
+            let container = ui.column().w_fill().gap(theme.spacing.medium);
             let container = if marked {
                 container.p(theme.spacing.xsmall).rounded(theme.radii.group).ring(2.0, theme.palette.focus)
             } else {
@@ -1184,9 +1263,7 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let title = tr!(common_text::ADVANCED_SECTION).to_string();
         let mut open = self.advanced_open.contains(&self.id);
-        let result = fold(ui, &theme, &title, &mut open, |ui| {
-            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
-        });
+        let result = page_fold(ui, &theme, &title, &mut open, |ui| body(ui, self));
         if open {
             self.advanced_open.insert(self.id);
         } else {
@@ -1208,11 +1285,7 @@ impl<'f> PageUi<'f> {
         let theme = self.theme;
         let place = (self.id, key);
         let mut open = self.folds_open.contains(&place);
-        let result = ui.key(("settings-fold", key), |ui| {
-            fold(ui, &theme, title, &mut open, |ui| {
-                ui.column().w_fill().gap(theme.spacing.medium).children(|ui| body(ui, self))
-            })
-        });
+        let result = ui.key(("settings-fold", key), |ui| page_fold(ui, &theme, title, &mut open, |ui| body(ui, self)));
         if open {
             self.folds_open.insert(place);
         } else {
@@ -1229,8 +1302,22 @@ impl<'f> PageUi<'f> {
     }
 }
 
+/// A fold that stands on a page as its cards do: its name begins where their rows begin.
+fn page_fold<R>(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, open: &mut bool, body: impl FnOnce(&mut Ui<'_>) -> R) -> Option<R> {
+    let card = ui.column().w_fill().px(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group);
+    card.children(|ui| fold(ui, theme, title, open, |ui| {
+        ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.medium).children(body)
+    }))
+}
+
 fn scale(theme: &SegalTheme) -> f32 {
     theme.ui_scaling_percent as f32 / 100.0
+}
+
+/// How wide the left pane is in a window `width` wide that is not narrow: as wide as the graph's
+/// sidebar, so that nothing moves between the two screens, but never most of a small window.
+pub fn rail_width(theme: &SegalTheme, width: f32) -> f32 {
+    crate::node_graph::sidebar_width(theme, width).min((width * 0.4).round())
 }
 
 fn contains(rect: Rect, (x, y): (f32, f32)) -> bool {
@@ -1252,7 +1339,7 @@ impl<F: FnOnce(&mut Ui<'_>)> Widget for Block<F> {
 
 /// Declares `body` in a container of `style` that is read as `role`, named `label`. Returns what
 /// `body` returns and the container's response.
-fn block<R>(
+pub(crate) fn block<R>(
     ui: &mut Ui<'_>,
     style: Style,
     role: Role,
@@ -1263,6 +1350,16 @@ fn block<R>(
     let body = |ui: &mut Ui<'_>| result = Some(body(ui));
     let response = ui.add(Block { style, body }).aria_role(role).aria_label(label).response();
     (result.expect("a block declares its content"), response)
+}
+
+/// The quiet name over a group of the menu's rows, in line with their icons.
+fn menu_heading(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str) {
+    ui.row().w_fill().min_h((24. * scale(theme)).round()).px(8.).items_center().children(|ui| {
+        ui.text(name)
+            .text_size((theme.typography.description - scale(theme)).max(12. * scale(theme)))
+            .text_color(theme.palette.description_text)
+            .truncate();
+    });
 }
 
 /// The quiet title over one of the lists of the uses.
@@ -1485,7 +1582,7 @@ mod tests {
     #[test]
     fn the_frame_opens_on_the_first_page_with_everything_closed() {
         let frame = SettingsFrame::new();
-        assert_eq!(frame.page(), PageId::Translation);
+        assert_eq!(frame.page(), PageId::Appearance);
         assert_eq!(frame.query(), "");
         assert!(!frame.shows_more_pages());
         assert!(PageId::all().all(|page| !frame.is_advanced_open(page)));

@@ -1110,7 +1110,7 @@ fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
     assert!(stage.says("They match VRChat's defaults"), "what the destination is for is said on the page");
     assert_eq!(stage.node(Role::ComboBox, "Conversion block length").value(), Some("Automatic"));
     assert!(stage.find(Role::Button, "Conversion block length: Time GPU again").is_some());
-    assert_eq!(stage.node(Role::ComboBox, "Memory to leave for VRChat and the rest of the PC").value(), Some("4 GB"));
+    assert_eq!(stage.node(Role::ComboBox, "Memory to leave for VRChat and the rest of the PC").value(), Some("4 GiB"));
 
     // Without a core nothing takes a change: the saved values are shown, and nothing is sent.
     for (role, name) in [
@@ -1480,6 +1480,9 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
     assert!(stage.find(Role::Button, "Midnight").is_none());
+    // The theme opens from the whole width of its field, which lines up with the choice above it.
+    let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
+    assert_eq!(span(&stage, Role::Button, "Theme  Dark Plum"), span(&stage, Role::ComboBox, "UI language"));
     stage.click(Role::Button, "Theme  Dark Plum");
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
@@ -1556,7 +1559,9 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     let stop = stage.node(Role::Button, "Stop speech: Not set");
     assert!(stop.is_disabled(), "no core: nothing can be changed");
     assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
-    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
+    // The ✕ stands only where there is a key to clear.
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_none());
+    assert!(stage.find(Role::Button, "Clear shortcut: Mute or unmute ASTAROT's audio output").is_some_and(|clear| clear.is_disabled()));
     assert!(stage.find(Role::Button, "Open quick chat: Not set").is_some());
     assert!(stage.find(Role::Button, "Open input window").is_some());
     // The keys of the window and the switches stay behind "More settings".

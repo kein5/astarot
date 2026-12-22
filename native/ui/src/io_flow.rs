@@ -75,13 +75,13 @@ pub fn format_ms(ms: Option<u64>) -> String {
     ms.map_or_else(|| "—".to_owned(), |ms| format!("{ms} ms"))
 }
 
-/// Sizes as people read them: GB with one decimal from 1 GB, else whole MB.
+/// Sizes as people read them: GiB with one decimal from 1 GiB, else whole MiB.
 pub fn format_bytes(bytes: Option<u64>) -> String {
     match bytes {
         None => "—".to_owned(),
         // i18n-exempt: units, written the same in every language
-        Some(bytes) if bytes >= INTEGRATED_BELOW => format!("{:.1} GB", bytes as f64 / INTEGRATED_BELOW as f64),
-        Some(bytes) => format!("{} MB", (bytes as f64 / (1024.0 * 1024.0)).round()),
+        Some(bytes) if bytes >= INTEGRATED_BELOW => format!("{:.1} GiB", bytes as f64 / INTEGRATED_BELOW as f64),
+        Some(bytes) => format!("{} MiB", (bytes as f64 / (1024.0 * 1024.0)).round()),
     }
 }
 
@@ -444,6 +444,14 @@ pub struct Projects {
     pub setup: Vec<String>,
 }
 
+/// One line of the memory table: what it stands for, and each memory's bytes where they are known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryLine {
+    pub label: astarot_i18n::Key,
+    pub vram: Option<u64>,
+    pub ram: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
     DismissNotice,
@@ -482,6 +490,22 @@ fn measured_total(usage: &Value, app: &Value) -> Option<u64> {
 fn measured(usage: &Value) -> String {
     tr!(text::MEASURED, ram = format_bytes(measured_total(usage, &usage["ram"]["app"])),
         vram = format_bytes(measured_total(usage, &usage["vram"]["memory"]["app"]))).to_string()
+}
+
+fn memory_lines(usage: &Value, outlook: Option<&Outlook>) -> Vec<MemoryLine> {
+    use astarot_i18n::keys::cpui::resources as words;
+    let mut lines = vec![MemoryLine {
+        label: words::TRACK_ACTUAL,
+        vram: measured_total(usage, &usage["vram"]["memory"]["app"]),
+        ram: measured_total(usage, &usage["ram"]["app"]),
+    }];
+    if let Some(outlook) = outlook {
+        let (on, after) = (outlook.budget().in_use(), outlook.after_stop);
+        lines.push(MemoryLine { label: words::LINE_ON, vram: Some(on.vram), ram: Some(on.ram) });
+        lines.push(MemoryLine { label: words::LINE_AFTER_STOP, vram: Some(after.vram), ram: Some(after.ram) });
+        lines.push(MemoryLine { label: words::LINE_LIMIT, vram: outlook.vram_limit, ram: outlook.ram_limit });
+    }
+    lines
 }
 
 fn forecast(outlook: Option<Outlook>) -> Vec<String> {
@@ -540,6 +564,8 @@ pub struct IoFlow {
     last_stop: Option<(u64, bool)>,
     estimates: Vec<String>,
     pub(crate) graph_memory: Option<(u64, Option<u64>)>,
+    /// What is measured, the estimates and the limits, for the table of the graph's Resources screen.
+    pub(crate) memory_lines: Vec<MemoryLine>,
     switching: Option<Switching>,
     prompt: Option<Box<StartPrompt>>,
     pub stop_report: Option<StopReport>,
@@ -873,6 +899,7 @@ impl IoFlow {
             let usage = core.resource_usage();
             self.graph_memory = measured_total(&usage, &usage["vram"]["memory"]["app"])
                 .map(|used| (used, outlook.as_ref().and_then(|o| o.vram_limit)));
+            self.memory_lines = memory_lines(&usage, outlook.as_ref());
             self.estimates = forecast(outlook);
             self.estimates.insert(0, measured(&usage));
         }
@@ -987,6 +1014,7 @@ impl IoFlow {
     /// messages are kept. Called also when the whole panel closes.
     pub fn forget(&mut self) {
         self.graph_memory = None;
+        self.memory_lines.clear();
         self.library = None;
         self.flow_read.cancel();
         self.gpu_read.cancel();
@@ -1198,9 +1226,9 @@ mod tests {
         let mut sample = json!({"state":"ready","age_ms":0,
             "ram":{"app":{"speech":1048576,"conversion":1048576,"other":0}}});
         let fresh = measured(&sample);
-        assert!(fresh.contains("RAM 2 MB") && fresh.contains("VRAM —"), "{fresh}");
+        assert!(fresh.contains("RAM 2 MiB") && fresh.contains("VRAM —"), "{fresh}");
         sample["age_ms"] = json!(STALE_MS + 1);
-        assert!(!measured(&sample).contains("2 MB"));
+        assert!(!measured(&sample).contains("2 MiB"));
     }
 
     fn trace(id: &str, input: &str, stages: Value, outputs: Value) -> Trace {
@@ -1272,11 +1300,11 @@ mod tests {
     }
 
     #[test]
-    fn durations_and_sizes_are_written_as_the_shipping_app_writes_them() {
+    fn durations_and_sizes_are_written_with_their_units() {
         assert_eq!(format_ms(Some(0)), "0 ms");
         assert_eq!(format_ms(None), "—");
-        assert_eq!(format_bytes(Some(512 * 1024 * 1024)), "512 MB");
-        assert_eq!(format_bytes(Some(3 * 1024 * 1024 * 1024 / 2)), "1.5 GB");
+        assert_eq!(format_bytes(Some(512 * 1024 * 1024)), "512 MiB");
+        assert_eq!(format_bytes(Some(3 * 1024 * 1024 * 1024 / 2)), "1.5 GiB");
         assert_eq!(format_bytes(None), "—");
         assert_eq!(median(&[900, 100, 500]), Some(500));
         assert_eq!(median(&[100, 900]), Some(900), "the upper one of two, as the shipping app takes it");
@@ -1367,15 +1395,15 @@ mod tests {
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [discrete, integrated], "age_ms": 100 }))) else { panic!("rows") };
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "GPU A");
-        assert_eq!(rows[0].app, "ASTAROT uses 2.5 GB");
-        assert_eq!(rows[0].parts, ["Recognition and speech 2.0 GB", "Other 512 MB"]);
-        assert_eq!(rows[0].whole.as_deref(), Some("Whole GPU 3.0 GB / 8.0 GB"));
+        assert_eq!(rows[0].app, "ASTAROT uses 2.5 GiB");
+        assert_eq!(rows[0].parts, ["Recognition and speech 2.0 GiB", "Other 512 MiB"]);
+        assert_eq!(rows[0].whole.as_deref(), Some("Whole GPU 3.0 GiB / 8.0 GiB"));
         assert_eq!(rows[0].share, Some(0.3125));
 
         // An integrated GPU the app works on says what it holds in shared memory, with no whole.
         let working = json!({ "name": "GPU B", "total": 0, "used": 0, "app": { "speech": 0, "conversion": 0, "other": 0 }, "app_shared": 300 * 1024 * 1024 });
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [working], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 300 MB of shared memory");
+        assert_eq!(rows[0].app, "ASTAROT uses 300 MiB of shared memory");
         assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
 
         // The core says which GPU is integrated, whatever its size: an APU given 2 GB of the main
@@ -1383,9 +1411,9 @@ mod tests {
         let apu = json!({ "name": "Radeon 610M", "total": 2 * GB, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": 163 * 1024 * 1024 }, "app_shared": null, "integrated": true });
         let small = json!({ "name": "GPU C", "total": GB / 2, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": GB / 8 }, "app_shared": 0, "integrated": false });
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [apu, small], "age_ms": 100 }))) else { panic!("rows") };
-        assert_eq!(rows[0].app, "ASTAROT uses 163 MB of shared memory");
+        assert_eq!(rows[0].app, "ASTAROT uses 163 MiB of shared memory");
         assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
-        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MB / 512 MB"));
+        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MiB / 512 MiB"));
         assert_eq!(rows[1].share, Some(0.25));
     }
 }

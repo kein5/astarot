@@ -16,6 +16,7 @@ pub mod desktop_captions;
 pub mod core_link;
 pub mod device_page;
 pub mod dialogs;
+mod drawn_button;
 pub mod experimental_page;
 pub mod feature_switches;
 mod confirm;

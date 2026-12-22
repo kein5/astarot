@@ -30,7 +30,10 @@ use astarot_i18n::keys::{voice, voice_ui, vr_panel};
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Rect, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{
+    ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch, setting_group, setting_row_trailing,
+    setting_row_with_focus, status_readout,
+};
 use serde_json::{Value, json};
 
 use crate::core_link::output::OutputMute;
@@ -1062,18 +1065,16 @@ impl DevicePage {
         let (on, pending, level) = (check.on, check.write.is_pending(), check.level);
         let disabled = !ready || pending;
         let mut pressed = false;
-        setting_row_with_focus(ui, theme, &label, None, |ui| {
-            let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let mut shown = on;
-                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), ..SwitchOptions::default() });
-                land(ui, page, source.check_row(), &response, disabled);
-                pressed = response.changed() && !disabled;
-                focused = response.focused();
-                level_meter(ui, theme, &meter, if on { level } else { 0 }, level_at, max);
-                said_under(ui, theme, None, check.problem.as_deref());
-            });
-            focused
+        let switch = |ui: &mut Ui<'_>| {
+            let mut shown = on;
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
+            land(ui, page, source.check_row(), &response, disabled);
+            pressed = response.changed() && !disabled;
+            response.focused()
+        };
+        setting_row_trailing(ui, theme, &label, None, TrailingControl::Switch, switch, |ui| {
+            level_meter(ui, theme, &meter, if on { level } else { 0 }, level_at, max);
+            said_under(ui, theme, None, check.problem.as_deref());
         });
         if pressed && let Some(link) = link {
             let check = &mut self.checks[source.at()];

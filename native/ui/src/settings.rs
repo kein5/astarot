@@ -33,8 +33,8 @@ use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, TrailingControl, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group,
-    packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, lead_description,
-    ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
+    packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, setting_toggle_row, lead_description,
+    ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -70,7 +70,7 @@ use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, RealtimeSnapshot};
-use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
+use crate::settings_frame::{FrameContext, FrameParts, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
@@ -2048,8 +2048,8 @@ impl App for SettingsApp {
         let (win_w, win_h) = ui.window_size();
         // The title bar and the window's border are not room for the settings.
         let mut title_bar = self.title_bar.take();
-        // Carry the title bar through the header and the search rail in both scroll layouts.
-        let backdrop = if title_bar.is_some() { theme.palette.rail } else { theme.palette.canvas };
+        // The title bar and both panes stand on one ground, the graph's.
+        let backdrop = theme.palette.rail;
         let title_icon = title_bar.as_ref().and_then(|_| self.main_window_options.as_ref()?.icon.clone());
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
         if let Some(rect) = chrome_input.as_ref().and_then(|input| input.moved_to) {
@@ -2139,10 +2139,16 @@ impl App for SettingsApp {
         let wide_mute = win_w > 1100.0 * scale_factor;
         let current_page = frame.page();
         let mut stop_announced = self.stop_announced;
-        let mut open_first_run_clicked = false;
 
         let mut actions = |ui: &mut Ui<'_>| {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
+        };
+        let mut lead_graph_clicked = false;
+        let mut lead = |ui: &mut Ui<'_>| {
+            render_settings_lead(ui, &theme, &page_heading, current_page, waits_for_restart, &mut lead_graph_clicked);
+        };
+        let mut notices = |ui: &mut Ui<'_>| {
+            render_settings_notices(ui, &theme, current_page, waits_for_restart, &voice_state, &mut stop_announced);
         };
         let mut content = |ui: &mut Ui<'_>| {
         if graph_workspace
@@ -2174,7 +2180,7 @@ impl App for SettingsApp {
                     let dismissed = self.config.read(keys::WORKFLOW_CARD_DISMISSED);
                     let setup = (!dismissed).then(|| self.setup_progress());
                     self.node_graph.guidance(setup, self.io_flow.stop_report);
-                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+                    self.node_graph.sidebar_memory(self.io_flow.graph_memory, &self.io_flow.memory_lines, graph_online);
                     self.node_graph.preview_refusal = self.realtime.as_ref().filter(|_| graph_online)
                         .and_then(|controller| controller.backend().core().mic_preview_refusal());
                     if let Some(controller) = &self.realtime {
@@ -2183,7 +2189,10 @@ impl App for SettingsApp {
                     graph_actions = self.node_graph.show(ui, &ng_cx);
                 });
         } else {
-        ui.column().fill().children(|ui| {
+        // The same edges as the graph's: the bar under the panes stays where it is when the user
+        // goes from one to the other.
+        let edge = if use_unified_scroll { 0.0 } else { 12.0 };
+        ui.column().fill().p(edge).bg(backdrop).children(|ui| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.talk_frame(ui, false);
@@ -2196,23 +2205,12 @@ impl App for SettingsApp {
                     .gap(6.0)
                     .bg(backdrop)
                     .children_with_response(|ui| {
-                        render_settings_top_bar(
-                            ui,
-                            &theme,
-                            &page_heading,
-                            current_page,
-                            waits_for_restart,
-                            &voice_state,
-                            &mut stop_announced,
-                            &mut open_graph_clicked,
-                            &mut open_first_run_clicked,
-                            |_| {},
-                        );
                         if developer_tools {
                             segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
-                        frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                        let parts = FrameParts { lead: &mut lead, actions: &mut |_| {}, notices: &mut notices };
+                        frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                         self.render_settings_body(
                             ui,
                             page,
@@ -2257,25 +2255,10 @@ impl App for SettingsApp {
         } else {
             ui.column()
                 .fill()
-                .p(12.0)
                 .gap(6.0)
-                .bg(backdrop)
                 .children(|ui| {
                     self.talk_frame(ui, false);
                     self.first_run.return_button(ui);
-                    render_settings_top_bar(
-                        ui,
-                        &theme,
-                        &page_heading,
-                        current_page,
-                        waits_for_restart,
-                        &voice_state,
-                        &mut stop_announced,
-                        &mut open_graph_clicked,
-                        &mut open_first_run_clicked,
-                        &mut actions,
-                    );
-
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                         // The menu and the page scroll on their own inside the frame.
                         ui.column().fill().gap(6.0).children(|ui| {
@@ -2283,7 +2266,8 @@ impl App for SettingsApp {
                                 segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
-                            frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                            let parts = FrameParts { lead: &mut lead, actions: &mut actions, notices: &mut notices };
+                            frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                             self.render_settings_body(
                                 ui,
                                 page,
@@ -2326,14 +2310,14 @@ impl App for SettingsApp {
                 });
         }
         if let Some(projects) = graph_projects.as_ref() {
-            self.node_graph.sidebar_memory(self.io_flow.graph_memory, graph_online);
+            self.node_graph.sidebar_memory(self.io_flow.graph_memory, &self.io_flow.memory_lines, graph_online);
             self.node_graph.guidance(None, self.io_flow.stop_report);
             self.node_graph.observe_stop(projects.stopping, projects.last_stop, &graph_audience);
             let cx = NodeGraphContext {
                 theme: &theme, projects, voice: &voice_state, voice_ready,
                 audience: &graph_audience, width: win_w, height: win_h,
             };
-            ui.row().w_fill().px(12.).children(|ui| {
+            ui.row().w_fill().px(12. - edge).children(|ui| {
                 if self.node_graph.status_bar(ui, &cx, false, false, &mut graph_actions) {
                     open_graph_clicked = true;
                 }
@@ -2386,7 +2370,7 @@ impl App for SettingsApp {
         self.title_bar = title_bar;
         self.frame = frame;
         self.stop_announced = stop_announced;
-        if open_graph_clicked {
+        if open_graph_clicked || lead_graph_clicked {
             self.graph_workspace = true;
             ui.request_repaint();
         }
@@ -2480,12 +2464,12 @@ impl App for SettingsApp {
         let frame_layout = self.frame.layout();
         let rail_width = if self.graph_workspace {
             0.0
-        } else if frame_layout.menu.w > 0.0 {
-            frame_layout.menu.x + frame_layout.menu.w
+        } else if frame_layout.rail.w > 0.0 {
+            frame_layout.rail.x + frame_layout.rail.w
         } else if frame_layout.compact {
             sidebar_compact_width(&theme)
         } else {
-            sidebar_width(&theme)
+            crate::settings_frame::rail_width(&theme, win_w)
         };
         place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, if self.graph_workspace { 0.0 } else { frame_layout.page.y.max(0.0) });
         // A row of the page led to another page: it is shown from the next frame, whichever of
@@ -2501,7 +2485,7 @@ impl App for SettingsApp {
         if self.frame.take_config_written() {
             self.refresh_config_rows();
         }
-        if self.frame.take_open_first_run() || open_first_run_clicked {
+        if self.frame.take_open_first_run() {
             self.first_run.open();
             ui.request_repaint();
         }
@@ -4218,8 +4202,8 @@ impl SettingsApp {
                     // switch is on and then shows the microphone in use.
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
-                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), description: Some(desc), ..SwitchOptions::default() });
+                    setting_toggle_row(ui, theme, label, Some(desc), |ui| {
+                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), description: Some(desc), at_row_end: true, ..SwitchOptions::default() });
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
                         response.focused()
                     });
@@ -4467,14 +4451,16 @@ impl SettingsApp {
             let label: &str = &tr!(config_page::appearance::ui_size::LABEL).to_string();
             setting_row_with_focus(ui, theme, &row_label("display.scaling", label), Some(desc), |ui| {
                 let mut focused = false;
+                // The track keeps a length to aim at beside the widest value, in any font.
+                let value = ui.font_system().measure(cpui::Font::ui(ui.theme().font_size), "200%").ceil();
+                let min_track_with_value = (88.0 + theme.spacing.small + value).max(160.0);
                 // A sibling can overflow on the first layout pass. Bound the row by the window too.
-                const MIN_TRACK_WITH_VALUE: f32 = 160.0;
                 let room = ui.window_size().0 - sidebar_compact_width(theme) - theme.spacing.small
                     - 2.0 * (12.0 + theme.spacing.medium);
-                let row = Style::row().w_fill().max_w(room.max(MIN_TRACK_WITH_VALUE)).flex_wrap().gap(theme.spacing.small).items_center();
+                let row = Style::row().w_fill().max_w(room.max(min_track_with_value)).flex_wrap().gap(theme.spacing.small).items_center();
                 ui.container(row).children(|ui| {
                     // Keep the track and its value together. Wrap Reset before it squeezes out the track.
-                    let track = Style::row().w_fill().min_w(MIN_TRACK_WITH_VALUE).gap(theme.spacing.small).items_center();
+                    let track = Style::row().w_fill().min_w(min_track_with_value).gap(theme.spacing.small).items_center();
                     ui.container(track).children(|ui| {
                         let mut slider_val = self
                             .ui_scaling
@@ -5161,8 +5147,12 @@ fn render_voice_actions(
     toggle_mute_clicked: &mut bool,
 ) {
     let group_name = voice_ui::STOP_ACTIONS.to_string();
-    let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
+    let group_style = Style::row().gap(theme.spacing.small).items_center();
     group(ui, group_style, &group_name, |ui| {
+        if voice.speech_active() {
+            // Before the controls, so that they keep their places while something is read.
+            ui.text(voice_ui::SPEECH_ACTIVE).text_color(theme.palette.secondary_text);
+        }
         let can_stop = voice_ready && voice.can_stop();
         let width = ui.theme().control_height_sm;
         if can_stop {
@@ -5175,6 +5165,7 @@ fn render_voice_actions(
                 *stop_speech_clicked = true;
             }
         } else {
+            // Its place stays free, so that Mute does not move when a stop is offered.
             ui.column().w(width).children(|_| {});
         }
 
@@ -5189,6 +5180,7 @@ fn render_voice_actions(
         };
         let mute = ui
             .toggle(&mut pressed, words)
+            .icon(if voice.muted() { cpui::IconName::VolumeOff } else { cpui::IconName::VolumeHigh })
             .small()
             .disabled(!voice_ready || voice.resume_blocked())
             .aria_label(&mute_name)
@@ -5197,97 +5189,79 @@ fn render_voice_actions(
         if mute.changed() {
             *toggle_mute_clicked = true;
         }
-        if voice.speech_active() {
-            ui.text(voice_ui::SPEECH_ACTIVE);
-        }
     });
 }
 
-/// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
-/// restart-pending notice beside the page heading.
-#[allow(clippy::too_many_arguments)]
-fn render_settings_top_bar(
+/// Whether every change on a page takes effect at once, so that the heading says so.
+fn applies_at_once(page: PageId, waits_for_restart: bool) -> bool {
+    !waits_for_restart && !matches!(page, PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi)
+}
+
+/// The way back to the graph and the settings' heading, at the top of the settings' left pane.
+fn render_settings_lead(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     page_heading: &str,
     current_page: PageId,
     waits_for_restart: bool,
-    voice: &VoiceState,
-    stop_announced: &mut Option<u64>,
     open_graph_clicked: &mut bool,
-    open_first_run_clicked: &mut bool,
-    actions: impl FnOnce(&mut Ui<'_>),
 ) {
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.row()
-            .w_fill()
-            .flex_wrap()
-            .gap(theme.spacing.small)
-            .items_center()
-            .children(|ui| {
-                let immediate = !waits_for_restart && !matches!(current_page,
-                    PageId::AboutVrct | PageId::Translation | PageId::Transcription | PageId::TalkAi);
-                let heading = ui.heading(page_heading);
-                let heading = if immediate {
-                    heading.tooltip(tr!(voice_ui::APPLIES_NOW)).aria_description(tr!(voice_ui::APPLIES_NOW))
-                } else { heading };
-                heading.text_size(theme.typography.heading)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.palette.text);
-
-                actions(ui);
-
-                let graph_btn = ui
-                    .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
-                    .small()
-                    .ghost()
-                    .response();
-                if graph_btn.clicked() {
-                    *open_graph_clicked = true;
-                }
-
-                let setup_btn = ui
-                    .button(tr!(studio::SETUP_FIRST_RUN_OPEN))
-                    .small()
-                    .ghost()
-                    .tooltip(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)
-                    .response();
-                if setup_btn.clicked() {
-                    *open_first_run_clicked = true;
-                }
-
-                // Keep the credential exception visible even when a restart is pending.
-                if waits_for_restart || (!immediate && current_page != PageId::AboutVrct) {
-                    let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
-                    let notice = if waits_for_restart && keys {
-                        astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
-                    } else if waits_for_restart {
-                        tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
-                    } else {
-                        astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
-                    };
-                    let color = if waits_for_restart {
-                        theme.palette.state_warning
-                    } else {
-                        theme.palette.secondary_text
-                    };
-                    ui.text(&notice)
-                        .text_size(theme.typography.description)
-                        .text_color(color)
-                        .aria_label(&notice);
-                }
-            });
-
-        if voice.stop_phase() == StopPhase::Stopped && *stop_announced != Some(voice.stops()) {
-            *stop_announced = Some(voice.stops());
-            toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE))
-                .key(("settings-voice-stop", voice.stops()))
-                .duration(STOPPED_FOR);
-        }
-        if let Some(refusal) = voice.refusal() {
-            status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
+    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+        let heading = ui.heading(page_heading);
+        let heading = if applies_at_once(current_page, waits_for_restart) {
+            heading.tooltip(tr!(voice_ui::APPLIES_NOW)).aria_description(tr!(voice_ui::APPLIES_NOW))
+        } else { heading };
+        heading.w_fill().text_size(theme.typography.title)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.palette.text);
+        if ui
+            .button(tr!(astarot_i18n::keys::node_graph::BACK_TO_GRAPH))
+            .icon(cpui::IconName::ArrowLeft)
+            .small()
+            .clicked()
+        {
+            *open_graph_clicked = true;
         }
     });
+}
+
+/// What holds for the page as a whole, under its name: how a key is saved, a change that waits
+/// for a restart, and what became of a stop.
+fn render_settings_notices(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    current_page: PageId,
+    waits_for_restart: bool,
+    voice: &VoiceState,
+    stop_announced: &mut Option<u64>,
+) {
+    // Keep the credential exception visible even when a restart is pending.
+    let keys = matches!(current_page, PageId::Translation | PageId::Transcription | PageId::TalkAi);
+    if waits_for_restart || keys {
+        let notice = if waits_for_restart && keys {
+            astarot_i18n::keys::cpui::settings::translation::KEY_RESTART.to_string()
+        } else if waits_for_restart {
+            tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
+        } else {
+            astarot_i18n::keys::cpui::settings::translation::KEY_ENTER.to_string()
+        };
+        let color = if waits_for_restart { theme.palette.state_warning } else { theme.palette.secondary_text };
+        ui.text(&notice)
+            .w_fill()
+            .text_size(theme.typography.description)
+            .text_color(color)
+            .aria_label(&notice);
+    }
+
+    if voice.stop_phase() == StopPhase::Stopped && *stop_announced != Some(voice.stops()) {
+        *stop_announced = Some(voice.stops());
+        toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE))
+            .key(("settings-voice-stop", voice.stops()))
+            .duration(STOPPED_FOR);
+    }
+    if let Some(refusal) = voice.refusal() {
+        status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

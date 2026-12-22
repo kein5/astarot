@@ -1034,15 +1034,15 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(held.budget, Some(Budget { vram: true, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB }));
-        assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GB", limit = "5.0 GB").to_string());
-        assert!(held.words().contains("5.5 GB") && held.words().contains("5.0 GB"), "{}", held.words());
+        assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GiB", limit = "5.0 GiB").to_string());
+        assert!(held.words().contains("5.5 GiB") && held.words().contains("5.0 GiB"), "{}", held.words());
         assert_eq!(held.page(Feature::Rvc), PageId::Resources);
         let ram = Block::parse(&json!({
             "ready": false, "reason": "resource_budget", "action": "advanced_settings",
             "budget": { "resource": "ram", "predicted_bytes": GIB, "limit_bytes": GIB / 2 },
         }))
         .unwrap();
-        assert_eq!(ram.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = "1.0 GB", limit = "512 MB").to_string());
+        assert_eq!(ram.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = "1.0 GiB", limit = "512 MiB").to_string());
         // Without its numbers the hold is still said, in its general words.
         let bare = Block::parse(&json!({ "ready": false, "reason": "resource_budget", "action": "advanced_settings" })).unwrap();
         assert_eq!(bare.words(), main_page::switch_blocked::RESOURCE_BUDGET.to_string());

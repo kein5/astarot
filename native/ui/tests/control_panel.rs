@@ -1009,8 +1009,8 @@ fn the_inputs_and_outputs_open_from_a_button_and_say_the_routes_the_times_and_th
         "Nothing measured yet. Speak or send a chat message to see it here.",
         "GPU memory (VRAM)",
         "GPU A",
-        "ASTAROT uses 2.0 GB",
-        "Whole GPU 3.0 GB / 8.0 GB",
+        "ASTAROT uses 2.0 GiB",
+        "Whole GPU 3.0 GiB / 8.0 GiB",
     ] {
         assert!(stage.says(words), "{words}: {:?}", stage.names());
     }

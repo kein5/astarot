@@ -5,7 +5,7 @@ use crate::core_link::talk_ai::Consent;
 use crate::experimental_page::AvatarParameters;
 use crate::model_downloads::ModelDownloads;
 use crate::setting_rows::{SliderRow, Sliders, land, slider_row};
-use segal_cpui::{SwitchOptions, scaled_switch};
+use segal_cpui::{SwitchOptions, scaled_switch, setting_toggle_row};
 use std::time::{Duration, Instant};
 use text::proxy::{self as p, consent};
 
@@ -325,13 +325,13 @@ impl TalkAiPage {
             let desc = desc.to_string();
             let mut on = options[id] == true;
             let disabled = self.writes.is_pending(OPTIONS);
-            setting_row_with_focus(ui, theme, &label, Some(&desc), |ui| {
+            setting_toggle_row(ui, theme, &label, Some(&desc), |ui| {
                 let response = scaled_switch(
                     ui,
                     theme,
                     &mut on,
                     "",
-                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), ..Default::default() },
+                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true },
                 );
                 land(ui, page, id, &response, disabled);
                 if response.changed() && !disabled {

@@ -420,10 +420,11 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
     }
 }
 
-/// Rows already named by their page or disclosure do not need a second heading.
+/// Rows already named by their page or disclosure do not need a second heading. They stand on a
+/// card as the rows with a heading do.
 pub(crate) fn page_rows(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().px(theme.spacing.medium).py(theme.spacing.small)
-        .gap(theme.spacing.xsmall).children(body);
+        .gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.group).children(body);
 }
 
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last

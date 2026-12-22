@@ -1261,23 +1261,23 @@ fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press(
     // Safe mode memory deduction also uses a Select control that closes on Escape.
     let budget_label = "Memory to leave for VRChat and the rest of the PC";
     stage.frames_until("the budget select takes a press", |stage| !stage.node(Role::ComboBox, budget_label).is_disabled());
-    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GB"));
-    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GB") && stage.says("RAM 12.0 GB"));
+    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GiB"));
+    stage.frames_until("the default memory limits", |stage| stage.says("VRAM 4.0 GiB") && stage.says("RAM 12.0 GiB"));
     stage.click(Role::ComboBox, budget_label);
-    assert!(has_item(&stage, "2 GB"), "select popup should list 2 GB");
+    assert!(has_item(&stage, "2 GiB"), "select popup should list 2 GiB");
     stage.key(Key::Escape);
     stage.frames(3);
-    assert!(!has_item(&stage, "2 GB"), "Escape closes the safe-mode budget select popup");
+    assert!(!has_item(&stage, "2 GiB"), "Escape closes the safe-mode budget select popup");
     assert_eq!(stage.focused(), Some((Role::ComboBox, budget_label.to_owned())));
     stage.click(Role::ComboBox, budget_label);
-    let role = item(&stage, "2 GB");
-    stage.click(role, "2 GB");
+    let role = item(&stage, "2 GiB");
+    stage.click(role, "2 GiB");
     stage.frames_until("the core saves the budget deduction", |stage| stage.app.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB) == 2);
     stage.frames_until("the budget select says it", |stage| {
-        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GB") && !combo.is_disabled())
+        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GiB") && !combo.is_disabled())
     });
 
-    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GB") && stage.says("RAM 14.0 GB"));
+    stage.frames_until("both limits rise after saving", |stage| stage.says("VRAM 6.0 GiB") && stage.says("RAM 14.0 GiB"));
 
     // Nothing asked for the state of the GPU check but once, and no check runs before a press.
     assert!(stage.says("Run the check"));
@@ -1946,8 +1946,8 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
 
     // The button waits for keys; the first key pressed with the modifiers held is taken.
     stage.click(Role::Button, "Stop speech: Not set");
-    assert!(stage.says("Press the keys to use. Esc cancels."));
-    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
+    assert!(stage.says("Esc cancels."));
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key…".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
     // The core saves the keys before it answers: the rows take the next press once it has.
@@ -1980,7 +1980,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // Esc stops waiting: nothing is taken, and the row says its keys again.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, cpui::Key::Escape, false, false, false);
-    assert!(!stage.says("Press the keys to use."));
+    assert!(!stage.says("Esc cancels."));
     press_keys(&mut stage, 'm', true, false, false);
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
@@ -2025,12 +2025,12 @@ fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     // Space comes as a key and as a shortcut, as the keyboard gives it.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."));
+    assert!(stage.says("Esc cancels."));
     // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
     // goes on.
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
-    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
+    assert!(stage.says("Esc cancels."), "a repeat does not end the wait");
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
     stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));

@@ -1412,9 +1412,9 @@ config_page:
             notice_failed: "エラーのため、チャット読み取りへのウィンドウの共有が止まりました。設定の「チャット読み取り（OCR）」でもう一度共有してください。"
 
     hotkeys:
-        input_placeholder: "キーの組み合わせを入力"
+        input_placeholder: "キーを押してください…"
         unassigned_placeholder: "未割り当て"
-        disabled_notice: "このページを開いている間は、ホットキーを止めています。"
+        disabled_notice: "このページを開いている間は、ホットキーを止めています。閉じると、デスクトップへ登録し直します。"
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
         section_label_stop: "停止とミュート"
@@ -1734,8 +1734,8 @@ config_page:
             desc: "オンにするとメモリが足りなくなりそうな機能を、メイン画面でオンにできなくします。使う量は機能とモデルごとの実測から見積もります。すでにオンの機能は切りません。既定はオンです。"
         resource_budget_deduction:
             label: "VRChatなどに残しておくメモリ"
-            desc: "VRAMとRAMのそれぞれからこの量を引いた値が、ASTAROTの上限です。上限を上げるには、残す量を減らします（既定は4 GB）。"
-            option: "{{gib}} GB"
+            desc: "VRAMとRAMのそれぞれからこの量を引いた値が、ASTAROTの上限です。上限を上げるには、残す量を減らします（既定は4 GiB）。"
+            option: "{{gib}} GiB"
 
     notifications:
         opened_folder: "フォルダを開きました。"
@@ -3411,7 +3411,6 @@ studio:
     setup_first_run: "音声認識の準備ができていません。初期設定でまとめて準備できます。"
     setup_first_run_translation: "翻訳の準備ができていません。初期設定で準備できます。"
     setup_first_run_both: "音声認識と翻訳の準備ができていません。初期設定でまとめて準備できます。"
-    setup_first_run_open: "初期設定を開く"
     startup_label: "起動の状況"
     startup_status: "ASTAROTを起動しています。準備ができると操作できます。"
     startup_step: "手順 {{step}}/{{total}}"
@@ -4558,7 +4557,7 @@ talk_ai:
 
 # ASTAROTがPCをどれだけ使っているか（#1924）。メインウィンドウの左の列の下の表示とその内訳、VRパネルの
 # ウィンドウ、六芒星の共通の設定で使う。上限は、メモリの大きさからVRChatとほかのアプリに残す分（変えなければ
-# 4 GB）を引いた量で、安全モードの上限と同じもの。
+# 4 GiB）を引いた量で、安全モードの上限と同じもの。
 resource_usage:
     title: "ASTAROTの使用量"
     # 表示のツールチップ。押すと何が起きるか。
@@ -4795,7 +4794,7 @@ cpui:
             unsupported: "このセッションでは、まだホットキーが使えません。ここで決めたキーは保存されます。"
             # キーを待っている間のボタン。
             quick_chat_conflict: "Ctrl+Shift+Qは「{{action}}」に割り当て済みです。小窓を開くには別のキーを選んでください。"
-            recording_hint: "使うキーを押してください。Esc で取りやめます。"
+            recording_hint: "Escで取りやめます。"
             # メディアキーなど、アプリが受け取れないキー。
             key_unusable: "このキーはホットキーに使えません。ほかのキーを選んでください。"
             # 操作のキーを外すボタン。
@@ -5110,34 +5109,44 @@ cpui:
         section_safe_mode: "安全モードと予算"
         gpu_unknown: "GPUの使用量を測れません"
         budget_rule: "上限を超える見込みの機能は開始しません。使用中の機能は止めません。"
-        breakdown: "内訳　実測 {{actual}}　見込み {{estimate}}"
         section_holds: "安全モードの制限"
         section_vram: "GPUメモリ（VRAM）"
         section_ram: "メインメモリ（RAM）"
         section_models: "機能ごとの見込み"
-        section_cpu: "CPU使用率"
-        safe_mode_off: "安全モードはオフ"
+        section_ram_cpu: "メインメモリとCPU"
+        used_of_limit: "ASTAROTの使用量 / 上限"
+        used: "ASTAROTの使用量"
+        ram_used_of_limit: "メインメモリ（RAM）の使用量 / 上限"
+        ram_used: "メインメモリ（RAM）の使用量"
         cpu_summary: "ASTAROTのCPU {{percent}}%"
+        cpu_used: "ASTAROTのCPU使用率"
         cpu_waiting: "CPU —"
         cpu_breakdown: "音声 {{speech}}%・声質変換 {{conversion}}%・本体 {{other}}%"
         live_hint: "このページを開いている間だけ2秒ごとに更新します。閉じると計測を止めます。"
         track_actual: "実測"
         track_estimate: "見込み"
+        # 経路グラフのリソース画面の表の行。
+        line_on: "オンの機能の見込み"
+        line_after_stop: "停止したあとの見込み"
+        line_limit: "安全モードの上限"
         track_actual_hint: "OSのプロセスとGPUドライバーから測った現在の使用量です。"
         track_estimate_hint: "安全モードの判定に使う定常時の見込みです。未計測のモデルは別に示します。"
+        # 下の棒の合計。{{when}}はforecast_allかforecast_one。
+        forecast: "見込み（{{when}}）：{{amount}}"
+        forecast_over: "見込み（{{when}}）：{{amount}}、上限を{{over}}超えます"
+        forecast_all: "すべての機能をオンにした場合"
+        forecast_one: "いまオンの機能に{{feature}}を足した場合"
+        forecast_note: "下の棒の斜線は見込みで、実測ではありません。"
         bar_limit: "上限 {{limit}}"
-        bar_reserve: "残す分 {{amount}}"
         partial_limits: "一部のメモリは上限判定の対象外です"
         capacity_change_title: "メモリ容量が変わりました"
         no_gate_limit: "このメモリの開始判定には上限がありません。"
         capacity_changed: "現在の容量が起動時と異なるため、起動時の容量を基準に見込みだけを表示します。"
-        bar_scale: "上限 {{limit}} / 全体 {{total}}"
         bar_scale_hint: "全体容量からVRChatなどのために残す{{reserve}}を引いた値が上限です。"
         free_memory: "空き"
         other_apps: "ほかのアプリ"
         reserved_zone: "VRChatなどに残す分"
         budget_line: "上限ライン"
-        astarot_total: "ASTAROT合計"
         part_speech: "音声認識・読み上げ"
         part_conversion: "ボイスチェンジャー"
         part_other: "本体（翻訳・OCR含む）"
@@ -5149,7 +5158,7 @@ cpui:
         reloading_hint: "ローカル翻訳モデルを読み込み直しています。完了までは直前のモデルの見込みを表示します。"
         unmeasured_badge: "未計測を含む"
         unmeasured_hint: "一部の有効なモデルに計測値がありません。実際の使用量は見込みより多くなることがあります。"
-        no_separate_gpu: "測定結果に1 GB以上の専用GPUが見つかりません。空き容量は不明です。"
+        no_separate_gpu: "測定結果に1 GiB以上の専用GPUが見つかりません。空き容量は不明です。"
         actual_unavailable_note: "実測は取得できませんでした。下の安全モード見込みは引き続き確認できます。"
         bar_aria: "{{memory}}グラフ：実測{{actual}}、見込み{{estimate}}、上限{{limit}}、全体{{total}}"
         holds_none: "現在、安全モードで止めている機能はありません。"
@@ -5157,13 +5166,14 @@ cpui:
         hold_reason_vram: "VRAM見込み {{predicted}}（上限 {{limit}} を超過）"
         hold_reason_ram: "RAM見込み {{predicted}}（上限 {{limit}} を超過）"
         hold_adds: "この機能 +{{amount}}"
-        hold_active_on: "現在オンの機能：{{features}}"
+        hold_next: "{{features}}のどれかをオフにするか、軽いモデルに変えてください。"
+        hold_next_alone: "軽いモデルに変えるか、残す量を減らしてください。"
         hold_preview_on: "グラフに表示中"
         hold_preview_off: "グラフで確認"
         hold_open_settings: "モデルを変更"
-        history_fold: "このセッションの制限履歴（{{count}}件）"
-        history_item_vram: "{{feature}}：VRAM見込み {{predicted}} > 上限 {{limit}}（残す分 {{reserve}} GB）"
-        history_item_ram: "{{feature}}：RAM見込み {{predicted}} > 上限 {{limit}}（残す分 {{reserve}} GB）"
+        history: "このセッションの制限履歴（{{count}}件）"
+        history_item: "{{feature}}を制限しました"
+        history_reserve: "残す分 {{reserve}} GiB"
         history_measured: "制限時の実測：ASTAROT {{app}} / PC全体 {{whole}}"
         history_measured_none: "制限時の実測：未計測"
         no_active_features: "有効な機能はありません。下の行を選ぶと、オンにしたときの見込みをグラフ上で確認できます。"
@@ -5175,7 +5185,6 @@ cpui:
         model_unset: "モデル未設定"
         feature_row_aria: "{{feature}}（{{state}}）：VRAM {{vram}}、RAM {{ram}}、CPU {{cpu}}"
         preview_clear: "試算を解除"
-        preview_active: "グラフ上に +{{feature}} の試算を表示中"
         search_graph_label: "メモリ使用量と安全モードのグラフ"
         search_graph_desc: "VRAMとRAMの実測使用量、安全モードの予算上限、機能ごとの見込み、制限中の機能を確認します。"
 node_graph:
