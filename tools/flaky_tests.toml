@@ -90,3 +90,71 @@ test = "native/core/tests/adapters_servers.rs::after_a_shutdown_neither_server_s
 state = "fixed"
 fixed = 2026-12-11
 pull_request = 2120
+
+# The three tests below were not repaired. They were Playwright tests of the React frontend, and
+# #2220 removed them together with it, so they no longer run on main.
+[[tests]]
+test = "tests/integration/messagePipeline.spec.ts::a typed message is translated, sent to the chatbox and read aloud once each"
+state = "fixed"
+fixed = 2026-12-13
+pull_request = 2220
+
+[[tests]]
+test = "tests/integration/speechServerCatalog.spec.ts::the speech recognition catalog stays laid out when Listening comes to have a model of its own"
+state = "fixed"
+fixed = 2026-12-13
+pull_request = 2220
+
+[[tests]]
+test = "tests/integration/settingsAlignment.spec.ts::settings controls of every kind share one right edge and keep selects compact across every settings page"
+state = "fixed"
+fixed = 2026-12-13
+pull_request = 2220
+
+[[tests]]
+test = "native/core/tests/feature_readiness.rs::readiness_marks_corrupted_catalog_asr_and_tts_downloads_unreadable_without_marking_valid_ones"
+state = "fixed"
+fixed = 2026-12-20
+pull_request = 2478
+
+# #2486 found an order of requests that fails this test at the same check with the same counts
+# (3 starts where 2 are expected). The log of the failure in CI does not show its order.
+[[tests]]
+test = "native/app/tests/model_downloads.rs::a_late_mic_recheck_keeps_the_vad_without_saving_the_mic_model"
+state = "fixed"
+fixed = 2026-12-20
+pull_request = 2486
+
+[[tests]]
+test = "native/core/tests/realtime_asr.rs::follow_device_choice_stops_on_resolution_error_and_distinguishes_other_device_and_auto"
+state = "fixed"
+fixed = 2026-12-20
+pull_request = 2508
+
+# Issue #2507, which #2508 closed, names the test above. This one failed on 2026-12-18 with the
+# same symptom: the switch went off with no reason after the user chose a microphone the captions
+# could not find. The code it ran dropped the reason while the caption worker was still stopping
+# (#2427), and #2508 keeps it. Its failures up to 2026-12-01 were an earlier race, fixed in #1702.
+[[tests]]
+test = "native/core/tests/realtime_asr.rs::the_captions_listen_to_the_device_pages_microphone_unless_overridden"
+state = "fixed"
+fixed = 2026-12-20
+pull_request = 2508
+
+[[tests]]
+test = "native/ui/src/lib.rs::node_graph::plugin::tests::plugin_cleanup_warning_keeps_new_binding_disabled"
+state = "fixed"
+fixed = 2026-12-21
+pull_request = 2502
+
+[[tests]]
+test = "native/core/tests/voice.rs::the_renamed_virtual_microphone_is_told_until_the_notice_is_closed"
+state = "fixed"
+fixed = 2026-12-21
+pull_request = 2519
+
+[[tests]]
+test = "native/core/tests/voice.rs::the_managed_route_follows_the_os_gate_on_linux"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2526
