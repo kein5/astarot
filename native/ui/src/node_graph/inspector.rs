@@ -140,20 +140,39 @@ impl<'a> InspectorRowLayout<'a> {
             .gap(self.theme.spacing.small)
             .items_center()
             .children(|ui| {
-                ui.column().w_fill().gap(2.0).children(|ui| {
-                    ui.text(label)
-                        .w_fill()
-                        .text_size(self.theme.typography.body)
-                        .text_color(self.theme.palette.text);
-                    if let Some(sub) = subtitle {
-                        ui.text(sub)
-                            .w_fill()
-                            .text_size(self.theme.typography.description)
-                            .text_color(self.theme.palette.secondary_text);
-                    }
-                });
+                self.words(ui, label, subtitle);
                 control(ui);
             });
+    }
+
+    /// The name of a row with its line of explanation.
+    fn words(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>) {
+        ui.column().w_fill().gap(2.0).children(|ui| {
+            ui.text(label)
+                .w_fill()
+                .text_size(self.theme.typography.body)
+                .text_color(self.theme.palette.text);
+            if let Some(sub) = subtitle {
+                ui.text(sub)
+                    .w_fill()
+                    .text_size(self.theme.typography.description)
+                    .text_color(self.theme.palette.secondary_text);
+            }
+        });
+    }
+
+    /// Whether a control of the full column leaves too little of a panel for the words beside it:
+    /// the panel keeps its width while the text grows.
+    pub fn stacks_in(&self, panel_width: f32) -> bool {
+        panel_width - self.control_col_width - self.theme.spacing.small * 4.0 < self.theme.typography.body * 8.0
+    }
+
+    /// [`control_row`](Self::control_row) with the control under the words, at its right edge.
+    pub fn stacked_row(&self, ui: &mut Ui<'_>, label: &str, subtitle: Option<&str>, control: impl FnOnce(&mut Ui<'_>)) {
+        ui.column().w_fill().py(self.theme.spacing.xsmall).gap(self.theme.spacing.xsmall).children(|ui| {
+            self.words(ui, label, subtitle);
+            ui.row().w_fill().justify_end().children(control);
+        });
     }
 
     /// Single-line toggle row with the switch flush to the right control column.
@@ -527,7 +546,7 @@ pub(super) fn show_inspector(
                                 // The rows of the card that are the node's own: the card and this panel
                                 // show one value of each.
                                 let own = settings.state.of(meta, project, can_edit, settings.unlocked);
-                                settings.state.show_in_panel(ui, theme, &rows, meta, &own, settings.unlocked);
+                                settings.state.show_in_panel(ui, theme, &rows, panel_width, meta, &own, settings.unlocked);
 
                                 // 4. File output branches as uniform single-line toggle rows.
                                 if let Some(source_index) = source_index_for_node(&meta.id) {

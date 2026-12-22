@@ -707,7 +707,8 @@ impl NodeSettings {
     }
 
     /// Draws the rows that no other section of the detail panel has: the settings of the node's own.
-    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, panel_width: f32, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) {
         let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_workflow()).cloned().collect();
         if rows.is_empty() {
             return;
@@ -718,39 +719,53 @@ impl NodeSettings {
             self.read_again();
         }
         self.want_lists(ui, &rows);
+        let stacked = layout.stacks_in(panel_width);
         // These rows change the node by its edits, never by an action of the panel.
         let mut actions = Vec::new();
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
             if meta.replaced_by.is_some() {
-                status_readout(ui, theme, ReadoutTone::Warning, &ng::settings::ONE_RUNS.to_string());
+                ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
+                    status_readout(ui, theme, ReadoutTone::Warning, &ng::settings::ONE_RUNS.to_string());
+                });
             }
             for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     layout.divider(ui);
                 }
                 let below = row.reason.clone().or_else(|| row.hint.clone());
-                layout.control_row(ui, &row.label, below.as_deref(), |ui| {
-                    let mut show = |ui: &mut Ui<'_>| {
-                        self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
+                let mut show = |ui: &mut Ui<'_>| {
+                    self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
+                };
+                // A switch ends where the other switches of the panel do.
+                if matches!(row.input, SettingInput::Switch(_)) {
+                    layout.control_row(ui, &row.label, below.as_deref(), show);
+                } else {
+                    let column = |ui: &mut Ui<'_>| {
+                        ui.column().w(layout.control_col_width).children(&mut show);
                     };
-                    // A switch ends where the other switches of the panel do.
-                    if matches!(row.input, SettingInput::Switch(_)) {
-                        show(ui);
+                    if stacked {
+                        layout.stacked_row(ui, &row.label, below.as_deref(), column);
                     } else {
-                        ui.column().w(layout.control_col_width).children(show);
+                        layout.control_row(ui, &row.label, below.as_deref(), column);
                     }
-                });
+                }
                 if let Some(problem) = self.problem_of(row) {
                     status_readout(ui, theme, ReadoutTone::Failed, &problem);
                 }
             }
             layout.divider(ui);
             if rows.iter().any(|row| row.own) {
-                let follow = layout.action_row(
-                    ui, "follow-common", &ng::settings::OWN_VALUES.to_string(), Some(&ng::settings::OWN_VALUES_HINT.to_string()),
-                    &ng::settings::USE_COMMON.to_string(), None, false, !unlocked,
-                );
-                if follow.clicked() && unlocked {
+                let mut follow = false;
+                let button = |ui: &mut Ui<'_>| {
+                    follow = ui.button(ng::settings::USE_COMMON.to_string()).small().outline().disabled(!unlocked).clicked();
+                };
+                let (title, hint) = (ng::settings::OWN_VALUES.to_string(), ng::settings::OWN_VALUES_HINT.to_string());
+                if stacked {
+                    layout.stacked_row(ui, &title, Some(&hint), button);
+                } else {
+                    layout.control_row(ui, &title, Some(&hint), button);
+                }
+                if follow && unlocked {
                     self.draft = None;
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
@@ -1030,6 +1045,16 @@ mod tests {
     /// A draft of the pitch or the voice on the card of `node`.
     fn draft(node: &str, id: SettingId, value: SettingValue) -> Option<Draft> {
         Some(Draft { place: Place { node: node.into(), id, panel: false }, value, at: Duration::ZERO, problem: None })
+    }
+
+    #[test]
+    fn the_panel_puts_a_control_under_its_words_once_large_text_leaves_no_room_beside_it() {
+        let stacks = |percent: i64, width: f32| {
+            InspectorRowLayout::new(&SegalTheme::dark_studio().with_ui_scaling(percent), false).stacks_in(width)
+        };
+        let side = super::super::OVERLAY_RIGHT_WIDTH;
+        assert_eq!([100, 125, 150, 200].map(|percent| stacks(percent, side)), [false, true, true, true]);
+        assert!(!stacks(200, 700.0), "the panel at the bottom has the room");
     }
 
     #[test]

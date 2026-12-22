@@ -3649,6 +3649,12 @@ pub(crate) mod tests {
         let cards = build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
         let other = cards.iter().find(|card| card.id == second).unwrap();
         assert!(other.face().1.contains(&told), "{:?}", other.face());
+        // A copy with nothing connected to it says that first, with what it holds.
+        let copy = project.graph.duplicate_node("rvc.self", [40, 40]).unwrap();
+        hold(&mut project, &copy, NodeValue::Pitch(7));
+        project.graph.set_node_enabled(&copy, true).unwrap();
+        let copy = summary(&project, &copy);
+        assert!(copy.replaced_by.is_some() && copy.status_line.contains(&copy.summary), "{}", copy.status_line);
         // A microphone chosen by the default, where the common settings hold one.
         hold(&mut project, "in.mic", NodeValue::Capture(Saved { auto: true, ..Saved::default() }));
         assert_eq!(summary(&project, "in.mic").summary, ng::stage2::SUMMARY_AUTO_DEVICE.to_string());

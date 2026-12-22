@@ -267,7 +267,8 @@ fn describe_node(
     };
     let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
-    } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some()) {
+    } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some() && card_state != NodeCardState::InputDisconnected) {
+        // An unconnected input is the first thing to fix, and two reasons do not fit on the line.
         format_card_status_line(&node.kind, card_state, told)
     } else if card_state == NodeCardState::Running {
         format!("{}  {summary}", ng::STATE_RUNNING)
