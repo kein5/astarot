@@ -2,17 +2,20 @@
 use super::*;
 
 impl SettingsApp {
-    /// What the Quick Chat window opens with: the main window's look, above every other window,
-    /// out of the taskbar, with the keyboard, in the middle of the primary monitor's work area
-    /// where that is known.
-    pub(super) fn quick_chat_options(&self) -> cpui::Options {
+    /// What the Quick Chat window opens with: the main window's look without a title bar, above
+    /// every other window, out of the taskbar, with the keyboard, in the middle of the primary
+    /// monitor's work area where that is known.
+    pub fn quick_chat_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
         options.title = astarot_i18n::keys::cpui::CHAT_WINDOW.to_string();
-        options.size = crate::quick_chat::SIZE;
-        options.min_size = Some(crate::quick_chat::MIN_SIZE);
+        let size = crate::quick_chat::size_at(crate::quick_chat::SIZE, self.theme.ui_scaling_percent);
+        options.size = size;
+        options.min_size = Some(crate::quick_chat::size_at(crate::quick_chat::MIN_SIZE, self.theme.ui_scaling_percent));
         options.max_size = None;
-        options.position = self.platform.chrome.work_area().map(|area| area.centre(crate::quick_chat::SIZE));
-        options.decorations = true;
+        options.position = self.platform.chrome.work_area().map(|area| area.centre(size));
+        // No title bar: the window's own ground moves it.
+        options.decorations = false;
+        options.transparent = crate::quick_chat::OWN_CORNERS;
         options.integrated_title_bar = false;
         options.fullscreen = false;
         options.resizable = true;
@@ -27,6 +30,7 @@ impl SettingsApp {
     pub(super) fn quick_chat_closed(&mut self) {
         self.quick_chat_theme = None;
         self.quick_chat.closed();
+        self.quick_message.forget_undelivered();
         if let Some(link) = self.core_link.clone() {
             self.quick_message.left(&link);
         }
@@ -61,10 +65,14 @@ impl SettingsApp {
             if handled && rules.clear_on_send {
                 self.quick_message.text.clear();
             }
+            if handled && self.quick_message.undelivered().is_none() {
+                self.quick_chat.sent(Instant::now());
+            }
         }
         let now = Instant::now();
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let failure = self.quick_message.failure().map(str::to_owned);
+        let undelivered = self.quick_message.undelivered().cloned();
         let state = if self.quick_message.is_sending() {
             // The answer is looked for in the frames that follow.
             ui.request_repaint_after(Duration::from_millis(50));
@@ -81,12 +89,18 @@ impl SettingsApp {
             QuickChatState::WaitingForLogs
         } else if let Some(failure) = failure.as_deref() {
             QuickChatState::Refused(failure)
+        } else if let Some(undelivered) = &undelivered {
+            QuickChatState::NotDelivered(undelivered)
         } else {
             QuickChatState::Idle
         };
         let theme = self.theme;
         let mut draft = std::mem::take(&mut self.quick_message.text);
+        let before = draft.clone();
         let actions = self.quick_chat.show(ui, &QuickChatContext { theme: &theme, enter_sends: rules.enter_sends, state }, &mut draft);
+        if draft != before {
+            self.quick_message.forget_undelivered();
+        }
         self.quick_message.text = draft;
         for action in actions {
             match action {
