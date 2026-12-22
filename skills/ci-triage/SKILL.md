@@ -26,7 +26,7 @@ Not every red mark or status other than completed is a CI failure.
 
 - **`cancelled` is not a failure**: it comes from the automatic cancellation by concurrency control when you push to the pull request again, or from a manual cancellation. Check the result of the run on the latest commit (HEAD).
 - **Dependabot statuses are separate from whether CI passed**: do not confuse the state of Dependabot's dependency alerts or automatic update pull requests with whether the tests and builds passed. On the other hand, the `dependency-review` job is a required check on `main`. If it fails, check its log and job summary for newly introduced vulnerabilities.
-- **`code-owner-label` fails while a pull request waits for the code owner**: it fails when the pull request changes a file in `.github/CODEOWNERS` and does not have the label `code-owner-approved`. It is not a regression, and a rerun does not help, because a rerun reads the labels from when the run started. The check runs again by itself when the code owner adds the label. Do not add it yourself ("Who decides to merge" in the pull-request skill).
+- **`code-owner-label` fails while a pull request waits for the code owner**: it fails when the pull request changes a file in `.github/CODEOWNERS` and does not have the label `code-owner-approved`. It is not a regression, and a rerun changes nothing until the label is on. The check runs again by itself when the code owner adds the label. Do not add it yourself ("Who decides to merge" in the pull-request skill).
 
 ## 3. What the Bencher Report is and how to read its warnings
 

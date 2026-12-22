@@ -138,6 +138,11 @@ class WorkflowTests(unittest.TestCase):
     def test_it_runs_again_when_the_labels_or_the_base_change(self):
         self.assertIn("    types: [opened, synchronize, reopened, labeled, unlabeled, edited]\n", self.text)
 
+    def test_it_reads_the_labels_the_pull_request_has_now(self):
+        # A rerun keeps the event of its first run, with a label that may be gone since.
+        self.assertIn('labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER"', self.text)
+        self.assertNotIn("github.event.pull_request.labels", self.text)
+
     def test_no_run_of_a_pull_request_is_skipped(self):
         # GitHub counts a skipped job as passed, and a workflow a filter leaves out reports nothing.
         conditions = [line.strip() for line in self.text.splitlines() if line.strip().startswith("if:")]
