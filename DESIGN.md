@@ -222,7 +222,7 @@ Keep workflow switches on the row at every scale. Extend the background through 
 
 A closed card already tells what is chosen, whether the node runs and, if it is stopped, why. Every kind of node has the same card: a header with its icon, name and switch, one line of status, and its ports. Only the words of the status line, the ports and the settings an open card lists differ.
 
-The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip.
+The status mark follows the workflow's: a pale ring when the node is off, a yellow ring when it is on but stopped, and a green ring when it runs. A fault, a missing connection or setup, and pending consent have an exclamation mark, and the status line gives the reason. Keep the full state in the card's accessible name and tooltip. The cards do not draw the yellow and the green ring yet ([#2593](https://github.com/kein5/astarot/issues/2593)).
 
 The header has a chevron that opens and closes the card as an accordion (decided on 2026-12-22). An open card grows downward and lists the node's main settings, whose values are changed in place:
 
@@ -497,7 +497,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 ### Parts of a page
 
-- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign).
+- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign, [#2594](https://github.com/kein5/astarot/issues/2594)).
 - A section heading is the title with a hairline running to the right and no rule above.
 - Callouts, "what you need" lines (`{.needs}`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
 - A short list of features is `{.feature-rows}`: the name, which is the link, in its own column and one line of what it does.
@@ -683,7 +683,7 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 状態の印はワークフローの行に合わせます。ノードがオフなら淡い輪、オンでも止まっていれば黄色い輪、動いていれば緑の輪です。
 
-異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。
+異常、接続や準備の不足、同意待ちには感嘆符を置き、理由を状態の行に書きます。状態の全文は読み上げ名とツールチップに残します。黄色い輪と緑の輪はまだカードに描いていません（[#2593](https://github.com/kein5/astarot/issues/2593)）。
 
 見出しの山形の印で、カードをアコーディオンとして開け閉めします（2026-12-22の決定）。開いたカードは下へ伸び、そのノードの主な設定を並べます。値はその場で変えられます。
 
@@ -998,7 +998,7 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ### ページの部品
 
-- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8）。
+- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8、[#2594](https://github.com/kein5/astarot/issues/2594)）。
 - 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
 - 注意の枠、「必要なもの」の行（`{.needs}`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
 - 機能の短い一覧は`{.feature-rows}`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
