@@ -63,6 +63,7 @@ A test that checks a contract names it in a comment just above the test, as in `
 | CT-41 | The CPUI app uses no remote fonts | `AGENTS.md`, "UI", [ADR-021](../adr/adr-021-native-ui-on-cpui.md) | Manual |
 | CT-42 | Each language change is matched to its request, and the state is read again on failure | `native/ui/src/language_settings.rs` | `native/app/tests/settings_pages.rs` |
 | CT-43 | Settings save by themselves; leaving with a refused or unsaved value drops it without asking (#1111) | `cross-cutting.md` | `native/app/tests/settings_pages.rs`, close the settings window manually |
+| CT-44 | Workflow edits are saved or discarded before the user leaves the workflow; going back keeps them, and neither a newer file nor another screen replaces them | `cross-cutting.md` | `native/app/tests/workflow_leaving.rs` |
 
 ---
 
@@ -129,3 +130,4 @@ A test that checks a contract names it in a comment just above the test, as in `
 | CT-41 | CPUI の画面にはリモートフォントを使わない | `AGENTS.md`「UI」、[ADR-021](../adr/adr-021-native-ui-on-cpui.md) | 手動 |
 | CT-42 | 言語の変更は要求ごとに対応づけ、失敗したら読み直す | `native/ui/src/language_settings.rs` | `native/app/tests/settings_pages.rs` |
 | CT-43 | 設定は自分で保存し、断られた値や保存していない値のまま離れると何も聞かずに捨てる（#1111） | `cross-cutting.md` | `native/app/tests/settings_pages.rs`、設定画面を閉じる操作は手動で確認 |
+| CT-44 | ワークフローの編集は、離れる前に保存するか破棄する。戻れば編集はそのまま残り、新しいファイルやほかの画面が編集を置き換えない | `cross-cutting.md` | `native/app/tests/workflow_leaving.rs` |

@@ -2,21 +2,25 @@
 
 Choose which inputs to send to the VRChat chatbox and VR subtitles. You can save these choices as a plan.
 
-## Manage a plan in the control panel
+## Make a plan in the route graph
 
-Open **Inputs and outputs** and choose **Duplicate plan**. Name the copy, choose a language preset and select which inputs can reach the VRChat chatbox or VR subtitles. **Save plan** leaves the current conversation running.
+On the control panel, open **Inputs and outputs** and press **Open route graph**. Press **Duplicate** to copy the open plan, or **New workflow** to start from a template. Plans appear in the graph as workflows. Turn on the cards you want, and select a card to change its details, such as the language preset on a translation. **Save plan** leaves the current conversation running.
 
-Check the destinations and the memory estimates. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
+You make, change and save plans in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
+
+## Apply a plan in the control panel
+
+Open **Inputs and outputs** and choose the plan. Check the destinations and the memory estimates. **Stop all and apply** turns off the six switches and stops Talk AI. Turn on the features you want to use. The device's output settings still apply. To go back, select **Default** and apply it. Your copies stay in the list.
 
 You can also press **Stop all** above the log in VR.
 
 ## Save text, subtitles or speech
 
-In a copy, select the input and format under **Save copies to files**. TXT saves the original text. SRT saves the original subtitles or the first translation. WAV saves speech before voice conversion. WAV for typed messages excludes Talk AI proxy replies. Turn on text to speech for WAV.
+In the graph, select an input card in your copy and turn on the formats under **File outputs**. TXT saves the original text. SRT saves the original subtitles or the first translation. WAV saves speech before voice conversion. WAV for typed messages excludes Talk AI proxy replies. Turn on text to speech for WAV.
 
 If speech stops unexpectedly, you can play the WAV file to hear the audio saved up to that point. If no speech audio arrives, ASTAROT does not create a WAV file.
 
-Save and apply the plan. Enter the full path to an existing folder and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop saving** on the desktop or in VR to keep using the device without saving.
+Save the plan, then apply it in the control panel. Under **Inputs and outputs**, enter the full path to an existing folder and press **Check destination folder**. Check the resolved path. If it points to the folder you want, press **Start saving the selected outputs**. Muting the app leaves saving on. TXT and SRT still save any text that arrives. Muting cancels speech synthesis, so no new speech goes to WAV until you unmute. Press **Stop saving** on the desktop or in VR to keep using the device without saving.
 
 Choose a drive that supports hard links. Otherwise, files keep their .part suffix and the app reports them as incomplete. After you stop saving, wait for the save to finish before closing the app or disconnecting the drive. The app still needs to write the last data and finish the files.
 

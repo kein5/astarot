@@ -219,7 +219,11 @@ Keep GPU measurements and limits on Resources. When the live caption preview can
 
 Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
 
-Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line marks unsaved edits or explains a problem. Show the grip and position only during a move. Keep node counts in the tooltip and accessible name.
+
+Workflow edits need a save. The graph keeps one open workflow, and nothing unsaved waits behind another workflow, the settings or a later start. When a step would leave unsaved edits, show one dialog over the graph with three buttons: go back, discard or save. Name the workflow in the title and the step in the button ("Save and switch", "Discard and quit"). For a workflow that was never saved, say that the workflow itself would be lost, not only its edits. Put the first focus on the button that goes back, and let Escape and a press outside do the same. Going back leaves the edits, the undo steps and the selection as they were. When saving is refused, say why and leave the other two buttons usable. Closing the window to the tray asks nothing, because the edits stay open.
+
+When the file of the open workflow changes elsewhere, load it only if no edit would be lost. Otherwise keep the edits, say that the file changed and offer a copy.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press. Show progress with a line and put Fit beside the zoom percentage.
 
@@ -227,9 +231,9 @@ An idle graph card shows a pale ring. Keep the full state in its accessible name
 
 Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
 
-The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans, the draft and its destinations in one column. Each route shows its endpoints in words and has separate controls for the output and its translation. The VR log keeps the plan and Stop all above the scrolling captions.
+The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans and what the chosen one sends in one column. Each route shows its endpoints in words, with separate lines for the output and its translation. The panel chooses, applies, imports and exports plans. Plans are edited and saved on the graph page only, and a line under the plan says so. The VR log keeps the plan and Stop all above the scrolling captions.
 
-The file controls list each input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
+The panel lists the files a plan saves by input and format. Only the active copy offers to start saving. The desktop panel and the VR log show when saving is on and keep Stop saving beside Stop all. The sharing controls show the JSON before export.
 
 Talk AI starts off. Its switch under Experimental explains where voice and screen images go and how charges depend on the service plan. Turning it on shows the page, hotkeys and proxy switch. Each conversation still needs consent. Game and Stream are uses. Each has its own device picker with the same options. Both start on the system output. The review lists the service address and each use with its device. A virtual microphone or an output the app cannot verify as local requires an extra acknowledgement, even for Game. Only verified local playback needs just the usual consent to send microphone audio to the service. Changing either device clears the acknowledgement. Cancelling, leaving the page or starting a conversation resets the choices.
 
@@ -286,7 +290,7 @@ Every setting saves by itself; there is no save button and no "saved" notice (#1
 - A save that gets no answer within 5 seconds is said under the field as one that could not be saved. The field can then be edited and saved again. If the answer still comes before the next edit, it says how the save went (#1332).
 - An edit after a refused save is an edit again: the refusal is no longer said under the field (#1332).
 - When the engine stops, a form keeps showing what it held, but nothing in it counts as edited or is saved. Its unsaved edits are dropped, and the form is made again from the values the engine sends next (#1332).
-- Leaving a page with a refused or unsaved value drops it, and nothing asks first.
+- Leaving a page with a refused or unsaved value drops it, and nothing asks first. The graph page asks ([Layout](#layout)).
 
 Opening a page never saves anything, and saving one field never switches what a feature does: a choice like "use RVC for direct voice" is its own button next to the note that asks for it (#436).
 
@@ -499,7 +503,11 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
 
-100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+100%では高さ44pxの行にワークフロー名とスイッチを置きます。未保存の印や問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。ノード数はツールチップと読み上げ名に残します。
+
+ワークフローの編集には保存が必要です。グラフで開くワークフローは1つだけです。未保存の編集を、別のワークフローや設定の裏にも次の起動にも残しません。未保存の編集を残したまま離れる操作には、グラフの上に確認を1つ出します。ボタンは「編集に戻る」、破棄、保存の3つです。題にはワークフロー名を、ボタンには続く操作を書きます（「保存して切り替える」「破棄して終了」）。まだ一度も保存していないワークフローでは、編集ではなくワークフロー自体が失われることを伝えます。最初のフォーカスは「編集に戻る」に置き、Escと枠の外を押したときも同じ動きにします。戻ったときは、編集内容も取り消しの履歴も選択もそのまま残します。保存できないときは理由を示し、ほかの2つのボタンは使えるままにします。ウィンドウを閉じてトレイに残すときは、編集も開いたままなので何も聞きません。
+
+開いているワークフローのファイルがほかの場所で変わったときは、失う編集がないときだけ読み込み直します。編集があれば残し、ファイルが変わったことを示して複製を案内します。
 
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 
@@ -507,9 +515,9 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 
 長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
 
-CPUIのコントロールパネルでは、音声の操作欄に適用中の計画と「すべて停止」を表示します。「入力と出力」では、計画の一覧、下書き、出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文のスイッチを分けます。VRでは、ログをスクロールしても計画と「すべて停止」が上部に残ります。
+CPUIのコントロールパネルでは、音声の操作欄に適用中の計画と「すべて停止」を表示します。「入力と出力」では、計画の一覧と、選んだ計画の出力先を縦に並べます。各経路の入力元と出力先を文字で示し、出力と訳文の行を分けます。パネルでできるのは計画の選択、適用、取り込み、書き出しです。計画の編集と保存はグラフのページだけで行い、計画の下にそのことを示します。VRでは、ログをスクロールしても計画と「すべて停止」が上部に残ります。
 
-ファイルの保存欄には入力元と形式を並べます。保存を開始できるのは適用中のコピーだけです。保存中はデスクトップのパネルとVRのログに「保存中」と表示し、「すべて停止」の横に「保存を停止」を置きます。共有欄では書き出す前にJSONの内容を表示します。
+パネルには、計画が保存するファイルを入力元と形式ごとに並べます。保存を開始できるのは適用中のコピーだけです。保存中はデスクトップのパネルとVRのログに「保存中」と表示し、「すべて停止」の横に「保存を停止」を置きます。共有欄では書き出す前にJSONの内容を表示します。
 
 おしゃべりAIは既定でオフです。「実験的機能」のスイッチに音声と画像の送信先を示し、料金は契約によって変わることを伝えます。オンにすると設定ページ、ホットキー、代理会話のスイッチが現れます。会話を始めるたびに同意を取ります。用途はゲームと配信です。用途ごとに同じ機器の一覧から出力先を選べます。初期値はどちらもシステムの出力先です。開始前に接続先のアドレスと用途ごとの機器を示します。ゲームでも、仮想マイクや種類を確認できない機器に応答を流すには、別に同意が必要です。手元での再生と確認できた機器ではマイク音声をサービスに送る通常の同意だけが必要です。どちらかの機器を変えたら共有の同意を取り直します。取り消したとき、ページを離れたとき、対話を始めたときに選択を初期値に戻します。
 
@@ -566,7 +574,7 @@ CPUIの設定画面とワークフロー画面では、読み上げ中や順番�
 - 5秒たっても答えが来ない保存は、保存できなかったものとして欄の下に出します。そのあとは欄を直して、また保存できます。次に直すより前に答えが来たら、その保存の結果を出します（#1332）。
 - 断られたあとに直したら、それは新しい変更です。断られたことは欄の下から消します（#1332）。
 - エンジンが止まっても、フォームは持っていた値を表示したままにします。ただし、その中の値は変更として扱わず、保存もしません。保存していない変更は捨て、フォームはエンジンが次に送る値から作り直します（#1332）。
-- 断られた値や保存していない値のままページを離れると、その値は捨て、先に何も聞きません。
+- 断られた値や保存していない値のままページを離れると、その値は捨て、先に何も聞きません。グラフのページは確認を出します（[レイアウト](#レイアウト)）。
 
 ページを開いただけで何かが保存されることはなく、1つの入力欄を保存しただけで機能の動きが切り替わることもありません。「直接音声でRVCを使う」のような選択は、それを求める注記の横の専用のボタンにします（#436）。
 
