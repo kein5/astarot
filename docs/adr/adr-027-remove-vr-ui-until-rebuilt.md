@@ -7,7 +7,7 @@ implementation_status: partial
 implementation_checked: 2026-12-23
 implementation_note: VR UIは取り除いた。作り直しは始めておらず、形も時期も決まっていない。取り除いたあとの字幕のログは、SteamVRの実機では確かめていない。
 evidence:
-  - docs/adr/adr-022-remove-vr-ui-until-rebuilt.md
+  - docs/adr/adr-027-remove-vr-ui-until-rebuilt.md
   - docs/adr/adr-021-native-ui-on-cpui.md
   - docs/spec/contracts.md
   - docs/spec/data-and-persistence.md
@@ -16,12 +16,12 @@ evidence:
   - native/core/tests/vr_overlay.rs
   - native/vr-overlay
 ---
-# ADR-022: Remove the VR UI until it is rebuilt to fit the node graph
+# ADR-027: Remove the VR UI until it is rebuilt to fit the node graph
 
-[日本語版](#adr-022-vr-uiをノードグラフに合わせて作り直すまで取り除く日本語版)
+[日本語版](#adr-027-vr-uiをノードグラフに合わせて作り直すまで取り除く日本語版)
 
 Decision owners: the repository maintainers
-Related: [ADR-021](adr-021-native-ui-on-cpui.md) (the UI on CPUI; this ADR changes one part of it), PR #2591 (the removal, with the record of the decisions), PR #2584 (the removal of the hexagram overlay), PR #2461 (the node graph), Issue #1892 (how the overlays are drawn), [Contracts](../spec/contracts.md), [Data formats and storage](../spec/data-and-persistence.md), `AGENTS.md`, `PRODUCT.md`
+Related: [ADR-021](adr-021-native-ui-on-cpui.md) (the UI on CPUI; this ADR changes one part of it), PR #2591 (the removal, with the record of the decisions), PR #2584 (the removal of the hexagram overlay), [ADR-022](adr-022-route-graph-main-window.md) (the node graph in the main window), Issue #1892 (how the overlays are drawn), [Contracts](../spec/contracts.md), [Data formats and storage](../spec/data-and-persistence.md), `AGENTS.md`, `PRODUCT.md`
 Status: Accepted on 2026-12-23. The decision and the answers on its details are in the comments on PR #2591.
 
 This ADR applies to the desktop app of this repository, ASTAROT. The premises are the CPUI app of ADR-021 after 0.9.0, with 0.10.0 in beta.
@@ -34,7 +34,7 @@ In 0.8.x the VR UI had switches for the features and windows for the log, the la
 
 ADR-021, section 2 (Decision), item 3 (a CPUI screen keeps the policy, the colors, the roles, the names and the way settings save), says that the VR UI keeps its behavior. To follow it, the windows of 0.8.x would have to come back.
 
-Those windows were made for a fixed set of switches and routes. The main window has since become a node graph, in which the user edits the routes (PR #2461), and the maintainers expect the old VR UI to get in the way of the graph in many places.
+Those windows were made for a fixed set of switches and routes. The main window has since become a node graph, in which the user edits the routes ([ADR-022](adr-022-route-graph-main-window.md)), and the maintainers expect the old VR UI to get in the way of the graph in many places.
 
 The same decision removes the hexagram overlay of 0.8.x (PR #2584). CPUI never drew that overlay, so this ADR does not cover it.
 
@@ -84,10 +84,10 @@ The same decision removes the hexagram overlay of 0.8.x (PR #2584). CPUI never d
 
 ---
 
-# ADR-022: VR UIを、ノードグラフに合わせて作り直すまで取り除く（日本語版）
+# ADR-027: VR UIを、ノードグラフに合わせて作り直すまで取り除く（日本語版）
 
 Decision owners: リポジトリの保守担当者
-Related: [ADR-021](adr-021-native-ui-on-cpui.md)（CPUIのUI。このADRはその一部を変える）、PR #2591（取り除く変更と、決定の記録）、PR #2584（六芒星オーバーレイを取り除く変更）、PR #2461（ノードグラフ）、Issue #1892（オーバーレイの描き方）、[契約](../spec/contracts.md)、[データ形式と保存](../spec/data-and-persistence.md)、`AGENTS.md`、`PRODUCT.md`
+Related: [ADR-021](adr-021-native-ui-on-cpui.md)（CPUIのUI。このADRはその一部を変える）、PR #2591（取り除く変更と、決定の記録）、PR #2584（六芒星オーバーレイを取り除く変更）、[ADR-022](adr-022-route-graph-main-window.md)（メインウィンドウのノードグラフ）、Issue #1892（オーバーレイの描き方）、[契約](../spec/contracts.md)、[データ形式と保存](../spec/data-and-persistence.md)、`AGENTS.md`、`PRODUCT.md`
 Status: 2026-12-23に採用。決定と、細部についての回答は、PR #2591のコメントにある。
 
 このADRは、このリポジトリのデスクトップアプリASTAROTに当てはまる。前提はADR-021によるCPUIのアプリの、0.9.0よりあとの形である。0.10.0はベータの段階にある。
@@ -100,7 +100,7 @@ VR UIは手首に出るランチャーと、SteamVRがVRの中に出すウィン
 
 ADR-021の2（決定）の3（CPUIの画面は、方針、色、役割、名前、保存の振る舞いを守る）は、VR UIの振る舞いを保つとしている。これに従うと、0.8.xのウィンドウを元に戻すことになる。
 
-それらのウィンドウは、決まったスイッチと経路のために作ったものである。そのあとメインウィンドウは、利用者が経路を編集するノードグラフになった（PR #2461）。保守担当者は、前のVR UIがノードグラフと合わない所が多いと見込んでいる。
+それらのウィンドウは、決まったスイッチと経路のために作ったものである。そのあとメインウィンドウは、利用者が経路を編集するノードグラフになった（[ADR-022](adr-022-route-graph-main-window.md)）。保守担当者は、前のVR UIがノードグラフと合わない所が多いと見込んでいる。
 
 同じ決定で、0.8.xの六芒星オーバーレイも取り除く（PR #2584）。CPUIはこのオーバーレイを描いたことがないので、このADRでは扱わない。
 
