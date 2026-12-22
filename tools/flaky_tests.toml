@@ -279,3 +279,14 @@ test = "native/ops/src/lib.rs::downloads::manager::tests::real_stopped_http_body
 state = "fixed"
 fixed = 2026-12-22
 pull_request = 2544
+
+# The fake service gave its socket a receive timeout of 10 ms and read again after each timeout.
+# On Windows such a read can fail with OS error 997; the service's thread ended there, and the
+# test waited 10 s for an event that nothing read any more. On windows-latest, 17 of 7,721 runs of
+# the test binary failed that way, 3 of them with the words of the failure in CI, whose log does
+# not name the error. #2547 waits with poll: 0 of 8,179 runs failed that way.
+[[tests]]
+test = "native/talk-ai/tests/fake_service.rs::the_app_ends_the_turn_when_the_service_does_not"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2547
