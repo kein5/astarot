@@ -518,21 +518,15 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
 // ------------------------------------------------------------------------- the "Captions and VR" page
 
 #[test]
-fn the_headsets_captions_and_the_vr_ui_are_at_the_head_of_the_page_in_vr() {
+fn the_headsets_captions_are_at_the_head_of_the_page_in_vr() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vr);
     // A new profile is used in VR and on the desktop: nothing is kept away.
-    for name in ["Show captions (single line)", "Show captions (multiple lines)", "Show the VR UI"] {
+    for name in ["Show captions (single line)", "Show captions (multiple lines)"] {
         assert_eq!(stage.node(Role::Switch, name).toggled(), Some(Toggled::False), "{name}");
     }
     // Where SteamVR cannot start the app, or before the core has said, its row is not shown.
     assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
-    // The launcher is put back only while the VR UI is on.
-    assert!(!stage.says("Reset the launcher position and size"));
-    stage.app.config.write(keys::OVERLAY_VR_PANEL, true).expect("saved");
-    stage.frames(3);
-    assert_eq!(stage.node(Role::Switch, "Show the VR UI").toggled(), Some(Toggled::True));
-    assert!(stage.find(Role::Button, "Reset the launcher position and size: Reset to default").is_some(), "{:?}", stage.labels(Role::Button));
 
     // What SteamVR holds, and why it cannot be changed while SteamVR does not run.
     stage.app.captions.set_for_test(true, Some(SteamVr::Available { enabled: true }));
@@ -562,7 +556,6 @@ fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
     stage.open_more();
     assert!(stage.says("VR headset (SteamVR)\nNot used on the desktop"));
     assert!(stage.find(Role::Switch, single).is_some());
-    assert!(stage.find(Role::Switch, "Show the VR UI").is_some());
 
     // One of them on brings them back to the head of the page, whatever the use.
     stage.click(Role::Button, "More settings");

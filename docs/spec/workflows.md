@@ -197,9 +197,9 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## Stop all
 
-"Stop all" is in the bottom bar, in the control panel and in the VR log, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
+"Stop all" is in the bottom bar and in the control panel, and can have a hotkey (`stop_all`, unassigned at first). In the main window it also works while a dialog is open.
 
-It asks before it stops anything (decided on 2026-12-23), because it also ends the recordings to files. "Stop all?" lists what would stop now, and says so when files are being saved. The bottom bar, the switch of a running workflow, the control panel and the hotkey ask the same question (`SettingsApp::confirm_stop`). Until the user confirms it, everything keeps running. Escape and "Keep working" take it back. The question opens in the window where the user pressed. The hotkey brings the main window to the front to ask, or the control panel if the question is already open there. The VR log has no dialogs and stops at once.
+It asks before it stops anything (decided on 2026-12-23), because it also ends the recordings to files. "Stop all?" lists what would stop now, and says so when files are being saved. The bottom bar, the switch of a running workflow, the control panel and the hotkey ask the same question (`SettingsApp::confirm_stop`). Until the user confirms it, everything keeps running. Escape and "Keep working" take it back. The question opens in the window where the user pressed. The hotkey brings the main window to the front to ask, or the control panel if the question is already open there.
 
 It stops the routes, the recordings to files, the translation, the downloads of models and runtimes, and the speech servers ASTAROT started. No other control ends a recording on its own (decided on 2026-12-23). It disconnects from external servers and leaves them running. The settings of the nodes do not change.
 
@@ -439,9 +439,9 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 ## すべて停止
 
-「すべて停止」はボトムバー、操作パネル、VRログにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
+「すべて停止」はボトムバーと操作パネルにある。ホットキーも割り当てられる（`stop_all`。初めは未割り当て）。メインウィンドウでは、ダイアログを開いている間も使える。
 
-ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。VRログにはダイアログがないので、押すとすぐに止める。
+ファイルへの記録も一緒に終わるので、止める前に確認を出す（2026-12-23の決定）。「すべて停止しますか？」に、そのとき止まるものを並べ、ファイルに保存中ならそのことも書く。ボトムバー、動作中のワークフローのスイッチ、操作パネル、ホットキーのどれから押しても同じ確認を出す（`SettingsApp::confirm_stop`）。利用者が確定するまで、何も止めない。Escキーか「戻る」で取り消せる。確認は、押したウィンドウに出す。ホットキーはメインウィンドウを前に出して確認を出し、操作パネルに確認が出ているときは操作パネルを前に出す。
 
 経路、ファイルへの記録、翻訳、モデルと実行環境のダウンロード、ASTAROTが起動した音声サーバーを止める。記録だけを止める操作はほかにない（2026-12-23の決定）。外部サーバーとは接続だけを切り、サーバーは止めない。ノードの設定は変えない。
 

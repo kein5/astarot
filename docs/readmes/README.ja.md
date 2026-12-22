@@ -24,8 +24,7 @@
 
 <p align="center">
   <a href="images/translation-ja.webp"><img src="images/translation-ja.webp" width="54%" alt="デスクトップの翻訳設定"></a>
-  <a href="images/vr-io-flow-ja.webp"><img src="images/vr-io-flow-ja.webp" width="43%" alt="VRの「入力と出力」"></a>
-  <br><sub><strong>デスクトップ</strong> · 翻訳設定 &nbsp; &nbsp; <strong>VR</strong> · 入力と出力（0.8.0のみ）</sub>
+  <br><sub>翻訳設定</sub>
 </p>
 
 <p align="center">
@@ -87,7 +86,7 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
   モデルの適用を見送った場合、アプリは自動で再試行しません。モデルのカードで「モデルパスを適用」か「このモデルを使う」を押してください。マイク入力に音声認識モデルを設定済みの場合は「このモデルを使う」で入力を選びます。
 - **Linux対応**: 0.9.0のグローバルショートカットにはX11が必要です。Waylandのポータルを使えるのは0.8.0です。PipeWireでは仮想マイクを使ったり、マイクを選んだりできます。AppImageは日本語入力（fcitx/Mozc、ibus）に対応しています。
 
-  VR UIも使えます。音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。
+  音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。0.9.0まではVR UIも使えます。
 
 RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。準備の手順は[ボイスチェンジャー（RVC）のガイド](https://kein5.github.io/astarot/ja/features/voice-conversion)にあります。VRChatへ音声を送る方法は[Windowsの音声経路](https://kein5.github.io/astarot/ja/guide/windows-audio)か[Linuxの音声経路](https://kein5.github.io/astarot/ja/guide/linux-audio)を参照してください。
 
@@ -124,7 +123,7 @@ AURでの配布は予定していますが、まだ登録していません。
 - チャット読み取り（OCR）に必要なモデルは同梱していません。「設定」→「チャット読み取り（OCR）」→「認識モデル」で利用条件に同意して取得してください。
 
   LinuxではVRChatのウィンドウをXWayland経由で読み取ります。0.8.0に限り、Waylandネイティブのウィンドウ（gamescope内のVRChatなど）は、共有すると読み取れます。「設定」→「チャット読み取り（OCR）」で「ウィンドウを共有…」を押すと、デスクトップのウィンドウ選択画面が開きます。
-- Linux版の動作を確認したのはKDE Plasma（Wayland）だけです。VR UIとヘッドセットの画面からのチャット読み取りは、SteamVRを模した試験環境で確認しました。実際のヘッドセットでは確認していません。
+- Linux版の動作を確認したのはKDE Plasma（Wayland）だけです。ヘッドセットの画面からのチャット読み取りと0.9.0までのVR UIは、SteamVRを模した試験環境で確認しました。実際のヘッドセットでは確認していません。
 - Google・Bing・PapagoのWeb翻訳は使えません（ライセンスの項を参照）。
 
 ## コード署名のポリシー

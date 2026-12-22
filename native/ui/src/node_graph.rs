@@ -86,7 +86,7 @@ pub enum DetailDrawer {
 /// the sidebar show it.
 #[derive(Debug, Clone, Default)]
 pub struct LiveAudienceSummary {
-    /// Where the output goes, in the words of the VR log.
+    /// Where the output goes, in the words of the cards. Not empty while something is live.
     pub active_routes: Vec<String>,
     pub recording_files: Option<u64>,
     pub recording_phrase: bool,

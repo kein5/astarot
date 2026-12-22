@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (604: get 267, set 153, delete 13, enable 54, disable 57, run 60)
+## Requests (565: get 252, set 144, delete 13, enable 49, disable 52, run 55)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -148,19 +148,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/llm_translation_temperature` | set | accepted |  |
 | `/get/data/llm_translation_instructions` | get | accepted | masked in the log |
 | `/set/data/llm_translation_instructions` | set | accepted | masked in the log |
-| `/get/data/tray_companion_hexagram` | get | accepted |  |
-| `/set/enable/tray_companion_hexagram` | enable | accepted |  |
-| `/set/disable/tray_companion_hexagram` | disable | accepted |  |
-| `/get/data/tray_companion_edge` | get | accepted |  |
-| `/set/data/tray_companion_edge` | set | accepted |  |
-| `/get/data/tray_companion_monitor` | get | accepted |  |
-| `/set/data/tray_companion_monitor` | set | accepted |  |
-| `/get/data/tray_companion_wheel_hint_shown` | get | accepted |  |
-| `/set/data/tray_companion_wheel_hint_shown` | set | accepted |  |
-| `/get/data/tray_companion_position` | get | accepted |  |
-| `/set/data/tray_companion_position` | set | accepted |  |
-| `/get/data/tray_companion_rotation` | get | accepted |  |
-| `/set/data/tray_companion_rotation` | set | accepted |  |
 | `/get/data/mic_avg_logprob` | get | accepted |  |
 | `/set/data/mic_avg_logprob` | set | accepted |  |
 | `/get/data/mic_no_speech_prob` | get | accepted |  |
@@ -198,20 +185,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/first_run_setup` | disable | accepted |  |
 | `/get/data/first_run_setup_auto_open` | get | accepted |  |
 | `/set/disable/first_run_setup_auto_open` | disable | accepted |  |
-| `/get/data/overlay_vr_panel_opacity` | get | accepted |  |
-| `/get/data/overlay_vr_panel_anchor` | get | accepted |  |
-| `/get/data/overlay_vr_panel_locked` | get | accepted |  |
-| `/get/data/overlay_vr_panel_font_size` | get | accepted |  |
-| `/get/data/overlay_vr_launcher_hand` | get | accepted |  |
-| `/get/data/overlay_vr_launcher_auto_hide` | get | accepted |  |
-| `/get/data/overlay_vr_tooltip` | get | accepted |  |
-| `/set/enable/overlay_vr_tooltip` | enable | accepted |  |
-| `/set/disable/overlay_vr_tooltip` | disable | accepted |  |
-| `/set/data/overlay_vr_panel_font_size` | set | accepted |  |
 | `/get/data/overlay_small_log` | get | accepted |  |
 | `/get/data/overlay_small_log_settings` | get | accepted |  |
 | `/get/data/overlay_large_log` | get | accepted |  |
-| `/get/data/overlay_vr_panel` | get | accepted |  |
 | `/get/data/overlay_large_log_settings` | get | accepted |  |
 | `/get/data/overlay_desktop` | get | accepted |  |
 | `/set/enable/overlay_desktop` | enable | accepted |  |
@@ -467,22 +443,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/send_text_overlay` | run | accepted |  |
 | `/set/enable/overlay_small_log` | enable | accepted |  |
 | `/set/disable/overlay_small_log` | disable | accepted |  |
-| `/run/vr_panel_tooltip` | run | waits |  |
-| `/run/vr_panel_windows` | run | waits |  |
-| `/run/vr_panel_recall_log` | run | waits |  |
-| `/run/vr_launcher_reset` | run | waits |  |
-| `/get/data/vr_panel_layout` | get | accepted |  |
-| `/run/vr_panel_layout_rendered` | run | accepted |  |
-| `/set/data/overlay_vr_panel_anchor` | set | accepted |  |
-| `/set/data/overlay_vr_launcher_hand` | set | accepted |  |
-| `/set/enable/overlay_vr_launcher_auto_hide` | enable | accepted |  |
-| `/set/enable/overlay_vr_panel_locked` | enable | accepted |  |
-| `/set/disable/overlay_vr_launcher_auto_hide` | disable | accepted |  |
-| `/set/disable/overlay_vr_panel_locked` | disable | accepted |  |
-| `/set/data/overlay_vr_panel_opacity` | set | accepted |  |
 | `/set/data/overlay_small_log_settings` | set | accepted |  |
-| `/set/enable/overlay_vr_panel` | enable | accepted |  |
-| `/set/disable/overlay_vr_panel` | disable | accepted |  |
 | `/set/enable/overlay_large_log` | enable | accepted |  |
 | `/set/disable/overlay_large_log` | disable | accepted |  |
 | `/set/data/overlay_large_log_settings` | set | accepted |  |
@@ -623,11 +584,11 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_forecast` | get | accepted |  |
 | `/get/data/feature_readiness` | get | accepted |  |
 
-## Requests that no CPUI screen sends (116)
+## Requests that no CPUI screen sends (85)
 
-The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`, `native/ui-vr`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
+The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
 
-### Only 0.8.x sent these (78)
+### Only 0.8.x sent these (60)
 
 The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 
@@ -636,14 +597,12 @@ The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 | `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels | [App updates](../external-interfaces.md#app-updates) |
 | `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | Automatic download at startup was retired in 0.5.0. The core does not read the value | [Cross-cutting behavior](../cross-cutting.md) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | The virtual microphone guide does not open by itself since #943. The key stays for earlier versions that read the same settings file | [Data formats and storage](../data-and-persistence.md) |
-| `/get/data/tray_companion_hexagram`<br>`/set/enable/tray_companion_hexagram`<br>`/set/disable/tray_companion_hexagram`<br>`/get/data/tray_companion_edge`<br>`/set/data/tray_companion_edge`<br>`/get/data/tray_companion_monitor`<br>`/set/data/tray_companion_monitor`<br>`/get/data/tray_companion_position`<br>`/set/data/tray_companion_position`<br>`/get/data/tray_companion_rotation`<br>`/set/data/tray_companion_rotation`<br>`/get/data/tray_companion_wheel_hint_shown`<br>`/set/data/tray_companion_wheel_hint_shown` | The settings of the tray companion's hexagram. The CPUI app has no hexagram | [Control panel and hexagram](../cross-cutting.md#control-panel-and-hexagram-tray_companion_hexagram) |
 | `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | The CPUI app reads the same lists and values straight from the core's `Config` | judged from the code |
-| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type` | The CPUI app reads and writes the same settings through the core's `Config` | judged from the code |
+| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | The CPUI app reads and writes the same settings through the core's `Config` | judged from the code |
 | `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | Devices by name. The CPUI app asks for `selectable_mic_device_options` and `selectable_speaker_device_options` and chooses by ID | judged from the code |
 | `/get/data/ocr_model_readiness` | The CPUI app asks for `ocr_readiness` and `feature_readiness`, whose answers cover the models | judged from the code |
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom | judged from the code |
-| `/get/data/overlay_vr_panel_anchor`<br>`/get/data/overlay_vr_panel_opacity`<br>`/get/data/overlay_vr_panel_font_size`<br>`/get/data/overlay_vr_panel_locked`<br>`/get/data/overlay_vr_launcher_hand`<br>`/get/data/overlay_vr_launcher_auto_hide`<br>`/get/data/overlay_vr_tooltip` | The browser UI's VR windows showed these values. The VR page of the CPUI app shows none of them. The requests that change them are in the VR panel's table below | judged from the code |
 
 ### CPUI screens are to send these (25)
 
@@ -660,16 +619,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volumes of speech and the converted voice (#1837). Speech plays at the saved values, which no screen changes | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-### Open to the VR panel (13)
-
-The core takes these from the VR panel (`dispatch::vr_panel_endpoints`, `relay` in `tests/contracts/ui.json`), so they are reachable and not dead. The CPUI app's VR page sends `/run/vr_panel_windows`, `/run/vr_panel_layout_rendered` and `/run/vr_panel_recall_log`.
-
-| Endpoints | Why | Written in |
-|---|---|---|
-| `/run/vr_panel_tooltip`<br>`/set/data/overlay_vr_panel_anchor`<br>`/set/data/overlay_vr_panel_opacity`<br>`/set/data/overlay_vr_panel_font_size`<br>`/set/enable/overlay_vr_panel_locked`<br>`/set/disable/overlay_vr_panel_locked`<br>`/set/data/overlay_vr_launcher_hand`<br>`/set/enable/overlay_vr_launcher_auto_hide`<br>`/set/disable/overlay_vr_launcher_auto_hide`<br>`/set/enable/overlay_vr_tooltip`<br>`/set/disable/overlay_vr_tooltip` | The windows, the launcher and the tooltip of the VR panel | judged from the code |
-| `/set/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_type` | The translation device. The settings of the CPUI app write it through the core's `Config` | judged from the code |
-
-## Notifications (core to UI, 95)
+## Notifications (core to UI, 89)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -746,12 +696,6 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` |
 | `selected_deepgram_model` | `/run/selected_deepgram_model` |
 | `overlay_small_log_settings` | `/run/overlay_small_log_settings` |
-| `vr_panel_pointer` | `/run/vr_panel_pointer` |
-| `vr_panel_log_out_of_view` | `/run/vr_panel_log_out_of_view` |
-| `overlay_vr_launcher_hand` | `/run/overlay_vr_launcher_hand` |
-| `vr_panel_launcher_intro` | `/run/vr_panel_launcher_intro` |
-| `overlay_vr_panel_anchor` | `/run/overlay_vr_panel_anchor` |
-| `vr_panel_layout` | `/run/vr_panel_layout` |
 | `overlay_large_log_settings` | `/run/overlay_large_log_settings` |
 | `selectable_mic_host_list` | `/run/selectable_mic_host_list` |
 | `selectable_mic_device_list` | `/run/selectable_mic_device_list` |
@@ -783,7 +727,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（604件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 60）
+## 要求（565件: 取得 252、設定 144、削除 13、有効化 49、無効化 52、実行 55）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -919,19 +863,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/llm_translation_temperature` | 設定 | 可 |  |
 | `/get/data/llm_translation_instructions` | 取得 | 可 | ログで伏せる |
 | `/set/data/llm_translation_instructions` | 設定 | 可 | ログで伏せる |
-| `/get/data/tray_companion_hexagram` | 取得 | 可 |  |
-| `/set/enable/tray_companion_hexagram` | 有効化 | 可 |  |
-| `/set/disable/tray_companion_hexagram` | 無効化 | 可 |  |
-| `/get/data/tray_companion_edge` | 取得 | 可 |  |
-| `/set/data/tray_companion_edge` | 設定 | 可 |  |
-| `/get/data/tray_companion_monitor` | 取得 | 可 |  |
-| `/set/data/tray_companion_monitor` | 設定 | 可 |  |
-| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 |  |
-| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 |  |
-| `/get/data/tray_companion_position` | 取得 | 可 |  |
-| `/set/data/tray_companion_position` | 設定 | 可 |  |
-| `/get/data/tray_companion_rotation` | 取得 | 可 |  |
-| `/set/data/tray_companion_rotation` | 設定 | 可 |  |
 | `/get/data/mic_avg_logprob` | 取得 | 可 |  |
 | `/set/data/mic_avg_logprob` | 設定 | 可 |  |
 | `/get/data/mic_no_speech_prob` | 取得 | 可 |  |
@@ -969,20 +900,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/first_run_setup` | 無効化 | 可 |  |
 | `/get/data/first_run_setup_auto_open` | 取得 | 可 |  |
 | `/set/disable/first_run_setup_auto_open` | 無効化 | 可 |  |
-| `/get/data/overlay_vr_panel_opacity` | 取得 | 可 |  |
-| `/get/data/overlay_vr_panel_anchor` | 取得 | 可 |  |
-| `/get/data/overlay_vr_panel_locked` | 取得 | 可 |  |
-| `/get/data/overlay_vr_panel_font_size` | 取得 | 可 |  |
-| `/get/data/overlay_vr_launcher_hand` | 取得 | 可 |  |
-| `/get/data/overlay_vr_launcher_auto_hide` | 取得 | 可 |  |
-| `/get/data/overlay_vr_tooltip` | 取得 | 可 |  |
-| `/set/enable/overlay_vr_tooltip` | 有効化 | 可 |  |
-| `/set/disable/overlay_vr_tooltip` | 無効化 | 可 |  |
-| `/set/data/overlay_vr_panel_font_size` | 設定 | 可 |  |
 | `/get/data/overlay_small_log` | 取得 | 可 |  |
 | `/get/data/overlay_small_log_settings` | 取得 | 可 |  |
 | `/get/data/overlay_large_log` | 取得 | 可 |  |
-| `/get/data/overlay_vr_panel` | 取得 | 可 |  |
 | `/get/data/overlay_large_log_settings` | 取得 | 可 |  |
 | `/get/data/overlay_desktop` | 取得 | 可 |  |
 | `/set/enable/overlay_desktop` | 有効化 | 可 |  |
@@ -1238,22 +1158,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/send_text_overlay` | 実行 | 可 |  |
 | `/set/enable/overlay_small_log` | 有効化 | 可 |  |
 | `/set/disable/overlay_small_log` | 無効化 | 可 |  |
-| `/run/vr_panel_tooltip` | 実行 | 待つ |  |
-| `/run/vr_panel_windows` | 実行 | 待つ |  |
-| `/run/vr_panel_recall_log` | 実行 | 待つ |  |
-| `/run/vr_launcher_reset` | 実行 | 待つ |  |
-| `/get/data/vr_panel_layout` | 取得 | 可 |  |
-| `/run/vr_panel_layout_rendered` | 実行 | 可 |  |
-| `/set/data/overlay_vr_panel_anchor` | 設定 | 可 |  |
-| `/set/data/overlay_vr_launcher_hand` | 設定 | 可 |  |
-| `/set/enable/overlay_vr_launcher_auto_hide` | 有効化 | 可 |  |
-| `/set/enable/overlay_vr_panel_locked` | 有効化 | 可 |  |
-| `/set/disable/overlay_vr_launcher_auto_hide` | 無効化 | 可 |  |
-| `/set/disable/overlay_vr_panel_locked` | 無効化 | 可 |  |
-| `/set/data/overlay_vr_panel_opacity` | 設定 | 可 |  |
 | `/set/data/overlay_small_log_settings` | 設定 | 可 |  |
-| `/set/enable/overlay_vr_panel` | 有効化 | 可 |  |
-| `/set/disable/overlay_vr_panel` | 無効化 | 可 |  |
 | `/set/enable/overlay_large_log` | 有効化 | 可 |  |
 | `/set/disable/overlay_large_log` | 無効化 | 可 |  |
 | `/set/data/overlay_large_log_settings` | 設定 | 可 |  |
@@ -1394,11 +1299,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_forecast` | 取得 | 可 |  |
 | `/get/data/feature_readiness` | 取得 | 可 |  |
 
-## CPUIの画面が送らない要求（116件）
+## CPUIの画面が送らない要求（85件）
 
-中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`、`native/ui-vr`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
+中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
 
-### 0.8.xだけが送っていたもの（78件）
+### 0.8.xだけが送っていたもの（60件）
 
 0.8.xのブラウザー版のUIが送っていた。CPUIの画面には要らない。
 
@@ -1407,14 +1312,12 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ | [アプリの更新](../external-interfaces.md#アプリの更新) |
 | `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | 起動時の自動取得は0.5.0で引退した。中核は値を読まない | [横断的な振る舞い](../cross-cutting.md) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | 仮想マイクの案内は#943から自分では開かない。キーは、同じ設定ファイルを読む前の版のために残している | [データ形式と保存](../data-and-persistence.md) |
-| `/get/data/tray_companion_hexagram`<br>`/set/enable/tray_companion_hexagram`<br>`/set/disable/tray_companion_hexagram`<br>`/get/data/tray_companion_edge`<br>`/set/data/tray_companion_edge`<br>`/get/data/tray_companion_monitor`<br>`/set/data/tray_companion_monitor`<br>`/get/data/tray_companion_position`<br>`/set/data/tray_companion_position`<br>`/get/data/tray_companion_rotation`<br>`/set/data/tray_companion_rotation`<br>`/get/data/tray_companion_wheel_hint_shown`<br>`/set/data/tray_companion_wheel_hint_shown` | 六芒星オーバーレイの設定。CPUIに六芒星はない | [コントロールパネルと六芒星](../cross-cutting.md#コントロールパネルと六芒星tray_companion_hexagram) |
 | `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | 同じ一覧と値を、CPUIは中核の`Config`から直接読む | コードからの判断 |
-| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type` | 同じ設定を、CPUIは中核の`Config`で読み書きする | コードからの判断 |
+| `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | 同じ設定を、CPUIは中核の`Config`で読み書きする | コードからの判断 |
 | `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | 名前で扱うデバイス。CPUIは`selectable_mic_device_options`と`selectable_speaker_device_options`を求め、IDで選ぶ | コードからの判断 |
 | `/get/data/ocr_model_readiness` | CPUIは`ocr_readiness`と`feature_readiness`を求める。モデルの状態はその答えに入っている | コードからの判断 |
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | 経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る | コードからの判断 |
-| `/get/data/overlay_vr_panel_anchor`<br>`/get/data/overlay_vr_panel_opacity`<br>`/get/data/overlay_vr_panel_font_size`<br>`/get/data/overlay_vr_panel_locked`<br>`/get/data/overlay_vr_launcher_hand`<br>`/get/data/overlay_vr_launcher_auto_hide`<br>`/get/data/overlay_vr_tooltip` | ブラウザー版のVRのウィンドウが値を表示していた。CPUIのVRの画面は表示しない。値を変える要求は、下のVRパネルの表にある | コードからの判断 |
 
 ### CPUIの画面がこれから送るもの（25件）
 
@@ -1431,16 +1334,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/tts_output_volume`<br>`/set/data/tts_output_volume`<br>`/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 読み上げと変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | 同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-### VRパネルに開いているもの（13件）
-
-中核はVRパネルからこれらを受け付ける（`dispatch::vr_panel_endpoints`、`tests/contracts/ui.json`の`relay`）。届く道があるので、使われないものとしては扱わない。CPUIのVRの画面が送るのは`/run/vr_panel_windows`、`/run/vr_panel_layout_rendered`、`/run/vr_panel_recall_log`の3つである。
-
-| エンドポイント | 理由 | 書いてある場所 |
-|---|---|---|
-| `/run/vr_panel_tooltip`<br>`/set/data/overlay_vr_panel_anchor`<br>`/set/data/overlay_vr_panel_opacity`<br>`/set/data/overlay_vr_panel_font_size`<br>`/set/enable/overlay_vr_panel_locked`<br>`/set/disable/overlay_vr_panel_locked`<br>`/set/data/overlay_vr_launcher_hand`<br>`/set/enable/overlay_vr_launcher_auto_hide`<br>`/set/disable/overlay_vr_launcher_auto_hide`<br>`/set/enable/overlay_vr_tooltip`<br>`/set/disable/overlay_vr_tooltip` | VRパネルのウィンドウ、ランチャー、ツールチップ | コードからの判断 |
-| `/set/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_type` | 翻訳の計算装置。CPUIの設定画面は中核の`Config`で書く | コードからの判断 |
-
-## 通知（中核からUIへ、95件）
+## 通知（中核からUIへ、89件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1517,12 +1411,6 @@ CPUIの画面に出ていない機能の、中核の側。
 | `selectable_deepgram_model_list` | `/run/selectable_deepgram_model_list` |
 | `selected_deepgram_model` | `/run/selected_deepgram_model` |
 | `overlay_small_log_settings` | `/run/overlay_small_log_settings` |
-| `vr_panel_pointer` | `/run/vr_panel_pointer` |
-| `vr_panel_log_out_of_view` | `/run/vr_panel_log_out_of_view` |
-| `overlay_vr_launcher_hand` | `/run/overlay_vr_launcher_hand` |
-| `vr_panel_launcher_intro` | `/run/vr_panel_launcher_intro` |
-| `overlay_vr_panel_anchor` | `/run/overlay_vr_panel_anchor` |
-| `vr_panel_layout` | `/run/vr_panel_layout` |
 | `overlay_large_log_settings` | `/run/overlay_large_log_settings` |
 | `selectable_mic_host_list` | `/run/selectable_mic_host_list` |
 | `selectable_mic_device_list` | `/run/selectable_mic_device_list` |

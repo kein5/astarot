@@ -14,8 +14,8 @@
 
 use crate::math::{Mat34, Mat4, Vec3};
 use crate::runtime::{
-    ApplicationError, ControllerState, Device, HMD, Hand, Handle, INVALID_DEVICE, Intersection, MAX_DEVICES, SceneApp, Session,
-    TextureSlot, Vr, VrError,
+    ApplicationError, ControllerState, Device, Hand, Handle, INVALID_DEVICE, Intersection, MAX_DEVICES, SceneApp, Session, Vr,
+    VrError,
 };
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
@@ -47,10 +47,10 @@ const ROLE_RIGHT: i32 = 2;
 const EVENT_QUIT: u32 = 700;
 /// `sizeof(VREvent_t)`: packed to 4 bytes outside Windows.
 const EVENT_SIZE: usize = if cfg!(windows) { 64 } else { 60 };
+#[cfg(windows)]
 const TEXTURE_DIRECTX: i32 = 0;
+#[cfg(windows)]
 const COLOR_SPACE_AUTO: i32 = 0;
-/// `k_EDeviceActivityLevel_Unknown`, `_UserInteraction`, `_UserInteraction_Timeout`.
-const WORN_LEVELS: [i32; 3] = [-1, 1, 2];
 
 // Positions in the function tables (the order of openvr_capi.h), each with the name of the
 // function there in pyopenvr. The tests below check every one: a wrong position calls another
@@ -61,7 +61,6 @@ mod system {
         #[cfg(any(windows, test))]
         DXGI_OUTPUT_INFO = 7 => "getDXGIOutputInfo",
         DEVICE_TO_ABSOLUTE_TRACKING_POSE = 11 => "getDeviceToAbsoluteTrackingPose",
-        ACTIVITY_LEVEL = 15 => "getTrackedDeviceActivityLevel",
         INDEX_FOR_CONTROLLER_ROLE = 17 => "getTrackedDeviceIndexForControllerRole",
         IS_CONNECTED = 20 => "isTrackedDeviceConnected",
         STRING_PROPERTY = 27 => "getStringTrackedDeviceProperty",
@@ -84,12 +83,12 @@ mod overlay {
         SET_ALPHA = 16 => "setOverlayAlpha",
         SET_SORT_ORDER = 20 => "setOverlaySortOrder",
         SET_WIDTH = 22 => "setOverlayWidthInMeters",
-        SET_TEXTURE_BOUNDS = 30 => "setOverlayTextureBounds",
         SET_TRANSFORM_ABSOLUTE = 33 => "setOverlayTransformAbsolute",
         SET_TRANSFORM_RELATIVE = 35 => "setOverlayTransformTrackedDeviceRelative",
         SHOW = 43 => "showOverlay",
         HIDE = 44 => "hideOverlay",
         COMPUTE_INTERSECTION = 53 => "computeOverlayIntersection",
+        #[cfg(any(windows, test))]
         SET_TEXTURE = 60 => "setOverlayTexture",
         SET_RAW = 62 => "setOverlayRaw",
     }
@@ -125,6 +124,7 @@ struct Pose {
     connected: bool,
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct Texture {
     handle: *mut c_void,
@@ -247,7 +247,6 @@ macro_rules! call {
 #[cfg(any(windows, test))]
 struct SessionTextures<A, T> {
     adapter: A,
-    slots: [Option<T>; 2],
     captions: std::collections::HashMap<Handle, T>,
 }
 
@@ -264,15 +263,9 @@ impl<A, T> SessionTextures<A, T> {
         let index = u32::try_from(index).map_err(|_| VrError(format!("SteamVR returned no DXGI adapter (index {index})")))?;
         Ok(cache.insert(Self {
             adapter: enumerate(index)?,
-            slots: [None, None],
             captions: Default::default(),
         }))
     }
-}
-
-#[cfg(any(windows, test))]
-fn fits_frame(size: (u32, u32), width: u32, height: u32) -> bool {
-    size.0 >= width && size.1 >= height
 }
 
 impl OpenVrSession {
@@ -356,41 +349,6 @@ impl Session for OpenVrSession {
         Ok(())
     }
 
-    fn set_shared_texture(&mut self, slot: TextureSlot, overlays: &[Handle], bgra: &[u8], width: u32, height: u32, texture: (u32, u32))
-    -> Result<(u32, u32), VrError> {
-        #[cfg(windows)]
-        {
-            let size = (texture.0.max(width), texture.1.max(height));
-            let textures = SessionTextures::get(&mut self.textures, self.system, d3d::adapter)?;
-            let held = &mut textures.slots[slot as usize];
-            if held.as_ref().is_none_or(|t| !fits_frame(t.size, width, height)) {
-                *held = Some(d3d::SharedTexture::new(size, &textures.adapter)?);
-            }
-            let shared = held.as_ref().expect("made above");
-            shared.upload(bgra, width, height)?;
-            let size = shared.size;
-            let texture = Texture { handle: shared.raw(), kind: TEXTURE_DIRECTX, color_space: COLOR_SPACE_AUTO };
-            for handle in overlays {
-                let error = call!(self.overlay, overlay::SET_TEXTURE, fn(u64, *const Texture) -> i32, *handle, &texture);
-                self.check(error, "setOverlayTexture")?;
-            }
-            Ok(size)
-        }
-        #[cfg(not(windows))]
-        {
-            // No GPU texture here yet: the picture goes to each overlay as raw pixels.
-            let _ = (slot, texture, TEXTURE_DIRECTX, COLOR_SPACE_AUTO);
-            let mut rgba = bgra[..(width * height * 4) as usize].to_vec();
-            for pixel in rgba.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            for handle in overlays {
-                self.set_raw(*handle, &rgba, width, height)?;
-            }
-            Ok((width, height))
-        }
-    }
-
     fn set_alpha(&mut self, handle: Handle, alpha: f32) -> Result<(), VrError> {
         let error = call!(self.overlay, overlay::SET_ALPHA, fn(u64, f32) -> i32, handle, alpha);
         self.check(error, "setOverlayAlpha")
@@ -409,11 +367,6 @@ impl Session for OpenVrSession {
     fn set_sort_order(&mut self, handle: Handle, order: u32) -> Result<(), VrError> {
         let error = call!(self.overlay, overlay::SET_SORT_ORDER, fn(u64, u32) -> i32, handle, order);
         self.check(error, "setOverlaySortOrder")
-    }
-
-    fn set_texture_bounds(&mut self, handle: Handle, bounds: [f32; 4]) -> Result<(), VrError> {
-        let error = call!(self.overlay, overlay::SET_TEXTURE_BOUNDS, fn(u64, *const [f32; 4]) -> i32, handle, &bounds);
-        self.check(error, "setOverlayTextureBounds")
     }
 
     fn set_transform_absolute(&mut self, handle: Handle, pose: &Mat34) -> Result<(), VrError> {
@@ -488,11 +441,6 @@ impl Session for OpenVrSession {
                 })
             })
             .collect()
-    }
-
-    fn headset_worn(&mut self) -> bool {
-        let level = call!(self.system, system::ACTIVITY_LEVEL, fn(u32) -> i32, HMD);
-        WORN_LEVELS.contains(&level)
     }
 
     fn scene_application(&mut self) -> Result<Option<SceneApp>, VrError> {
@@ -678,7 +626,7 @@ mod d3d {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
     use windows::core::Interface;
 
-    /// A shared BGRA texture. The panel reserves its largest layout, captions use exact sizes.
+    /// A shared BGRA texture of a subtitle picture's exact size.
     pub struct SharedTexture {
         device: ID3D11Device,
         context: ID3D11DeviceContext,
@@ -731,12 +679,7 @@ mod d3d {
         }
 
         pub fn upload_caption(&self, bgra: &[u8]) -> Result<(), VrError> {
-            self.upload(bgra, self.size.0, self.size.1)?;
-            // UpdateSubresource and Flush do not return a status.
-            unsafe { self.device.GetDeviceRemovedReason() }.map_err(|e| VrError(format!("D3D11 caption device lost: {e}")))
-        }
-
-        pub fn upload(&self, bgra: &[u8], width: u32, height: u32) -> Result<(), VrError> {
+            let (width, height) = self.size;
             if bgra.len() < (width * height * 4) as usize {
                 return Err(VrError("d3d11 short picture".into()));
             }
@@ -744,8 +687,10 @@ mod d3d {
             unsafe {
                 self.context.UpdateSubresource(&self.texture, 0, Some(&area), bgra.as_ptr() as *const c_void, width * 4, 0);
                 self.context.Flush();
+                // UpdateSubresource and Flush do not return a status.
+                self.device.GetDeviceRemovedReason()
             }
-            Ok(())
+            .map_err(|e| VrError(format!("D3D11 caption device lost: {e}")))
         }
 
         pub fn raw(&self) -> *mut c_void {
@@ -791,27 +736,15 @@ mod tests {
         let table = table_with(system::DXGI_OUTPUT_INFO, second_adapter as *const c_void);
         let mut cache = None;
         let first = SessionTextures::get(&mut cache, table.as_ptr(), |_| Ok("GPU A")).unwrap();
-        first.slots[TextureSlot::Page as usize] = Some("page");
-        first.slots[TextureSlot::Ghost as usize] = Some("ghost");
         first.captions.insert(42, "caption");
         let same = SessionTextures::get(&mut cache, table.as_ptr(), |_| panic!("already selected")).unwrap();
         assert_eq!(same.adapter, "GPU A");
-        assert_eq!(same.slots, [Some("page"), Some("ghost")]);
         assert_eq!(same.captions[&42], "caption");
 
         let mut next = None::<SessionTextures<_, &str>>;
         let fresh = SessionTextures::get(&mut next, table.as_ptr(), |_| Ok("GPU B")).unwrap();
         assert_eq!(fresh.adapter, "GPU B");
-        assert_eq!(fresh.slots, [None, None]);
         assert!(fresh.captions.is_empty());
-    }
-
-    #[test]
-    fn page_and_ghost_can_reuse_only_a_texture_that_fits_both_dimensions() {
-        assert!(fits_frame((8, 5), 8, 5));
-        assert!(fits_frame((8, 5), 7, 4));
-        assert!(!fits_frame((8, 5), 9, 4));
-        assert!(!fits_frame((8, 5), 7, 6));
     }
 
     #[test]

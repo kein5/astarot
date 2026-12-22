@@ -3933,7 +3933,7 @@ impl SettingsApp {
             self.about.show(ui, theme, page, &version, self.platform.urls.as_ref());
         }
 
-        // The captions of the headset, starting with SteamVR, and the VR UI.
+        // The captions of the headset, and starting with SteamVR.
         if page.id() == PageId::Vr {
             let link = self.core_link.clone();
             let now = Instant::now();

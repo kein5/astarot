@@ -493,6 +493,9 @@ impl SetupMonitor {
         {
             self.readiness_seq = push.seq;
             self.readiness = ReadinessSource::Loaded(push.result);
+            // An answer still on its way may be older than this, and the core tells of a change
+            // once: it is given up. One that is newer and differs comes as a push of its own.
+            self.readiness_slot.cancel();
         }
 
         if let Some(reply) = self.readiness_slot.poll(link) {

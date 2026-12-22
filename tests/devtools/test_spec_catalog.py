@@ -113,12 +113,9 @@ class SpecCatalogTests(unittest.TestCase):
     def test_a_wrong_entry_among_the_unsent_requests_stops_generation(self):
         module = load_catalog()
         requests = {entry["endpoint"] for entry in module.core_catalog()["endpoints"]}
-        relayed = "/run/vr_panel_tooltip"
         cases = {
             "is no request of the core": ("legacy", ["/run/no_such_request"]),
             "is listed twice": ("legacy", ["/run/export_vocabulary", "/run/export_vocabulary"]),
-            f"{relayed}: the class": ("legacy", [relayed]),
-            "/run/export_vocabulary: the class": ("relay", ["/run/export_vocabulary"]),
             "/set/data/ui_scaling is named by a CPUI screen": ("planned", ["/set/data/ui_scaling"]),
             "/run/stop_voice is named by a CPUI screen": ("planned", ["/run/stop_voice"]),
         }
@@ -138,8 +135,8 @@ class SpecCatalogTests(unittest.TestCase):
             "b()": ("bool", "bool"),
             "plain(Ty::Num)": ("number", "number"),
             "int_in(0, 30)": ("int (0 to 30)", "int（0〜30）"),
-            'one_of("TRAY_COMPANION_EDGE_LIST")': ("str (one of `TRAY_COMPANION_EDGE_LIST`)",
-                                                   "str（`TRAY_COMPANION_EDGE_LIST`のどれか）"),
+            'one_of("SELECTABLE_UI_LANGUAGE_LIST")': ("str (one of `SELECTABLE_UI_LANGUAGE_LIST`)",
+                                                      "str（`SELECTABLE_UI_LANGUAGE_LIST`のどれか）"),
             'in_populated("SELECTABLE_OPENAI_MODEL_LIST")': (
                 "str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty)",
                 "str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない）"),

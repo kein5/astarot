@@ -1116,7 +1116,7 @@ fn captions_live(default: &Project, project: &Project, listening: bool, ocr: boo
 }
 
 impl LiveAudienceSummary {
-    /// Shared by the graph and the VR log. Always pass the applied project, never an editor draft.
+    /// Always pass the applied project, never an editor draft.
     pub fn read(
         controller: &crate::RealtimeController,
         project: &Project,
@@ -1182,21 +1182,6 @@ impl LiveAudienceSummary {
             summary.active_routes.push(words::CAPTIONS.to_string());
         }
         summary
-    }
-
-    /// The words of the VR log while something is live.
-    pub fn description(&self) -> String {
-        let mut destinations = self.active_routes.clone();
-        if self.recording_phrase {
-            destinations.push(flow_text::RECORDING_NOW.to_string());
-        }
-        if self.recording_files.is_some() {
-            destinations.push(ng::LIVE_AUDIENCE_RECORDING.to_string());
-        }
-        if destinations.is_empty() {
-            return words::UNKNOWN.to_string();
-        }
-        destinations.join(&flow_text::LIST_SEPARATOR.to_string())
     }
 }
 
@@ -1314,24 +1299,9 @@ mod tests {
     }
 
     #[test]
-    fn phrase_recording_never_reads_as_idle_in_the_vr_log() {
-        let _lang = astarot_i18n::testing::use_language("ja");
-        let summary = LiveAudienceSummary {
-            recording_phrase: true,
-            ..Default::default()
-        };
-        assert!(summary.any_live());
-        assert_eq!(summary.description(), flow_text::RECORDING_NOW.to_string());
-    }
-
-    #[test]
-    fn active_voice_without_a_confirmed_destination_never_reads_as_idle() {
-        let _lang = astarot_i18n::testing::use_language("en");
-        let summary = LiveAudienceSummary {
-            tts_live: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.description(), words::UNKNOWN.to_string());
+    fn a_phrase_recording_or_a_voice_without_a_confirmed_destination_counts_as_live() {
+        assert!(LiveAudienceSummary { recording_phrase: true, ..Default::default() }.any_live());
+        assert!(LiveAudienceSummary { tts_live: true, ..Default::default() }.any_live());
     }
 }
 

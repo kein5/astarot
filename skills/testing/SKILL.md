@@ -13,8 +13,8 @@ Write the test in the smallest layer that fits what you want to check.
 
 | What you want to check | Layer and location | Scope to run |
 |---|---|---|
-| UI logic | Rust unit tests in `native/ui` or `native/ui-vr` | `rust` |
-| Rust CPUI screens, platform boundary and desktop overlays | `cpui::Offscreen` layout, rendering, IME and accessibility-tree (`ctx.accessibility()`) tests with `Platform::noop` (`native/platform`, `native/ui`, `native/ui-vr`, `native/app`); mock Wayland/X11 socket tests on Linux (`native/overlay`) and Win32 window tests on Windows (`native/overlay`, `native/app`) | `rust` |
+| UI logic | Rust unit tests in `native/ui` | `rust` |
+| Rust CPUI screens, platform boundary and desktop overlays | `cpui::Offscreen` layout, rendering, IME and accessibility-tree (`ctx.accessibility()`) tests with `Platform::noop` (`native/platform`, `native/ui`, `native/app`); mock Wayland/X11 socket tests on Linux (`native/overlay`) and Win32 window tests on Windows (`native/overlay`, `native/app`) | `rust` |
 | Translation and prose checks | `tools/text-gates/src/tests.rs` and `tools/text-gates/tests/cli.rs` | `cargo test --locked -p text-gates` |
 | Pure logic in a Rust crate | The crate's unit tests. Check boundaries with proptest too | `rust` |
 | Behavior of the core (settings, audio routes, stop and mute) | The integration tests in `native/core/tests`. Use the fake `Services` (`native/core/tests/common`) | `rust` |

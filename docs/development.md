@@ -135,6 +135,30 @@ The dedicated venv stores an ownership marker. If an existing directory or symbo
 
 On Windows too, `headless`, `ui`, `rust` and `resources` use the same entry point. The Python backend and the steps that built its environments (`mise run setup:app` and `bat\install.bat`, which created `.venv`, `.venv_cuda` and `.venv_linux`) were removed in 0.6.0 (#285). Only the dependencies of the tools and tests remain in `uv.lock`.
 
+### Files for the app started from source
+
+The app started from source ([Launching during development](readme_build.md#launching-during-development)) looks for the files that the packages ship in an `_internal` folder beside its executable. For a debug build that is `target/debug/_internal/` (`native/core/src/resources.rs`). A new checkout or worktree does not have it, and without it the bundled speech.cpp servers cannot start: turning on Text to speech (TTS), Mic input or Listening with a bundled server fails, and so does playing a sample of a TTS model.
+
+Put the files in `build/` first, then copy them beside the executable. On Linux:
+
+```sh
+mise run build:voice-gate
+python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp
+python tools/speechcpp_bundle.py --variant linux-x64-cpu --download --output build/speechcpp-cpu
+python tools/app_resources.py stage --allow-missing --output target/debug/_internal
+```
+
+On Windows there are no helper programs to build, and speech.cpp has one build, `--variant windows-x64-vulkan` in `build/speechcpp`.
+
+- `speechcpp_bundle.py` takes the archive of the pinned version, checks its SHA-256, and puts the executable and the license texts in the output folder. `--download` fetches the archive from the official release. If you already have it, give `--archive <path to the ZIP>` instead, and nothing is downloaded.
+- On Linux, one of the two builds is enough. With only the CPU build, inference runs on the CPU, and a server set to a GPU has to be changed to "CPU" or "Automatic": the app passes the saved device on as it is. With only the Vulkan build, you can still choose "CPU", but the build needs the Vulkan loader (`libvulkan.so.1`). `bundle.json` in the folder says which build it is; the folder's name does not.
+- `speechcpp_bundle.py` stops when the output folder exists. With `--replace`, it keeps the folder if it holds the pinned version of the same build, and replaces a speech.cpp bundle of another version or build.
+- `app_resources.py stage` replaces the whole output folder, so run it again after you change anything in `build/`. It prints the files that a package would need and `build/` does not have. With `--allow-missing`, that is not an error.
+- Do not put symbolic links in place of the copies. Each time a server starts, the app checks the version and the hash of its bundle, and it refuses links. When no bundle passes, the start fails with `speech_bundle_missing_or_invalid`, and `error.log` gets a line for each folder with the check that failed, such as `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`.
+- Without `astarot-screen-capture`, one of the helper programs, Talk AI cannot share a window or a monitor on Wayland.
+
+A debug build also keeps `config.json`, `logs/`, `downloaded_models/` and `vc_runtimes/` beside its executable, in `target/debug/`. To keep them elsewhere, start the app with `ASTAROT_CONFIG_DIR=/absolute/path/to/folder` (`native/app/src/folders.rs`). This does not change where the app looks for `_internal`.
+
 ## Choosing what to check
 
 ```sh
@@ -153,7 +177,7 @@ python tools/dev.py check --scope integration
 | `lint` | Checks `LINT_PATHS` in `tools/dev.py` (`tests/voice`, `tests/devtools` and the audio, distribution and development tools) with Ruff. No automatic fixes. The voice CI runs the same scope |
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the standalone tests in `tests/platform/test_display_power_guard.py` |
 | `ui` | Text gates, Biome lint and format |
-| `rust` | First run `cargo check` on `native/app`. Test binaries that require features, including the RVC and VOICEVOX workers, separately with those features enabled. Run `cargo nextest run` and library doctests offline for `native/app-identity`, `native/net-transport`, `native/server-runner`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/graph-cli`, `native/model-catalog`, `native/llama-server`, `native/voicevox`, `native/platform`, `native/i18n`, `native/segal-cpui`, `native/ui`, `native/ui-vr`, `native/overlay`, `native/app` |
+| `rust` | First run `cargo check` on `native/app`. Test binaries that require features, including the RVC and VOICEVOX workers, separately with those features enabled. Run `cargo nextest run` and library doctests offline for `native/app-identity`, `native/net-transport`, `native/server-runner`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/graph-cli`, `native/model-catalog`, `native/llama-server`, `native/voicevox`, `native/platform`, `native/i18n`, `native/segal-cpui`, `native/ui`, `native/overlay`, `native/app` |
 | `rustdoc` | Check links across the workspace with the transcription test doubles enabled |
 | `integration` | CPUI settings through the core (`native/app/tests/settings_pages.rs`) |
 | `workflows` | Checks the workflows and our own actions with actionlint (including shellcheck) and zizmor ([repository checks](#repository-checks)) |
@@ -460,7 +484,7 @@ python tools/dev.py check --scope commits --base origin/main
 
 This CLI does not compile the voice gate for you. In Linux CI, `tools/build_voice_gate.py` and the preparation of the OS dependencies it needs keep their existing steps. Browser tests, the native app, real GPUs, microphones and acceptance tests of the release package are also separate, explicit stages.
 
-There are three Linux helper programs (`astarot-voice-gate`, `astarot-source-bridge`, `astarot-screen-capture`). `mise run build:voice-gate` below (`tools/build_voice_gate.py`) builds them into `build/`. The helpers in `build/` are used by the app started from source and by the Rust tests that run on a dedicated PipeWire graph (such as `voice_gate_private` in `native/audio-routing`; the Linux job of the voice CI). The Python tests in `check --scope voice` compile the helpers they use into a temporary folder themselves, so they do not depend on the helpers in `build/`. Both need a C compiler, pkg-config and the PipeWire development files (`libpipewire-0.3`).
+There are three Linux helper programs (`astarot-voice-gate`, `astarot-source-bridge`, `astarot-screen-capture`). `mise run build:voice-gate` below (`tools/build_voice_gate.py`) builds them into `build/`. The helpers in `build/` are used by the Rust tests that run on a dedicated PipeWire graph (such as `voice_gate_private` in `native/audio-routing`; the Linux job of the voice CI). The app started from source uses copies of them beside its executable ([Files for the app started from source](#files-for-the-app-started-from-source)). The Python tests in `check --scope voice` compile the helpers they use into a temporary folder themselves, so they do not depend on the helpers in `build/`. Both need a C compiler, pkg-config and the PipeWire development files (`libpipewire-0.3`).
 
 The verified audio stack is PipeWire 1.6.10 and WirePlumber 0.5.18. The helpers cannot be compiled against the PipeWire API that comes with Ubuntu 24.04, so CI first builds the pinned version in an isolated place and then builds the helpers against it (`tools/ci/use_private_pipewire.sh`). The isolated setup in [the Linux build steps](internals/linux-build-pipeline.md) builds the needed version from official sources with pinned hashes. It does not change the host's audio services. It is an explicit step, separate from `setup --scope headless` for Python.
 
@@ -469,13 +493,13 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `tools/build.bat`) run it automatically.
+To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux), then copy it beside the executable with `app_resources.py stage` ([Files for the app started from source](#files-for-the-app-started-from-source)). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `tools/build.bat`) run it automatically.
 
 ```sh
 mise run build:rvc-worker
 ```
 
-In-app VOICEVOX (ADR-019) needs its worker in `build/` in the same way. The worker carries none of VOICEVOX's files; it loads the C API, VOICEVOX's ONNX Runtime and the dictionary that the app downloaded with the user's consent, so this build downloads nothing either. The release builds run it too.
+In-app VOICEVOX (ADR-019) needs its worker built and copied in the same way. The worker carries none of VOICEVOX's files; it loads the C API, VOICEVOX's ONNX Runtime and the dictionary that the app downloaded with the user's consent, so this build downloads nothing either. The release builds run it too.
 
 ```sh
 mise run build:voicevox-worker
@@ -681,6 +705,30 @@ Linuxでは、`native/platform`のポータル試験で`dbus-daemon`を使って
 
 Windowsでも `headless`、`ui`、`rust`、`resources` は同じ入口です。Pythonのバックエンドと、その環境を作る手順（`.venv`、`.venv_cuda`、`.venv_linux` を作っていた `mise run setup:app` と `bat\install.bat`）は0.6.0で消しました（#285）。`uv.lock` には道具と試験の依存だけが残っています。
 
+### ソースから起動したアプリが使うファイル
+
+ソースから起動したアプリ（[開発時の起動](readme_build.md#開発時の起動)）は、配布物に入るファイルを、実行ファイルの隣の `_internal` フォルダーから探します。デバッグビルドでは `target/debug/_internal/` です（`native/core/src/resources.rs`）。新しいcheckoutや作業ツリーにはこのフォルダーがなく、ないままでは同梱のspeech.cppのサーバーを起動できません。同梱サーバーを使うテキスト読み上げ（TTS）・マイク入力・聞き取りは、オンにすると失敗します。読み上げのモデルの試聴も失敗します。
+
+先に `build/` へファイルを用意し、それを実行ファイルの隣へ写します。Linuxでは次のとおりです。
+
+```sh
+mise run build:voice-gate
+python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp
+python tools/speechcpp_bundle.py --variant linux-x64-cpu --download --output build/speechcpp-cpu
+python tools/app_resources.py stage --allow-missing --output target/debug/_internal
+```
+
+Windowsにはビルドする補助プログラムがなく、speech.cppのビルドも `--variant windows-x64-vulkan` の1つだけです。`build/speechcpp` に置きます。
+
+- `speechcpp_bundle.py` は、固定した版のアーカイブのSHA-256を確かめ、実行ファイルとライセンス文を出力先に置きます。`--download` は公式リリースからアーカイブを取得します。手元にあるときは、代わりに `--archive <ZIPのパス>` を付けると、何もダウンロードしません。
+- Linuxの2つのビルドは、片方だけで足ります。CPU版だけなら、推論はCPUで動きます。アプリは保存した機器の設定をそのまま渡すので、サーバーの設定がGPUなら「CPU」か「自動」に変えてください。Vulkan版だけでも「CPU」を選べますが、Vulkanのローダー（`libvulkan.so.1`）が要ります。どちらのビルドかはフォルダーの名前ではなく、中の `bundle.json` で決まります。
+- `speechcpp_bundle.py` は、出力先のフォルダーがあると止まります。`--replace` を付けると、固定した版の同じビルドならそのまま残し、別の版や別のビルドのspeech.cppなら置き換えます。
+- `app_resources.py stage` は出力先のフォルダーを丸ごと作り直します。`build/` の中身を変えたら、もう一度実行してください。配布物には要るのに `build/` にないファイルを表示しますが、`--allow-missing` を付けていればエラーにはなりません。
+- 写す代わりにシンボリックリンクを置かないでください。アプリはサーバーを起動するたびに版とハッシュを確かめ、リンクを断ります。検査に通るものが1つもなければ、起動は `speech_bundle_missing_or_invalid` で失敗します。`error.log` には、どの検査で落ちたかがフォルダーごとに1行ずつ出ます（例: `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`）。
+- 補助プログラムの `astarot-screen-capture` がないと、おしゃべりAIはWaylandでウィンドウやモニターを共有できません。
+
+デバッグビルドは、`config.json`、`logs/`、`downloaded_models/`、`vc_runtimes/` も実行ファイルの隣（`target/debug/`）に置きます。別の場所に置くときは、`ASTAROT_CONFIG_DIR=/フォルダーの/絶対パス` を付けて起動します（`native/app/src/folders.rs`）。`_internal` を探す場所は変わりません。
+
 ## 検証する対象を選ぶ
 
 ```sh
@@ -699,7 +747,7 @@ python tools/dev.py check --scope integration
 | `lint` | `tools/dev.py` の `LINT_PATHS`（`tests/voice`、`tests/devtools`、音声・配布・開発の道具）をRuffで検査。自動修正なし。voice CIも同じスコープを実行する |
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform/test_display_power_guard.py`の単体の試験 |
 | `ui` | 翻訳・文章検査と Biome の lint・整形検査 |
-| `rust` | 最初に`native/app`で`cargo check`を実行します。RVCやVOICEVOXのワーカーなど、機能フラグが必要な実行ファイルは、そのフラグを付けて個別に試験します。次のクレートで `cargo nextest run` とライブラリーの文書テストをオフラインで実行します。`native/app-identity`、`native/net-transport`、`native/server-runner`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/graph-cli`、`native/model-catalog`、`native/llama-server`、`native/voicevox`、`native/platform`、`native/i18n`、`native/segal-cpui`、`native/ui`、`native/ui-vr`、`native/overlay`、`native/app` |
+| `rust` | 最初に`native/app`で`cargo check`を実行します。RVCやVOICEVOXのワーカーなど、機能フラグが必要な実行ファイルは、そのフラグを付けて個別に試験します。次のクレートで `cargo nextest run` とライブラリーの文書テストをオフラインで実行します。`native/app-identity`、`native/net-transport`、`native/server-runner`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/graph-cli`、`native/model-catalog`、`native/llama-server`、`native/voicevox`、`native/platform`、`native/i18n`、`native/segal-cpui`、`native/ui`、`native/overlay`、`native/app` |
 | `rustdoc` | 音声認識のテスト用の代替実装を有効にして全クレートの文書リンクを検査 |
 | `integration` | CPUI の設定画面から中核までの試験（`native/app/tests/settings_pages.rs`） |
 | `workflows` | ワークフローと自前のアクションを、actionlint（shellcheckを含む）とzizmorで検査（[リポジトリの検査](#リポジトリの検査)） |
@@ -1005,7 +1053,7 @@ python tools/dev.py check --scope commits --base origin/main
 
 このCLIはvoice gateのコンパイルを代行しません。Linux CIの `tools/build_voice_gate.py` と必要なOS依存の準備は既存の手順を維持します。ブラウザ試験、ネイティブアプリ、実GPU、マイク、配布物の受け入れ試験も別の明示的な工程です。
 
-Linuxの補助プログラムは3つです（`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`）。次の `mise run build:voice-gate`（`tools/build_voice_gate.py`）が、これらを `build/` に作ります。`build/` の補助を使うのは、ソースから起動したアプリと、専用のPipeWireのグラフで流すRustの試験（`native/audio-routing` の `voice_gate_private` など。voice CIのLinuxのジョブ）です。`check --scope voice` のPythonの試験は、使う補助を一時フォルダーに自分でコンパイルするので、`build/` の補助には頼りません。どちらにも、Cコンパイラー、pkg-config、PipeWireの開発ファイル（`libpipewire-0.3`）が要ります。
+Linuxの補助プログラムは3つです（`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`）。次の `mise run build:voice-gate`（`tools/build_voice_gate.py`）が、これらを `build/` に作ります。`build/` の補助を使うのは、専用のPipeWireのグラフで流すRustの試験（`native/audio-routing` の `voice_gate_private` など。voice CIのLinuxのジョブ）です。ソースから起動したアプリは、実行ファイルの隣に写したものを使います（[ソースから起動したアプリが使うファイル](#ソースから起動したアプリが使うファイル)）。`check --scope voice` のPythonの試験は、使う補助を一時フォルダーに自分でコンパイルするので、`build/` の補助には頼りません。どちらにも、Cコンパイラー、pkg-config、PipeWireの開発ファイル（`libpipewire-0.3`）が要ります。
 
 検証済みの音声基盤はPipeWire 1.6.10とWirePlumber 0.5.18です。Ubuntu 24.04標準のPipeWireのAPIでは補助をコンパイルできないので、CIは固定の版を隔離した場所に作ってから組みます（`tools/ci/use_private_pipewire.sh`）。[Linuxビルド手順](internals/linux-build-pipeline.md)の隔離セットアップは、固定ハッシュの公式ソースから必要な版を作ります。ホストの音声サービスは変更しません。Python用の `setup --scope headless` とは別の明示操作です。
 
@@ -1014,13 +1062,13 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドします（Rustが必要です。WindowsとLinuxのどちらでも同じです）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`tools/build.bat`）はこれを自動で実行します。
+ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドし（Rustが必要です。WindowsとLinuxのどちらでも同じです）、`app_resources.py stage` で実行ファイルの隣へ写します（[ソースから起動したアプリが使うファイル](#ソースから起動したアプリが使うファイル)）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`tools/build.bat`）はこれを自動で実行します。
 
 ```sh
 mise run build:rvc-worker
 ```
 
-アプリ内のVOICEVOX（ADR-019）も、同じようにワーカーを `build/` に置きます。ワーカーはVOICEVOXのファイルを持たず、アプリが同意のうえで取得したC API、VOICEVOX用のONNX Runtime、辞書を読み込むので、このビルドも何もダウンロードしません。配布物のビルドもこれを実行します。
+アプリ内のVOICEVOX（ADR-019）のワーカーも、同じようにビルドして写します。ワーカーはVOICEVOXのファイルを持たず、アプリが同意のうえで取得したC API、VOICEVOX用のONNX Runtime、辞書を読み込むので、このビルドも何もダウンロードしません。配布物のビルドもこれを実行します。
 
 ```sh
 mise run build:voicevox-worker

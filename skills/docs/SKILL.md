@@ -63,6 +63,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - Do not rewrite what the body of an old ADR decides or why. Show what changed in the front matter, in a note or in a later ADR. A mechanical fix to a path or a term goes into the body without a note (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
+- The README (`README.md` and `docs/readmes/README.ja.md`) describes the latest stable version only (decision of 2026-12-22). Do not add what a beta or `main` changed, not even marked as beta. Put the changes for the next version in a pull request that is merged after that version is published. The steps, and the list of changes waiting for 0.10.0, are in "Update the README after publishing" in `docs/internals/release-candidates.md`.
 
 ## 5. Update the user guide
 

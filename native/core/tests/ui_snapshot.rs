@@ -96,9 +96,13 @@ fn a_setting_changed_names_the_slice_it_is_in() {
     let answered = |endpoint: &'static str| {
         move |change: &UiChange| change.line.as_ref().is_some_and(|line| line.endpoint.as_deref() == Some(endpoint))
     };
+    // The phrases are shown only while their feature is on. An answer reaches the sink before its
+    // change is read, so a setting sent before this change is heard would count as part of it.
+    ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true })));
+    wait_for(&heard, "the feature turned on", answered("/set/data/experimental_features"));
     for (endpoint, value, slice) in [
         ("/set/data/theme", json!({ "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }), Changed::APPEARANCE),
-        ("/set/data/tray_companion_edge", json!("left"), Changed::COMPANION),
+        ("/set/data/saved_phrases", json!({ "saved_phrase_1": { "text": "hello" } }), Changed::COMPANION),
         ("/set/data/send_message_button_type", json!("show_and_disable_enter_key"), Changed::QUICK_CHAT),
     ] {
         assert_eq!(ui.request(endpoint, Some(value))["status"], 200, "{endpoint}");
@@ -107,7 +111,7 @@ fn a_setting_changed_names_the_slice_it_is_in() {
     }
     let slices = ui.backend.ui_snapshot(false).slices;
     assert_eq!(slices.appearance.theme.map(|theme| theme.preset), Some("midnight".into()));
-    assert_eq!(slices.companion.edge, "left");
+    assert_eq!(slices.companion.saved_phrases.iter().map(|phrase| phrase.label.as_str()).collect::<Vec<_>>(), ["hello"]);
     assert!(!slices.quick_chat.enter_to_send);
     // A read changes no slice.
     ui.ok("/get/data/ui_language", None);

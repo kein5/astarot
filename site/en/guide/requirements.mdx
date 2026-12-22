@@ -66,7 +66,7 @@ The CPU load cannot be added up. Combinations of features swing far above the si
 |---|---:|---:|
 | Desktop caption overlay | 0 | +0.03 GiB |
 | Caption overlay in VR | 0 | +0.11 GiB |
-| VR UI | 0 | +0.05 GiB |
+| VR UI (0.9.0 and earlier) | 0 | +0.05 GiB |
 | Speech recognition (Qwen3-ASR 0.6B Q8) | 1.0 GiB | +0.16 GiB |
 | Speech recognition (ReazonSpeech v2 Q8) | 0.7 GiB | +0.12 GiB |
 | Translation (NLLB-200 600M, on the CPU) | 0 | +0.83 GiB |
@@ -104,7 +104,7 @@ On a PC with its display connected straight to the graphics card, 0.06–0.2 GiB
 | Captions only | Desktop caption overlay | about 0.22 GiB | 0 GiB | — |
 | Light conversation aid | Speech recognition, translation, VOICEVOX and captions | 1.4 GiB | 1.1 GiB | about 0.26 cores |
 | Standard conversation aid | Speech recognition, translation, Irodori-TTS (low-latency standby on) and captions | 1.4 GiB | 4.0 GiB | about 0.83 cores |
-| Everything | The standard conversation aid plus chat reading (OCR), the caption overlay in VR, the VR UI and the avatar link | 1.6 GiB | 4.0 GiB | about 1.27 cores |
+| Everything | The standard conversation aid plus chat reading (OCR), the caption overlay in VR, the VR UI (0.9.0 and earlier) and the avatar link | 1.6 GiB | 4.0 GiB | about 1.27 cores |
 | Everything with the voice changer | Everything plus the voice changer (RVC, CUDA) | about 2.6 GiB | about 5.3 GiB | Depends on the combination |
 | Mainly Talk AI | Talk AI (screen sharing), chat reading (OCR), translation and captions | 1.1 GiB | 0.0 GiB | about 0.55 cores |
 

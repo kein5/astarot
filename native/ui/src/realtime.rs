@@ -288,10 +288,6 @@ impl SharedState {
         }
     }
 
-    fn panel_caption(&self) -> String {
-        self.compose(self.snapshot.latest_caption.clone())
-    }
-
     fn desktop_caption(&self) -> String {
         self.compose(overlay_caption(
             &self.snapshot.latest_original,
@@ -1159,12 +1155,6 @@ impl RealtimeController {
     pub fn set_waker(&self, waker: Waker) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.waker = Some(waker);
-    }
-
-    /// The VR page reads just the current caption, without cloning the device list.
-    pub fn latest_caption(&self) -> String {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.panel_caption()
     }
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
@@ -2843,7 +2833,7 @@ mod tests {
         let send = |endpoint: &str, result: Value| {
             handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
                 &state, &overlay, &shutdown, &dispatcher);
-            state.lock().unwrap().panel_caption()
+            state.lock().unwrap().desktop_caption()
         };
         let row = |streaming: bool, order: u64, revision: u64, kind: &str, text: &str| {
             send("/run/realtime_caption", json!({
@@ -2882,7 +2872,7 @@ mod tests {
             let send = |endpoint: &str, result: Value| {
                 handle_backend_line(&json!({"endpoint":endpoint, "result":result}).to_string(),
                     &state, &overlay, &shutdown, &dispatcher);
-                state.lock().unwrap().panel_caption()
+                state.lock().unwrap().desktop_caption()
             };
             let partial = |n| json!({
                 "source":"mic","generation":1,"namespace":"one","connection_revision":0,

@@ -303,7 +303,7 @@ also contains the backend core and the crates it uses (`native/core`,
 `native/translation`, `native/translate-onnx`, `native/tts`,
 `native/voice-conversion`, `native/vr-overlay`, `native/openvr-client`,
 `native/ocr-runtime`, `native/onnx-runtime`, `native/transcription`,
-`native/ui`, `native/ui-vr`, `native/overlay`, `native/platform`, `native/i18n`,
+`native/ui`, `native/overlay`, `native/platform`, `native/i18n`,
 `native/error-codes`, `native/llama-server`, `native/model-catalog`,
 `native/net-transport`, `native/server-runner`, `native/talk-ai` and
 `native/voicevox`); they are ASTAROT's own

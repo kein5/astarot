@@ -768,10 +768,9 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
 }
 
 /// The read-aloud volume is no setting of a settings page (`docs/spec/data-and-persistence.md`,
-/// "No settings page shows them"): the VR UI's route window changes it. The screen neither shows
-/// it nor touches the saved value.
+/// "No settings page shows them"). The screen neither shows it nor touches the saved value.
 #[test]
-fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
+fn settings_screen_leaves_the_read_aloud_volume_alone() {
     let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());

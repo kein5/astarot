@@ -118,21 +118,36 @@ pub fn version_newer(a: &str, b: &str) -> bool {
 }
 
 /// Settings an earlier version saved that this one retired. They are dropped, where any other
-/// unknown key is kept (#560). These are the keys of the local Whisper engine and its options,
+/// unknown key is kept (#560). The first are the keys of the local Whisper engine and its options,
 /// removed with it (#288; `docs/spec/data-and-persistence.md`): every tagged version's settings
 /// (the Python [`config.py`], `ManagedProperty` and `ValidatedProperty`, and this schema) were
 /// compared with this schema, and they were the only ones it no longer had. The notice of that
-/// removal went in 0.6.0 (`LOCAL_ASR_NOTICE_PENDING`, #288). A key retired from now on goes in
-/// this list too, or the file keeps it for ever.
+/// removal went in 0.6.0 (`LOCAL_ASR_NOTICE_PENDING`, #288). The `TRAY_COMPANION_*` keys are the
+/// hexagram's overlay at the screen edge, which no version since 0.9.0 draws. The `OVERLAY_VR_*`
+/// keys are the VR UI's (its launcher, its panel and its tooltips), removed to be designed again. A
+/// key retired from now on goes in this list too, or the file keeps it for ever.
 ///
 /// [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
-pub const RETIRED_KEYS: [&str; 6] = [
+pub const RETIRED_KEYS: [&str; 19] = [
     "WHISPER_WEIGHT_TYPE",
     "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE",
     "SELECTED_TRANSCRIPTION_COMPUTE_TYPE",
     "MIC_NO_REPEAT_NGRAM_SIZE",
     "SPEAKER_NO_REPEAT_NGRAM_SIZE",
     "LOCAL_ASR_NOTICE_PENDING",
+    "TRAY_COMPANION_HEXAGRAM",
+    "TRAY_COMPANION_EDGE",
+    "TRAY_COMPANION_MONITOR",
+    "TRAY_COMPANION_WHEEL_HINT_SHOWN",
+    "TRAY_COMPANION_POSITION",
+    "TRAY_COMPANION_ROTATION",
+    "OVERLAY_VR_PANEL",
+    "OVERLAY_VR_PANEL_SETTINGS",
+    "OVERLAY_VR_PANEL_LOCKED",
+    "OVERLAY_VR_PANEL_FONT_SIZE",
+    "OVERLAY_VR_LAUNCHER_SETTINGS",
+    "OVERLAY_VR_LAUNCHER_AUTO_HIDE",
+    "OVERLAY_VR_TOOLTIP",
 ];
 /// The usage presets of #554 and the purposes each became in #1569 (the design
 /// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, 4.1): each shows at
@@ -1115,7 +1130,6 @@ impl Config {
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
         self.migrate_linux_transcription_engine(&saved);
-        self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
         if !self.read(super::keys::RELEASE_CHANNEL_CHOSEN) {
@@ -1298,20 +1312,6 @@ impl Config {
         };
         if has_working_asr {
             self.set_loading("SELECTED_TRANSCRIPTION_ENGINE", json!(crate::languages::LOCAL_SPEECH_ENGINE));
-        }
-    }
-
-    /// The tray companion graduated from the experimental features (#355): it lives in the tray in
-    /// every run, and only its hexagram has a switch. A file saved before keeps the feature as
-    /// `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops: the hexagram
-    /// takes its value. On stays on; off or absent stays off. A file that already has
-    /// `TRAY_COMPANION_HEXAGRAM` keeps what it says.
-    fn migrate_tray_companion(&self, saved: &Map<String, Value>) {
-        if saved.contains_key("TRAY_COMPANION_HEXAGRAM") {
-            return;
-        }
-        if saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get("tray_companion")).and_then(Value::as_bool) == Some(true) {
-            self.set_loading("TRAY_COMPANION_HEXAGRAM", json!(true));
         }
     }
 

@@ -22,7 +22,7 @@ flowchart TD
     release -->|"After checking telemetry<br>set version to X.Y.Z via PR"| stableBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
-    stablePublish --> matrix["Update the support matrix and records<br>PR into main"]
+    stablePublish --> matrix["Update the support matrix, records and README<br>PR into main"]
     matrix --> main
 ```
 
@@ -121,7 +121,7 @@ A successful candidate build does not mean that everything about the release fil
 ### Environments it runs on
 
 - The Linux release files are built on GitHub-hosted Ubuntu 24.04. Other distributions need to be checked separately. Even with the AppImage, the user's system needs the kernel and glibc, the GPU drivers, PipeWire and the audio command-line tools. The bundled audio helper needs Linux 6.9 or later ([AppImage](appimage.md#acceptance-and-limits)).
-- On Linux desktops, only KDE Plasma (Wayland) has been checked. The VR UI on Linux and chat reading from the headset view have been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
+- On Linux desktops, only KDE Plasma (Wayland) has been checked. Chat reading from the headset view on Linux has been checked only with a test stand-in for SteamVR ([README](../readmes/README.ja.md)).
 - The Linux release files are for x64 ([README](../readmes/README.ja.md)).
 - Checking the licenses of the dependencies included statically at run time, and checking the licenses and the software bill of materials (SBOM) of the native and Rust parts, are conditions to finish before publishing. The build does not check them ([AppImage](appimage.md#acceptance-and-limits)).
 
@@ -403,6 +403,31 @@ After publishing a stable release, bring the user-facing [Platform support](../.
 
 When a beta is published, the user-facing pages do not change, because they show the scope of the stable release. When a beta is checked on a real PC, add it only to "Records on real PCs" in the evidence list (as with the 0.5.0-beta.5 record).
 
+## Update the README after publishing
+
+The README ([English](../../README.md) and [Japanese](../readmes/README.ja.md)) describes the latest stable version only (decision of 2026-12-22). It does not mention what a beta or `main` has changed. A mistake about the current stable version can be fixed at any time.
+
+GitHub shows the README on `main` as the front page of the repository. Prepare the changes for a stable release in a PR into `main`, and merge it after the version is published, like the support matrix above. The two updates can share a PR. For a patch, do this only when the patch changes something the README says.
+
+1. Compare both README files with the release notes and with the app: the first steps, the features, the settings locations and UI text they quote, the known limitations and the images.
+2. Remove what only an earlier version has, and marks such as "(0.8.0 only)" that no longer apply.
+3. Retake the images in `docs/readmes/images/` that show an older screen, in both languages.
+4. After merging, open the front page of the repository and check the text and images.
+
+### README changes for 0.10.0
+
+The README describes 0.9.0 until 0.10.0 is published. Make the changes below in the README's PR for 0.10.0, and remove this list in the same PR. The review of 2026-12-22 found them by comparing the README with 0.10.0-beta.2, so check each one again against the release.
+
+| No. | Place in the README | What to change |
+|---|---|---|
+| R-1 | "Talk AI (0.8.0 only)" | Talk AI is back in 0.10.0, so remove "(0.8.0 only)". Its settings page appears only after you turn on "Talk AI" under "Settings" → "Experimental"; add that step. The known limitations of beta.2 say that screen sharing is not available on Windows. |
+| R-2 | "Linux desktop" in the folded section | 0.10.0 also supports global shortcuts on Wayland, through the desktop portal. Replace the two sentences about 0.9.0 and 0.8.0. |
+| R-3 | Step 3 of "Getting started" | A new install starts with sending to VRChat off. Add the step that turns on "Settings" → "VRChat" → "Send message to VRChat". The first steps also changed: create a workflow from a template, apply it and start it. |
+| R-4 | The whole README | Describe the workflows built on a node graph, which the main window opens on, and the plugins. The README mentions neither. |
+| R-5 | The desktop image at the top (`translation-en.webp`, `translation-ja.webp`) | The image shows a screen of the Tauri app marked "v0.7.0". Retake it in 0.10.0 together with the other screenshots. The image next to it (`vr-io-flow-*.webp`) shows a VR screen that only 0.8.0 has; replace or remove it. |
+
+Reading a native Wayland window for chat reading, under "Known limitations", is still marked "Only in 0.8.0". It was not back in beta.2. Remove the passage if 0.10.0 does not have it either.
+
 ## After publishing
 
 Because releases ship from `release/X.Y` branches under trunk-based development (ADR-020), there is no back-merge pull request from `main` into `develop`.
@@ -523,7 +548,7 @@ flowchart TD
     release -->|"テレメトリ確認後に<br>版を X.Y.Z へ PR"| stableBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
-    stablePublish --> matrix["対応環境の表と検証の記録を更新<br>main への PR"]
+    stablePublish --> matrix["対応環境の表、検証の記録、READMEを更新<br>main への PR"]
     matrix --> main
 ```
 
@@ -622,7 +647,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 動く環境
 
 - Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#受け入れ試験と制限)）。
-- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。LinuxのVR UIと、ヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
+- Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。Linuxでのヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
 - Linuxの配布物はx64向けです（[README](../readmes/README.ja.md)）。
 - 実行時に静的に入る依存のライセンスの確認と、ネイティブとRustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#受け入れ試験と制限)）。
 
@@ -903,6 +928,31 @@ done
 5. PRの「Platforms / 対応環境」に、変えた欄と、根拠にした記録を書きます。
 
 ベータ版を公開したときは、利用者向けのページは変えません。ページは正式版の範囲を示すためです。ベータ版を実機で確かめたときは、根拠の一覧の「実機の記録」にだけ足します（0.5.0-beta.5の記録と同じ扱いです）。
+
+## 公開したあとにREADMEを更新する
+
+README（[英語](../../README.md)と[日本語](../readmes/README.ja.md)）には最新の正式版のことだけを書きます（2026-12-22の決定）。ベータ版や`main`で変わったことは書きません。いまの正式版についての誤りはいつ直しても構いません。
+
+GitHubは`main`のREADMEをリポジトリの入口に表示します。正式版に合わせた変更は`main`へのPRで用意し、上の対応環境の表と同じように、版を公開したあとにマージします。2つの更新を1つのPRにまとめても構いません。パッチ版では、READMEに書いてあることが変わるときだけ更新します。
+
+1. 日英のREADMEをリリースノートとアプリに照らして確かめます。見るのは、最初の手順、機能、引用している設定の場所と画面の文言、利用上の制限、画像です。
+2. 前の版にしかない説明と、合わなくなった「（0.8.0のみ）」などの印を消します。
+3. `docs/readmes/images/`の画像のうち、古い画面が写っているものを日英とも撮り直します。
+4. マージしたあとにリポジトリの入口のページを開き、文章と画像を確かめます。
+
+### 0.10.0で直すREADMEの項目
+
+0.10.0を公開するまで、READMEには0.9.0のことを書いておきます。下の項目は0.10.0に合わせたREADMEのPRで直し、この一覧も同じPRで消します。2026-12-22の棚卸しでREADMEを0.10.0-beta.2と比べて見つけたものなので、公開する版でもう一度確かめます。
+
+| 番号 | READMEの場所 | 直すこと |
+|---|---|---|
+| R-1 | 「おしゃべりAI（0.8.0のみ）」 | 0.10.0でおしゃべりAIが戻るので「（0.8.0のみ）」を消します。設定のページは「設定」→「実験的機能」で「おしゃべりAI」をオンにするまで出ないので、その手順を足します。beta.2の既知の制限には、Windowsでは画面の共有を使えないとあります。 |
+| R-2 | 折りたたみの中の「Linux対応」 | 0.10.0のグローバルショートカットは、デスクトップのポータルを通してWaylandでも使えます。0.9.0と0.8.0についての2つの文を書き直します。 |
+| R-3 | 「使い始めるには」の手順3 | 新しくインストールすると、VRChatへの送信はオフで始まります。「設定」→「VRChat」→「VRChatにメッセージを送信する」をオンにする手順を足します。最初の手順も変わり、テンプレートからワークフローを作り、適用してから開始します。 |
+| R-4 | README全体 | メイン画面を開くと出るノードグラフのワークフローと、プラグインの説明を足します。READMEにはどちらも書いてありません。 |
+| R-5 | 先頭のデスクトップの画像（`translation-en.webp`、`translation-ja.webp`） | 「v0.7.0」と表示されたTauri版の画面が写っています。ほかの画面写真と一緒に0.10.0で撮り直します。隣の画像（`vr-io-flow-*.webp`）は0.8.0にしかないVRの画面なので、差し替えるか外します。 |
+
+「利用上の制限」には、Waylandネイティブのウィンドウをチャット読み取りで読む方法が「0.8.0に限り」と書いてあります。この機能はbeta.2には戻っていません。0.10.0にもなければ、この説明を消します。
 
 ## 公開したあと
 

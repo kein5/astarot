@@ -171,18 +171,6 @@ pub fn transcription_model(
     }
 }
 
-pub fn vr_panel_font_size(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        let valid = (data.is_i64() || data.is_u64()) && data.as_i64().is_some_and(|v| (14..=28).contains(&v));
-        if !valid {
-            return error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE));
-        }
-        let _ = core.config().write_json(keys::OVERLAY_VR_PANEL_FONT_SIZE, data.clone());
-        ok(core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE))
-    }
-}
-
 pub fn compute_device(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {

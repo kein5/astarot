@@ -1,7 +1,7 @@
-//! The "Captions and VR" page of the settings: the captions shown in the VR headset, starting
-//! with SteamVR, and the VR UI.
+//! The "Captions and VR" page of the settings: the captions shown in the VR headset, and starting
+//! with SteamVR.
 //!
-//! The rules are the shipping app's (`Vr.tsx`, `SteamVrAutoLaunch.tsx`, `VrPanelSettings.tsx`):
+//! The rules are the shipping app's (`Vr.tsx`, `SteamVrAutoLaunch.tsx`):
 //!
 //! - The two caption overlays of the headset, one line and several lines, are switches of their
 //!   own. Turning one on without SteamVR is kept, and it shows once SteamVR runs.
@@ -9,7 +9,6 @@
 //!   start the app (`/get/data/steamvr_auto_launch_supported`), reads what SteamVR holds when the
 //!   page is shown and when the core says it changed, and takes no press while SteamVR does not
 //!   run or does not answer: it then says which.
-//! - The VR UI is a switch; the row that puts its launcher back is shown only while it is on.
 //! - What is used in the headset is at the head of the page while the app is used in VR or one
 //!   of these is on. Used on the desktop alone, it is kept behind "More settings", with a line
 //!   that says so.
@@ -33,7 +32,7 @@ use serde_json::Value;
 use crate::caption_look::CaptionLook;
 use crate::desktop_captions::DesktopCaptions;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::setting_rows::{ButtonRow, SwitchRow, Writes, button_row, switch_row};
+use crate::setting_rows::{SwitchRow, Writes, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
 
 /// How long after SteamVR did not answer it is asked again, while the page is shown.
@@ -82,8 +81,8 @@ impl SteamVr {
 
 /// Whether what is used in the headset is at the head of the page: the app is used in VR, or one
 /// of these settings is on.
-pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, steamvr_on: bool, vr_panel: bool) -> bool {
-    environment != Environment::Desktop || small_log || large_log || steamvr_on || vr_panel
+pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, steamvr_on: bool) -> bool {
+    environment != Environment::Desktop || small_log || large_log || steamvr_on
 }
 
 /// The row of the single-line captions' switch. An avatar's toggle sets the captions through it
@@ -259,9 +258,8 @@ impl CaptionsPage {
     ) {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
-        let vr_panel: bool = config.read(keys::OVERLAY_VR_PANEL);
         let steamvr_on = self.steamvr.as_ref().is_some_and(SteamVr::is_on);
-        let in_sight = vr_in_sight(page.usage().environment, small_log, large_log, steamvr_on, vr_panel);
+        let in_sight = vr_in_sight(page.usage().environment, small_log, large_log, steamvr_on);
         if in_sight {
             self.headset(ui, theme, page, config, link);
         }
@@ -329,9 +327,8 @@ impl CaptionsPage {
         });
     }
 
-    /// What is used in the headset: the caption overlays, starting with SteamVR, and the VR UI.
+    /// What is used in the headset: the caption overlays, and starting with SteamVR.
     fn headset(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
-        let ready = link.is_some_and(CoreLink::is_ready);
         let writes = &mut self.writes;
         page.section(ui, sections::VR_CAPTIONS, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_OVERLAY).to_string(), |ui| {
@@ -373,49 +370,6 @@ impl CaptionsPage {
                 });
             });
         }
-
-        let vr_panel: bool = config.read(keys::OVERLAY_VR_PANEL);
-        let mut reset = false;
-        page.section(ui, sections::VR_PANEL, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_VR_PANEL).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    link,
-                    SwitchRow {
-                        id: "vr.overlay_vr_panel",
-                        label: text::vr_panel::LABEL,
-                        description: Some(text::vr_panel::DESC),
-                        on: vr_panel,
-                        name: "overlay_vr_panel",
-                        blocked: None,
-                    },
-                );
-                // The launcher is put back only while there is one.
-                if vr_panel {
-                    reset = button_row(
-                        ui,
-                        theme,
-                        page,
-                        writes,
-                        ready,
-                        ButtonRow {
-                            id: "vr.reset_launcher",
-                            label: text::vr_panel::reset_launcher::LABEL,
-                            description: Some(text::vr_panel::reset_launcher::DESC),
-                            button: astarot_i18n::keys::common::RESET_TO_DEFAULT,
-                            blocked: None,
-                        },
-                    );
-                }
-            });
-        });
-        if reset && let Some(link) = link {
-            writes.send(link, "vr.reset_launcher", &endpoint::run("vr_launcher_reset"), None);
-            ui.request_repaint();
-        }
     }
 }
 
@@ -453,11 +407,11 @@ mod tests {
 
     #[test]
     fn the_headsets_settings_are_in_sight_in_vr_or_while_one_of_them_is_on() {
-        assert!(vr_in_sight(Environment::Vr, false, false, false, false));
-        assert!(vr_in_sight(Environment::Both, false, false, false, false));
-        assert!(!vr_in_sight(Environment::Desktop, false, false, false, false));
-        for on in 0..4 {
-            assert!(vr_in_sight(Environment::Desktop, on == 0, on == 1, on == 2, on == 3), "{on}");
+        assert!(vr_in_sight(Environment::Vr, false, false, false));
+        assert!(vr_in_sight(Environment::Both, false, false, false));
+        assert!(!vr_in_sight(Environment::Desktop, false, false, false));
+        for on in 0..3 {
+            assert!(vr_in_sight(Environment::Desktop, on == 0, on == 1, on == 2), "{on}");
         }
     }
 }
