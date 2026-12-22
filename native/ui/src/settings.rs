@@ -48,7 +48,7 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
-use crate::io_flow::{FileAction, IoFlow, ProjectAction, Projects};
+use crate::io_flow::{IoFlow, ProjectAction, Projects};
 use crate::node_graph::{EDGE, LiveAudienceSummary, NodeGraphAction, NodeGraphContext, NodeGraphView};
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
@@ -1961,12 +1961,6 @@ impl App for SettingsApp {
                 }
                 NodeGraphAction::ToggleMute => {
                     toggle_mute_clicked = true;
-                }
-                NodeGraphAction::StopFiles(run_id) => {
-                    if let Some(controller) = &self.realtime {
-                        self.io_flow.files(controller, FileAction::Stop(run_id));
-                    }
-                    ui.request_repaint();
                 }
                 NodeGraphAction::PersistViewState(state) => {
                     let _ = state.save(&self.config.environment().state_dir);

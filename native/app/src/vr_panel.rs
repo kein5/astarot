@@ -213,9 +213,7 @@ fn tick(
     host.pump_then_update(|page| {
         let changed = page.update(layout, caption, language);
         let notices_changed = page.update_notices(project, progress, warning);
-        let redraw = audience_changed || changed || notices_changed || page.saving != files.active;
-        page.saving = files.active;
-        redraw
+        audience_changed || changed || notices_changed
     })?;
     if host.size() == layout.atlas && (changed || awaiting_resize) {
         request(controller, "/run/vr_panel_layout_rendered", json!([w, h]));
@@ -226,9 +224,6 @@ fn tick(
             "/run/vr_panel_windows",
             json!({"log":host.app().open,"popup":false}),
         );
-    }
-    if let Some(id) = host.app_mut().stop_files.take() {
-        core.stop_file_run(id);
     }
     if std::mem::take(&mut host.app_mut().stop_all) {
         stops.switch(controller, astarot_ui::io_flow::ProjectAction::StopAll);

@@ -462,7 +462,6 @@ pub enum FileAction {
     Export(String),
     Import(String),
     Start(Box<Project>, String, u64),
-    Stop(u64),
     Recover(String),
 }
 
@@ -661,7 +660,7 @@ impl IoFlow {
         if let FileAction::Acknowledge(ids) = &action {
             return core.acknowledge_file_warnings(ids);
         }
-        if self.files_pending() && !matches!(action, FileAction::Stop(_)) {
+        if self.files_pending() {
             return;
         }
         self.file_notice = None;
@@ -700,7 +699,6 @@ impl IoFlow {
                 }
                 _ => self.file_notice = Some(text::FILE_ERROR),
             },
-            FileAction::Stop(id) => core.stop_file_run(id),
             FileAction::Recover(path) => {
                 self.recovery.clear();
                 self.background(move || {
@@ -839,7 +837,11 @@ impl IoFlow {
                 self.last_stop = Some((self.stop_seq, false));
                 text::STOP_FAILED
             }
-            StopProgress::Confirmed(_) if !controller.mic_stopped() => {
+            // Stop all also ends file saving, and the core confirms it only once the files are closed.
+            // Past the deadline `poll` reports the failure.
+            StopProgress::Confirmed(_) if !controller.mic_stopped()
+                || matches!(change.action, ProjectAction::StopAll) && !core.file_status().finalizing.is_empty() =>
+            {
                 self.switching = Some(change);
                 return true;
             }

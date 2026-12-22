@@ -1514,9 +1514,6 @@ fn project_controls_work_by_keyboard_in_a_narrow_panel_with_japanese_ime() {
     stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = Some(42);
     stage.frames(3);
     assert!(stage.says(&words::FILE_LIVE.to_string()));
-    stage.tab_to(Role::Button, &words::FILE_STOP.to_string());
-    stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::Files(astarot_ui::io_flow::FileAction::Stop(42))]);
     stage.tab_to(Role::Button, &words::STOP_ALL.to_string());
     let rect = stage.rect(Role::Button, &words::STOP_ALL.to_string());
     assert!(rect.x >= 0. && rect.x + rect.w <= 300. && rect.y >= 0. && rect.y < 160.);
@@ -1590,7 +1587,7 @@ fn switch_refusal_with_page_shows_localized_reason_and_settings_button_in_narrow
 }
 
 #[test]
-fn active_switches_supersede_the_stop_notice_and_saving_has_a_separate_row() {
+fn active_switches_supersede_the_stop_notice_and_saving_ends_only_with_stop_all() {
     use astarot_i18n::keys::io_flow as words;
     for lang in ["en", "ja"] {
         let _language = astarot_i18n::testing::use_language(lang);
@@ -1605,9 +1602,16 @@ fn active_switches_supersede_the_stop_notice_and_saving_has_a_separate_row() {
         assert!(!stage.says(&words::STOPPED.to_string()));
         assert!(stage.says(&words::DUPLICATE_HINT.to_string()));
         assert!(stage.node(Role::Switch, &words::MIC_EDGE.to_string()).is_disabled());
-        let stop = stage.rect(Role::Button, &words::FILE_STOP.to_string());
+        assert!(stage.says(&words::FILE_LIVE.to_string()));
         let all = stage.rect(Role::Button, &words::STOP_ALL.to_string());
-        assert!(stop.y + stop.h <= all.y && stop.x + stop.w <= 340.);
+        assert!(all.x >= 0. && all.x + all.w <= 340., "{all:?}");
+        let buttons = |stage: &mut Stage| stage.nodes().into_iter()
+            .filter(|(_, n)| n.role() == Role::Button && !n.is_hidden())
+            .filter_map(|(_, n)| n.label().map(str::to_owned)).collect::<Vec<_>>();
+        let saving = buttons(&mut stage);
+        stage.app.flow.as_mut().unwrap().projects.as_mut().unwrap().saving = None;
+        stage.frames(3);
+        assert_eq!(saving, buttons(&mut stage), "saving to files adds no button of its own");
     }
 }
 

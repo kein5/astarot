@@ -6,11 +6,11 @@ The stable release is 0.9.0 (CPUI). The notes about WebView2, Talk AI and Waylan
 
 Only run programs you trust. A plugin receives final text and runs with your permissions. It can read files and use the network. Registration copies the executable without running it.
 
-To try the example, add a Plugin node to a saved workflow. Connect typed chat to it and connect its output to a new SRT node. In the plugin panel, register the prefix example. Turn on the node, check the destination and permissions, then confirm. Save and apply the workflow. Start file recording in an empty folder and type a test line with VRChat sending off. Stop recording and look for `[ASTAROT]` in the SRT file.
+To try the example, add a Plugin node to a saved workflow. Connect typed chat to it and connect its output to a new SRT node. In the plugin panel, register the prefix example. Turn on the node, check the destination and permissions, then confirm. Save and apply the workflow. Start file recording in an empty folder and type a test line with VRChat sending off. Quit ASTAROT to finish the recording, then look for `[ASTAROT]` in the SRT file. If you press **Stop all** instead, a recording of plugin output stays unfinished.
 
 To use your own program, choose the folder containing `plugin.json`. Updating the copy or changing its destination requires permission again. Stop all ends the running plugin and its helpers in the Windows job or Linux process group. On Linux, programs that need to start a separate session or process group may fail. Stopping a plugin cannot undo file changes or network requests, or stop work passed to a separate service.
 
-Stop all does not wait for file writes. If you stop all activity or switch workflows before ASTAROT commits a recording of plugin output, the recording stays unfinished. If ASTAROT commits it first, the finished file may appear after Stop all has completed.
+Stop all stops the plugin without waiting for file writes. If you stop all activity or switch workflows before ASTAROT commits a recording of plugin output, the recording stays unfinished. If ASTAROT commits it first, the finished file may appear a little after you press Stop all.
 
 Saving the workflow replaces the previous permission on this device. If you plan to return to a version without plugin support, turn off the plugin and save first. Otherwise that version opens the whole workflow as read-only.
 

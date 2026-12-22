@@ -8,8 +8,7 @@ use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
 
 /// How wide the rail is.
 pub(super) const WIDTH: f32 = 70.;
-/// The rail's own padding. A control that needs the whole rail, such as the button that stops
-/// files, fills what is left.
+/// The rail's own padding.
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
 const GAP: f32 = 4.;
@@ -25,10 +24,9 @@ pub(super) struct Column {
 
 impl Column {
     /// The column in a sidebar with this padding. The buttons stop at 40 px: the rail does not grow,
-    /// and the open list needs the height more. In a `short` window, which has no button to fold the
-    /// sidebar, they are smaller, so that all of them stay over the bottom bar.
-    pub fn new(theme: &SegalTheme, padding: f32, short: bool) -> Self {
-        let side = if short { 32. } else { (36. * theme.ui_scaling_percent as f32 / 100.).clamp(36., 40.) };
+    /// and the open list needs the height more.
+    pub fn new(theme: &SegalTheme, padding: f32) -> Self {
+        let side = (36. * theme.ui_scaling_percent as f32 / 100.).clamp(36., 40.);
         Self { side, left: (WIDTH - side) / 2. - padding }
     }
 
@@ -425,16 +423,24 @@ mod tests {
     }
 
     #[test]
-    fn the_button_that_stops_files_stays_at_the_foot_of_the_rail() {
+    fn a_file_recording_adds_no_button_to_the_sidebar_and_ends_with_stop_all() {
         let _language = astarot_i18n::testing::use_language("ja");
-        for size in [(1280., 720.), (640., 480.), (400., 300.)] {
+        for (size, collapsed) in [((1280., 720.), false), ((1280., 720.), true), ((640., 480.), false), ((400., 300.), false)] {
             let mut shown = Shown::new(size, 100);
+            shown.0.view.sidebar.collapsed = collapsed;
+            shown.frames(2);
+            // The bottom bar says that files are being saved, so only what is over it is compared.
+            let foot = f64::from(size.1 - super::super::sidebar::BAR_HEIGHT);
+            let buttons = |shown: &Shown| -> Vec<_> {
+                shown.1.accessibility().nodes.iter().filter(|(_, n)| n.role() == Role::Button)
+                    .filter_map(|(_, n)| n.bounds()).filter(|b| b.y1 <= foot).map(|b| (b.x0, b.y0, b.x1, b.y1)).collect()
+            };
+            let before = buttons(&shown);
             shown.0.audience.recording_files = Some(7);
             shown.frames(2);
-            let (stop, settings) = (shown.place(astarot_i18n::keys::io_flow::FILE_STOP), shown.place(ng::COMMON_SETTINGS));
-            assert!(stop.y >= settings.y + settings.h && stop.y + stop.h <= size.1 - super::super::sidebar::BAR_HEIGHT, "{size:?}: {stop:?} {settings:?}");
-            shown.click(astarot_i18n::keys::io_flow::FILE_STOP);
-            assert!(shown.0.done.iter().any(|action| matches!(action, NodeGraphAction::StopFiles(7))), "{size:?}");
+            assert_eq!(buttons(&shown), before, "{size:?} {collapsed}");
+            shown.click(astarot_i18n::keys::io_flow::STOP_ALL);
+            assert!(shown.0.done.iter().any(|action| matches!(action, NodeGraphAction::StopAll)), "{size:?} {collapsed}");
         }
     }
 }

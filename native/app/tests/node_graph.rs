@@ -1856,10 +1856,6 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 })
                 .unwrap()
         };
-        if shot == "low-recording" {
-            let file_stop = button(&flow_text::FILE_STOP.to_string());
-            assert!(file_stop.x0 >= 0. && file_stop.x1 <= 70. && file_stop.y1 <= h as f64 - 52.);
-        }
         if short_search {
             let panel = host.view.metrics.panel_rect.expect("search must fit above the footer");
             let field = tree.nodes.iter().find_map(|(_, node)| {
@@ -2801,6 +2797,45 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     assert_eq!(core.active_project(), Some(saved));
     assert!(!core.active_features().contains(&true));
     run.shutdown();
+}
+
+/// Nothing else in the app ends a file recording, so Stop all has to close the files itself.
+#[test]
+fn stop_all_ends_a_file_recording_and_leaves_finished_files() {
+    use astarot_core::controller::messages::{CHAT, plan::files::TXT};
+    use astarot_platform::{AppCommand, HotkeyId};
+    for by_hotkey in [false, true] {
+        let run = TestRealtime::start();
+        let core = run.realtime.backend().core().clone();
+        let mut project = core.default_project().duplicate("Local".into());
+        project.files = [TXT; 4];
+        let saved = core.save_project(project).unwrap();
+        assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        let folder = tempfile::tempdir().unwrap();
+        core.start_files(&saved, folder.path(), core.delivery_epoch()).unwrap();
+        core.process_message(&CHAT, "kept", None, None, None, None);
+        wait_for_graph(&mut ctx, &mut target, &mut app, ng::LIVE_AUDIENCE_RECORDING);
+        if by_hotkey {
+            app.apply_command(AppCommand::Hotkey(HotkeyId("stop_all".into())));
+        } else {
+            click_access_node(&mut ctx, &mut target, &mut app, &flow_text::STOP_ALL.to_string());
+        }
+        assert!(!core.saving_files(), "by hotkey: {by_hotkey}");
+        let end = Instant::now() + TIMEOUT;
+        while !core.file_status().finalizing.is_empty() || core.running_workflow().is_some() {
+            assert!(Instant::now() < end, "files still open: {:?}", core.file_status().finalizing);
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+        }
+        let files: Vec<_> = std::fs::read_dir(folder.path()).unwrap().map(|e| e.unwrap().path())
+            .filter(|p| p.is_file()).collect();
+        assert!(!files.is_empty() && files.iter().all(|f| f.extension().is_some_and(|e| e == "txt")), "{files:?}");
+        assert!(files.iter().any(|f| std::fs::read_to_string(f).unwrap() == "kept\n"), "{files:?}");
+        run.shutdown();
+    }
 }
 
 #[test]

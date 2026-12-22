@@ -234,13 +234,7 @@ impl NodeGraphViewState {
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
         // Leave space for a complete row, including its controls, and for the second page button
         // under the first.
-        let reserved = 240.
-            + setup
-            + if cx.audience.recording_files.is_some() {
-                44.
-            } else {
-                0.
-            };
+        let reserved = 240. + setup;
         let tight = cx.height < reserved * scale;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
@@ -253,7 +247,7 @@ impl NodeGraphViewState {
         // A window without room for the names has the rail alone.
         let by_hand = !short && cx.width >= COMPACT_BREAKPOINT;
         let padding = if compact { rail::INSET } else { inset };
-        let column = Column::new(t, padding, short);
+        let column = Column::new(t, padding);
         ui.column()
             .w(width)
             .h(cx.height)
@@ -320,29 +314,6 @@ impl NodeGraphViewState {
                     navigation(ui);
                 }
                 self.page_buttons(ui, t, column, blocked, actions);
-                if let Some(id) = cx.audience.recording_files {
-                    let label = flow_text::FILE_STOP.to_string();
-                    let mut controls = ui.theme();
-                    if compact {
-                        controls.control_height_sm = 40.;
-                        controls.font_size_sm = 14.;
-                        controls.spacing = 2.;
-                    }
-                    let stop_files = ui.with_theme(controls, |ui| {
-                        let shown = if compact { words::STOP.to_string() } else { label.clone() };
-                        let button = |ui: &mut Ui<'_>| {
-                            ui.button(&shown).aria_label(&label).tooltip(&label).small().ghost().w_fill().response()
-                        };
-                        if !compact {
-                            return button(ui).clicked();
-                        }
-                        let size = (cpui::Sizing::FILL, controls.control_height_sm);
-                        drawn_button(ui, t, size, |p| icon_and_words(p, t, IconName::File, true, &shown), button).clicked()
-                    });
-                    if stop_files && !blocked {
-                        actions.push(NodeGraphAction::StopFiles(id));
-                    }
-                }
             });
     }
 
@@ -604,8 +575,7 @@ impl NodeGraphViewState {
     }
 
     /// The resources and the settings, one above the other in the column of the fold button: folding
-    /// the sidebar moves neither. The button that stops a file recording, when it is under them, has
-    /// another height in the rail and moves both by the difference.
+    /// the sidebar moves neither.
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,

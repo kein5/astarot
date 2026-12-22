@@ -167,7 +167,6 @@ pub enum NodeGraphAction {
     StopAll,
     RestorePrevious,
     ToggleMute,
-    StopFiles(u64),
     PersistViewState(Box<GraphViewState>),
 }
 
