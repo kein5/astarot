@@ -151,7 +151,7 @@ python tools/app_resources.py stage --allow-missing --output target/debug/_inter
 On Windows there are no helper programs to build, and speech.cpp has one build, `--variant windows-x64-vulkan` in `build/speechcpp`.
 
 - `speechcpp_bundle.py` takes the archive of the pinned version, checks its SHA-256, and puts the executable and the license texts in the output folder. `--download` fetches the archive from the official release. If you already have it, give `--archive <path to the ZIP>` instead, and nothing is downloaded.
-- On Linux, one of the two builds is enough. With only the CPU build, inference runs on the CPU. With only the Vulkan build, you can still choose "CPU", but the build needs the Vulkan loader (`libvulkan.so.1`). `bundle.json` in the folder says which build it is; the folder's name does not.
+- On Linux, one of the two builds is enough. With only the CPU build, inference runs on the CPU, and a server set to a GPU has to be changed to "CPU" or "Automatic": the app passes the saved device on as it is. With only the Vulkan build, you can still choose "CPU", but the build needs the Vulkan loader (`libvulkan.so.1`). `bundle.json` in the folder says which build it is; the folder's name does not.
 - `speechcpp_bundle.py` stops when the output folder exists. With `--replace`, it keeps the folder if it holds the pinned version of the same build, and replaces a speech.cpp bundle of another version or build.
 - `app_resources.py stage` replaces the whole output folder, so run it again after you change anything in `build/`. It prints the files that a package would need and `build/` does not have. With `--allow-missing`, that is not an error.
 - Do not put symbolic links in place of the copies. Each time a server starts, the app checks the version and the hash of its bundle, and it refuses links. When no bundle passes, the start fails with `speech_bundle_missing_or_invalid`, and `error.log` gets a line for each folder with the check that failed, such as `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`.
@@ -721,7 +721,7 @@ python tools/app_resources.py stage --allow-missing --output target/debug/_inter
 Windowsにはビルドする補助プログラムがなく、speech.cppのビルドも `--variant windows-x64-vulkan` の1つだけです。`build/speechcpp` に置きます。
 
 - `speechcpp_bundle.py` は、固定した版のアーカイブのSHA-256を確かめ、実行ファイルとライセンス文を出力先に置きます。`--download` は公式リリースからアーカイブを取得します。手元にあるときは、代わりに `--archive <ZIPのパス>` を付けると、何もダウンロードしません。
-- Linuxの2つのビルドは、片方だけで足ります。CPU版だけなら、推論はCPUで動きます。Vulkan版だけでも「CPU」を選べますが、Vulkanのローダー（`libvulkan.so.1`）が要ります。どちらのビルドかはフォルダーの名前ではなく、中の `bundle.json` で決まります。
+- Linuxの2つのビルドは、片方だけで足ります。CPU版だけなら、推論はCPUで動きます。アプリは保存した機器の設定をそのまま渡すので、サーバーの設定がGPUなら「CPU」か「自動」に変えてください。Vulkan版だけでも「CPU」を選べますが、Vulkanのローダー（`libvulkan.so.1`）が要ります。どちらのビルドかはフォルダーの名前ではなく、中の `bundle.json` で決まります。
 - `speechcpp_bundle.py` は、出力先のフォルダーがあると止まります。`--replace` を付けると、固定した版の同じビルドならそのまま残し、別の版や別のビルドのspeech.cppなら置き換えます。
 - `app_resources.py stage` は出力先のフォルダーを丸ごと作り直します。`build/` の中身を変えたら、もう一度実行してください。配布物には要るのに `build/` にないファイルを表示しますが、`--allow-missing` を付けていればエラーにはなりません。
 - 写す代わりにシンボリックリンクを置かないでください。アプリはサーバーを起動するたびに版とハッシュを確かめ、リンクを断ります。検査に通るものが1つもなければ、起動は `speech_bundle_missing_or_invalid` で失敗します。`error.log` には、どの検査で落ちたかがフォルダーごとに1行ずつ出ます（例: `speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: hash_mismatch`）。

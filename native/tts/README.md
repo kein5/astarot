@@ -85,12 +85,12 @@ devices, the speech.cpp servers and the voice conversion.
 
 | Field | Meaning |
 |---|---|
-| `dropped` | Messages dropped before they were spoken: pushed out of a full queue (at most 4 wait), counted in `expired`, or cleared from the queue by a stop, a mute or a change of settings |
-| `expired` | Messages that had waited more than 5 seconds when their turn came. Typed chat leaves out the time it waited behind an earlier message. These are counted in `dropped` too |
+| `dropped` | Messages dropped before they were spoken: pushed out of a full queue (at most 4 wait), refused because typed chat filled the queue (speech from the microphone does not push chat out), counted in `expired`, or cleared from the queue by a stop, a mute or a change of settings |
+| `expired` | Messages whose turn came more than 5 seconds after the app began to handle them. The time a translation took before the message was queued counts too. Typed chat leaves out the time it waited in the queue behind an earlier message. These are counted in `dropped` too, and not in `errors` |
 | `cancelled` | Messages stopped while they were being synthesized or spoken |
-| `errors` | Messages that failed. Speech from the microphone that did not become audible within 5 seconds of its recognition counts here, with `speech_expired` in `last_error` |
-| `last_error` | The code of the last failure. The next message that is spoken, or a change of settings, clears it |
-| `last_error_detail` | How a `transport_error` failed (the next table). `null` for any other code |
+| `errors` | Messages that failed once their turn had come. Speech from the microphone whose turn came in time, but which did not become audible within 5 seconds of its recognition, counts here with `speech_expired` in `last_error` |
+| `last_error` | The code of the last failure. It is cleared when a later message is spoken to its end or the settings change. A message that is stopped partway leaves it |
+| `last_error_detail` | How a `transport_error` failed (the next table). `null` for any other code. It is cleared together with `last_error` |
 
 | `last_error_detail` | What failed |
 |---|---|
@@ -183,12 +183,12 @@ ASTAROTの音声合成のRustのクレートです（Issue #279）。手元のsp
 
 | 欄 | 意味 |
 |---|---|
-| `dropped` | 読み上げる前に捨てたメッセージの数。満杯の順番待ち（待てるのは4件まで）から押し出されたもの、`expired`に数えたもの、停止・ミュート・設定の変更で順番待ちから消したもの |
-| `expired` | 順番が来たときに5秒より長く待っていたメッセージの数。入力したチャットでは、前のメッセージの読み上げを待った時間を除く。`dropped`にも数える |
+| `dropped` | 読み上げる前に捨てたメッセージの数。満杯の順番待ち（待てるのは4件まで）から押し出されたもの、順番待ちがチャットだけで満杯のために断ったもの（マイクの発話はチャットを押し出さない）、`expired`に数えたもの、停止・ミュート・設定の変更で順番待ちから消したもの |
+| `expired` | アプリが扱い始めてから順番が来るまでに5秒を超えたメッセージの数。順番待ちに入る前の翻訳にかかった時間も含む。入力したチャットでは、順番待ちで前のメッセージの読み上げを待った時間を除く。`dropped`にも数え、`errors`には数えない |
 | `cancelled` | 合成か読み上げの途中で止めたメッセージの数 |
-| `errors` | 失敗したメッセージの数。認識から5秒以内に音が出なかったマイクの発話もここに数え、`last_error`は`speech_expired`になる |
-| `last_error` | 最後の失敗のコード。次のメッセージを読み上げるか、設定を変えると消える |
-| `last_error_detail` | `transport_error`がどう失敗したか（次の表）。ほかのコードでは`null` |
+| `errors` | 順番が来たあとに失敗したメッセージの数。順番は間に合っても、認識から5秒以内に音が出なかったマイクの発話はここに数え、`last_error`は`speech_expired`になる |
+| `last_error` | 最後の失敗のコード。あとのメッセージを最後まで読み上げるか、設定を変えると消える。途中で止めたメッセージでは消えない |
+| `last_error_detail` | `transport_error`がどう失敗したか（次の表）。ほかのコードでは`null`。`last_error`と一緒に消える |
 
 | `last_error_detail` | 失敗の中身 |
 |---|---|
