@@ -4462,6 +4462,8 @@ cpui:
             by_hand: "この版は、この画面からは入れられません。リリースのページから入手してください。"
             # The user went back to unsaved edits instead of restarting for the update.
             restart_waits: "バージョン{{version}}は準備できています。次にASTAROTを再起動すると更新されます。"
+            # As above, for a copy whose update is put in place only by the restart.
+            restart_or_cancel: "バージョン{{version}}は準備できています。下のボタンから再起動すると更新されます。再起動せずに終了すると、この更新は取り消されます。"
             saved_at: "ダウンロードしたファイル:"
             # The file a download kept was removed before it was installed.
             fetched_file_gone: "ダウンロードしたファイルが見つかりません。もう一度ダウンロードしてください。"

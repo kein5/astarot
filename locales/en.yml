@@ -4474,6 +4474,8 @@ cpui:
             by_hand: "This version cannot be installed from this screen. Get it from its release page."
             # The user went back to unsaved edits instead of restarting for the update.
             restart_waits: "Version {{version}} is ready. The next restart of ASTAROT updates to it."
+            # As above, for a copy whose update is put in place only by the restart.
+            restart_or_cancel: "Version {{version}} is ready. Restart with the button below to update. Quitting without a restart cancels this update."
             saved_at: "Downloaded file:"
             # The file a download kept was removed before it was installed.
             fetched_file_gone: "The downloaded file is no longer there. Download it again."

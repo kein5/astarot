@@ -818,7 +818,7 @@ fn a_restart_put_off_is_offered_again_without_installing_twice() {
         stage.app.updater_page.put_off_restart();
         stage.frames(2);
         assert!(!stage.app.updater_page.take_restart());
-        assert!(stage.says("Version 9.9.9 is ready. The next restart of ASTAROT updates to it."));
+        assert!(stage.says("Version 9.9.9 is ready. Restart with the button below to update. Quitting without a restart cancels this update."));
         // Nothing newer is looked for: this version is in place, or goes there at the restart.
         assert!(stage.node(Role::Button, "Check for updates").is_disabled());
         let updater: Arc<dyn UpdateService> = Arc::clone(&stage.app.updater);
@@ -831,6 +831,23 @@ fn a_restart_put_off_is_offered_again_without_installing_twice() {
         assert!(stage.until_installed());
     }
     assert_eq!(*installed.lock().unwrap(), ["9.9.9"], "what was put aside is not replaced");
+}
+
+/// An AppImage was replaced already: any next start is the new version.
+#[test]
+fn a_restart_put_off_says_what_quitting_does_to_the_update() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (kind, kept) in [("windows_installer", false), ("linux_archive", false), ("appimage", true)] {
+        let mut stage = Stage::on(PageId::Updater);
+        stage.app.updater = Arc::new(FakeUpdater { kind, ..FakeUpdater::installer() });
+        stage.fetch_the_offer();
+        stage.click(Role::Button, "Update to 9.9.9 and restart");
+        assert!(stage.until_installed());
+        stage.app.updater_page.put_off_restart();
+        stage.frames(2);
+        assert_eq!(stage.says("Version 9.9.9 is ready. The next restart of ASTAROT updates to it."), kept, "{kind}");
+        assert_eq!(stage.says("Quitting without a restart cancels this update."), !kept, "{kind}");
+    }
 }
 
 #[test]

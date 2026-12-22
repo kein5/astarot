@@ -685,7 +685,13 @@ impl UpdaterPage {
                         }
                         UpdateStatus::Verified if restart_waits => {
                             let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
-                            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::RESTART_WAITS, version = verified).to_string());
+                            // The file of an AppImage was replaced already, so any next start is the new version.
+                            let words = if updater.install_kind() == "appimage" {
+                                tr!(text::RESTART_WAITS, version = verified)
+                            } else {
+                                tr!(text::RESTART_OR_CANCEL, version = verified)
+                            };
+                            status_readout(ui, theme, ReadoutTone::Active, &words.to_string());
                         }
                         UpdateStatus::Verified => {
                             let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
