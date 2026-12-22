@@ -1047,11 +1047,6 @@ impl Core {
         view_state::GraphViewState::load(&self.config().environment().state_dir)
     }
 
-    /// Persists the local-only node graph revisit view state (`graph-view-state.json`).
-    pub fn save_graph_view_state(&self, state: &view_state::GraphViewState) -> std::io::Result<()> {
-        state.save(&self.config().environment().state_dir)
-    }
-
     /// Enumerate once so a failed directory read is distinguishable from an empty library.
     /// Keep valid files even if another entry cannot be decoded or enumerated.
     pub fn workflow_library(&self) -> (Vec<Project>, Vec<u64>, Option<std::io::ErrorKind>) {

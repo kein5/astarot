@@ -2,7 +2,7 @@
 
 [日本語版](#言語切り替えと一括停止と長押しのホットキー日本語版)
 
-CPUI proposal, 2026-12-13. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
+A design for CPUI, written on 2026-12-13. The points at the end were decided on the same day. None of the four actions is in the app yet, and [#2592](https://github.com/kein5/astarot/issues/2592) tracks building them. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
 
 ## What appears in Settings → Hotkeys
 
@@ -45,7 +45,7 @@ CPUI proposal, 2026-12-13. Start with the language controls already on the panel
 
 # 言語切り替えと一括停止と長押しのホットキー（日本語版）
 
-2026年12月13日付のCPUI向け提案です。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加える案です。
+2026年12月13日に書いたCPUI向けの設計です。末尾の判断は同じ日に決まりました。4つの操作はまだアプリに入っておらず、実装は[#2592](https://github.com/kein5/astarot/issues/2592)で追っています。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加えます。
 
 ## 設定の「ホットキー」に加える操作
 

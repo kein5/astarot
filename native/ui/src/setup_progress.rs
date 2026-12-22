@@ -90,16 +90,6 @@ impl SetupStepId {
         SetupStepId::Vrchat,
         SetupStepId::Captions,
     ];
-
-    /// The primary settings page associated with this step.
-    pub fn default_page(self) -> PageId {
-        match self {
-            SetupStepId::Models => PageId::Transcription,
-            SetupStepId::Device => PageId::Device,
-            SetupStepId::Vrchat => PageId::Vrchat,
-            SetupStepId::Captions => PageId::Vr,
-        }
-    }
 }
 
 /// Unified status for a checklist step or feature readiness entry.

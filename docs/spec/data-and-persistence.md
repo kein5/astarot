@@ -553,6 +553,10 @@ In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfi
 | `secrets.json` | The same folder as `config.json` | API keys ([Where API keys are stored](#where-api-keys-are-stored)). Encrypted on Windows, permissions 0600 on Linux |
 | `exports/` | The same folder as `config.json` | Term dictionaries the user exported (`vocabulary-YYYYMMDD-HHMMSS.txt`, [Exporting to and importing from a file](#exporting-to-and-importing-from-a-file)). The app does not read them |
 | `saved_phrases/` | The same folder as `config.json` | The saved phrases' audio (#1746): a copy of each WAV file the user chose for a slot, as 16-bit PCM at the file's own rate and channels, and each phrase's recorded voice, named as `SAVED_PHRASES` names them. Written to a `.part` file first and then renamed. After each change of a slot's audio, the files of such names that no slot names are deleted; nothing else in the folder is touched. The app reads only the files the slots name |
+| `plugins/` | The same folder as `config.json` | The plugins registered for the node graph. `registry.json` lists them, and `consent.json` records what the user allowed each of them. Each plugin has a folder named by its installation ID, with the app's copy of the program (`plugin.exe`) and the folder it runs in (`work/`). The lock and the temporary files of a save in `plugins/` are named as those of `config.json` are. Removing a plugin in the app deletes its folder. The folder the user registered it from is not changed |
+| `mic-caption-worker.json` | The same folder as `config.json` | Whether the user allows the microphone captions to run in a separate process, and for which server and model ([Speech recognition server](#speech-recognition-server)). When the file is not valid JSON and the user decides again, its earlier content is kept in `mic-caption-worker.json.unreadable-*` |
+| `graph-view-state.json` | The same folder as `config.json` | How the user last saw the node graph: the ID of the workflow opened last, the zoom and position in each workflow, and whether the wheel zooms and the flow animation is on. Written to `graph-view-state.json.tmp-<process ID>` first and then renamed. When it cannot be read, the app starts with the defaults |
+| `updates/` | The same folder as `config.json` | An update the app fetched, in a folder for each run (`run-<process ID>-<number>/`). A later start deletes the folders of the runs that ended and keeps `updates/` itself |
 | `storage_migration.json` | The settings folder and the data folder of the Linux release builds (from 0.6.0) | The record of whether the folder was newly created or moved from `vrct-vox` ([Moving the storage folders on Linux](#moving-the-storage-folders-on-linux)) |
 | `config.json.before-migration-storage` | The same folder as `config.json` | The `config.json` before paths were rewritten, when the Linux storage folders were moved and at the first startup after the Windows installer moved the install folder (without the API keys; permissions 0600 on Linux). The app does not read it |
 | `installer_moved_from.txt` | The Windows install folder (from 0.7.0) | The path of the old install folder (UTF-16 with a byte order mark), placed when the installer moves the install folder. The app rewrites the paths at the next startup and deletes the file ([Moving the install folder on Windows](#moving-the-install-folder-on-windows)) |
@@ -570,6 +574,10 @@ On Windows, the folder that holds `config.json` is the install folder, so the it
 - API keys: the keys of this folder in Credential Manager ([Where API keys are stored](#where-api-keys-are-stored)), `secrets.json`, `secrets.json.*`
 - `user_models.json`, `transcription_catalog.json`, `translation_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, and the temporary files from writes of each of them that stopped midway
 - `downloaded_models/`, `vc_runtimes/`, `logs/`, `weights/`, and `saved_phrases/`, the copies of the saved phrases' audio the app made (#1746; the files the user chose stay where they are)
+- `plugins/`: the list of the plugins, the record of what the user allowed them (`consent.json`), and the app's copies with the folders they run in. The folders the user registered them from stay. If a plugin left a link or a junction in its folder, the uninstaller deletes the link and not what it leads to
+- `mic-caption-worker.json`, the record of whether the user allows the microphone captions in a separate process, and `mic-caption-worker.json.*` (`unreadable-*`)
+- `graph-view-state.json`, how the user last saw the node graph, and `graph-view-state.json.*` (the temporary file from a save that stopped midway)
+- `updates/`: the updates the app fetched. If `updates/` or a folder in it is a link or a junction, the uninstaller deletes the link and not what it leads to
 - The logs that the Python backend up to 0.5 wrote next to the app (`process.log`, `error.log`, `crash_trace.log`, `freeze_trace.log`, `startup_timing.log`)
 - WebView2 data left by versions through 0.8.x (the folders of the app ID in `%APPDATA%` and `%LOCALAPPDATA%`)
 
@@ -1189,6 +1197,10 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `secrets.json` | `config.json`と同じフォルダ | APIキー（[APIキーの保存先](#apiキーの保存先)）。Windowsでは暗号化、Linuxでは権限0600 |
 | `exports/` | `config.json`と同じフォルダー | 利用者が書き出した用語辞書（`vocabulary-年月日-時分秒.txt`、[ファイルへの書き出しと読み込み](#ファイルへの書き出しと読み込み)）。アプリは読まない |
 | `saved_phrases/` | `config.json`と同じフォルダー | 定型文の音声（#1746）。利用者が枠に選んだWAVファイルの写しを、元のサンプリング周波数とチャンネル数のまま16ビットのPCMで置き、文を録音した声も置く。名前は`SAVED_PHRASES`が呼ぶもの。先に`.part`のファイルに書いてから名前を変える。枠の音声を変えるたびに、そうした名前のファイルのうち、どの枠も呼ばないものを消す。フォルダーのほかのものには触れない。アプリが読むのは、枠が呼ぶファイルだけである |
+| `plugins/` | `config.json`と同じフォルダー | ノードグラフに登録したプラグイン。`registry.json`が登録の一覧で、`consent.json`は利用者がそれぞれに許可した内容の記録。プラグインごとに登録番号の名前のフォルダーがあり、アプリが作ったプログラムのコピー（`plugin.exe`）と、それを実行するフォルダー（`work/`）が入る。`plugins/`の中で保存に使うロックと一時ファイルの名前は、`config.json`のものと同じである。アプリでプラグインを削除すると、そのフォルダーを消す。利用者が登録に使った元のフォルダーは変えない |
+| `mic-caption-worker.json` | `config.json`と同じフォルダー | マイクの字幕を別プロセスで処理することを利用者が許可したかどうかと、対象のサーバーとモデル（[音声認識のサーバー](#音声認識のサーバー)）。ファイルがJSONとして読めないときに利用者が選び直すと、元の内容を`mic-caption-worker.json.unreadable-*`に残す |
+| `graph-view-state.json` | `config.json`と同じフォルダー | ノードグラフを最後に見たときの表示。最後に開いたワークフローのID、ワークフローごとの拡大率と位置、ホイールで拡大縮小するかどうか、流れの表示がオンかどうかを記録する。先に`graph-view-state.json.tmp-<プロセスID>`に書いてから名前を変える。読めないときは既定の表示で始める |
+| `updates/` | `config.json`と同じフォルダー | アプリが取得した更新。実行ごとのフォルダー（`run-<プロセスID>-<番号>/`）に置く。後の起動で、終わった実行のフォルダーを消す。`updates/`自体は残す |
 | `storage_migration.json` | Linux配布版の設定のフォルダーとデータのフォルダー（0.6.0から） | そのフォルダーを新しく作ったか、`vrct-vox`から移したかの記録（[Linuxの保存先の移動](#linuxの保存先の移動)） |
 | `config.json.before-migration-storage` | `config.json`と同じフォルダ | Linuxの保存先を移したときと、Windowsのインストーラーがインストール先を移したあとの最初の起動で、パスを付け替える前の`config.json`（APIキーを除く。Linuxでは権限0600）。アプリは読まない |
 | `installer_moved_from.txt` | Windowsのインストール先（0.7.0から） | インストーラーがインストール先を移したときに置く、旧のインストール先のパス（バイト順マーク付きのUTF-16）。アプリが次の起動でパスを付け替えて消す（[Windowsのインストール先の移動](#windowsのインストール先の移動)） |
@@ -1206,6 +1218,10 @@ Windowsでは`config.json`を置くフォルダーがインストール先なの
 - APIキー: 資格情報マネージャーにあるこのフォルダーのキー（[APIキーの保存先](#apiキーの保存先)）、`secrets.json`、`secrets.json.*`
 - `user_models.json`、`transcription_catalog.json`、`translation_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`と、それぞれを書く途中で止まったときの一時ファイル
 - `downloaded_models/`、`vc_runtimes/`、`logs/`、`weights/`と、アプリが作った定型文の音声の写しの`saved_phrases/`（#1746。利用者が選んだファイルは元の場所に残る）
+- `plugins/`: プラグインの登録の一覧、利用者が許可した内容の記録（`consent.json`）、アプリが作ったコピーと、それを実行するフォルダー。利用者が登録に使った元のフォルダーは残る。プラグインが自分のフォルダーにリンクやジャンクションを残していれば、リンクだけを消し、リンク先は消さない
+- `mic-caption-worker.json`（マイクの字幕を別プロセスで処理することを利用者が許可したかどうかの記録）と`mic-caption-worker.json.*`（`unreadable-*`）
+- `graph-view-state.json`（ノードグラフを最後に見たときの表示）と`graph-view-state.json.*`（保存の途中で止まったときの一時ファイル）
+- `updates/`: アプリが取得した更新。`updates/`かその中のフォルダーがリンクやジャンクションなら、リンクだけを消し、リンク先は消さない
 - 0.5までのPythonバックエンドがアプリの隣に書いたログ（`process.log`、`error.log`、`crash_trace.log`、`freeze_trace.log`、`startup_timing.log`）
 - 0.8.xまでの版が残したWebView2のデータ（`%APPDATA%`と`%LOCALAPPDATA%`のアプリIDのフォルダー）
 

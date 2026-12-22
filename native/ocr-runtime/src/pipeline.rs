@@ -1354,11 +1354,6 @@ impl OcrPipeline {
         }
     }
 
-    /// The idle core, to adjust before starting (tests).
-    pub fn core_mut(&mut self) -> Option<&mut PipelineCore> {
-        self.core.as_mut()
-    }
-
     fn active(&self) -> (String, Option<Arc<dyn Reader>>) {
         if let Some(core) = &self.core {
             return (core.source_language.clone(), core.reader.clone());
