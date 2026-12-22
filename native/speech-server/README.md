@@ -87,4 +87,9 @@ cargo test --manifest-path native/speech-server/Cargo.toml --test real -- --igno
 
 この確かめでは、speech.cpp が断るファイル（後の版が読むファイル、動かさない種類のモデル、途中で切れたファイル）の GGUF のヘッダーを試験の中で作り、アプリがそれぞれを別のコードで伝えることを確かめます。アプリは断りの種類を speech.cpp の行の言い回しから読むので、speech.cpp の版を上げたらこの確かめを流してください。言い回しが変わっていれば、ここで落ちます。
 
-`tests/devices.rs` の `the_real_bundle_is_admitted_and_lists_devices` も同じ環境変数で実物の speech.cpp を起動しますが、ignored にはなっていません。`ASTAROT_SPEECHCPP_BUNDLE` がなければ、何もせずに通ります。
+`tests/devices.rs` の `the_real_bundle_is_admitted_and_lists_devices` も、実物の speech.cpp で確かめる ignored の試験です。同梱のフォルダが固定した版として受け入れられることと、この PC の機器を一覧にできることを確かめます。要るのは `ASTAROT_SPEECHCPP_BUNDLE` だけです。
+
+```sh
+ASTAROT_SPEECHCPP_BUNDLE=<build/speechcpp のフォルダ> \
+cargo test --manifest-path native/speech-server/Cargo.toml --test devices -- --ignored
+```
