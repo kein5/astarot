@@ -27,6 +27,8 @@ In this ADR, "the app" means the app in this repository. Its display name is AST
 
 > **Stage 2 note** (2026-11-19): The runtime choice and the adoption plan (a proposal) are written up in [Choosing and adopting a runtime for translation LLMs](../records/translation-llm-runtime-plan.md). It recommends running llama.cpp's `llama-server` as a separate process, not bundled, and downloaded when the user chooses it. Once a decision is made, it is added below this note. The body has not been rewritten.
 
+> **Decision note** (2026-12-23, recording the decisions of 2026-11-19 in section 8 of [the plan](../records/translation-llm-runtime-plan.md)): The runtime is llama.cpp. Its `llama-server` runs as a separate process and is not in the packages. The app downloads a pinned version from the GitHub Release of llama.cpp, after the user picks TranslateGemma and agrees on the download screen. Only the Vulkan build is offered, and it also runs on the CPU. This answers the first and third items of section 7. The form of the weights and the quantization (items 3 and 6 of the plan's section 8) had no recorded decision on 2026-12-23. The size, license and VRAM figures are in the plan and in the [license register](../internals/licensing.md).
+
 ## 1. Context
 
 ### 1.1 The division of work in ADR-012
@@ -132,6 +134,8 @@ Related: Issue #412、PR #643、[ADR-012](adr-012-audio-ai-runtime-consolidation
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）で、識別子は VRCT-VOX のままである。
 
 > **段階 2 の注記**（2026-11-19）：実行基盤の選定と導入の計画（提案）を[翻訳の LLM の実行基盤の選定と導入の計画](../records/translation-llm-runtime-plan.md)に書いた。推奨は llama.cpp の `llama-server` を別のプロセスで動かし、同梱せずに選んだときに取得する形である。決まったら、この注記の下に決定を足す。本文は書き換えていない。
+
+> **決定の注記**（2026-12-23。[計画](../records/translation-llm-runtime-plan.md)の8節にある2026-11-19の決定を記録する）：実行基盤はllama.cppとする。`llama-server`を別のプロセスで動かし、配布物には入れない。利用者がTranslateGemmaを選び、取得の画面で同意したあとに、llama.cppのGitHubのReleaseから固定した版を取得する。出すのはVulkan版だけで、CPUだけで動かすときも同じ版を使う。これで7節の1つめと3つめの項目に答えた。重みの形と量子化（計画の8節の3と6）は、2026-12-23の時点で決定の記録がない。大きさ、ライセンス、VRAMの値は、計画と[ライセンス台帳](../internals/licensing.md)にある。
 
 ## 1. Context（背景）
 
