@@ -17,6 +17,25 @@ function guideLines(html) {
   return Array.from(blocks, ([block]) => Array.from(block.matchAll(/>([^<>]+)</g), m => m[1]).join(' '))
 }
 
+// Split a rendered page at its headings. The notice is the block quote right
+// under the heading, which names the version the section is for.
+function guideSections(html) {
+  const text = block => Array.from(block.matchAll(/>([^<>]+)</g), m => m[1]).join(' ').replace(/\s+/g, ' ').trim()
+  return html.split(/(?=<h[1-6]\b)/).filter(part => /^<h[1-6]\b/.test(part)).map((section) => {
+    const [heading] = section.match(/^<h[1-6]\b[\s\S]*?<\/h[1-6]>/)
+    const notice = section.slice(heading.length).match(/^\s*(<blockquote\b[\s\S]*?<\/blockquote>)/)?.[1] ?? ''
+    return { heading: text(heading.replace(/<a\b[\s\S]*?<\/a>/, '')), notice: text(notice), lines: guideLines(section) }
+  })
+}
+
+test('guide sections keep the heading apart from the notice under it', () => {
+  const html = '<h2 id="a"><a href="#a">#</a>One (beta)</h2><blockquote><p><strong>Beta</strong>0.10.0</p></blockquote><p>two</p><h3>Three</h3><p>four</p>'
+  assert.deepEqual(guideSections(html), [
+    { heading: 'One (beta)', notice: 'Beta 0.10.0', lines: ['Beta 0.10.0', 'two'] },
+    { heading: 'Three', notice: '', lines: ['four'] },
+  ])
+})
+
 test('guide text keeps inline labels and table cells separate', () => {
   const html = '<p>one<strong>two</strong>three</p><tr><td>four</td><td>five</td></tr><li>six</li>'
   assert.deepEqual(guideLines(html), ['one two three', 'four five', 'six'])
@@ -54,21 +73,30 @@ for (const lang of ['en', 'ja']) {
     }
   })
 
-  test(`${lang} mute instructions distinguish 0.8 from development builds`, async () => {
-    const development = lang === 'en' ? /development builds/i : /開発版/
+  test(`${lang} mute instructions distinguish 0.8.0 from the beta`, async () => {
+    const beta = lang === 'en' ? /\bbeta\b/i : /ベータ/
     const legacy = lang === 'en' ? /top of the main screen/i : /メイン画面の上/
     const current = lang === 'en' ? /bottom bar/i : /下部バー/
     for (const file of ['guide/windows-audio', 'guide/troubleshooting', 'features/quick-chat', 'features/tts']) {
       const html = await readFile(new URL(`${file}.html`, root), 'utf8')
       const lines = guideLines(html)
-      assert.ok(lines.some(line => development.test(line) && current.test(line)), file)
+      if (file === 'features/quick-chat') {
+        assert.ok(lines.some(line => beta.test(line) && current.test(line)), file)
+      } else {
+        const sections = guideSections(html).filter(section => section.lines.some(line => current.test(line)))
+        assert.ok(sections.length, file)
+        for (const { heading, notice } of sections) {
+          assert.match(heading, lang === 'en' ? /\(beta\)$/ : /（ベータ）$/, file)
+          assert.match(notice, lang === 'en' ? /^Beta\b.*0\.10\.0/ : /^ベータ.*0\.10\.0/, `${file}: ${heading}`)
+        }
+      }
       const old = lines.find(line => legacy.test(line) && /mute|ミュート/i.test(line))
       assert.ok(old, file)
       if (file === 'guide/windows-audio') {
         assert.match(old, /0\.8\.0/)
         assert.match(old, lang === 'en' ? /unrecognized cables/i : /仮想ケーブルと判定できない/)
       }
-      if (file === 'guide/troubleshooting') assert.ok(lines.some(line => line.includes('0.8.x')))
+      if (file === 'guide/troubleshooting') assert.ok(lines.some(line => line.startsWith('0.8.0')), file)
     }
   })
 
