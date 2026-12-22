@@ -1005,8 +1005,11 @@ fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::th
     let (answer, answers) = mpsc::channel::<&'static str>();
     let server = thread::spawn(move || {
         let stream = listen.accept().unwrap().0;
-        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut socket = tungstenite::accept(stream).unwrap();
+        // Not before the handshake: read with this wait, it fails when the app's request comes
+        // more than 50 ms after the server takes the connection, as it can on a busy machine.
+        socket.get_ref().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         socket
             .send(Message::text(r#"{"type":"session.created","session":{}}"#))
             .unwrap();
@@ -1041,6 +1044,24 @@ fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::th
     });
 
     (address, answer, server)
+}
+
+/// The server answers a handshake that comes long after the connection, longer than the 50 ms
+/// its loop waits in a read: on a busy machine the app's request can take that long.
+#[test]
+fn the_answering_server_takes_a_handshake_that_comes_late() {
+    use std::{net::TcpStream, thread, time::Duration};
+
+    let (address, answer, server) = answering_server();
+    let host = address.trim_start_matches("ws://").split('/').next().unwrap();
+    let stream = TcpStream::connect(host).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    let (mut socket, _) = tungstenite::client::client(address.as_str(), stream).unwrap();
+    let greeting = socket.read().unwrap();
+    assert!(greeting.to_text().unwrap().contains("session.created"), "{greeting}");
+    drop(answer);
+    server.join().unwrap();
 }
 
 /// Where the microphone comes from in [`the_microphone_is_checked_against_the_answer_s_output_on_every_path`].

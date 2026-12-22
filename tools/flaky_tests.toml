@@ -280,6 +280,19 @@ state = "fixed"
 fixed = 2026-12-22
 pull_request = 2544
 
+# The tests' server read the app's handshake with the 50 ms receive timeout of its loop. In the
+# two failures whose logs name the handshake (2026-12-02 on Windows, 2026-12-06 on Linux), the
+# server's thread ended in that read and the test waited 5 s for a conversation that never got
+# ready. On Linux, with the app's handshake delayed by 120 ms, the test fails the same way.
+# #2548 reads the handshake before it sets that timeout. A third failure (2026-12-09 on Windows)
+# came after the handshake and is not explained: the avatar did not go back to listening after
+# the muted answer. Nothing was run on Windows.
+[[tests]]
+test = "native/core/tests/talk_ai.rs::the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2548
+
 # The fake service gave its socket a receive timeout of 10 ms and read again after each timeout.
 # On Windows such a read can fail with OS error 997; the service's thread ended there, and the
 # test waited 10 s for an event that nothing read any more. On windows-latest, 17 of 7,721 runs of
