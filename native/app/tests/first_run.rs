@@ -14,7 +14,7 @@ use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use astarot_ui::core_link::CoreLink;
 use astarot_ui::first_run::{FirstRun, Found, Outcome, Step};
-use astarot_ui::setup_progress::SetupMonitor;
+use astarot_ui::setup_progress::{FEATURE_READINESS_ENDPOINT, SetupMonitor};
 use cpui::accesskit::Role;
 use cpui::{App, Ui};
 use segal_cpui::SegalTheme;
@@ -90,6 +90,32 @@ fn over_saved_settings_it_never_opens_by_itself() {
     let mut first_run = FirstRun::new();
     poll_for_a_while(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
+/// The core tells of a change once, so a change told while the answer to the first question still
+/// waits for a frame must stay: the answer is the older of the two.
+#[test]
+fn a_change_told_before_the_older_answer_is_taken_stays_in_the_checklist() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let mut monitor = SetupMonitor::new();
+    let frame = |monitor: &mut SetupMonitor| {
+        monitor.poll(link, config, std::time::Instant::now(), false);
+        monitor.readiness().recognition_block().map(|block| block.reason)
+    };
+    // Asked while no speech recognition engine is chosen, and answered before the next frame.
+    frame(&mut monitor);
+    assert!(link.backend().dispatcher().wait_idle(support::TIMEOUT));
+    // An engine is chosen, and the core says what is missing now, before that frame too.
+    let _ = link.request("/set/data/selected_transcription_engine", Some(&json!("SpeechCpp")));
+    eventually("the core tells of the change", || {
+        link.latest_push(FEATURE_READINESS_ENDPOINT).is_some_and(|told| told.result["transcription_send"]["reason"] == "asr_external_model")
+    });
+    assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"));
+    assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"), "and in the frames after it");
     assert!(run.link.shutdown(support::TIMEOUT));
 }
 
