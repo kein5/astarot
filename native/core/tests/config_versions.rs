@@ -174,7 +174,7 @@ fn servers(voice: &Value) -> (String, String) {
 fn a_saved_file_that_never_chose_a_speech_server_keeps_the_external_one() {
     // New settings speak through the bundled server (#566). Before that a missing choice meant the
     // external server, so an update keeps it for a saved file that names none; a new install does
-    // not get it. Python's `_migrateSpeechServers` does the same (tests/voice/test_speech_server_migration.py).
+    // not get it. The rule was ported from the Python backend's `_migrateSpeechServers`.
     let bundled = || ("bundled".to_string(), "bundled".to_string());
     let cases: [(Option<&str>, (&str, &str)); 8] = [
         (None, ("bundled", "bundled")),

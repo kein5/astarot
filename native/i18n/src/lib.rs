@@ -1,9 +1,9 @@
 //! The UI text of the CPUI ASTAROT app, in the language the user chose.
 //!
-//! `locales/en.yml` and `locales/ja.yml` are the source of truth for the text, as they are for the
-//! Tauri UI. `build.rs` turns them into Fluent files, which cpui's translations
-//! ([`cpui::i18n`]) show, and into one constant for each text ([`keys`]), so that a key that does
-//! not exist does not build.
+//! `locales/en.yml` and `locales/ja.yml` are the source of truth for the text. `build.rs` turns
+//! them into Fluent files, which cpui's translations ([`cpui::i18n`]) show, and into one constant
+//! for each text ([`keys`]), so that a key that does not exist does not build. The files keep
+//! the i18next form that the Tauri UI of 0.8.x read.
 //!
 //! ```
 //! use astarot_i18n::{keys, tr};
@@ -58,7 +58,7 @@ const JA: &str = include_str!(concat!(env!("OUT_DIR"), "/ja.ftl"));
 /// The languages of the UI: the values of the `UI_LANGUAGE` setting.
 pub const LANGUAGES: [&str; 2] = ["en", "ja"];
 /// The language shown for a setting that names no language of the UI, and the one a text missing
-/// from another language is taken from (the Tauri UI's `fallbackLng`).
+/// from another language is taken from (the `fallbackLng` of 0.8.x's Tauri UI).
 pub const DEFAULT_LANGUAGE: &str = "en";
 
 static INSTALLED: Once = Once::new();

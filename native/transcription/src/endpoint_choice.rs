@@ -86,8 +86,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A graph with headphones, VRCT's mix and a microphone (`graph` of
-    /// `tests/voice/test_realtime_language.py`). The default sink is `sink`; the configured
+    /// A graph with headphones, VRCT's mix and a microphone, ported from `graph` of the Python
+    /// backend's `tests/voice/test_realtime_language.py` (v0.5.2). The default sink is `sink`; the configured
     /// default, `configured`.
     fn pipewire(sink: &str, configured: Option<&str>, extra: &[(&str, &str)]) -> Vec<Value> {
         let mut graph = vec![json!({ "type": "PipeWire:Interface:Core", "info": { "cookie": 7 } })];

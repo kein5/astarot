@@ -1,7 +1,7 @@
 //! The settings a user saved with the Python backend carry over (Issue #285: 設定の移行).
 //!
-//! For every saved `config.json` in `reference/dump_reference.py`, on Windows and on Linux, the
-//! Rust core must write back the same file the Python backend wrote after its start-up, and
+//! For every saved `config.json` of `native/core/reference/dump_reference.py` (v0.5.2), on Windows
+//! and on Linux, the Rust core must write back the same file the Python backend wrote after its start-up, and
 //! notice the same things (a file moved aside, URLs dropped, the local ASR notice). The expected
 //! results are `tests/data/python_config_reference.json`, written by the Python backend itself.
 //!
