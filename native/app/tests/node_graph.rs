@@ -2003,14 +2003,12 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         let settings = button(&ng::COMMON_SETTINGS.to_string());
+        // The two page buttons stand one above the other in one column, with the list open as
+        // in the rail.
+        assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
+        assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
         if w < 680. || h < 380. {
-            // The rail has one column: the two page buttons stand one above the other in it.
-            assert_eq!((resources.x0, resources.x1), (settings.x0, settings.x1), "{shot}");
-            assert_eq!(settings.y0 - resources.y1, 4., "{shot}");
             assert!(settings.x1 <= 70. && settings.y1 <= h as f64 - 52., "{shot} {settings:?}");
-        } else {
-            assert_eq!((resources.y0, resources.y1), (settings.y0, settings.y1));
-            assert!(resources.x1 + 4. <= settings.x0 && settings.x1 <= button(&flow_text::STOP_ALL.to_string()).x1);
         }
         assert!(settings.width() >= 32. && settings.height() >= 32.);
         assert!(resources.width() >= 32. && resources.height() >= 32.);
@@ -3708,7 +3706,7 @@ fn setup_shortcut_names_the_thing_alone_where_the_sidebar_has_no_room() {
 }
 
 #[test]
-fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
+fn three_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     use astarot_ui::setup_progress::ReadinessSource;
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::isolated(false, |_| {});
@@ -3730,7 +3728,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
         "transcription_send":{"ready":false,"reason":"asr_models"}
     })), None);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    save_offscreen_png(&target, "setup-four-rows.png");
+    save_offscreen_png(&target, "setup-rows-at-double-scale.png");
     let tree = ctx.accessibility();
     let button = |key: astarot_i18n::Key| tree.nodes.iter().find_map(|(_, n)|
         (n.role() == Role::Button && n.label()? == key.to_string()).then(|| n.bounds()).flatten()
@@ -3741,7 +3739,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
     let rows: Vec<_> = tree.nodes.iter().filter_map(|(_, n)|
         (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
     ).collect();
-    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 4, "{rows:?} {setup:?}");
+    assert_eq!(rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= setup.y0).count(), 3, "{rows:?} {setup:?}");
     run.shutdown();
 }
 
@@ -3749,7 +3747,7 @@ fn four_workflows_fit_above_the_setup_shortcut_at_double_scale() {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 9), (720., 200, 5), (480., 100, 5), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 9), (720., 200, 4), (480., 100, 4), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -3801,19 +3799,15 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             let side = if scale == 200 { 48. } else { 32. };
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
-            // Both page buttons are in the fold button's column in the rail, one above the
-            // other. With the list open the second one is beside the first.
+            // Both page buttons are in the fold button's column, one above the other, with the
+            // list open as in the rail.
             let [resources, settings, stop] = pages;
             let middle = |r: cpui::accesskit::Rect| (r.x0 + r.x1) / 2.;
-            assert_eq!(middle(resources), middle(fold), "{state}");
-            if rail {
-                assert_eq!((middle(settings), settings.y0 - resources.y1), (middle(fold), 4.), "{state}");
-            } else {
-                assert_eq!((settings.x0 - resources.x1, settings.y0), (4., resources.y0), "{state}");
-            }
-            // The fold button, the stop button and the foot of the page buttons stay where they are.
-            let fixed = (fold, settings.y1, stop);
-            assert_eq!(baseline.get_or_insert(fixed), &fixed);
+            assert_eq!((middle(resources), middle(settings)), (middle(fold), middle(fold)), "{state}");
+            assert_eq!(settings.y0 - resources.y1, 4., "{state}");
+            // The fold button, the two page buttons and the stop button stay where they are.
+            let fixed = (fold, resources, settings, stop);
+            assert_eq!(baseline.get_or_insert(fixed), &fixed, "{state}");
         }
         run.shutdown();
     }

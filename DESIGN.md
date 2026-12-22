@@ -217,7 +217,7 @@ Keep the graph commands in groups on one line when they fit. Use a tinted surfac
 
 Keep GPU measurements and limits on Resources. When the live caption preview cannot start, show the reason on the graph as well. Distinguish an unavailable measurement from a measured shortfall.
 
-Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left. The collapsed rail keeps every control in one column under the toggle, one above the other. When the sidebar is open, the workflow heading leads with the list icon in that column, and the setup card and the page buttons start there.
+Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left, one above the other in the toggle's column, arranged the same way whether the sidebar is open or collapsed. The collapsed rail keeps every control in that column, one above the other. When the sidebar is open, the workflow heading leads with the list icon in that column, and the setup card starts there.
 
 Show the workflow name and switch in a 44 px row at 100%. Keep the same height when a second line explains a draft, recovery source or problem. Show the grip and position only during a move. A row that a move passes slides one row to its new place in the fast motion (120 ms) and fades in. The moved row is in its new place at once, with its focus ring. With reduced motion no row slides. Keep node counts in the tooltip and accessible name.
 
@@ -497,7 +497,7 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 
 GPUの測定値と上限はリソースページにまとめます。逐次字幕のプレビューが始まらないときは、グラフにも理由を示します。測れなかった場合と、測って空きが足りなかった場合を区別します。
 
-サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。畳んだレールでは、すべての操作部品を開閉ボタンの下の1列に縦に並べます。開いたときは、ワークフローの見出しの先頭に同じ列で一覧のアイコンを置き、準備カードとページ切り替えもその列から始めます。
+サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に、開閉ボタンと同じ列で縦に並べます。開いたときも畳んだときも同じ並びにします。畳んだレールでは、すべての操作部品をこの1列に縦に並べます。開いたときは、ワークフローの見出しの先頭に同じ列で一覧のアイコンを置き、準備カードもその列から始めます。
 
 100%では高さ44pxの行にワークフロー名とスイッチを置きます。下書きや復元元、問題の理由を2段目に示すときも高さは変えません。グリップと位置は並び替え中だけ示します。並び替えで通り過ぎた行は、速い動き（120 ms）で1行ぶん滑りながら現れて、新しい位置に収まります。動かした行は、フォーカスの枠ごとすぐに新しい位置に出します。動きを減らす設定では行を滑らせません。ノード数はツールチップと読み上げ名に残します。
 

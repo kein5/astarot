@@ -202,12 +202,8 @@ impl NodeGraphViewState {
         let rail = compact.then(|| rail_column(&ui.theme(), inset));
         let created = !cx.projects.saved.is_empty() || !self.unsaved_order.is_empty();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
-        // In the rail the second page button is under the first, and so is the setup card's.
-        let stacked = match (compact, self.sidebar.setup.is_some()) {
-            (false, _) => 0.,
-            (true, false) => RAIL_STEP,
-            (true, true) => 2. * RAIL_STEP,
-        };
+        // The second page button is under the first. In the rail so is the setup card's.
+        let stacked = if compact && self.sidebar.setup.is_some() { 2. * RAIL_STEP } else { RAIL_STEP };
         // Leave space for a complete row, including its controls.
         let reserved = 192.
             + setup
@@ -636,9 +632,15 @@ impl NodeGraphViewState {
         controls.control_height_sm = 32.;
         controls.font_size_sm = controls.font_size_sm.min(20.);
         ui.with_theme(controls, |ui| {
-            // With the list open the first button is where it is in the rail, under the fold
-            // button, and the second one beside it.
-            rail_group(ui, rail).when(rail.is_none(), |row| row.ml((fold - 32.) / 2.)).children(|ui| {
+            // One above the other in the fold button's column, with the list open as in the
+            // rail: folding the sidebar moves neither. The button that stops a file recording,
+            // when it is under them, has another height in the rail and moves both by the
+            // difference.
+            let column = match rail {
+                Some(rail) => ui.column().w(rail.slot).ml(rail.left),
+                None => ui.column().w(fold),
+            };
+            column.gap(4.).items_center().children(|ui| {
                 let resources = ui.button("")
                     .small()
                     .ghost()
