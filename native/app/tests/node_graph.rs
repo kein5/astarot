@@ -4574,7 +4574,7 @@ fn workflow_rows_keep_their_place_and_accessible_state_during_changes() {
 }
 
 #[test]
-fn the_bar_names_a_clean_workflow_and_offers_its_start() {
+fn the_bar_names_a_clean_workflow_and_what_became_of_it() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let mut host = sidebar_host(&run);
@@ -4594,7 +4594,6 @@ fn the_bar_names_a_clean_workflow_and_offers_its_start() {
         for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
         let tree = ctx.accessibility();
         assert_eq!(host.view.current_plan_id(), 1);
-        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::OPEN_START.to_string())));
         let bar = f64::from(host.height) - 52.;
         for words in [name.as_str(), ng::bar::APPLIED.to_string().as_str()] {
             assert_eq!(tree.nodes.iter().filter(|(_, n)| [n.label(), n.value()].contains(&Some(words))
@@ -4859,7 +4858,7 @@ fn setup_card_round_trips_without_a_realtime_controller() {
 }
 
 #[test]
-fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
+fn keyboard_guidance_opens_the_template_and_applying_captures_nothing() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
@@ -4888,15 +4887,6 @@ fn keyboard_guidance_opens_the_template_and_start_without_capturing() {
     let applied = ng::bar::APPLIED.to_string();
     assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
     assert!(!tree.nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.label() == Some(&ng::sidebar::NAME.to_string())));
-    for _ in 0..70 {
-        if focused_label(&ctx) == ng::OPEN_START.to_string() { break; }
-        ctx.input.push_key(Key::Tab);
-        let _ = ctx.frame(&mut target, &mut app);
-    }
-    assert_eq!(focused_label(&ctx), ng::OPEN_START.to_string());
-    ctx.input.push_key(Key::Enter);
-    step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert_eq!(app.settings_frame().revealed_setting().map(|e| e.id), Some("voice_route.start_stop"));
     assert!(!core.active_features().contains(&true));
     run.shutdown();
 }

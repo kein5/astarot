@@ -5092,7 +5092,6 @@ node_graph:
     state_stopped: "Stopped"
     capturing: "Recording"
     mic_idle: "Mic off"
-    open_start: "Speech recognition → Start"
     outside_capture: "Recording outside this node"
     template_hint: "Choose a template first. Chat reading and translation are optional for original captions."
     state_running: "Running"
