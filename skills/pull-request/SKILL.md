@@ -177,7 +177,7 @@ Follow these rules for the order.
 
 ## 8. Hotfixes
 
-When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
+When you fix a bug in a published version while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`. A fix for an active beta needs no backport: it reaches `release/X.Y` when main is merged into it before the next beta or the stable release. The exceptions are in "Bring main into the release branch" in the same document.
 
 1. First merge the fix through a pull request to main, as usual.
 2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist yet for a series that predates `release/*` branches, create `release/X.Y` from its published tag, push it, and merge a pull request into `release/X.Y` that cherry-picks the `release/*` workflow and release-tooling commits from `main` before cutting the hotfix branch (for `0.8`, `docs/internals/release-candidates.md` starts from `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).

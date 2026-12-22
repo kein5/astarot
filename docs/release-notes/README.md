@@ -69,7 +69,7 @@ At the end are a link to this version's section of `CHANGELOG.md` and the line f
 
 ## Things to watch when writing
 
-- The notes cover the pull requests merged from the previous stable release's tag up to the commit being released. Check that nothing is missing against the output of `python tools/changelog.py print` and the list of pull requests in `git log --first-parent`.
+- The notes cover the pull requests merged from the previous stable release's tag up to the commit being released. Check that nothing is missing against the output of `python tools/changelog.py print` and the list of pull requests in `git log --merges`. Do not add `--first-parent`: `main` comes into `release/X.Y` as one merge, and the pull requests inside it would not be listed.
 - Do not write people's names, who was in charge, or the PC environment used for development.
 - Do not refer to the reader's PC from the developer's side, as in "this PC".
 - Give measured values together with their conditions.
@@ -150,7 +150,7 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 
 ## 書くときの注意
 
-- 対象は、前の正式版のタグから、リリースするコミットまでにマージした PR です。漏れがないかは、`python tools/changelog.py print` の結果と、`git log --first-parent` の PR の一覧で確かめます。
+- 対象は、前の正式版のタグから、リリースするコミットまでにマージした PR です。漏れがないかは、`python tools/changelog.py print` の結果と、`git log --merges` の PR の一覧で確かめます。`--first-parent` は付けません。`main` は1つのマージで `release/X.Y` に入るので、付けると、その中の PR が一覧に出ません。
 - 人の名前、担当、開発に使った PC の環境は書きません。
 - 読み手の PC を「この PC」のように開発者の側から指す言い方はしません。
 - 計測した値は、条件とあわせて書きます。
