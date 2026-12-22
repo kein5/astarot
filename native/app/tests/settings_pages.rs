@@ -1,8 +1,8 @@
 //! The pages of the settings against a running core: a row's change reaches the core and is
 //! saved, a refusal is said in words, and a page asks nothing that its settings rule out.
 //!
-//! The core runs in-process with stand-ins (`support`): no audio device, a fake VR, and settings
-//! that send nothing to a VRChat that may run on this PC.
+//! The core runs in-process with stand-ins (`support`): no audio device, no screen to read, a
+//! fake VR, and settings that send nothing to a VRChat that may run on this PC.
 
 mod support;
 
