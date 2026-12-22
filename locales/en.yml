@@ -2359,8 +2359,8 @@ quick_chat:
     message: "Message"
     send: "Send"
     sending: "Sending…"
-    hint: "Shift+Enter: new line · Esc: close"
-    hint_enter_newline: "Enter: new line · Esc: close"
+    hint: "Enter sends, and Shift+Enter starts a new line. Esc closes the window."
+    hint_enter_newline: "Enter starts a new line. Esc closes the window."
     open: "Open input window"
     shortcut_hint: "Choose a shortcut for the input window. Esc closes it and keeps your draft."
     clear_shortcut: "Clear shortcut: {{action}}"
@@ -4808,7 +4808,14 @@ cpui:
         reason_rvc: "Voice changer model, runtime, or route is missing."
     # The Quick Chat window (native/ui/src/quick_chat.rs).
     quick_chat:
-        not_ready: "You can send once ASTAROT has finished starting. What you type is kept."
+        not_ready: "You can send once ASTAROT has started"
+        new_line: "New line"
+        close: "Close"
+        sent: "Sent"
+        # The part of the text past 144 characters, tinted in the field. Screen readers get studio.chatbox_too_long.
+        too_long: "VRChat does not show the tinted part"
+        # The length, shown only near the limit.
+        count: "{{length}} / {{max}}"
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"

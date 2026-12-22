@@ -301,6 +301,12 @@ The panel lists each input and output format of the files it saves. While saving
 
 At its foot, Open settings brings the main window forward on Settings, Close panel leaves ASTAROT in the tray, and Quit ASTAROT ends the app (#1538). The tray menu starts with the same Stop speech and Mute (#1521).
 
+Quick Chat is one surface to type on. The text has no frame, and the window grows with it. The line under the text shows how much of VRChat's 144 characters is used, and the part past them is tinted.
+
+The window has no title bar. Dragging it anywhere outside the text and the buttons moves it, and the pointer turns into a hand there. A close icon stands at its top right.
+
+Send is an icon that turns into a spinner while the message is on its way and a check mark once it is sent. Its tooltip says what Enter does. When VRChat or another output does not get the message, Quick Chat names it and says why.
+
 After five seconds without an answer, Quick Chat offers to resume editing and warns about duplicate messages.
 
 ### Talk AI
@@ -765,6 +771,12 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 ファイルへの出力は入力と形式ごとに並べます。保存しているあいだはパネルにそのことを示し、「保存を停止」を「すべて停止」の隣に置きます。ワークフローを共有する操作では書き出す前にJSONを見せます。
 
 いちばん下の「設定を開く」はメインウィンドウの設定を前に出します。「パネルを閉じる」ではASTAROTがトレイに残り、「ASTAROTを終了」でアプリを終えます（#1538）。トレイのメニューも先頭に「読み上げを停止」とミュートを置きます（#1521）。
+
+Quick Chatは、窓全体が1つの入力面です。文を枠で囲わず、文が増えると窓が伸びます。文の下の線は、VRChatに表示される144文字のうちどこまで使ったかを示し、超えた部分には色を付けます。
+
+窓にタイトルバーはありません。文とボタンのほかの場所をドラッグすると窓が動き、そこではポインターが手の形になります。右上に閉じるアイコンを置きます。
+
+送信ボタンはアイコンだけです。送っている間はスピナーに、送り終えるとチェックに変わります。ツールチップはEnterの働きを示します。VRChatなどの出力先にメッセージが届かなかったときは、出力先と理由を表示します。
 
 Quick Chatは5秒たっても応答がなければ、編集に戻れることを示し、同じメッセージが重なる場合があると知らせます。
 

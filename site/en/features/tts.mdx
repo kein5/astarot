@@ -4,6 +4,10 @@ route: tts
 
 # Text to speech (TTS)
 
+> **0.9.0** There is no main screen. The "Text to speech (TTS)" switch is on the control panel, which you open from the ASTAROT menu in the system tray.
+>
+> **Beta** Sections marked "beta" describe the 0.10.0 beta. They do not apply to 0.9.0.
+
 The steps and screenshots show 0.8.0 unless marked otherwise.
 
 Speaks your text or its translation into VRChat's microphone, through a virtual microphone. The settings are under Settings → "Text to speech (TTS)".
@@ -21,6 +25,8 @@ A new installation starts with "Translation" under "Used for", which hides the s
 
 ### First steps
 
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, download the model under "On your PC (speech.cpp)" and use the control panel for step 5.
+
 1. Under Settings → "Text to speech (TTS)" → "Models and servers", download a model with "Download a default model", or enter the path to your <Term tip="A file format that holds an AI model in one file. speech.cpp reads it.">GGUF</Term> file (`.gguf`).
 2. Settings save by themselves: a typed path when you press Enter or leave the field. The bundled server starts automatically when you turn on "Text to speech (TTS)" or press "Play sample".
 
@@ -35,6 +41,8 @@ Japanese and the other languages start on the bundled server. With a bundled ser
 [First-run setup](../guide/first-setup) can also choose and download the speech model.
 
 ### Read Japanese with VOICEVOX in the app
+
+> **0.8.0** These steps use the main screen. 0.9.0 offers this engine only if you had already chosen it in an earlier version. In 0.10.0-beta.2, anyone can choose it. In both, use the control panel for step 5.
 
 VOICEVOX can also read Japanese inside ASTAROT, with nothing to install or start. ASTAROT runs VOICEVOX CORE in a program of its own. Its runtime and its voices are not part of ASTAROT: they come from VOICEVOX's official releases on GitHub once you agree to their terms. The Windows and Linux packages of ASTAROT's GitHub releases include it; a package without it does not offer it.
 
@@ -52,6 +60,8 @@ VOICEVOX can also read Japanese inside ASTAROT, with nothing to install or start
 - Turning off "Text to speech (TTS)" ends VOICEVOX. If it stops while reading, the rest of that message is not read, and the next message starts it again. ASTAROT does not switch to another voice or engine by itself.
 
 ### Read Japanese with VOICEVOX or another engine
+
+> **0.8.0** These steps use the main screen. In 0.9.0 and later, use the control panel for step 4. Those versions have no fields for speed, pitch and the like.
 
 Japanese can also be read in the voices of a speech engine you install and run yourself: VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX. The app does not install or start the engine.
 
@@ -89,33 +99,45 @@ Why a virtual microphone is needed is in [How voice and text flow](../guide/how-
 
 ### Start speaking sooner (Japanese, GPU)
 
+> **0.8.0** This setting is not in 0.9.0 or later.
+
 "Low-latency standby (Irodori-TTS on GPU)" shortens the time before speech starts. It is off by default.
 
 While nothing is being spoken, it keeps running short calculations on the GPU so that speech can start right away. That uses more power and can compete with the game for the GPU.
 
 ### Use tags in Japanese speech (Irodori-TTS v5)
 
-In 0.9.0-beta.1, open Settings → "Text to speech (TTS)" → "On your PC (speech.cpp)" and download Irodori-TTS v5 Small or Small MF. Neither model is available in 0.8.0. The beta has no "Voice description" or "Tag before each text" field.
+> **0.9.0** Open Settings → "Text to speech (TTS)" → "On your PC (speech.cpp)" and download Irodori-TTS v5 Small or Small MF. Neither model is available in 0.8.0. 0.9.0 has no "Voice description" or "Tag before each text" field.
+
+Type tags directly in your message where you want them to apply. Use a free tag in square brackets, such as `[soft breathy giggle]` or `[pause]`, and a tag around the words it applies to, `<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>` or `<forceful>`, closed as `</whisper>`. `明日は晴れです。<whisper>ここだけの話ですが、</whisper>午後は暑くなります。` whispers the middle part. The tags are part of the message: the chatbox shows them, and the translation gets them too, which may not keep them. Models other than Irodori-TTS v5 read them aloud. The readings of the "Term dictionary" are not applied to the words of a tag.
+
+### Use PDD4, PDD2 and voice descriptions (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has neither these models nor these fields.
 
 Select Irodori-TTS v5 Small PDD4 or PDD2 under "Japanese model". Use "Codec Decoder" to choose the original decoder or a distilled one (w384-48k or w768-48k). All three come with the model.
 
 For PDD4, PDD2 and v5 Small, clear "Japanese voice name" to show "Voice Caption". Describe the voice, for example "calm and low". Choosing a named voice keeps your description for later.
 
-Type tags directly in your message where you want them to apply. Use a free tag in square brackets, such as `[soft breathy giggle]` or `[pause]`, and a tag around the words it applies to, `<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>` or `<forceful>`, closed as `</whisper>`. `明日は晴れです。<whisper>ここだけの話ですが、</whisper>午後は暑くなります。` whispers the middle part. The tags are part of the message: the chatbox shows them, and the translation gets them too, which may not keep them. Models other than Irodori-TTS v5 read them aloud. The readings of the "Term dictionary" are not applied to the words of a tag.
-
 ### Stop
 
-**0.8.0** There are three ways to stop, each with a different scope. "Stop speech" and "Mute ASTAROT's audio output" are always at the top of the main screen. When the window is too narrow for its name, the mute button shows only "Mute". Talk AI can still play through headphones, speakers or a cable ASTAROT does not recognize on Windows. [Check the output device](../guide/windows-audio).
-
-**Development builds** When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio.
+> **0.9.0** "Stop speech" and "Mute" are at the top of the control panel and the settings window.
+>
+> **0.8.0** There are three ways to stop, each with a different scope. "Stop speech" and "Mute ASTAROT's audio output" are always at the top of the main screen. When the window is too narrow for its name, the mute button shows only "Mute". Talk AI can still play through headphones, speakers or a cable ASTAROT does not recognize on Windows. [Check the output device](../guide/windows-audio).
 
 | Action | What stops |
 |---|---|
 | Turn off "Text to speech (TTS)" on the main screen | New speech, the speech playing now and the speech waiting its turn. Text sending, the voice changer and translation continue |
-| "Stop speech" | The speech playing now, the speech waiting its turn, a voice sample and the virtual microphone's test tone. In development builds, the button disappears when there is nothing to stop |
-| "Mute ASTAROT's audio output" | In Windows development builds, this stops speech, the changed voice and Talk AI answers on every output. Even the default speakers require confirmation each time. Screen sharing is unavailable in that conversation. On Linux this stops speech and answers on outputs that require sharing consent. It also stops the changed voice on the managed virtual microphone. Mute stays on until you turn it off. In development builds, the speaker button shows a muted speaker while mute is on. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
+| "Stop speech" | The speech playing now, the speech waiting its turn, a voice sample and the virtual microphone's test tone. In the 0.10.0 beta, the button disappears when there is nothing to stop |
+| "Mute ASTAROT's audio output" | In the 0.10.0 beta on Windows, this stops speech, the changed voice and Talk AI answers on every output. Even the default speakers require confirmation each time. Screen sharing is unavailable in that conversation. On Linux this stops speech and answers on outputs that require sharing consent. It also stops the changed voice on the managed virtual microphone. Mute stays on until you turn it off. In the 0.10.0 beta, the speaker button shows a muted speaker while mute is on. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
 
 All can be assigned to [hotkeys](./quick-chat#hotkeys). After a restart, speech and the bundled servers start off.
+
+### Stop from the workflow editor (beta)
+
+> **Beta** This is how 0.10.0-beta.2 works. 0.9.0 has no workflow editor.
+
+When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio.
 
 ## Check that it works
 
@@ -129,6 +151,8 @@ Under "More settings" → "Monitor", turn on "Hear it on my speakers" and choose
 - Use headphones, so your microphone does not pick up the sound from your speakers.
 
 ### Play a sample of the voice
+
+> **0.8.0** "Play sample" is not in 0.9.0 or later.
 
 You can hear the voice of the model in use on your own, without turning speech on. After changing the voice or the seed, play it again to compare.
 
