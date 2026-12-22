@@ -246,6 +246,18 @@ state = "fixed"
 fixed = 2026-12-22
 pull_request = 2526
 
+# The test's server gave the client 5 seconds to end the connection and counted them from its
+# write of the response's head, before the test started its child process. In the one failure the
+# test heard of the server's timeout within a millisecond of dropping the response: the 5 seconds
+# had gone by before the stop. The log does not show what held the test up. On Linux, with the
+# child's start delayed by 6 s, the test fails the same way. #2545 counts the 5 seconds from
+# the stop. Nothing was run on Windows.
+[[tests]]
+test = "native/net-transport/tests/transport.rs::a_child_process_started_during_a_download_does_not_keep_its_connection"
+state = "fixed"
+fixed = 2026-12-22
+pull_request = 2545
+
 # The test took its closed port by binding port 0 and letting the port go, and failed on Windows
 # with an answer where it expected a refusal. The logs do not show which socket answered. On
 # Linux, with the OS's range of ports narrowed, the port is taken again by another test's listener
