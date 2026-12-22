@@ -775,6 +775,7 @@ fn check_voice_again(run: &Run, elapsed: Duration) -> ModelDownloads {
 
 #[test]
 fn a_standalone_voice_check_after_timeout_refreshes_the_job_without_applying() {
+    let _language = astarot_i18n::testing::use_language("en");
     use std::sync::atomic::{AtomicBool, Ordering};
     let (pause_check, held, release) = pause_point();
     let (pause_state, refreshing, resume) = pause_point();
@@ -817,6 +818,7 @@ fn a_standalone_voice_check_after_timeout_refreshes_the_job_without_applying() {
 
 #[test]
 fn a_check_received_after_the_deadline_but_before_the_next_frame_needs_reselection() {
+    let _language = astarot_i18n::testing::use_language("en");
     let run = speech_run();
     let config = run.link.backend().core().config();
     let mut downloads = check_voice_again(&run, Duration::from_secs(11));
@@ -1027,6 +1029,7 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
 
 #[test]
 fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
+    let _language = astarot_i18n::testing::use_language("en");
     use astarot_ui::model_downloads::ModelStatus;
     use astarot_ui::transcription_page::TranscriptionPage;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1250,6 +1253,7 @@ fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
 
 #[test]
 fn a_refused_second_download_keeps_the_first_asr_and_its_vad_consent() {
+    let _language = astarot_i18n::testing::use_language("en");
     check_late_first_download(true);
 }
 
@@ -1283,6 +1287,7 @@ fn check_late_first_download(reject_second: bool) {
 
 #[test]
 fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
+    let _language = astarot_i18n::testing::use_language("en");
     let run = speech_run();
     let config = run.link.backend().core().config();
     let mut downloads = read_catalog(&run);
@@ -1362,6 +1367,7 @@ fn a_reviewed_voice_is_used_until_a_file_check_finds_damage() {
 
 #[test]
 fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
+    let _language = astarot_i18n::testing::use_language("en");
     let (run, held, release) = hold_reply("/run/start_model_download", 2);
     let config = run.link.backend().core().config();
     let mut downloads = committed_asr_before_reply(&run);
@@ -1444,6 +1450,7 @@ fn a_late_download_without_an_apply_clears_its_own_notice() {
 
 #[test]
 fn a_reviewed_diarization_model_applies_only_if_its_setting_is_unchanged() {
+    let _language = astarot_i18n::testing::use_language("en");
     for changed in [false, true] {
         let run = speech_run();
         let config = run.link.backend().core().config();

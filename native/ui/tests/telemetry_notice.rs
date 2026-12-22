@@ -122,6 +122,7 @@ fn the_notice_says_why_what_and_what_not_and_offers_both_answers_in_both_languag
 
 #[test]
 fn no_notice_is_shown_once_it_is_answered() {
+    let _language = astarot_i18n::testing::use_language("en");
     let stage = Stage::new(NoticeState { pending: false, enabled: true });
     assert!(stage.find(Role::Button, &text::SEND.to_string()).is_none());
     assert!(stage.app.telemetry.is_settled());
@@ -142,6 +143,7 @@ fn decide_later_puts_the_notice_away_for_this_run_without_answering() {
 
 #[test]
 fn escape_puts_the_notice_away_as_decide_later_does() {
+    let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::new(PENDING);
     stage.key(Key::Escape);
     stage.frames(5);

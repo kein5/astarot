@@ -1225,6 +1225,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     );
 
     // Attempting to start without an engine must transition cleanly to Error with clear error code.
+    let english = astarot_i18n::testing::use_language("en");
     realtime.start_mic_pipeline();
     wait_until(Duration::from_secs(5), "error state", || {
         realtime.snapshot().phase == RealtimePhase::Error
@@ -1243,6 +1244,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "expected localized error message, got: {:?}",
         err_snap.last_error
     );
+    drop(english);
     assert_eq!(err_snap.last_error_page, Some(astarot_ui::PageId::Transcription));
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,

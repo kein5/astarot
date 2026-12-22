@@ -2573,6 +2573,7 @@ mod tests {
 
     #[test]
     fn a_late_apply_releases_controls_then_reports_its_own_commit_despite_a_newer_job() {
+        let _language = astarot_i18n::testing::use_language("en");
         let mut downloads = ModelDownloads::default();
         let now = Instant::now();
         downloads.set_for_test(&json!({}), &json!({
