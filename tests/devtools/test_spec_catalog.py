@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -108,6 +109,24 @@ class SpecCatalogTests(unittest.TestCase):
         with mock.patch.object(module, "setting_fields", return_value=fields):
             with self.assertRaisesRegex(ValueError, "typed.rs.*VERSION"):
                 module.render_config()
+
+    def test_a_wrong_entry_among_the_unsent_requests_stops_generation(self):
+        module = load_catalog()
+        requests = {entry["endpoint"] for entry in module.core_catalog()["endpoints"]}
+        cases = {
+            "is no request of the core": ("legacy", ["/run/no_such_request"]),
+            "is listed twice": ("legacy", ["/run/export_vocabulary", "/run/export_vocabulary"]),
+            "/set/data/ui_scaling is named by a CPUI screen": ("planned", ["/set/data/ui_scaling"]),
+            "/run/stop_voice is named by a CPUI screen": ("planned", ["/run/stop_voice"]),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "unsent_endpoints.toml"
+            with mock.patch.object(module, "UNSENT", path):
+                for message, (name, endpoints) in cases.items():
+                    path.write_text(f'[[group]]\nclass = "{name}"\nendpoints = {json.dumps(endpoints)}\n'
+                                    'reason = "a"\nreason_ja = "b"\n', encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, message):
+                        module.unsent_requests(requests)
 
     def test_the_checks_of_common_forms_are_put_in_words(self):
         module = load_catalog()

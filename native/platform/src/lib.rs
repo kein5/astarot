@@ -1,9 +1,13 @@
 //! OS integration boundaries for the CPUI ASTAROT desktop application.
 //!
 //! Each OS-specific capability (system tray, global hotkeys, native dialogs, automatic updates,
-//! accessibility preferences, and the window work of a custom title bar) is defined behind a trait so UI code stays testable and
-//! platform-agnostic. Phase 1 provides the trait boundaries, safe no-op implementations, and a
-//! minimal OS reduced-motion probe.
+//! accessibility preferences, screen sharing, and the window work of a custom title bar) is
+//! defined behind a trait so UI code stays testable and platform-agnostic. The crate holds
+//! the traits, no-op implementations ([`noop`]) for tests and for an OS without the capability, and
+//! the parts that need no window of the app: the Linux tray ([`tray_sni`]), the hotkeys of X11 and
+//! of the desktop portal, the portal's screen sharing, the dialogs' queue, the system's link opener
+//! and the OS accessibility preferences. `native/app` implements the rest, such as the updater and
+//! the Windows tray.
 
 pub mod accessibility;
 pub mod app_commands;

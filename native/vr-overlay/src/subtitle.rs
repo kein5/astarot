@@ -1119,7 +1119,7 @@ mod tests {
         assert_eq!(subtitles.publish_caption(bad, CaptionState::Final, 1, Direction::Send, text("x"), &mut show), Err(InvalidCaption));
     }
 
-    // The caption cases of `tests/voice/test_realtime_overlay.py` and
+    // The caption cases of the Python backend's `tests/voice/test_realtime_overlay.py` (v0.5.2) and
     // [`src-python/test/test_realtime_overlay_publication.py`].
     //
     // [`src-python/test/test_realtime_overlay_publication.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_realtime_overlay_publication.py

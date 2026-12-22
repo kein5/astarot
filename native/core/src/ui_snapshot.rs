@@ -205,8 +205,7 @@ const DEFAULT_FONT: &str = "Yu Gothic UI";
 const UI_SCALING_RANGE: std::ops::RangeInclusive<i64> = 40..=200;
 const MAX_LANGUAGE: usize = 16;
 const MAX_FONT: usize = 256;
-/// What the control panel shows of a phrase (`SAVED_PHRASE_LABEL_MAX_CHARS` in
-/// `src-ui/logics/savedPhrases/savedPhrases.ts`).
+/// What the control panel shows of a phrase.
 pub const SAVED_PHRASE_LABEL_MAX_CHARS: usize = 80;
 const NO_ENTER: &str = "show_and_disable_enter_key";
 const SAVED_PHRASES_FEATURE: &str = "saved_phrases";

@@ -83,8 +83,8 @@ pub fn group<R>(ui: &mut Ui<'_>, style: Style, label: &str, body: impl FnOnce(&m
 }
 
 /// The theme CPUI's tab bar is drawn with: no fill under the tabs, the selected one raised as the
-/// chosen item of the kit's toggle group is (`packages/segal/src/Toggle.css.ts`), and tabs as
-/// high as a compact control.
+/// chosen item of the browser kit's toggle group was (`packages/segal/src/Toggle.css.ts` in
+/// v0.8.0), and tabs as high as a compact control.
 fn tabs_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     Theme {
@@ -402,7 +402,8 @@ pub fn combobox<V: PartialEq + Clone, T: Display>(
 }
 
 /// The theme a dialog's panel is drawn with: the dialogs' ground and edge, the dialog radius, no
-/// shadow, and a title of the title size (`packages/segal/src/Dialog.css.ts`).
+/// shadow, and a title of the title size, as in the browser kit (`packages/segal/src/Dialog.css.ts`
+/// in v0.8.0).
 fn dialog_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
     // CPUI sets a panel's title half way between body text and a heading.
@@ -598,8 +599,8 @@ pub struct DangerButton<'a> {
 /// outline button, whose words take the failed color. Under the pointer its fill sinks to the
 /// canvas, as the destructive confirmation's does. Pressed, CPUI lightens that fill a little
 /// toward the words, and the red words still reach 4.5:1 on it; from the raised surface, the
-/// Tauri kit's fill under the pointer (`packages/segal/src/Button.css.ts`, `danger`), they would
-/// not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
+/// browser kit's fill under the pointer (`danger` in `packages/segal/src/Button.css.ts` of v0.8.0),
+/// they would not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
 /// width, its tooltip) declares `ui.button(..).outline()` in it.
 pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
