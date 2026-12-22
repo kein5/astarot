@@ -20,6 +20,9 @@ pub(super) fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, item: &Project, revea
     let (_, heading) = ui.column().w_fill().children_with_response(|ui| {
         ui.text(tr!(words::SHARE_SUMMARY, preset = preset)).w_fill().text_color(theme.palette.state_active);
         ui.text(words::SHARE_SCOPE).w_fill();
+        if item.has_node_presets() {
+            ui.text(words::SHARE_NODE_PRESETS).w_fill();
+        }
     });
     if reveal {
         ui.scroll_into_view(&heading);

@@ -2,13 +2,15 @@
 
 [日本語版](#ipcプロトコルuiと中核日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens exchange messages with the core through `native/ui/src/core_link.rs`. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
 
 The LSP specification describes the "Base Protocol" apart from each message. Following it, this document covers only the rules common to all endpoints.
 
 ## Message paths
+
+> **0.8.x only.** The current UI hands requests to the core through `native/ui/src/core_link.rs`.
 
 ```mermaid
 flowchart LR
@@ -232,6 +234,8 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 
 ### Matching language changes
 
+> **0.8.x only.** The current UI matches each change in `native/ui/src/language_settings.rs` (CT-42 in [Contracts](contracts.md)).
+
 Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds (the wait of a request in flight, `inFlightRequests.ts`), it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
 ## Shutdown
@@ -352,13 +356,15 @@ Turning on Talk AI reveals the separate proxy switch under Experimental. Both sw
 
 # IPCプロトコル（UIと中核）（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して中核とやり取りします。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
 
 LSPの仕様書が「Base Protocol」と各メッセージの説明を分けているのにならい、この文書は全エンドポイントに共通する規則だけを書く。
 
 ## 経路
+
+> **0.8.xの記述。** 今のUIは`native/ui/src/core_link.rs`から中核へ要求を渡す。
 
 ```mermaid
 flowchart LR
@@ -581,6 +587,8 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - `/set/enable/transcription_send`には、受信時までにVRCマイクミュート同期を失った回数`_mute_sync_losses`も付ける。マイク入力を従来の文字起こしで動かすときは、同期を失う前に受け取った要求は、録音を開始せずに200 `false`を返す。同期を失ったときに開始の途中だった要求は、開いたものを止めて200 `false`を返す。そのため、マイクが一瞬開くことがある。開始が最後に確かめたあとで同期を失ったときは、200 `true`を返すことがある。そのあと中核が録音を止め、`/set/disable/transcription_send`で`false`を送る。この2つの順序は決まっていないので、スイッチがオンに見えることがある（[リアルタイム経路](realtime-path.md#順序の前提)、RO-26）。マイク入力が最後に始まってから同期を失ったあとに受け取った、設定画面の再開（`{"reason": "settings_resume"}`）は、従来の文字起こしでもリアルタイム認識でも、何も始めない（RO-27）。従来の文字起こしでは200 `false`を返す。リアルタイムの経路では、メインのスイッチが示すものを200で返す。設定画面が始めたセッションなどが動いているときや、デバイスのページの選択でやり直していてスイッチがオンのままのときは`true`、それ以外は`false`である。マイク入力が始まるのは、マイク入力をオンにして`true`で答えたオンと、リアルタイム認識がスイッチを動かすときの、設定画面でのマイクの開始（`/run/start_realtime_asr`）である。失敗したオンと、マイク入力がすでにオンだったオンは、始まったことにならない。
 
 ### 言語の変更の対応づけ
+
+> **0.8.xの記述。** 今のUIでは`native/ui/src/language_settings.rs`が変更ごとに対応づける（[契約](contracts.md)のCT-42）。
 
 `selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内（処理中の要求の待ち時間、`inFlightRequests.ts`）に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 

@@ -2,8 +2,8 @@
 //!
 //! The restart is a quit followed by a new process: the run ends as any quit does (the core
 //! stops and writes the settings), the single-instance lock is let go, and only then is the new
-//! process started, so it is not taken for a second copy. The Tauri shell does the same through
-//! `request_restart` (`src-tauri/src/lib.rs`, `app_restart`, #1533).
+//! process started, so it is not taken for a second copy. The Tauri shell of 0.8.x did the same
+//! through `request_restart` (`app_restart` in `src-tauri/src/lib.rs` of v0.8.0, #1533).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

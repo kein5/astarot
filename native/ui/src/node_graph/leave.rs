@@ -88,14 +88,17 @@ fn leaves_page(step: &NodeGraphAction) -> bool {
 }
 
 impl NodeGraphViewState {
-    /// Whether leaving now loses something of the user's.
+    /// Whether leaving now loses something of the user's. A change of a node's setting waits
+    /// while the library is busy.
     fn leaving_loses_edits(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| session.has_unsaved_edits() && !session.is_untouched())
+        self.settings.has_edits()
+            || self.session.as_ref().is_some_and(|session| session.has_unsaved_edits() && !session.is_untouched())
     }
 
-    /// As [`Self::leaving_loses_edits`], a name still being typed included.
+    /// As [`Self::leaving_loses_edits`], a name or a setting still being typed included.
     pub fn has_unsaved_changes(&self) -> bool {
         self.leaving_loses_edits()
+            || self.settings.has_draft()
             || self.canvas.inline_rename.as_ref().is_some_and(|rename| {
                 let name = rename.text.trim();
                 !name.is_empty() && name != rename.original
@@ -137,12 +140,14 @@ impl NodeGraphViewState {
         self.leaving = Some(Question { leaving, stage: Stage::Asked, save_failed: false });
     }
 
-    /// Takes a name still being typed as an edit. The canvas would drop it once the question
-    /// covers the page.
-    pub(super) fn finish_rename_before_leaving(&mut self, projects: &Projects) {
+    /// Takes a name or a setting still being typed as an edit. The canvas would drop the name once
+    /// the question covers the page.
+    pub(super) fn finish_typing_before_leaving(&mut self, projects: &Projects) {
         if self.leaving.as_ref().is_none_or(|question| question.stage != Stage::Asked) {
             return;
         }
+        self.settings.settle();
+        self.apply_node_edits(projects);
         let Some(rename) = self.canvas.inline_rename.take() else { return };
         let name = rename.text.trim();
         if name.is_empty() || name == rename.original {
@@ -187,7 +192,7 @@ impl NodeGraphViewState {
             let step = actions.remove(at);
             self.ask_to_leave(Leaving::Host(Box::new(step)));
         }
-        self.finish_rename_before_leaving(cx.projects);
+        self.finish_typing_before_leaving(cx.projects);
         if let Some(mut question) = self.leaving.take() {
             if question.stage == Stage::Saving {
                 question.stage = Stage::Open;
@@ -340,6 +345,7 @@ impl NodeGraphViewState {
 mod tests {
     use super::*;
     use crate::node_graph::canvas::InlineRenameState;
+    use crate::node_graph::node_settings::SettingId;
     use crate::node_graph::{DetailDrawer, LiveAudienceSummary, NodeGraphView, PendingConsent, is_unsaved_plan_id};
     use crate::settings_frame::PageId;
     use crate::voice_controls::VoiceState;
@@ -760,6 +766,92 @@ mod tests {
         assert_eq!(desk.host.asked, [NodeGraphAction::Quit]);
         let node = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "in.mic").unwrap().custom_name().map(str::to_owned);
         assert_eq!(node(desk.saved(1).unwrap()).as_deref(), Some("Desk mic"));
+    }
+
+    #[test]
+    fn a_setting_still_being_typed_on_a_card_is_an_edit() {
+        let pitch = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "rvc.self").unwrap().own_pitch();
+        let type_pitch = |desk: &mut Desk| desk.host.view.settings.type_number("rvc.self", SettingId::RvcPitch, 5.);
+        let mut desk = Desk::new();
+        desk.host.view.discard_edits(&desk.host.projects);
+        // Going back keeps it as an edit, and discarding drops it.
+        type_pitch(&mut desk);
+        assert!(!desk.host.view.may_leave(NodeGraphAction::OpenCommonSettings(None)));
+        desk.frames();
+        assert!(desk.asks());
+        desk.press(ng::leave::STAY);
+        assert_eq!((desk.open().0, pitch(&desk.open().1)), (1, Some(5)));
+        assert!(desk.host.view.undo_current() && pitch(&desk.open().1).is_none());
+        type_pitch(&mut desk);
+        desk.ask(Leaving::Host(Box::new(NodeGraphAction::OpenCommonSettings(None))));
+        desk.press(ng::leave::discard::PAGE);
+        assert_eq!((pitch(&desk.open().1), desk.host.view.has_unsaved_changes()), (None, false));
+        assert_eq!(desk.host.asked, [NodeGraphAction::OpenCommonSettings(None)]);
+        // Saving on the way out keeps it.
+        type_pitch(&mut desk);
+        desk.ask(Leaving::Open(2));
+        desk.press(ng::leave::save::SWITCH);
+        assert_eq!((desk.open().0, pitch(desk.saved(1).unwrap()), pitch(&desk.open().1)), (2, Some(5), None));
+        // Typed in the default, it is in a copy that no file holds.
+        desk.ask(Leaving::Open(0));
+        assert!(!desk.asks());
+        type_pitch(&mut desk);
+        desk.ask(Leaving::Open(2));
+        assert!(desk.asks() && is_unsaved_plan_id(desk.open().0) && pitch(&desk.open().1) == Some(5));
+    }
+
+    #[test]
+    fn what_a_field_on_the_screen_holds_is_asked_about_as_the_app_is_quit() {
+        let voice = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "tts.self").unwrap().own_voice().map(str::to_owned);
+        for keeps in [true, false] {
+            let mut desk = Desk::new();
+            desk.host.view.discard_edits(&desk.host.projects);
+            desk.host.view.drawer = DetailDrawer::Closed;
+            desk.host.view.settings.toggle_open("tts.self");
+            desk.frames();
+            let field = desk.ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+                let b = (n.role() == Role::TextInput && !n.is_disabled()).then(|| n.bounds())??;
+                Some((((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32))
+            });
+            let (x, y) = field.expect("the voice is typed on the card");
+            desk.press_at(x, y);
+            desk.ctx.input.text = "Typed".into();
+            desk.frames();
+            assert!(desk.host.view.settings.has_draft() && voice(&desk.open().1).is_none(), "still being typed");
+            // Quitting comes from outside, with the keyboard still in the field.
+            assert!(!desk.host.view.may_leave(NodeGraphAction::Quit));
+            desk.frames();
+            assert!(desk.asks() && desk.host.asked.is_empty());
+            desk.press(if keeps { ng::leave::save::QUIT } else { ng::leave::discard::QUIT });
+            assert_eq!(voice(desk.saved(1).unwrap()).is_some_and(|name| name.contains("Typed")), keeps);
+            assert_eq!(desk.host.asked, [NodeGraphAction::Quit]);
+        }
+    }
+
+    #[test]
+    fn a_change_that_waits_for_the_library_is_asked_about_and_taken_afterwards() {
+        let pitch = |p: &Project| p.graph.nodes.iter().find(|n| n.id == "rvc.self").unwrap().own_pitch();
+        let mut desk = Desk::new();
+        desk.host.view.discard_edits(&desk.host.projects);
+        desk.host.projects.busy = true;
+        desk.host.view.settings.type_number("rvc.self", SettingId::RvcPitch, 5.);
+        desk.ask(Leaving::Open(2));
+        assert!(desk.asks() && pitch(&desk.open().1).is_none());
+        assert!(desk.button(ng::leave::save::SWITCH).unwrap().2, "nothing is saved while the library is busy");
+        desk.host.projects.busy = false;
+        desk.frames();
+        assert!(desk.asks());
+        desk.press(ng::leave::save::SWITCH);
+        assert_eq!((desk.open().0, pitch(desk.saved(1).unwrap())), (2, Some(5)));
+        // Discarded while it waits, it does not come back once the library is free.
+        desk.host.projects.busy = true;
+        desk.host.view.settings.type_number("rvc.self", SettingId::RvcPitch, 7.);
+        desk.ask(Leaving::Host(Box::new(NodeGraphAction::OpenCommonSettings(None))));
+        desk.press(ng::leave::discard::PAGE);
+        assert!(!desk.host.view.has_unsaved_changes());
+        desk.host.projects.busy = false;
+        desk.frames();
+        assert_eq!((desk.open().0, pitch(&desk.open().1), desk.host.view.has_unsaved_changes()), (2, None, false));
     }
 
     #[test]

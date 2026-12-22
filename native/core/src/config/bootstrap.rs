@@ -1,14 +1,15 @@
 //! The few settings read from `config.json` before the core has opened the settings.
 //!
-//! The app's shell needs some saved settings before it starts the core, and the core needs one
-//! before it opens them: where the main window and the settings window go before they are first
-//! shown (`src-tauri/src/window_placement.rs`), the theme a window paints first
-//! (`src-tauri/src/startup_theme.rs`), whether the tray companion's hexagram is there from the start
-//! (`src-tauri/src/companion.rs`), and the device the local translation runs on, which picks the
-//! ONNX Runtime build the process loads ([`crate::shipped_libraries`]). The shell reads the file
-//! once at launch and keeps the typed slices the windows read ([`BootstrapConfig::ui_slices`], the
-//! same [`Slices`] the core's snapshot gives); once a run of the core starts, the shell takes them
-//! from the run instead (`src-tauri/src/ui_state.rs`, #1352).
+//! The app needs a saved setting before it starts the core, and the core needs one before it opens
+//! them: where the main window goes before it is first shown (`native/app/src/window_geometry.rs`),
+//! and the device the local translation runs on, which picks the ONNX Runtime build the process
+//! loads ([`crate::shipped_libraries`]).
+//!
+//! The other values were read by the Tauri shell of 0.8.x (`src-tauri/src/` in v0.8.0), and nothing
+//! in the app asks for them: where the settings window went, the theme a window painted first
+//! (`startup_theme.rs`), whether the tray companion's hexagram was there from the start
+//! (`companion.rs`), and the typed slices its windows showed until a run of the core gave them
+//! (`ui_state.rs`, #1352).
 //!
 //! [`Config`](super::Config) is not used here: it reads the key store, takes the file's lock,
 //! writes the file back and starts the saver, none of which a pre-start reader may do. This reader
@@ -62,7 +63,7 @@ pub struct WindowGeometry {
 }
 
 /// The geometry a window has until it is moved or resized: the default of both windows'
-/// settings in [`schema`](super::schema) (`BUILT_IN_GEOMETRY` in `src-ui/logics/common/windowGeometry.ts`).
+/// settings in [`schema`](super::schema).
 pub const BUILT_IN_GEOMETRY: WindowGeometry = WindowGeometry { x: 0, y: 0, width: 870, height: 654 };
 
 /// The app's theme (#965) as the shell gives it to a page before it loads (#1259), and as the

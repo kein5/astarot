@@ -2,7 +2,7 @@
 
 [日本語版](#データ形式と保存日本語版)
 
-> **Archived sections.** The Python, React, Tauri and browser descriptions below, including their file paths, tests and pending issues, are historical. For 0.9.0 see `native/app` (startup and updates), `native/ui` (panel and settings) and `native/ui-vr` (VR log). Core contracts still apply. See the 0.8.x [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app`, `native/ui` and `native/ui-vr`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
 The main shapes of the data exchanged over IPC, and the files kept on disk. The list of setting keys is in [the setting key list](reference/config-keys.md) (generated).
 
@@ -515,6 +515,23 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. The `astarot-routes-1` export carries neither positions nor widths. Reading a width never changes a route.
 
+A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. Every value is part of the workflow and follows its edits, saving and undo. The translation switch belongs to a route. The device, the language preset, the voice, the pitch and the retrieval blend belong to the node, which holds them in its `settings` in schema 3:
+
+| Key | Node | Value |
+|---|---|---|
+| `device` | `core.mic`, `core.speaker` | `{"auto": true}` for the default device of the OS, or `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `device` | `core.output` | `{"id": "...", "name": "..."}` |
+| `languagePreset` | `core.translate` | `"1"`, `"2"` or `"3"`: a language preset of the workflow, with its languages and its translator |
+| `voice` | `core.tts`, `core.tts.irodori` | A name of up to 128 characters. `none` reads without a reference recording |
+| `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
+| `indexRate` | `core.rvc` | A number from 0 to 1 |
+
+A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. The `astarot-routes-1` export carries none.
+
+Applying a workflow puts its nodes' values over the common ones while it is applied, and does not write them to `config.json`. The pages of Common settings then name the items that the workflow takes from its nodes. One microphone, one listening capture, one voice, one conversion and one output run at a time. When several nodes of a kind are on, the core takes the settings of one: a node with connected wires goes before one without, and then the node placed first. The others show whose settings run. The device of a `core.output` node waits while the voice route is the managed one.
+
+The translations do not share one preset. A message takes the languages and the translator of the translation its input goes through, for each of the four inputs (`core.mic`, `core.chat`, `core.speaker`, `core.ocr`). One translation serves an input. When several are on and connected to it, the core takes one that leads to an output before one that does not, and then the one placed first. An input without a translation uses the workflow's preset. While a saved workflow is applied, speech recognition listens for the languages of the same preset: your languages for the microphone, the other person's for listening. A workflow can be applied only while every preset it uses has the translator it was saved with.
+
 In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
@@ -630,7 +647,7 @@ Realtime ASR listens to the microphone and the speaker of the Device page, as th
 
 # データ形式と保存（日本語版）
 
-> **旧版の記録を含みます。** 以下のPython、React、Tauri、ブラウザーの説明と関連するパス、試験、課題は当時の記録です。0.9.0の起動と更新は`native/app`、パネルと設定は`native/ui`、VRログは`native/ui-vr`にあります。中核の契約は引き続き有効です。0.8.xの実装は[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)を参照してください。
+> **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`、`native/ui`、`native/ui-vr`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 IPCでやり取りする主なデータの形と、ディスクに残すファイル。設定キーの一覧は[設定キー一覧](reference/config-keys.md)（生成）にある。
 
@@ -1141,6 +1158,23 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 ## ワークフローの設定と同意
 
 形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。共有用の `astarot-routes-1` に座標と幅は入りません。幅を読み込んでも経路は変わりません。
+
+ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。どの値もワークフローの一部で、編集、保存、取り消しもワークフローに従います。翻訳のスイッチは経路の設定です。デバイス、言語プリセット、声、ピッチ、検索結果の混合率はノードの設定で、スキーマ3のノードの `settings` に入ります。
+
+| キー | ノード | 値 |
+|---|---|---|
+| `device` | `core.mic`、`core.speaker` | OSの既定のデバイスなら `{"auto": true}`、選んだデバイスなら `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
+| `device` | `core.output` | `{"id": "...", "name": "..."}` |
+| `languagePreset` | `core.translate` | `"1"`、`"2"`、`"3"`。ワークフローの言語プリセットの番号で、言語と翻訳エンジンが決まる |
+| `voice` | `core.tts`、`core.tts.irodori` | 128文字までの名前。`none` は参照音声なし |
+| `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
+| `indexRate` | `core.rvc` | 0〜1の数 |
+
+キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。`astarot-routes-1` の書き出しには含めません。
+
+ワークフローを適用すると、適用中だけノードの値が共通の値より優先されます。`config.json` には書きません。そのあいだ「共通設定」のページは、ワークフローがノードから取る項目の名前を示します。同時に動くのは、マイク、聞き取り、声、声の変換、出力がそれぞれ1つです。同じ種類のノードがいくつもオンのとき、中核は1つの設定を使います。線がつながっているノードを優先し、次に先に置いたノードを選びます。ほかのノードには、どのノードの設定が使われるかを表示します。音声経路が管理対象の仮想マイクのとき、`core.output` のデバイスは使いません。
+
+言語プリセットは翻訳のノードごとに使い分けます。メッセージは、4つの入力（`core.mic`、`core.chat`、`core.speaker`、`core.ocr`）ごとに、その入力が通る翻訳のノードの言語と翻訳エンジンを使います。1つの入力に使う翻訳のノードは1つです。オンのノードがいくつもつながっているときは、出力先までつながっているノードを優先し、次に先に置いたノードを選びます。翻訳のノードを通らない入力には、ワークフローのプリセットを使います。保存したワークフローを適用しているあいだは、音声認識も同じプリセットの言語で聞き取ります。マイクは自分の言語、聞き取りは相手の言語です。ワークフローを適用できるのは、使うプリセットの翻訳エンジンがどれも保存時と同じときだけです。
 
 `config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
 
