@@ -19,11 +19,13 @@
 #   failed on more than one branch, say), or a later deadline. `deadline` and `reason` are needed.
 # - Set owner to "rust" or "python" only to override the default for the file.
 
+# This test was not repaired: it failed again on 2026-12-12, after #2075. It tested the driver of
+# the 0.8.x Tauri app's tests, and #2568 removed it together with them.
 [[tests]]
 test = "tests/platform/test_native_driver_teardown.py::test_teardown_stops_owned_child_even_when_driver_exits_first"
 state = "fixed"
-fixed = 2026-12-10
-pull_request = 2075
+fixed = 2026-12-22
+pull_request = 2568
 
 [[tests]]
 test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_holding_anything_else_is_kept_and_fails"
