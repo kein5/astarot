@@ -8,6 +8,7 @@
 //! [`io_trace.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/io_trace.py
 
 use serde_json::{Map, Value, json};
+use astarot_tts::scheduler::SpeechStart;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -178,7 +179,7 @@ fn ms(ns: i64) -> i64 {
     ((ns as f64) / 1e6).round().max(0.0) as i64
 }
 
-/// One message's trace (`IoTrace`).
+/// One message's trace (`IoTrace`). `source` is `voice`, `chat`, `speaker` or `ocr`.
 pub(crate) struct IoTrace {
     id: String,
     source: &'static str,
@@ -198,6 +199,11 @@ struct TraceInner {
 }
 
 impl IoTrace {
+    /// Whether the user said or typed it. What others did is not read aloud.
+    pub fn own(&self) -> bool {
+        matches!(self.source, "voice" | "chat")
+    }
+
     pub fn stage(&self, name: &str, value_ms: Option<f64>) {
         if let Some(value) = value_ms {
             self.inner.lock().unwrap().stages.insert(name.into(), json!(value.round().max(0.0) as i64));
@@ -234,7 +240,8 @@ impl IoTrace {
     }
 }
 
-/// The recent traces, so that speech starting later can add its time to its message.
+/// The recent traces of the user's own messages, so that speech starting later can add its time to
+/// its message.
 pub(crate) struct IoTraces {
     emit: Arc<dyn Fn(Value) + Send + Sync>,
     traces: Mutex<VecDeque<Arc<IoTrace>>>,
@@ -247,6 +254,9 @@ impl IoTraces {
 
     pub fn begin(&self, id: &str, source: &'static str, text: &str, origin: &'static str, origin_ns: i64) -> Arc<IoTrace> {
         let trace = Arc::new(IoTrace { id: id.to_owned(), source, text: text.to_owned(), origin, origin_ns, inner: Mutex::default() });
+        if !trace.own() {
+            return trace;
+        }
         let mut traces = self.traces.lock().unwrap();
         traces.retain(|t| t.id != trace.id);
         traces.push_back(trace.clone());
@@ -270,20 +280,21 @@ impl IoTraces {
         (self.emit)(payload);
     }
 
-    /// The first audio of a message's speech was written (or sent to the conversion).
-    /// `synthesis_ns`: from asking the engine for this message to that first write, without
-    /// the wait in the speech queue.
-    pub fn speech_started(&self, id: &str, timestamp_ns: i64, converted: bool, conversion_ms: Option<i64>, synthesis_ns: Option<i64>) -> bool {
+    /// The first audio of a message's speech was written (or sent to the conversion). Told are when
+    /// the speech was asked for (`asked_ms`), and how long its synthesis took without the wait in
+    /// the queue (`synthesis_ms`).
+    pub fn speech_started(&self, id: &str, start: SpeechStart, conversion_ms: Option<i64>) -> bool {
         let traces = self.traces.lock().unwrap();
         let Some(trace) = traces.iter().find(|t| t.id == id).cloned() else { return false };
-        let mut detail = vec![("converted", json!(converted))];
-        if let Some(synthesis) = synthesis_ns {
-            detail.push(("synthesis_ms", json!(ms(synthesis))));
-        }
-        if converted && let Some(conversion) = conversion_ms {
+        let mut detail = vec![
+            ("converted", json!(start.converted)),
+            ("asked_ms", json!(ms(start.queued_ns - trace.origin_ns))),
+            ("synthesis_ms", json!(ms(start.written_ns - start.synthesis_ns))),
+        ];
+        if start.converted && let Some(conversion) = conversion_ms {
             detail.push(("conversion_ms", json!(conversion)));
         }
-        trace.output("speech", "playing", Some(timestamp_ns), &detail);
+        trace.output("speech", "playing", Some(start.written_ns), &detail);
         let published = trace.inner.lock().unwrap().published;
         drop(traces);
         if published {

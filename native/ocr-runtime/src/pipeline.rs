@@ -156,6 +156,14 @@ impl Detector for crate::chatbox::ChatboxDetector {
     }
 }
 
+/// How long the text of a message took to read, and how long the message then waited for those
+/// of the same crop before it, in ms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub took_ms: f64,
+    pub waited_ms: f64,
+}
+
 /// A delivered message.
 #[derive(Clone, PartialEq)]
 pub struct Message {
@@ -163,6 +171,8 @@ pub struct Message {
     /// The source language setting, `None` for "auto".
     pub language: Option<String>,
     pub segment_id: String,
+    /// `None` where the crop was read on an earlier tick.
+    pub reading: Option<Reading>,
 }
 
 impl std::fmt::Debug for Message {
@@ -742,11 +752,13 @@ impl PipelineCore {
             .collect()
     }
 
-    fn emit(&mut self, text: &str) -> std::result::Result<bool, Failure> {
+    /// `read`: when the reading of its crop began and ended, if this tick read it.
+    fn emit(&mut self, text: &str, read: Option<(f64, f64)>) -> std::result::Result<bool, Failure> {
         if self.stopping() || !(self.activation_ready)() {
             return Ok(false);
         }
-        let message = Message { text: text.to_string(), language: (self.source_language != "auto").then(|| self.source_language.clone()), segment_id: segment_id() };
+        let reading = read.map(|(began, ended)| Reading { took_ms: (ended - began) * 1e3, waited_ms: (self.clock.now() - ended) * 1e3 });
+        let message = Message { text: text.to_string(), language: (self.source_language != "auto").then(|| self.source_language.clone()), segment_id: segment_id(), reading };
         (self.callback)(&message)
     }
 
@@ -918,6 +930,7 @@ impl PipelineCore {
             }
             self.attempt_number += 1;
             self.set_attempt(*bbox, self.attempt_number);
+            let mut read = None;
             let words = match self.recognition.get(key, read_at) {
                 Some(words) => {
                     // Reuse says nothing about engine health.
@@ -929,6 +942,7 @@ impl PipelineCore {
                     let reader = self.reader.clone().expect("checked");
                     match reader.read(crop, self.min_confidence) {
                         Ok(words) => {
+                            read = Some((read_at, self.clock.now()));
                             self.engine_failures.success();
                             self.reset_engine_backoff();
                             self.set_runtime("reading", None, None);
@@ -965,7 +979,7 @@ impl PipelineCore {
                 if self.dedup.seen(&key, &merged, now) {
                     continue;
                 }
-                if self.emit(&merged)? {
+                if self.emit(&merged, read)? {
                     self.dedup.record(key, &merged, center, now);
                     self.counts.emit += 1;
                 }

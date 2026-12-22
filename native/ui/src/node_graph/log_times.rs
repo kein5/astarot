@@ -41,11 +41,12 @@ fn lanes(steps: &[Step]) -> BTreeMap<Part, Vec<&Step>> {
     lanes
 }
 
-/// The colors are those of the same work on the Resources page: speech.cpp's, translation's and the
-/// voice changer's. What the app itself takes is gray.
+/// The colors are those of the same work on the Resources page: speech.cpp's, chat reading's,
+/// translation's and the voice changer's. What the app itself takes is gray.
 fn color(palette: &SegalPalette, part: Part) -> Color {
     match part {
         Part::Recognition | Part::Synthesis => palette.primary,
+        Part::Reading => palette.speaker_d,
         Part::Translate => palette.speaker_c,
         Part::Conversion => palette.speaker_b,
         _ => palette.field_border,
@@ -68,10 +69,11 @@ fn whole(steps: &[Step]) -> u64 {
     steps.iter().filter_map(|step| step.timing.end()).max().unwrap_or(0)
 }
 
-/// Whether a step is the handover of the message and was over in no time beside the rest of the
-/// way. When the output was reached then says it all.
+/// Whether a step is a wait or the handover of the message and was over in no time beside the rest of
+/// the way. What followed it then says it all.
 fn passing(step: &Step, whole: u64) -> bool {
-    step.part == Part::Deliver && matches!(step.timing, Timing::Took(_, ms) if ms < whole.max(AT_LEAST) / 10)
+    matches!(step.part, Part::Wait | Part::Queue | Part::Deliver)
+        && matches!(step.timing, Timing::Took(_, ms) if ms < whole.max(AT_LEAST) / 10)
 }
 
 /// The strip of a row that is not open.
@@ -104,9 +106,9 @@ fn said(lane: Part, steps: &[&Step], whole: u64) -> Said {
         _ => format!("{} {}", step.part.label(), step.value()),
     };
     let short = |step: &&Step| match step.timing {
+        _ if step.part != lane && passing(step, whole) => String::new(),
         // A wait stands in the lane of what waited.
         Timing::Took(..) if step.part == Part::Queue => format!("{} {}", Part::Wait.label(), step.value()),
-        _ if lane != Part::Deliver && passing(step, whole) => String::new(),
         _ => value(step),
     };
     let long = |step: &&Step| match step.timing {
@@ -207,7 +209,7 @@ mod tests {
         };
         use Part::*;
         let all = json!({ "recognition": 90, "wait": 5, "translate": 200, "deliver": 10 });
-        let spoken = json!({ "state": "playing", "at_ms": 800, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
+        let spoken = json!({ "state": "playing", "at_ms": 800, "asked_ms": 420, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
         assert_eq!(
             parts(all.clone(), json!({ "chatbox": { "state": "sent", "at_ms": 300 }, "speech": spoken })),
             [
@@ -235,5 +237,10 @@ mod tests {
             "without a translation"
         );
         assert_eq!(parts(json!({ "wait": 5 }), json!({})), [(Wait, vec![Wait])]);
+        assert_eq!(
+            parts(json!({ "reading": 80, "wait": 5, "translate": 200, "deliver": 10 }), json!({})),
+            [(Reading, vec![Reading]), (Translate, vec![Wait, Translate]), (Deliver, vec![Deliver])],
+            "what others wrote goes to no output of its own"
+        );
     }
 }

@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
+use astarot_ocr_runtime::pipeline::Reading;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
 use crate::config::{MessageFormat, Setting, TabSlots, keys};
@@ -238,8 +239,28 @@ pub struct Recognized {
     pub language: Option<String>,
     /// An id to carry to the UI (OCR: `transcription-ocr-<segment>`).
     pub id: Option<String>,
-    /// How long the recognition took, for the latency line.
+    /// How long the recognition took, for the latency line and the message's times.
     pub asr_ms: Option<u64>,
+    /// How long chat reading took to read it, for the message's times.
+    pub reading: Option<Reading>,
+}
+
+/// What is known of a message's way to the pipeline: its times are counted from the start of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Upstream {
+    Unknown,
+    /// A realtime final, with when it arrived on speech's clock.
+    Final { received_ns: i64 },
+    /// A recorder's line, with how long its recognition took.
+    Recognized { ms: u64 },
+    /// A line read in the chat.
+    Read(Reading),
+}
+
+impl Upstream {
+    fn asr_ms(self) -> Option<u64> {
+        if let Self::Recognized { ms } = self { Some(ms) } else { None }
+    }
 }
 
 /// Whether a message may still be published (a stop or a mute after it was admitted).
@@ -749,14 +770,18 @@ impl Core {
         let language = recognized.language.as_deref().filter(|l| !l.is_empty());
         // Speech gets the term dictionary's written forms (#446); OCR reads what others typed.
         let text = if source == Source::Ocr { recognized.text.clone() } else { self.corrected_recognition(&recognized.text) };
+        let upstream = match (recognized.reading, recognized.asr_ms) {
+            (Some(reading), _) => Upstream::Read(reading),
+            (None, Some(ms)) => Upstream::Recognized { ms },
+            (None, None) => Upstream::Unknown,
+        };
         self.process_message_stamped(
             &spec,
             &text,
             language,
             recognized.id.clone(),
-            recognized.asr_ms,
+            upstream,
             guard.clone(),
-            None,
             None,
             None,
             None,
@@ -813,7 +838,8 @@ impl Core {
         asr_ms: Option<u64>,
         guard: Option<Guard>,
     ) -> Option<Value> {
-        self.process_message_stamped(spec, message, language, id, asr_ms, guard, None, None, None, None, None, None, None)
+        let upstream = asr_ms.map_or(Upstream::Unknown, |ms| Upstream::Recognized { ms });
+        self.process_message_stamped(spec, message, language, id, upstream, guard, None, None, None, None, None, None)
     }
 
     /// In-flight work only. An enabled route on its own never indicates activity.
@@ -892,12 +918,11 @@ impl Core {
             transcript.text(),
             None,
             Some(id),
-            None,
+            Upstream::Final { received_ns },
             Some(guard),
             None,
             Some(admitted),
             mic_voice.as_ref(),
-            Some(received_ns),
             Some(&voices),
             Some(output),
             None,
@@ -913,12 +938,11 @@ impl Core {
         message: &str,
         language: Option<&str>,
         id: Option<String>,
-        asr_ms: Option<u64>,
+        upstream: Upstream,
         guard: Option<Guard>,
         voice_generation: Option<u64>,
         admitted: Option<Admitted>,
         mic_voice: Option<&MicVoice>,
-        received_ns: Option<i64>,
         voices: Option<&Voices>,
         output: Option<RealtimeOutput<'_>>,
         recorded: Option<(Instant, Instant)>,
@@ -1004,7 +1028,7 @@ impl Core {
         };
         let started = Instant::now();
         let started_ns = astarot_tts::clock::monotonic_ns();
-        let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, asr_ms, received_ns);
+        let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
         let voice = (voice_generation, started_ns, file_run);
         let slots = snapshot.target_slots();
         let speaks = plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech);
@@ -1042,7 +1066,7 @@ impl Core {
             translate_ms = translate_started.elapsed().as_millis();
             if !current() || result.is_err() {
                 // Slow translation is kept even when the message goes no further.
-                self.record_latency(spec, asr_ms, translate_ms, started.elapsed().as_millis(), true);
+                self.record_latency(spec, upstream.asr_ms(), translate_ms, started.elapsed().as_millis(), true);
             }
             if !current() {
                 return None;
@@ -1408,7 +1432,7 @@ impl Core {
         let translated = snapshot.translation_enabled.then_some(translations.as_slice());
         let failed: Vec<Value> = payload.get("output_failures").and_then(Value::as_array).cloned().unwrap_or_default();
         self.io_trace_publish(trace, translated, translate_ms, total.saturating_sub(translate_ms), &failed);
-        self.record_latency(spec, asr_ms, translate_ms, total, false);
+        self.record_latency(spec, upstream.asr_ms(), translate_ms, total, false);
         if spec.push.is_none() {
             return Some(Value::Object(payload));
         }
@@ -1632,10 +1656,9 @@ impl Core {
             text,
             None,
             Some(id_text.clone()),
-            None,
+            Upstream::Unknown,
             None,
             stamped,
-            None,
             None,
             None,
             None,
@@ -1924,8 +1947,8 @@ mod tests {
         let admitted = core.admit_message(&REALTIME_MIC, None, true);
         let switched = std::cell::Cell::new(false);
         let result = core.process_message_stamped(
-            &REALTIME_MIC, "hello", None, Some("id".into()), None, Some(Arc::new(|| true)), None,
-            Some(admitted), None, Some(0),
+            &REALTIME_MIC, "hello", None, Some("id".into()), Upstream::Final { received_ns: 0 }, Some(Arc::new(|| true)), None,
+            Some(admitted), None,
             Some(&Voices { session: "session".into(), speakers: vec![], voiced_ms: None, hint: String::new() }),
             Some(RealtimeOutput {
                 valid: Arc::new(|| true),

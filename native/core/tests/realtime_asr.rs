@@ -954,7 +954,15 @@ fn the_settings_page_starts_and_stops_a_session_beside_the_recorder() {
     run.capture.hear(Source::Speaker, &[speech(2000)]);
     assert_eq!(run.caption(mark, "final")["source"], "speaker");
     assert_eq!(run.caption(mark, "outcome")["outcome"], "delivered");
+    // Its times are told before its outcome, from when it arrived.
+    let traces = run.ui.on(mark, "/run/io_trace");
+    let trace = &traces.last().expect("the final's times")["result"];
+    let final_ = run.caption(mark, "final");
+    assert_eq!(trace["id"], format!("{}:{}", final_["namespace"].as_str().unwrap(), final_["item_id"].as_str().unwrap()));
+    assert_eq!((trace["input"].as_str(), trace["origin"].as_str()), (Some("speaker"), Some("final")));
+    assert!(trace["stages"]["wait"].is_u64() && trace["stages"].get("recognition").is_none(), "{trace}");
     // The other party's speech never goes to the chatbox.
+    assert_eq!(trace["outputs"], json!({}), "{trace}");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
 
     let state = run.ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));

@@ -130,7 +130,7 @@ fn line(core: &Core, source: &str, item: usize, text: &str, translation: &str, o
     caption(json!({}));
     if outputs.is_object() {
         core.run(200, "/run/io_trace", json!({
-            "id": format!("c:{item}"), "input": "voice", "text": text, "translations": [translation], "origin": "final",
+            "id": format!("c:{item}"), "input": if source == "mic" { "voice" } else { source }, "text": text, "translations": [translation], "origin": "final",
             "stages": { "wait": 2, "translate": 184, "deliver": 9 }, "outputs": outputs,
         }));
     }
@@ -145,22 +145,27 @@ fn line(core: &Core, source: &str, item: usize, text: &str, translation: &str, o
 /// An evening in VRChat, with every kind of entry and every kind of result.
 fn evening(core: &Core) {
     let sent = json!({ "chatbox": { "state": "sent", "at_ms": 194 } });
-    let spoken = json!({ "chatbox": { "state": "sent", "at_ms": 193 }, "speech": { "state": "playing", "at_ms": 640, "synthesis_ms": 388 } });
+    let spoken = json!({ "chatbox": { "state": "sent", "at_ms": 193 }, "speech": { "state": "playing", "at_ms": 640, "asked_ms": 188, "synthesis_ms": 388 } });
     let ok = || ("delivered", Value::Null);
-    line(core, "speaker", 1, "Hey, is this your first time in this world?", "ねえ、このワールドは初めて？", Value::Null, ok());
+    line(core, "speaker", 1, "Hey, is this your first time in this world?", "ねえ、このワールドは初めて？", json!({}), ok());
     line(core, "mic", 2, "はい、初めてです", "Yes, it's my first time", spoken.clone(), ok());
     line(core, "mic", 3, "友だちに教えてもらいました", "A friend told me about it", spoken, ok());
-    line(core, "speaker", 4, "Nice! The view from the top of the tower is great. Want me to show you around?", "いいね！塔の上からの眺めが最高だよ。案内しようか？", Value::Null, ok());
+    line(core, "speaker", 4, "Nice! The view from the top of the tower is great. Want me to show you around?", "いいね！塔の上からの眺めが最高だよ。案内しようか？", json!({}), ok());
     line(core, "mic", 5, "えっと", "", Value::Null, ("not_delivered", json!("quiet")));
+    let read = "gonna grab a drink, brb";
     core.run(200, "/run/transcription_ocr_message", json!({
-        "original": { "message": "gonna grab a drink, brb" }, "translations": [{ "message": "飲み物を取ってくる、すぐ戻るね" }], "source": "ocr",
+        "id": "transcription-ocr-1", "original": { "message": read }, "translations": [{ "message": "飲み物を取ってくる、すぐ戻るね" }], "source": "ocr",
+    }));
+    core.run(200, "/run/io_trace", json!({
+        "id": "transcription-ocr-1", "input": "ocr", "text": read, "origin": "reading",
+        "stages": { "reading": 86, "wait": 0, "translate": 142, "deliver": 6 }, "outputs": {},
     }));
     typed(core, "m-1", "いってらっしゃい", json!({ "chatbox": { "state": "sent", "at_ms": 11 } }));
     line(core, "mic", 6, "そのアバター、どこで見つけたんですか？ すごく似合っていますね。色も好きです。今度同じお店を見に行ってみようと思います", "Where did you find that avatar? It really suits you. I like the colors too. I'm thinking of checking out the same shop sometime", sent.clone(), ok());
     core.run(200, "/run/audio_device_switched", json!({ "source": "mic", "old_device": { "name": "USB マイク" }, "new_device": { "name": "ヘッドセット" } }));
     line(core, "mic", 7, "聞こえますか", "", json!({ "chatbox": { "state": "superseded", "at_ms": null } }), ("not_delivered", json!("superseded")));
     line(core, "mic", 8, "もしもし", "Hello?", json!({ "chatbox": { "state": "failed", "at_ms": null } }), ok());
-    line(core, "speaker", 9, "Yep, loud and clear", "うん、よく聞こえるよ", Value::Null, ok());
+    line(core, "speaker", 9, "Yep, loud and clear", "うん、よく聞こえるよ", json!({}), ok());
     line(core, "mic", 10, "よかった", "", Value::Null, ("", Value::Null));
 }
 
@@ -446,13 +451,13 @@ fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts
     shot(&stage, "log-times-queued.png");
 
     // The speech starts, through the voice changer.
-    let speech = json!({ "state": "playing", "at_ms": 900, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
+    let speech = json!({ "state": "playing", "at_ms": 900, "asked_ms": 505, "synthesis_ms": 300, "converted": true, "conversion_ms": 100 });
     traced(run.core(), "m-1", "おまたせしました", stages, json!({ "chatbox": sent, "speech": speech }));
     stage.frames(4);
     assert!(row(&stage, "おまたせ").ends_with("  900 ms"), "the guide is no part of it");
     assert_eq!(
         said(&stage)[2..],
-        ["読み上げ：読み上げ待ち 80 ms（520 ms から）、音声合成 300 ms（600 ms から）、900 ms で再生開始", "ボイスチェンジャー：目安 100 ms（900 ms から）"]
+        ["読み上げ：読み上げ待ち 95 ms（505 ms から）、音声合成 300 ms（600 ms から）、900 ms で再生開始", "ボイスチェンジャー：目安 100 ms（900 ms から）"]
     );
     let (translation, synthesis) = (drawn(&stage, chart(&stage), palette.speaker_c).unwrap(), drawn(&stage, chart(&stage), palette.primary).unwrap());
     let now_per_ms = (translation.1 - translation.0) / 400.;
@@ -464,6 +469,28 @@ fn the_times_of_a_message_are_drawn_on_one_axis_and_grow_with_speech_that_starts
     let hint: Vec<_> = hint.description().unwrap().lines().map(str::to_owned).collect();
     assert_eq!(hint, [io_flow::origin::SEND, words::TIME_READ, words::TIME_GUIDE].map(|key| key.to_string()));
     shot(&stage, "log-times.png");
+}
+
+#[test]
+fn what_others_said_and_wrote_has_its_times_too() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = Run::start(100);
+    let mut stage = run.stage(1280.0, 720.0);
+    open(&mut stage);
+    evening(run.core());
+    stage.frames(6);
+    let mut times = |line: &str, took: &str| {
+        let name = row(&stage, line);
+        assert!(name.ends_with(took), "{name}");
+        stage.click(Role::Button, &name);
+        let chart = stage.node(Role::Image, &words::TIME_HINT.to_string());
+        let lanes = chart.description().unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+        shot(&stage, &format!("log-times-{}.png", line.split(' ').next().unwrap()));
+        stage.click(Role::Button, &name);
+        lanes
+    };
+    assert_eq!(times("gonna grab", "  234 ms"), ["文字の読み取り：86 ms", "翻訳：142 ms（86 ms から）", "出力へ渡す：6 ms（228 ms から）"]);
+    assert_eq!(times("Nice!", "  195 ms"), ["翻訳：待ち 2 ms、184 ms（2 ms から）", "出力へ渡す：9 ms（186 ms から）"]);
 }
 
 #[test]
