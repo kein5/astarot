@@ -33,7 +33,7 @@ fn spec() -> Vec<Spec> {
             Spec {
                 endpoint: cells[0].trim_matches('`').to_string(),
                 waits: cells[2] == "waits",
-                immediate: cells[4].contains("immediate"),
+                immediate: cells[3].contains("immediate"),
             }
         })
         .collect()
