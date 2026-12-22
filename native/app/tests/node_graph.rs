@@ -3013,32 +3013,38 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
 #[test]
 fn running_workflow_row_stops_delivery_in_the_same_frame() {
     let _lang = astarot_i18n::testing::use_language("en");
-    let run = TestRealtime::start();
-    let core = run.realtime.backend().core();
-    let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
-    assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
+    for screen in [None, Some(ng::sidebar::RESOURCES), Some(ng::COMMON_SETTINGS)] {
+        let run = TestRealtime::start();
+        let core = run.realtime.backend().core();
+        let saved = core.save_project(core.default_project().duplicate("Local workflow".into())).unwrap();
+        assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
 
-    let mut app = run.build_app();
-    let mut ctx = Context::new(app.theme().to_cpui_theme());
-    ctx.set_window_focused(true);
-    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
-    step_frames(&mut ctx, &mut target, &mut app, 3);
-    for _ in 0..70 {
-        ctx.input.push_key(Key::Tab);
-        let _ = ctx.frame(&mut target, &mut app);
-        if focused_label(&ctx) == saved.name {
-            break;
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 3);
+        if let Some(screen) = screen {
+            click_access_node(&mut ctx, &mut target, &mut app, &screen.to_string());
+            assert!(described_as_open(&ctx, screen));
         }
+        for _ in 0..70 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+            if focused_label(&ctx) == saved.name {
+                break;
+            }
+        }
+        assert_eq!(focused_label(&ctx), saved.name);
+        assert_eq!(core.running_workflow().as_ref(), Some(&saved));
+        let epoch = core.delivery_epoch();
+        ctx.input.push_key(Key::Space);
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
+        assert_eq!(core.active_project(), Some(saved));
+        assert!(!core.active_features().contains(&true));
+        run.shutdown();
     }
-    assert_eq!(focused_label(&ctx), saved.name);
-    assert_eq!(core.running_workflow().as_ref(), Some(&saved));
-    let epoch = core.delivery_epoch();
-    ctx.input.push_key(Key::Space);
-    let _ = ctx.frame(&mut target, &mut app);
-    assert_ne!(core.delivery_epoch(), epoch, "stop must revoke delivery before another frame");
-    assert_eq!(core.active_project(), Some(saved));
-    assert!(!core.active_features().contains(&true));
-    run.shutdown();
 }
 
 #[test]
@@ -3415,6 +3421,27 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     assert_eq!(app.node_graph().current_plan_id(), saved.id);
     assert!(core.running_workflow().is_none(), "opening a workflow starts nothing");
 
+    // Its switch asks before it stops another workflow, and the settings stay behind the question.
+    let other = core.save_project(core.default_project().duplicate("字幕B".into())).unwrap();
+    assert!(core.activate_workflow(other.clone(), core.revoke_delivery()));
+    click_access_node(&mut ctx, &mut target, &mut app, &settings);
+    let switch = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| (n.role() == Role::Switch && n.label() == Some(&saved.name)).then(|| n.bounds()).flatten())
+        .expect("the switch of the workflow");
+    let (x, y) = middle(switch);
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    let asks = |ctx: &Context| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains("字幕A") && label.contains("字幕B")))
+    };
+    assert!(asks(&ctx), "the question names both workflows");
+    ctx.input.push_key(cpui::Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(!asks(&ctx) && described_as_open(&ctx, ng::COMMON_SETTINGS));
+    assert_eq!(core.running_workflow().map(|p| p.id), Some(other.id));
+
     // A new workflow starts from the settings as it does from the resources: on the graph.
     for page in [&settings, &ng::sidebar::RESOURCES.to_string()] {
         click_access_node(&mut ctx, &mut target, &mut app, page);
@@ -3425,7 +3452,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
         step_frames(&mut ctx, &mut target, &mut app, 4);
         assert!(!app.node_graph().template_dialog.open && shows_graph(&ctx), "{page}");
     }
-    assert_eq!(core.saved_projects().len(), 1);
+    assert_eq!(core.saved_projects().len(), 2);
     run.shutdown();
 }
 
