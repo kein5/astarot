@@ -67,8 +67,7 @@ impl Default for RouteSwitch {
     }
 }
 
-/// `ROUTE_SWITCHES` (#1077): the switches of the routes whose output had none of its own, as the
-/// VR panel's route switches turn them. The main switches still turn the inputs (mic input,
+/// `ROUTE_SWITCHES` (#1077): the switches of the routes whose output had none of its own. The main switches still turn the inputs (mic input,
 /// listening, chat reading) and translation as a whole; a route here only chooses whether its output
 /// takes what the input gives, and whether with the translation. A route that is missing, or a field
 /// of another type, reads as on and translated.

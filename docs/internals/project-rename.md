@@ -62,7 +62,7 @@ Internal crates whose boundaries of responsibility are clear get code names take
 | Forau | `native/tts` | TTS requests, the order of TTS playback and passing the audio along |
 | Humots | `native/ocr-runtime` | Reading the chat box and capturing the VRChat screen |
 | Nebiros | `native/ops` | Supervising the running state. Child processes and usage reporting. Model downloads also live here |
-| Nuberus | `native/vr-overlay` | SteamVR overlays (the caption log, the VR panel and the launcher) |
+| Nuberus | `native/vr-overlay` | SteamVR overlays (the caption logs) |
 | Segal | `native/segal-cpui` | The native UI kit. The app builds this source, so it is the authoritative one for ASTAROT. It was copied from [kein5/segal](https://github.com/kein5/segal) on 2026-12-15 and has changed here since. That repository continues separately as a design system for other CPUI apps, and the app does not build it |
 | SERGULATH | [kein5/sergulath](https://github.com/kein5/sergulath) | **External repository**, not an ASTAROT crate. A set of tools that runs and checks apps using SteamVR overlays on a real headset (Steam Frame first). It is not part of the app or the release files. Its recursive acronym is Sergulath's Emulation, Recording, Gauging & Unattended-Launch Automation Testing Harness |
 | AGLASIS | [kein5/aglasis](https://github.com/kein5/aglasis) | **External repository**, not an ASTAROT crate. A general-purpose skill that reads new posts in chosen channels of a Discord server, sorts the requests and problems, and drafts GitHub Issues, which are filed only after the maintainer approves them. What differs between projects (the server and channels, the repository and the filing rules) is in a configuration file, and the setup for the ASTAROT Discord server and this repository comes with it as the first example. It is not part of the app or the release files |
@@ -146,7 +146,7 @@ WindowsのNSISテンプレートは上記のレジストリキーから前回の
 | Forau | `native/tts` | 読み上げの要求、読み上げの順番、音声の受け渡し |
 | Humots | `native/ocr-runtime` | チャット欄の読み取りと、VRChatの画面の取得 |
 | Nebiros | `native/ops` | 実行状態の監督。子プロセスの管理と利用状況の通知。モデルの取得もここにある |
-| Nuberus | `native/vr-overlay` | SteamVRのオーバーレイ（字幕のログ、VRパネル、ランチャー） |
+| Nuberus | `native/vr-overlay` | SteamVRのオーバーレイ（字幕のログ） |
 | Segal | `native/segal-cpui` | ネイティブ画面の部品。アプリがビルドするのはこのソースで、ASTAROTではこれを正本とする。2026-12-15に[kein5/segal](https://github.com/kein5/segal)から写し、そのあとはここで変えている。元のリポジトリは、ほかのCPUIのアプリも使えるデザインシステムとして別に続いていて、アプリはそれをビルドしない |
 | SERGULATH | [kein5/sergulath](https://github.com/kein5/sergulath) | **外部リポジトリ**で、ASTAROTのクレートではない。SteamVRのオーバーレイを使うアプリを、実機のヘッドセット（まずSteam Frame）で動かして確かめる道具一式。アプリと配布物には入らない。再帰的頭字語はSergulath's Emulation, Recording, Gauging & Unattended-Launch Automation Testing Harness |
 | AGLASIS | [kein5/aglasis](https://github.com/kein5/aglasis) | **外部リポジトリ**で、ASTAROTのクレートではない。Discordのサーバーの決めたチャンネルの新しい投稿を読み、要望と不具合を仕分けて、GitHubのIssueの下書きを作る汎用のスキル。下書きは保守担当者が承認してから起票する。プロジェクトごとに違うもの（読むサーバーとチャンネル、対象のリポジトリ、起票の決まり）は設定ファイルに分けてあり、ASTAROTのDiscordのサーバーとこのリポジトリの設定を最初の見本として同梱する。アプリと配布物には入らない |

@@ -19,7 +19,7 @@ class PathMatchingTests(unittest.TestCase):
             ".github/workflows/build-linux.yml",
             "native/app/src/lib.rs",
             "distribution/icons/128x128@2x.png",
-            "tests/contracts/vr_layout.json",
+            "tests/contracts/ui.json",
             "native/ui/App.tsx",
             "locales/ja.yml",
             "native/core/src/lib.rs",

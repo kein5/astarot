@@ -54,7 +54,6 @@ pub const ENDPOINTS: &[&str] = &[
     "/get/data/selected_translation_engines",
     "/get/data/selectable_translation_engines",
     "/get/data/selectable_language_list",
-    "/get/data/vr_panel_layout",
 ];
 
 /// What a setting's write takes: the value read, one of its fields, or a value of its own.
@@ -87,7 +86,7 @@ pub const OBJECT_SETTINGS: &[(&str, Write)] = &[
     ("path_logs", Write::Field("path")),
     ("experimental_features", Write::Read),
     ("talk_ai_proxy_options", Write::Read),
-    // The VR panel's route switches (#1077).
+    // The switches of the input and output routes (#1077).
     ("route_switches", Write::Read),
 ];
 
@@ -126,10 +125,9 @@ pub const REQUESTS: &[Request] = &[
 pub const NOTICES: &[&str] = &["/run/word_filter", "/run/transcription_recognition_error"];
 
 /// The answer as it is on every PC: a path under the test's folder has the folder as `<state>`
-/// and `/` between its parts, the fake speech server's address is `<asr>`, an observation number
+/// and `/` between its parts, the fake speech server's address is `<asr>`, and an observation number
 /// (a count of the core's reads or a time, so it depends on what was read before; the core sends
-/// it as a string) is `<observation>`, and
-/// the VR panel's tooltip epoch (a random number drawn when its engine is made) is 0.
+/// it as a string) is `<observation>`.
 fn portable(value: Value, places: &[(&str, &str)]) -> Value {
     match value {
         Value::String(text) if places.iter().any(|(place, _)| text.contains(place)) => {
@@ -144,7 +142,6 @@ fn portable(value: Value, places: &[(&str, &str)]) -> Value {
                     let item = match key.as_str() {
                         // Only a string: a number would differ from run to run, and the test says so.
                         "observation_id" if item.is_string() => json!("<observation>"),
-                        "tooltip_epoch" => json!(0),
                         _ => portable(item, places),
                     };
                     (key, item)

@@ -24,8 +24,7 @@
 
 <p align="center">
   <a href="docs/readmes/images/translation-en.webp"><img src="docs/readmes/images/translation-en.webp" width="54%" alt="Translation settings on the desktop"></a>
-  <a href="docs/readmes/images/vr-io-flow-en.webp"><img src="docs/readmes/images/vr-io-flow-en.webp" width="43%" alt="Inputs and outputs in VR"></a>
-  <br><sub><strong>Desktop</strong> · Translation settings &nbsp; &nbsp; <strong>VR</strong> · Inputs and outputs (0.8.0 only)</sub>
+  <br><sub>Translation settings</sub>
 </p>
 
 <p align="center">
@@ -87,7 +86,7 @@ Talk to an AI by voice while sharing your screen. In Settings → Talk AI, choos
   If ASTAROT skips applying the model, it will not try again automatically. To apply it yourself, open the model card and choose "Apply model path" or "Use this model". If Mic input already has a speech recognition model, choose "Use this model" to select the input.
 - **Linux desktop.** Global shortcuts require X11 in 0.9.0. Wayland portal shortcuts were available in 0.8.0. With PipeWire, ASTAROT manages a virtual microphone and lets you select a microphone. The AppImage supports Japanese input with fcitx/Mozc or ibus.
 
-  You can also use the VR UI and paste into X11/XWayland windows in Voice Typing Mode.
+  In Voice Typing Mode, you can paste into X11/XWayland windows. ASTAROT 0.9.0 and earlier also have the VR UI.
 
 RVC also needs its runtime, HuBERT and RMVPE. The [voice changer guide](https://kein5.github.io/astarot/en/features/voice-conversion) explains how to set them up. To send the audio to VRChat, see the audio route for [Windows](https://kein5.github.io/astarot/en/guide/windows-audio) or [Linux](https://kein5.github.io/astarot/en/guide/linux-audio).
 
@@ -126,7 +125,7 @@ The **[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signin
 - Chat reading (OCR) requires models that are not bundled. Go to Settings → Chat reading (OCR) → Recognition models and accept the terms to download them.
 
   On Linux, ASTAROT reads the VRChat window through XWayland. Only in 0.8.0: To read a native Wayland window, such as VRChat running inside gamescope, share it first. Choose Settings → Chat reading (OCR) → "Share a window…" to open your desktop's window picker.
-- We tested Linux builds only on KDE Plasma (Wayland). For the VR UI and chat reading from the headset view, we used a stand-in for SteamVR. We have not tested either feature on Linux with a real headset.
+- We tested Linux builds only on KDE Plasma (Wayland). For chat reading from the headset view, and for the VR UI in 0.9.0 and earlier, we used a stand-in for SteamVR. We have not tested either feature on Linux with a real headset.
 - The Google, Bing and Papago web translators are unavailable (see License).
 
 ## Code signing policy

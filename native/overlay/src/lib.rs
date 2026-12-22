@@ -1,12 +1,10 @@
 //! OS-native window boundary for frameless, transparent, click-through desktop overlays.
 //!
-//! ASTAROT uses three desktop overlay window classes that require OS capabilities outside standard
+//! ASTAROT uses two desktop overlay window classes that require OS capabilities outside standard
 //! application windows:
 //! 1. **Caption overlay** (`caption_overlay`): frameless, transparent, always-on-top, click-through
 //!    (toggleable while repositioning).
-//! 2. **Tray companion hexagram** (`companion_handle`): frameless, transparent, skip-taskbar,
-//!    always-on-top floating handle.
-//! 3. **Talk AI avatar overlay** (`avatar_overlay`): frameless, transparent, always-on-top,
+//! 2. **Talk AI avatar overlay** (`avatar_overlay`): frameless, transparent, always-on-top,
 //!    click-through corner window.
 //!
 //! These were missing from CPUI when this crate was written. Since `cpui 0.2.0` (cpui#80) its own
@@ -33,8 +31,6 @@ pub mod windows;
 pub enum OverlayKind {
     /// Desktop subtitle / caption overlay (`caption_overlay`).
     Caption,
-    /// Tray companion floating hexagram handle (`companion_handle`).
-    CompanionHexagram,
     /// Talk AI desktop avatar corner overlay (`avatar_overlay`).
     Avatar,
 }
@@ -44,7 +40,6 @@ impl OverlayKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Caption => "caption_overlay",
-            Self::CompanionHexagram => "companion_handle",
             Self::Avatar => "avatar_overlay",
         }
     }
@@ -113,28 +108,6 @@ impl OverlayWindowSpec {
             decorations: false,
             transparent: true,
             click_through: true,
-            skip_taskbar: true,
-            opacity: 1.0,
-            caption_text: None,
-            font_path: None,
-            caption_style: None,
-            bottom_margin: None,
-            frame: None,
-            avatar_left: false,
-            output_origin: None,
-        }
-    }
-
-    /// Default specification for the tray companion hexagram handle.
-    pub fn companion_hexagram_default(bounds: OverlayRect) -> Self {
-        Self {
-            kind: OverlayKind::CompanionHexagram,
-            title: "ASTAROT Companion".to_string(),
-            bounds,
-            always_on_top: true,
-            decorations: false,
-            transparent: true,
-            click_through: false,
             skip_taskbar: true,
             opacity: 1.0,
             caption_text: None,
@@ -496,7 +469,7 @@ mod tests {
         });
         let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(CPUI_0_2_0_WINDOWS_CAPABILITIES));
         assert_eq!(mgr.show(&caption), Ok(()));
-        assert_eq!(CPUI_0_2_0_WINDOWS_CAPABILITIES, FULL_OS_CAPS, "every overlay, the companion handle too");
+        assert_eq!(CPUI_0_2_0_WINDOWS_CAPABILITIES, FULL_OS_CAPS, "every overlay");
         // The caption stays out of the taskbar, which CPUI leaves to Windows alone.
         let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(CPUI_0_2_0_X11_CAPABILITIES));
         assert_eq!(mgr.show(&caption), Err(OverlayError::Unsupported("skip_taskbar")));
@@ -507,19 +480,13 @@ mod tests {
     }
 
     #[test]
-    fn capable_backend_manages_all_three_overlay_kinds_and_click_through() {
+    fn capable_backend_manages_both_overlay_kinds_and_click_through() {
         let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(FULL_OS_CAPS));
         let caption = OverlayWindowSpec::caption_default(OverlayRect {
             x: 0,
             y: 0,
             width: 800,
             height: 100,
-        });
-        let companion = OverlayWindowSpec::companion_hexagram_default(OverlayRect {
-            x: 1600,
-            y: 900,
-            width: 120,
-            height: 120,
         });
         let avatar = OverlayWindowSpec::avatar_default(OverlayRect {
             x: 1400,
@@ -529,10 +496,8 @@ mod tests {
         });
 
         mgr.show(&caption).expect("open caption");
-        mgr.show(&companion).expect("open companion");
         mgr.show(&avatar).expect("open avatar");
         assert!(mgr.is_open(OverlayKind::Caption));
-        assert!(mgr.is_open(OverlayKind::CompanionHexagram));
         assert!(mgr.is_open(OverlayKind::Avatar));
 
         // Repositioning caption temporarily disables click-through.

@@ -47,13 +47,6 @@ pub struct Intersection {
     pub distance: f64,
 }
 
-/// The VR panel's second texture (the resize frame) next to the page's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextureSlot {
-    Page,
-    Ghost,
-}
-
 /// A failed call: what failed, without user data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VrError(pub String);
@@ -113,17 +106,10 @@ pub trait Session: Send {
     fn set_caption(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> {
         self.set_raw(overlay, rgba, width, height)
     }
-    /// Shows a BGRA picture of `width` x `height` on every overlay of `overlays` through one
-    /// GPU texture made at least `texture` big (the VR panel; `SetOverlayTexture`). Returns
-    /// the texture's size: the picture fills its top left.
-    fn set_shared_texture(&mut self, slot: TextureSlot, overlays: &[Handle], bgra: &[u8], width: u32, height: u32, texture: (u32, u32))
-    -> Result<(u32, u32), VrError>;
     fn set_alpha(&mut self, overlay: Handle, alpha: f32) -> Result<(), VrError>;
     fn set_color(&mut self, overlay: Handle, rgb: [f32; 3]) -> Result<(), VrError>;
     fn set_width(&mut self, overlay: Handle, metres: f32) -> Result<(), VrError>;
     fn set_sort_order(&mut self, overlay: Handle, order: u32) -> Result<(), VrError>;
-    /// (uMin, vMin, uMax, vMax).
-    fn set_texture_bounds(&mut self, overlay: Handle, bounds: [f32; 4]) -> Result<(), VrError>;
     /// Fixed in the standing play space.
     fn set_transform_absolute(&mut self, overlay: Handle, pose: &Mat34) -> Result<(), VrError>;
     fn set_transform_relative(&mut self, overlay: Handle, device: Device, pose: &Mat34) -> Result<(), VrError>;
@@ -136,8 +122,6 @@ pub trait Session: Send {
     fn connected(&mut self, device: Device) -> bool;
     /// The devices' poses in the standing play space; `None` where not valid.
     fn poses(&mut self) -> Vec<Option<Mat4>>;
-    /// Whether the headset is worn; true when SteamVR cannot tell.
-    fn headset_worn(&mut self) -> bool;
     /// The scene application (the game in the headset); `None` while there is none.
     fn scene_application(&mut self) -> Result<Option<SceneApp>, VrError> {
         Ok(None)
@@ -238,13 +222,7 @@ pub mod fake {
         pub widths: HashMap<Handle, f64>,
         pub alphas: HashMap<Handle, f64>,
         pub colors: HashMap<Handle, [f32; 3]>,
-        /// (uMin, vMin, uMax, vMax).
-        pub bounds: HashMap<Handle, [f32; 4]>,
         pub captions: Vec<(Handle, u32, u32)>,
-        /// The texture each overlay shows and its size.
-        pub textures: HashMap<Handle, (TextureSlot, (u32, u32))>,
-        /// Set to an empty buffer to inspect the last page upload after cropping masks and opacity.
-        pub page_pixels: Option<Vec<u8>>,
         /// The manifests in SteamVR's list (`AddApplicationManifest`), in the order added.
         pub manifests: Vec<std::path::PathBuf>,
         /// The applications read from them: key → (its manifest, the binary it names, made
@@ -308,14 +286,8 @@ pub mod fake {
 
         /// Height over width of what an overlay shows.
         fn aspect(&self, overlay: Handle) -> f64 {
-            match (self.textures.get(&overlay), self.raw.get(&overlay)) {
-                (Some((_, (tw, th))), _) => {
-                    let [u0, v0, u1, v1] = self.bounds.get(&overlay).copied().unwrap_or([0.0, 0.0, 1.0, 1.0]);
-                    let w = f64::from((u1 - u0).abs()) * f64::from(*tw);
-                    let h = f64::from((v0 - v1).abs()) * f64::from(*th);
-                    if w > 0.0 { h / w } else { 1.0 }
-                }
-                (None, Some((w, h))) if *w > 0 => f64::from(*h) / f64::from(*w),
+            match self.raw.get(&overlay) {
+                Some((w, h)) if *w > 0 => f64::from(*h) / f64::from(*w),
                 _ => 1.0,
             }
         }
@@ -349,10 +321,10 @@ pub mod fake {
         }
 
         /// Whether the overlays of the latest connection are built (#861). The engine makes the
-        /// five of them first and gives each its first, empty picture after: an overlay that
+        /// two of them first and gives each its first, empty picture after: an overlay that
         /// exists may still get that picture. Count pictures only once this holds.
         pub fn built(&self) -> bool {
-            (0..5).all(|i| self.handle(&format!("ASTAROT{i}")).is_some_and(|handle| !self.calls_on(handle, "raw").is_empty()))
+            (0..2).all(|i| self.handle(&format!("ASTAROT{i}")).is_some_and(|handle| !self.calls_on(handle, "raw").is_empty()))
         }
 
         /// Puts a device somewhere (index 0 is the headset); `None` loses its tracking.
@@ -447,23 +419,8 @@ pub mod fake {
             let mut s = self.state.lock().unwrap();
             assert_eq!(rgba.len(), (width * height * 4) as usize);
             s.raw.insert(overlay, (width, height));
-            s.textures.remove(&overlay);
             s.calls.push(format!("raw {overlay} {width}x{height}"));
             Ok(())
-        }
-        fn set_shared_texture(&mut self, slot: TextureSlot, overlays: &[Handle], bgra: &[u8], width: u32, height: u32, texture: (u32, u32))
-        -> Result<(u32, u32), VrError> {
-            assert!(bgra.len() >= (width * height * 4) as usize);
-            if slot == TextureSlot::Page && let Some(pixels) = &mut self.state.lock().unwrap().page_pixels {
-                pixels.clear();
-                pixels.extend_from_slice(bgra);
-            }
-            let size = (texture.0.max(width), texture.1.max(height));
-            for overlay in overlays {
-                self.state.lock().unwrap().textures.insert(*overlay, (slot, size));
-                self.call(format!("texture {overlay} {width}x{height}"))?;
-            }
-            Ok(size)
         }
         fn set_alpha(&mut self, overlay: Handle, alpha: f32) -> Result<(), VrError> {
             self.state.lock().unwrap().alphas.insert(overlay, f64::from(alpha));
@@ -479,10 +436,6 @@ pub mod fake {
         }
         fn set_sort_order(&mut self, overlay: Handle, order: u32) -> Result<(), VrError> {
             self.call(format!("sort {overlay} {order}"))
-        }
-        fn set_texture_bounds(&mut self, overlay: Handle, bounds: [f32; 4]) -> Result<(), VrError> {
-            self.state.lock().unwrap().bounds.insert(overlay, bounds);
-            self.call(format!("bounds {overlay} {:.4} {:.4} {:.4} {:.4}", bounds[0], bounds[1], bounds[2], bounds[3]))
         }
         fn set_transform_absolute(&mut self, overlay: Handle, pose: &Mat34) -> Result<(), VrError> {
             self.state.lock().unwrap().placed.insert(overlay, (None, *pose));
@@ -521,9 +474,6 @@ pub mod fake {
                 return all;
             }
             poses
-        }
-        fn headset_worn(&mut self) -> bool {
-            true
         }
         fn scene_application(&mut self) -> Result<Option<SceneApp>, VrError> {
             let mut s = self.state.lock().unwrap();

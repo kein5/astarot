@@ -234,15 +234,6 @@ impl Tracker {
         Self::from_name(name).unwrap_or(Self::Hmd)
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Hmd => "HMD",
-            Self::LeftHand => "LeftHand",
-            Self::RightHand => "RightHand",
-            Self::Playspace => "Playspace",
-        }
-    }
-
     /// The pose the stored position is measured from. The play space has no offset.
     pub fn base(self) -> Mat34 {
         match self {
@@ -300,9 +291,11 @@ mod tests {
     }
 
     #[test]
-    fn tracker_names_round_trip() {
-        for name in ["HMD", "LeftHand", "RightHand", "Playspace"] {
-            assert_eq!(Tracker::from_name(name).unwrap().name(), name);
+    fn trackers_are_read_by_their_exact_names() {
+        for (name, tracker) in
+            [("HMD", Tracker::Hmd), ("LeftHand", Tracker::LeftHand), ("RightHand", Tracker::RightHand), ("Playspace", Tracker::Playspace)]
+        {
+            assert_eq!(Tracker::from_name(name), Some(tracker));
         }
         assert_eq!(Tracker::from_name("hmd"), None);
     }
