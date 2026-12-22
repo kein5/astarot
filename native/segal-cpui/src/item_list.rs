@@ -3,6 +3,7 @@
 //! See `cargo run --example items` for the confirmation and persistence boundary.
 use crate::{SegalTheme, SwitchOptions, danger_theme, scaled_switch};
 use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
+use std::collections::HashSet;
 use std::hash::Hash;
 
 // The text floor and fixed switch track also apply below 100%.
@@ -108,8 +109,8 @@ pub struct ItemList<Id> {
     compact: bool,
     moving: Option<(Id, usize)>,
     locked: bool,
-    /// How many rows the last frame had. Rows slide only while the count stays the same.
-    count: usize,
+    /// The rows the last frame had. Rows slide only while the list has the same rows.
+    ids: HashSet<Id>,
 }
 
 impl<Id> Default for ItemList<Id> {
@@ -127,7 +128,7 @@ impl<Id> Default for ItemList<Id> {
             compact: false,
             moving: None,
             locked: false,
-            count: 0,
+            ids: HashSet::new(),
         }
     }
 }
@@ -329,7 +330,12 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
         // The row the keyboard or a drop is placing: the one with the focus, or about to get it.
         let placed = self.request.or(self.focus).map(|(id, _)| id);
         // A row added or removed moves the others without a change of order: those do not slide.
-        let reordered = std::mem::replace(&mut self.count, rows.len()) == rows.len();
+        // Nor do they when a row leaves as another comes, which keeps the count, so the rows are
+        // compared and not counted.
+        let reordered = self.ids.len() == rows.len() && rows.iter().all(|row| self.ids.contains(&row.id));
+        if !reordered {
+            self.ids = rows.iter().map(|row| row.id).collect();
+        }
         self.focus = None;
         let mut event = None;
         let scale = scale(theme);
@@ -938,6 +944,8 @@ mod tests {
     }
 
     const MOVABLE: [&str; 4] = ["一番目", "二番目", "三番目", "四番目"];
+    /// The four rows and one that takes the place of another.
+    const WITH_SPARE: [&str; 5] = ["一番目", "二番目", "三番目", "四番目", "五番目"];
     /// More rows than the list shows at once.
     const MANY: [&str; 20] = [
         "行01", "行02", "行03", "行04", "行05", "行06", "行07", "行08", "行09", "行10", "行11", "行12", "行13", "行14",
@@ -989,7 +997,7 @@ mod tests {
         let start = Instant::now();
         for reduced in [false, true] {
             let theme = SegalTheme::dark_studio().with_reduced_motion(reduced);
-            let mut app = Movable { theme, list: ItemList::default(), names: &MOVABLE, order: vec![0, 1, 2, 3] };
+            let mut app = Movable { theme, list: ItemList::default(), names: &WITH_SPARE, order: vec![0, 1, 2, 3] };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
             let mut target = Offscreen::new(320.0, 320.0, 1.0).expect("offscreen");
@@ -1053,6 +1061,13 @@ mod tests {
             app.order.insert(0, 1);
             let back = frames(&mut app, None, &[10, 40]);
             assert_eq!(back[0], (vec![3., 0., 1., 2.], false), "reduced {reduced}");
+            // A row that leaves as another comes keeps the count, and is no change of order either.
+            app.order = vec![4, 1, 3, 0];
+            let swapped = frames(&mut app, None, &[10, 40]);
+            assert_eq!(swapped[0], (vec![3., 1., 2.], false), "reduced {reduced}");
+            app.order = vec![1, 2, 3, 0];
+            let restored = frames(&mut app, None, &[10, 40]);
+            assert_eq!(restored[0], (vec![3., 0., 1., 2.], false), "reduced {reduced}");
             // A press on another key while rows are on their way turns them around from where they are.
             if !reduced {
                 frames(&mut app, Some(Key::Space), &[10, 200]);
