@@ -63,7 +63,8 @@ impl App for Host {
             theme: &theme,
             config: &config,
             core: None,
-            width,
+            // The padding below.
+            width: width - 24.0,
             in_scroll: false,
             absent_sections: &[],
             kept_pages: &[],
@@ -661,6 +662,24 @@ fn renders_cleanly_at_narrow_width_and_handles_integrated_gpu_and_failed_usage()
         stage.app.frame.layout().narrow,
         "620px uses narrow frame layout"
     );
+}
+
+#[test]
+fn the_page_follows_its_frame_as_the_window_narrows() {
+    for language in ["ja", "en"] {
+        let _lang = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::new(PageId::Resources, 1280.0, 2400.0, 1.0, Some(snap_over_budget()));
+        // The last leaves the frame what the smallest window leaves it beside the sidebar.
+        for width in [724.0f32, 484.0, 362.0, 322.0] {
+            stage.target = Offscreen::new(width, 2400.0, 1.0).expect("offscreen");
+            for _ in 0..4 {
+                stage.frame();
+            }
+            let tree = stage.ctx.accessibility();
+            let out = tree.nodes.iter().find(|(_, node)| node.bounds().is_some_and(|bounds| bounds.x1 > f64::from(width) - 11.5));
+            assert!(out.is_none(), "{language} at {width}: {out:?}");
+        }
+    }
 }
 
 #[test]

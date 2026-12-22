@@ -1036,11 +1036,13 @@ fn memory_table(ui: &mut Ui<'_>, theme: &SegalTheme, lines: &[MemoryLine]) {
     let p = theme.palette;
     let small = theme.typography.description;
     let scale = theme.ui_scaling_percent as f32 / 100.;
+    // In a small window the names keep about half of the line.
+    let figure_width = (96. * scale).min(0.25 * ui.available_width()).round();
     let line = |ui: &mut Ui<'_>, name: &str, figures: [&str; 2], color| {
         ui.row().w_fill().min_h((26. * scale).round()).gap(theme.spacing.small).items_center().children(|ui| {
             ui.text(name).w_fill().text_size(theme.typography.readout).text_color(color);
             for figure in figures {
-                ui.column().w((96. * scale).round()).items_end().children(|ui| {
+                ui.column().w(figure_width).items_end().children(|ui| {
                     ui.text(figure).mono().text_size(small).text_color(color);
                 });
             }

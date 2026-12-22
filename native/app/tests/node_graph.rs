@@ -3314,6 +3314,31 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
 }
 
 #[test]
+fn the_resources_and_the_settings_stay_inside_the_smallest_window() {
+    for language in ["ja", "en"] {
+        let _lang = astarot_i18n::testing::use_language(language);
+        let run = TestRealtime::start();
+        for screen in [ng::sidebar::RESOURCES, ng::COMMON_SETTINGS] {
+            let mut app = run.build_app();
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            click_access_node(&mut ctx, &mut target, &mut app, &screen.to_string());
+            for width in [870., 640., 400.] {
+                let mut target = offscreen_with_jp_fonts(width, 600., 1.);
+                step_frames(&mut ctx, &mut target, &mut app, 6);
+                let tree = ctx.accessibility();
+                // The panes end where the sidebar's edge begins on the other side.
+                let out = tree.nodes.iter().find(|(_, n)| n.bounds().is_some_and(|r| r.x1 > f64::from(width) - 11.5));
+                assert!(out.is_none(), "{language}, {screen:?} at {width}: {out:?}");
+            }
+        }
+        run.shutdown();
+    }
+}
+
+#[test]
 fn the_sidebar_keeps_its_scroll_and_the_keyboard_from_screen_to_screen() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();

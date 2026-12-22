@@ -676,6 +676,8 @@ fn in_gib(bytes: u64) -> f64 {
 fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, preview: &mut Option<Feature>) {
     let data = build_memory_graph(snap, theme, Resource::Vram, *preview);
     let quiet = theme.palette.secondary_text;
+    // The card's own width: a column as wide as its lines would only repeat what they took.
+    let room = ui.available_width();
     ui.row().w_fill().flex_wrap().items_start().justify_between().gap(theme.spacing.small).children(|ui| {
         ui.column().gap(2.0).children(|ui| {
             if let Some(data) = &data {
@@ -694,7 +696,7 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
                 });
             }
             if let Some(gpu) = &snap.usage.gpu_name {
-                let width = (280.0 * factor(theme)).min(ui.available_width());
+                let width = (280.0 * factor(theme)).min(room);
                 ui.column().w(width).children(|ui| {
                     segal_cpui::compact_text::identifier_label(ui, "gpu-name", gpu, Font::ui(theme.typography.description), quiet);
                 });
@@ -1214,6 +1216,38 @@ fn tick_step(size: u64) -> u64 {
     [1, 2, 4, 8, 16, 32].into_iter().find(|step| gib / step <= 8).unwrap_or(64)
 }
 
+/// A figure of the ruler, from the left end of the bars.
+#[derive(Debug, PartialEq)]
+struct RulerMark {
+    text: String,
+    x: f32,
+    width: f32,
+}
+
+/// The figures under bars `bar_w` wide: whole GiB from 0, the last one with the unit. Fewer of
+/// them where they would come closer than `gap` to each other.
+fn ruler_marks(size: u64, bar_w: f32, gap: f32, measure: impl Fn(&str) -> f32) -> Vec<RulerMark> {
+    let mut step = tick_step(size);
+    loop {
+        // A memory a little short of a mark, as a card sold as 16 GiB is, ends at that mark.
+        let last = ((size + size / 50) >> 30) / step;
+        let marks: Vec<RulerMark> = (0..=last)
+            .map(|index| {
+                let gib = index * step;
+                // i18n-exempt: figures and units, written the same in every language
+                let text = if index == last { format!("{gib} GiB") } else { gib.to_string() };
+                let width = measure(&text);
+                let center = (((gib << 30) as f64 / size as f64).min(1.0) * f64::from(bar_w)) as f32;
+                RulerMark { x: (center - width * 0.5).clamp(0.0, (bar_w - width).max(0.0)), text, width }
+            })
+            .collect();
+        if last <= 1 || marks.windows(2).all(|pair| pair[0].x + pair[0].width + gap <= pair[1].x) {
+            return marks;
+        }
+        step *= 2;
+    }
+}
+
 /// The bars of one memory over one ruler: what is measured above, what the features are estimated
 /// to take below, and the limit across both.
 fn memory_bars(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData, resource: Resource) -> cpui::Response {
@@ -1304,19 +1338,9 @@ fn memory_bars(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, da
                 painter.text(mark_font, (tag_x.round(), 0.0), &limit_tag, color);
             }
 
-            // The ruler: whole GiB from 0, the last mark with the unit.
-            let step = tick_step(data.size);
-            // A memory a little short of a mark, as a card sold as 16 GiB is, ends at that mark.
-            let last = (data.size + data.size / 50 >> 30) / step;
             let y = y_forecast + forecast_h + 4.0;
-            for index in 0..=last {
-                let gib = index * step;
-                let x = bar_x + to_w(gib << 30);
-                // i18n-exempt: figures and units, written the same in every language
-                let mark = if index == last { format!("{gib} GiB") } else { gib.to_string() };
-                let mark_w = painter.measure(mark_font, &mark);
-                let x = (x - mark_w * 0.5).clamp(bar_x, (bar_x + bar_w - mark_w).max(bar_x));
-                painter.text(mark_font, (x.round(), y), &mark, p.description_text);
+            for mark in ruler_marks(data.size, bar_w, 6.0 * scale, |text| painter.measure(mark_font, text)) {
+                painter.text(mark_font, ((bar_x + mark.x).round(), y), &mark.text, p.description_text);
             }
 
             // The part under the pointer says its name and amount.
@@ -1822,6 +1846,27 @@ mod tests {
     use astarot_core::controller::resource_budget::{Budget, Machine, Prediction};
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn the_ruler_keeps_its_figures_apart_in_a_narrow_card() {
+        // As wide as the figures are in the pictures: about 7 px a character.
+        let measure = |text: &str| 7.0 * text.len() as f32;
+        let texts = |size, width| {
+            let marks = ruler_marks(size, width, 6.0, measure);
+            assert!(marks.windows(2).all(|pair| pair[0].x + pair[0].width + 6.0 <= pair[1].x), "{size} {width}: {marks:?}");
+            assert!(marks.iter().all(|mark| mark.x >= 0.0 && mark.x + mark.width <= width), "{size} {width}: {marks:?}");
+            marks.into_iter().map(|mark| mark.text).collect::<Vec<_>>()
+        };
+        // A card sold as 16 GiB reports a little less.
+        let card = 16 * GIB - 300 * MIB;
+        assert_eq!(texts(card, 600.0), ["0", "2", "4", "6", "8", "10", "12", "14", "16 GiB"]);
+        assert_eq!(texts(card, 290.0), ["0", "4", "8", "12", "16 GiB"]);
+        for gib in [2, 4, 6, 8, 10, 12, 24, 32, 48, 62, 128] {
+            for width in [120.0, 200.0, 290.0, 400.0, 800.0] {
+                assert!(texts(gib * GIB, width).last().unwrap().ends_with(" GiB"), "{gib} {width}");
+            }
+        }
+    }
 
     #[test]
     fn parses_live_usage_payload_with_vram_ram_and_cpu() {

@@ -106,6 +106,11 @@ pub use usage::{Environment, Purpose, Usage};
 const PAGE_MIN_WIDTH_BASE: f32 = 480.0;
 /// The narrowest a frame shows the words of that button, in logical px at 100% UI scaling.
 const MENU_BUTTON_WORDS_BASE: f32 = 400.0;
+/// The narrowest column that holds a page's name and the controls beside it on one line, at the
+/// UI scaling 100%.
+const HEAD_ROW_BASE: f32 = 240.0;
+/// The same in a wide frame, where the way out stands beside them too.
+const HEAD_ROW_WIDE_BASE: f32 = 400.0;
 /// The narrowest an open menu stands in two columns, in logical px at 100% UI scaling.
 const MENU_COLUMNS_BASE: f32 = 480.0;
 
@@ -409,9 +414,10 @@ impl SettingsFrame {
         let mut layout = FrameLayout { narrow, ..FrameLayout::default() };
         let mut results = None;
 
-        // The host's scroll area does not hold its content to the window's width: a line that was
-        // wrapped for a wider window would keep the pane that wide.
-        let pane = if cx.in_scroll { ui.column().w(cx.width) } else { ui.column().fill() };
+        // Neither the window nor the host's scroll area holds the pane to its width: a row that
+        // was measured in a wider window would keep it that wide.
+        let pane = ui.column().w(cx.width);
+        let pane = if cx.in_scroll { pane } else { pane.h_fill() };
         let (_, pane) = pane.bg(theme.palette.canvas).rounded(PANE_RADIUS).children_with_response(|ui| {
             if narrow {
                 ui.column().w_fill().px(inset).pt(inset).gap(gap).children(|ui| {
@@ -981,10 +987,16 @@ impl SettingsFrame {
         let menu_open = self.menu_open;
         let inset = crate::node_graph::pane_inset(theme);
         let gap = theme.spacing.medium;
+        let width = (page_width(theme, cx.width) - 2.0 * inset).min(setting_content_max_width(theme)).max(0.0);
         // The page's name stays in place over what scrolls, with the host's controls at its end.
         let mut head = |ui: &mut Ui<'_>| {
             let height = ui.theme().control_height_sm;
-            ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center().children(|ui| {
+            let row = ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center();
+            // Without room for both, the controls go under the name rather than out of the window.
+            // The controls keep their size at a UI scaling under 100%.
+            let one_line = if is_narrow(theme, cx.width) { HEAD_ROW_BASE } else { HEAD_ROW_WIDE_BASE };
+            let row = if width < one_line * scale(theme).max(1.0) { row.flex_wrap().justify_end() } else { row };
+            row.children(|ui| {
                 // The page's own name, the bracket included, which assistive technology reads as
                 // the heading.
                 let heading = ui
@@ -1008,7 +1020,7 @@ impl SettingsFrame {
                 let mut page_ui = PageUi {
                     id: page,
                     theme: *theme,
-                    width: (page_width(theme, cx.width) - 2.0 * inset).min(setting_content_max_width(theme)).max(0.0),
+                    width,
                     usage,
                     core: cx.core,
                     changed,
@@ -1032,9 +1044,10 @@ impl SettingsFrame {
             }
         };
         let mut menu = Rect::default();
-        // The name, the notices and the content share one column, in the middle of a wide pane.
+        // The name, the notices and the content share one column, in the middle of a wide pane. A
+        // row too long for it does not take the name and the mute beside it out of the pane.
         let column = |ui: &mut Ui<'_>, gap: f32, content: &mut dyn FnMut(&mut Ui<'_>)| {
-            ui.column().w_fill().max_w(setting_content_max_width(theme)).gap(gap).children(|ui| content(ui));
+            ui.column().w(width).gap(gap).children(|ui| content(ui));
         };
         if cx.in_scroll {
             let pane = ui.column().w(page_width(theme, cx.width)).p(inset).items_center();
@@ -1049,7 +1062,7 @@ impl SettingsFrame {
             });
             return (response.rect(), menu);
         }
-        let (area, outer) = ui.column().fill().children_with_response(|ui| {
+        let (area, outer) = ui.column().w(page_width(theme, cx.width)).h_fill().children_with_response(|ui| {
             // The menu over the page takes the page's name down with it.
             if !menu_open {
                 let top = ui.column().w_fill().px(inset).pt(inset).pb(theme.spacing.small).items_center();

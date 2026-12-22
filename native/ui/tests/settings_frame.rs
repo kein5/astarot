@@ -69,6 +69,8 @@ const EXTRA_FOLD: &str = "made-up fold";
 const EXTRA_TEXT: &str = "made-up folded text";
 /// The button that opens the menu of a narrow frame, in Japanese.
 const MENU_BUTTON: &str = "設定のページ";
+/// The mute beside a page's name, in Japanese.
+const MUTE: &str = "ASTAROTの音声出力をミュート";
 
 /// Hosts the frame as a window would, with made-up content on two pages.
 struct Host {
@@ -1169,7 +1171,7 @@ fn a_page_settles_inside_the_window_at_every_scale() {
                 .with_bench_disabled();
             app.settings_frame_mut().open_page(page);
             let mut ctx = Context::new(app.theme().to_cpui_theme());
-            for width in [1280.0, 870.0] {
+            for width in [1280.0, 870.0, 640.0, 400.0] {
                 let mut target = Offscreen::new(width, 720.0, 1.0).expect("offscreen");
                 let mut widths = Vec::new();
                 for _ in 0..6 {
@@ -1177,7 +1179,16 @@ fn a_page_settles_inside_the_window_at_every_scale() {
                     let layout = app.settings_frame().layout();
                     widths.push(layout.page.x + layout.page.w);
                 }
-                assert!(widths[2..].iter().all(|right| *right <= width + 0.5), "{} at {width} and {percent}%: {widths:?}", page.id());
+                let at = format!("{} at {width} and {percent}%", page.id());
+                assert!(widths[2..].iter().all(|right| *right <= width + 0.5), "{at}: {widths:?}");
+                let tree = ctx.accessibility();
+                let right = |node: &cpui::accesskit::Node| node.bounds().map_or(0.0, |bounds| bounds.x1);
+                let mute = tree.nodes.iter().find(|(_, node)| node.label() == Some(MUTE)).map(|(_, node)| right(node));
+                assert!(mute.is_some_and(|right| right <= f64::from(width) + 0.5), "{at}: the mute ends at {mute:?}");
+                if percent <= 100 {
+                    let out = tree.nodes.iter().find(|(_, node)| right(node) > f64::from(width) + 0.5);
+                    assert!(out.is_none(), "{at}: {out:?}");
+                }
             }
         }
     }
