@@ -598,7 +598,7 @@ mod tests {
     fn what_is_new_goes_by_itself_and_a_failure_stays_until_it_is_put_away() {
         let mut view = NodeGraphView::new();
         let start = Instant::now();
-        let mut age = |view: &mut NodeGraphView, seconds: u64| {
+        let age = |view: &mut NodeGraphView, seconds: u64| {
             let view = &mut **view;
             view.sidebar.said.age(start + Duration::from_secs(seconds), &mut view.toast)
         };

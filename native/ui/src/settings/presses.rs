@@ -254,6 +254,9 @@ impl SettingsApp {
         let now = Instant::now();
         self.hear_notices(&link);
         self.voice.poll(&link, now);
+        for code in self.voice.take_unread() {
+            self.notices.add(crate::notices::unread_notice(code.as_deref()));
+        }
         let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
         let talk = link.talk_ai();
         if talk.allows(TalkAction::Stop) {

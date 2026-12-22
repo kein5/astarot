@@ -75,7 +75,7 @@ tungstenite = { workspace = true, features = ["handshake"] }
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-ocr-runtime = { path = "../ocr-runtime", default-features = false }
-astarot-test-fakes = { path = "../test-fakes" }
+astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
 tempfile = { workspace = true }
