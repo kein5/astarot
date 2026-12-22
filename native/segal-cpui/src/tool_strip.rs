@@ -49,7 +49,7 @@ impl ToolStrip {
     pub fn show(self, ui: &mut Ui<'_>, theme: &SegalTheme, tools: impl FnOnce(&mut Ui<'_>, &mut IconTools)) {
         let mut colors = ui.theme();
         colors.control_height_sm = self.cell;
-        // Three digits and a percent sign fit in the cell.
+        // The icons follow this size and keep space around them.
         colors.font_size_sm = theme.typography.description.min(self.cell / 2.8).floor();
         // The corners of the tools run parallel to the corners of the strip.
         colors.radius = theme.radii.control - PADDING;

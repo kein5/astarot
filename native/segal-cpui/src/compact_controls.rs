@@ -1,7 +1,19 @@
 //! Controls for a single line of tools or status information.
 use crate::SegalTheme;
-use cpui::{IconName, Response, Side, Ui};
+use cpui::{Font, IconName, Response, Side, Ui};
 use std::time::{Duration, Instant};
+
+/// The widest value a square command shows. Every value takes its size, so a change of digits
+/// does not change the size of the text.
+const WIDEST_VALUE: &str = "000%";
+
+/// The largest size from `size` down, in whole steps, at which the text is at most `room` wide.
+fn size_within(mut size: f32, room: f32, width: impl Fn(f32) -> f32) -> f32 {
+    while size > 1. && width(size) > room {
+        size -= 1.;
+    }
+    size
+}
 
 /// How often a held command acts again.
 const REPEAT_EVERY: Duration = Duration::from_millis(100);
@@ -102,13 +114,18 @@ impl IconTools {
         acts
     }
 
-    /// Show a short value, such as a percentage, on the command that resets it. `name` is the
-    /// accessible name and holds the value too, so the name covers the words on screen.
+    /// Show a short value, such as a percentage, on the command that resets it. Three digits and
+    /// a percent sign fit in the command in any font. `name` is the accessible name and holds the
+    /// value too, so the name covers the words on screen.
     pub fn value_command(&mut self, ui: &mut Ui<'_>, value: &str, name: &str, hint: &str) -> Response {
         let mut style = ui.theme();
         style.spacing = 0.;
+        let side = style.control_height_sm;
+        style.font_size_sm = size_within(style.font_size_sm, side - 4., |size| {
+            ui.font_system().measure(Font::ui(size), WIDEST_VALUE)
+        });
         let response = ui.with_theme(style, |ui| {
-            ui.button(value).w(style.control_height_sm).small().ghost().aria_label(name).response()
+            ui.button(value).w(side).small().ghost().aria_label(name).response()
         });
         self.record(response, response, hint, None)
     }
@@ -227,6 +244,14 @@ mod tests {
                 self.taken += u32::from(tools.repeat_command(ui, IconName::Plus, "More", end));
                 tools.finish(ui);
             });
+        }
+    }
+
+    #[test]
+    fn a_value_shrinks_only_as_far_as_its_font_needs() {
+        // The width of the text at a size of 1, and the size that fits in 52.
+        for (width, size) in [(2., 20.), (2.6, 20.), (2.61, 19.), (2.86, 18.), (60., 1.)] {
+            assert_eq!(size_within(20., 52., |size| size * width), size, "{width}");
         }
     }
 
