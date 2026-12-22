@@ -216,7 +216,7 @@ impl Stage {
             .collect()
     }
 
-    /// Lets what is on its way finish: a fold that opens, a tooltip that waits.
+    /// Lets time pass until a tooltip that waits is there.
     fn settle(&mut self) {
         let start = self.ctx.input.time.unwrap_or_else(Instant::now);
         for ms in [0, 50, 200, 400] {
@@ -225,41 +225,39 @@ impl Stage {
         }
     }
 
-    /// Opens the breakdown under the first graph, the one of the VRAM, and returns its legend.
-    fn open_legend(&mut self) -> Vec<(String, Rect)> {
-        self.settle();
-        let before = self.words();
-        let (_, fold) = self.find_button("内訳").expect("the breakdown of the VRAM");
-        self.click_rect(fold);
-        self.settle();
-        let after = self.words();
-        let start = after
+    /// What the card of the GPU memory shows of it.
+    fn vram(&self) -> VramCard {
+        let nodes = self.ctx.accessibility().nodes;
+        let after = |from: usize, role: Role| {
+            let next = nodes[from..].iter().position(|(_, n)| n.role() == role);
+            from + next.unwrap_or_else(|| panic!("no {role:?} in the card"))
+        };
+        let words = |range: std::ops::Range<usize>| -> Vec<(String, Rect)> {
+            nodes[range]
+                .iter()
+                .filter(|(_, n)| n.role() == Role::Label)
+                .filter_map(|(_, n)| Some((n.value()?.to_owned(), node_rect(n)?)))
+                .collect()
+        };
+        let heading = nodes
             .iter()
-            .zip(&before)
-            .take_while(|(new, old)| new.0 == old.0)
-            .count();
-        let added = after.len() - before.len();
-        after[start..start + added].to_vec()
-    }
-
-    /// The graph of the VRAM, split between its two tracks: what is measured, and the estimate.
-    fn vram_tracks(&self) -> [Rect; 2] {
-        let tree = self.ctx.accessibility();
-        let graph = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.role() == Role::Meter
-                    && node.label().is_some_and(|l| l.contains("（VRAM）グラフ"))
-            })
-            .and_then(|(_, node)| node_rect(node))
-            .expect("the graph of the VRAM");
-        // The gap between the tracks lies a little under the middle.
-        let split = (graph.h * 0.55).round();
-        [
-            Rect::new(graph.x, graph.y, graph.w, split),
-            Rect::new(graph.x, graph.y + split, graph.w, graph.h - split),
-        ]
+            .position(|(_, n)| n.role() == Role::Heading && n.label() == Some("GPUメモリ（VRAM）"))
+            .expect("the card of the GPU memory");
+        let measured = after(heading, Role::Meter);
+        let estimate = after(measured + 1, Role::Meter);
+        let mut legend = words(measured..estimate);
+        let (forecast, _) = legend.pop().expect("what the estimate adds up to");
+        VramCard {
+            figure: words(heading..measured)
+                .into_iter()
+                .take(2)
+                .map(|(words, _)| words)
+                .collect(),
+            measured: node_rect(&nodes[measured].1).unwrap(),
+            legend,
+            forecast,
+            estimate: node_rect(&nodes[estimate].1).unwrap(),
+        }
     }
 
     /// The pixels of the last frame inside `area`, as `[red, green, blue]`.
@@ -293,6 +291,35 @@ impl Stage {
         Rect::new(x, y, w, h)
     }
 
+    /// The parts of the estimate's bar from the left, and the mark of the limit after them. A
+    /// part is hatched, so it is told by what is not the empty track, which shows between two.
+    fn parts(&self, bar: Rect) -> Vec<Rect> {
+        let track = channels(self.app.theme.palette.track);
+        let row = Rect::new(bar.x, (bar.y + bar.h / 2.).floor(), bar.w, 1.);
+        let mut parts: Vec<Rect> = Vec::new();
+        for ((x, _), _) in self
+            .pixels(row)
+            .into_iter()
+            .filter(|&(_, rgb)| rgb != track)
+        {
+            match parts.last_mut() {
+                Some(part) if part.x + part.w == x as f32 => part.w += 1.,
+                _ => parts.push(Rect::new(x as f32, bar.y, 1., bar.h)),
+            }
+        }
+        parts
+    }
+
+    /// Whether the swatch before the words at `at` is filled with `color`. The others show it in
+    /// a frame or under a hatch.
+    fn swatch_is_filled(&self, at: Rect, color: Color) -> bool {
+        let swatch = self.painted(Rect::new(at.x - 18., at.y, 17., at.h), color);
+        let inside = Rect::new(swatch.x + 2., swatch.y + 2., swatch.w - 4., swatch.h - 4.);
+        let pixels = self.pixels(inside);
+        assert!(pixels.len() > 20, "a swatch of {swatch:?} beside {at:?}");
+        pixels.iter().all(|&(_, rgb)| rgb == channels(color))
+    }
+
     /// Rests the pointer at `(x, y)` until a tooltip is due, and returns its words.
     fn tooltip_at(&mut self, x: f32, y: f32) -> Option<String> {
         self.ctx.input.pointer = Some((x, y));
@@ -322,6 +349,16 @@ impl Stage {
         }
         std::fs::write(path, out).unwrap();
     }
+}
+
+/// The GPU memory on the page: how much it holds, and the bars of what is measured and of the
+/// estimate, with the words under the one and over the other.
+struct VramCard {
+    figure: Vec<String>,
+    measured: Rect,
+    legend: Vec<(String, Rect)>,
+    forecast: String,
+    estimate: Rect,
 }
 
 fn channels(color: Color) -> [u8; 3] {
@@ -992,142 +1029,124 @@ fn a_late_gpu_reading_does_not_invent_a_startup_budget() {
 }
 
 #[test]
-fn pointing_at_the_graph_names_what_is_drawn_there() {
+fn pointing_at_the_bars_names_what_is_drawn_there() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    let mut stage = Stage::new(
-        PageId::Resources,
-        1080.,
-        1100.,
-        1.,
-        Some(snap_multi_models()),
-    );
+    let mut snap = snap_multi_models();
+    snap.outlook.as_mut().unwrap().left_running.vram = 512 * MIB;
+    let mut stage = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap));
     stage.app.resources.set_preview_for_test(Some(Feature::Rvc));
     stage.settle();
     let palette = stage.app.theme.palette;
-    let [actual, estimate] = stage.vram_tracks();
-    let middle = |r: Rect| (r.x + r.w / 2., r.y + r.h / 2.);
+    let card = stage.vram();
 
-    let speech = stage.painted(actual, palette.primary);
-    let app = stage.painted(actual, palette.speaker_c);
-    let free = stage.painted(actual, palette.track);
-    let mic = stage.painted(estimate, palette.primary);
-    let tts = stage.painted(estimate, palette.speaker_a);
-    // What other apps use is hatched and what turning a feature on adds is dashed, so neither
-    // has one color to look for. Both start where the segment before them ends.
-    let others = ((app.x + app.w + free.x) / 2., middle(app).1);
-    let added = (tts.x + tts.w + 20., middle(tts).1);
-    for ((x, y), said) in [
-        (
-            middle(speech),
-            "音声認識・読み上げ: 3.6 GB（全体12.0 GBの30%）",
-        ),
-        (
-            middle(app),
-            "本体（翻訳・OCR含む）: 190 MB（全体12.0 GBの2%）",
-        ),
-        (others, "ほかのアプリ: 2.3 GB（全体12.0 GBの19%）"),
-        (middle(free), "空き: 5.9 GB（全体12.0 GBの50%）"),
-        (middle(mic), "マイク入力: 1007 MB（全体12.0 GBの8%）"),
-        (
-            middle(tts),
-            "テキスト読み上げ（TTS）: 2.8 GB（全体12.0 GBの24%）",
-        ),
+    let speech = stage.painted(card.measured, palette.primary);
+    let app = stage.painted(card.measured, palette.speaker_c);
+    // The other apps stand at the far end. The room the limit leaves them is hatched, and free
+    // as far as they do not fill it.
+    let others = stage.painted(card.measured, palette.field_border);
+    let free = Rect::new(
+        app.x + app.w + 2.,
+        app.y,
+        others.x - app.x - app.w - 2.,
+        app.h,
+    );
+    let parts = stage.parts(card.estimate);
+    let [mic, tts, left, added, _limit] = parts[..] else {
+        panic!("the parts of the estimate: {parts:?}");
+    };
+    for (part, said) in [
+        (speech, "音声認識・読み上げ: 3.6 GiB（全体12.0 GiBの30%）"),
+        (app, "本体（翻訳・OCR含む）: 190 MiB（全体12.0 GiBの2%）"),
+        (free, "空き: 5.9 GiB（全体12.0 GiBの50%）"),
+        (others, "ほかのアプリ: 2.3 GiB（全体12.0 GiBの19%）"),
+        (mic, "マイク入力: 1007 MiB（全体12.0 GiBの8%）"),
+        (tts, "テキスト読み上げ（TTS）: 2.8 GiB（全体12.0 GiBの24%）"),
+        (left, "終了待ちのプロセス: 512 MiB（全体12.0 GiBの4%）"),
         (
             added,
-            "オンにしたときの増加分（+ボイスチェンジャー（RVC））: 1.3 GB（全体12.0 GBの11%）",
+            "オンにしたときの増加分（+ボイスチェンジャー（RVC））: 1.3 GiB（全体12.0 GiBの11%）",
         ),
     ] {
-        let tooltip = stage.tooltip_at(x, y);
-        assert_eq!(tooltip.as_deref(), Some(said), "at {x}, {y}");
+        for x in [part.x + 1., part.x + part.w - 1.] {
+            let tooltip = stage.tooltip_at(x, part.y + part.h / 2.);
+            assert_eq!(tooltip.as_deref(), Some(said), "{x} px, in {part:?}");
+        }
     }
 }
 
 #[test]
-fn pointing_where_the_graph_has_no_segment_reads_out_the_whole_graph() {
+fn pointing_where_a_bar_has_no_part_reads_out_the_whole_bar() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut snap = snap_multi_models();
     snap.usage.vram = None;
     let mut stage = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap));
-    let whole = "GPUのメモリ（VRAM）グラフ：実測—、見込み3.8 GB、上限8.0 GB、全体12.0 GB";
-    let track = stage.app.theme.palette.track;
-    let [actual, estimate] = stage.vram_tracks();
-    let (label, empty) = (actual.x + 5., stage.painted(estimate, track));
-    for (x, y) in [
-        // The track without a reading must not be taken for free memory.
-        (empty.x + empty.w / 2., actual.y + actual.h * 0.7),
-        // Past the estimate, and on the name of the track.
-        (empty.x + empty.w / 2., empty.y + empty.h / 2.),
-        (label, empty.y + empty.h / 2.),
+    let card = stage.vram();
+    let middle = |r: Rect| (r.x + r.w / 2., r.y + r.h / 2.);
+    let past_the_estimate = (
+        card.estimate.x + card.estimate.w - 5.,
+        middle(card.estimate).1,
+    );
+    for ((x, y), said) in [
+        // The bar without a reading must not be taken for free memory.
+        (
+            middle(card.measured),
+            "GPUのメモリ（VRAM）グラフ：実測—、見込み3.8 GiB、上限8.0 GiB、全体12.0 GiB",
+        ),
+        (past_the_estimate, "すべての機能をオンにした場合 5.1 GiB"),
     ] {
         let tooltip = stage.tooltip_at(x, y);
-        assert_eq!(tooltip.as_deref(), Some(whole), "at {x}, {y}");
+        assert_eq!(tooltip.as_deref(), Some(said), "at {x}, {y}");
+    }
+
+    // The limit's name over the bar and the figures under it are no parts of it either.
+    stage.app.resources.set_for_test(snap_multi_models());
+    stage.settle();
+    let bar = stage.vram().measured;
+    for y in [bar.y + 5., bar.y + bar.h - 5.] {
+        let tooltip = stage.tooltip_at(bar.x + 20., y);
+        let said =
+            "GPUのメモリ（VRAM）グラフ：実測3.8 GiB、見込み3.8 GiB、上限8.0 GiB、全体12.0 GiB";
+        assert_eq!(tooltip.as_deref(), Some(said), "{y}, in {bar:?}");
     }
 }
 
 #[test]
-fn the_legend_lists_every_part_of_both_tracks_with_its_amount_and_swatch() {
+fn every_part_is_listed_with_its_amount_and_swatch() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut snap = snap_multi_models();
     snap.usage.vram.as_mut().unwrap().app.conversion = 700 * MIB;
-    snap.outlook.as_mut().unwrap().left_running.vram = 512 * MIB;
-    let mut stage = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap));
-    stage.app.resources.set_preview_for_test(Some(Feature::Rvc));
-    let legend = stage.open_legend();
-    let words: Vec<_> = legend.iter().map(|(words, _)| words.as_str()).collect();
+    let mut stage = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap.clone()));
     let palette = stage.app.theme.palette;
-    // The name, the amount, and the color of a swatch that is filled with one. The others are
-    // hatched, dashed or a rule.
-    let actual = [
-        ("音声認識・読み上げ", "3.6 GB", Some(palette.primary)),
-        ("ボイスチェンジャー", "700 MB", Some(palette.speaker_b)),
-        ("本体（翻訳・OCR含む）", "190 MB", Some(palette.speaker_c)),
-        ("ほかのアプリ", "1.6 GB", None),
-        ("空き", "5.9 GB", Some(palette.track)),
-        ("VRChatなどに残す分", "4.0 GB", None),
-    ];
-    let estimate = [
-        ("マイク入力", "1007 MB", Some(palette.primary)),
-        ("テキスト読み上げ（TTS）", "2.8 GB", Some(palette.speaker_a)),
-        ("終了待ちのプロセス", "512 MB", None),
-        (
-            "オンにしたときの増加分（+ボイスチェンジャー（RVC））",
-            "1.3 GB",
-            None,
-        ),
-    ];
-    let listed = |parts: &[(&'static str, &'static str, Option<Color>)]| -> Vec<&str> {
-        parts
-            .iter()
-            .flat_map(|&(name, amount, _)| [name, amount])
-            .collect()
+    // The name, the amount, the color of the swatch and whether it is filled with it.
+    let rest = |others| {
+        [
+            ("ボイスチェンジャー", "700 MiB", palette.speaker_b, true),
+            ("本体（翻訳・OCR含む）", "190 MiB", palette.speaker_c, true),
+            ("空き", "5.9 GiB", palette.track, true),
+            ("ほかのアプリ", others, palette.field_border, true),
+            ("VRChatなどに残す分", "4.0 GiB", palette.track, false),
+        ]
     };
-    let expected = [
-        vec!["実測", "ASTAROT合計", "4.5 GB"],
-        listed(&actual),
-        vec!["見込み"],
-        listed(&estimate),
-    ]
-    .concat();
-    assert_eq!(words, expected);
-
-    for (name, _, fill) in actual.into_iter().chain(estimate) {
-        let (_, at) = legend.iter().find(|(words, _)| words == name).unwrap();
-        // The swatch is 10 px wide and ends 5 px before the name. A band across its middle
-        // leaves out the rounded corners and is tall enough to meet a dash at the edge.
-        let across = Rect::new(at.x - 14., at.y + at.h / 2. - 2., 8., 4.);
-        let pixels: Vec<_> = stage
-            .pixels(across)
-            .into_iter()
-            .map(|(_, rgb)| rgb)
-            .collect();
-        let one_color = pixels.iter().all(|&rgb| rgb == pixels[0]);
-        assert_eq!(one_color, fill.is_some(), "{name}: {pixels:?}");
-        if let Some(color) = fill {
-            assert_eq!(pixels[0], channels(color), "{name}");
+    // A part that is wide enough holds its name itself. The legend has the others.
+    let named_in_the_bar = |stage: &Stage| {
+        let part = stage.painted(stage.vram().measured, palette.primary);
+        let ink = channels(palette.on_primary);
+        stage.pixels(part).iter().any(|&(_, rgb)| rgb == ink)
+    };
+    let check_legend = |stage: &Stage, parts: &[(&str, &str, Color, bool)]| {
+        let legend = stage.vram().legend;
+        let words: Vec<_> = legend.iter().map(|(words, _)| words.as_str()).collect();
+        let listed: Vec<_> = parts.iter().flat_map(|part| [part.0, part.1]).collect();
+        assert_eq!(words, listed);
+        for (&(name, _, color, filled), at) in parts.iter().zip(legend.iter().step_by(2)) {
+            assert_eq!(stage.swatch_is_filled(at.1, color), filled, "{name}");
         }
-    }
+    };
+    assert!(named_in_the_bar(&stage));
+    check_legend(&stage, &rest("1.6 GiB"));
 
-    // Only the part that needs it explains itself.
+    // Only what needs it explains itself.
+    let legend = stage.vram().legend;
     for (name, said) in [
         (
             "本体（翻訳・OCR含む）",
@@ -1136,54 +1155,85 @@ fn the_legend_lists_every_part_of_both_tracks_with_its_amount_and_swatch() {
             ),
         ),
         ("空き", None),
+        (
+            "VRChatなどに残す分",
+            Some("全体容量からVRChatなどのために残す4.0 GiBを引いた値が上限です。"),
+        ),
     ] {
         let (_, at) = legend.iter().find(|(words, _)| words == name).unwrap();
         let tooltip = stage.tooltip_at(at.x + at.w / 2., at.y + at.h / 2.);
         assert_eq!(tooltip.as_deref(), said, "{name}");
     }
+
+    // The parts of the estimate are the features, each in a row of its own.
+    let words = stage.words();
+    for (name, amount, state, color, on) in [
+        ("マイク入力", "VRAM 1007 MiB", "オン", palette.primary, true),
+        // One server hears both, so the second kind of recognition takes no more.
+        (
+            "聞き取り",
+            "VRAM 0 MiB",
+            "共有サーバー",
+            palette.primary,
+            false,
+        ),
+        (
+            "テキスト読み上げ（TTS）",
+            "VRAM 2.8 GiB",
+            "オン",
+            palette.speaker_a,
+            true,
+        ),
+        (
+            "ボイスチェンジャー（RVC）",
+            "VRAM 1.3 GiB",
+            "オフ",
+            palette.speaker_b,
+            false,
+        ),
+    ] {
+        let row = words.iter().position(|(words, _)| words == name).unwrap();
+        let [(_, at), (_, model), _, (vram, _), (shown, _)] = &words[row..row + 5] else {
+            panic!("the row of {name}")
+        };
+        assert_eq!((vram.as_str(), shown.as_str()), (amount, state), "{name}");
+        // The swatch stands between the lines of the name and of its model.
+        let lines = Rect::new(at.x, at.y, at.w, model.y + model.h - at.y);
+        assert_eq!(stage.swatch_is_filled(lines, color), on, "{name}");
+    }
+
+    let speech = ("音声認識・読み上げ", "400 MiB", palette.primary, true);
+    snap.usage.vram.as_mut().unwrap().app.speech = 400 * MIB;
+    stage.app.resources.set_for_test(snap);
+    stage.settle();
+    assert!(!named_in_the_bar(&stage));
+    check_legend(&stage, &[&[speech][..], &rest("4.8 GiB")].concat());
 }
 
 #[test]
-fn the_legend_makes_up_no_amount_that_was_not_measured_or_set() {
+fn the_card_makes_up_no_amount_that_was_not_measured_or_set() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    let legend = |snap| {
-        let mut stage = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap));
-        let legend = stage.open_legend();
-        legend
-            .into_iter()
-            .map(|(words, _)| words)
-            .collect::<Vec<_>>()
+    let check = |snap, figure: [&str; 2], legend: &[&str]| {
+        let card = Stage::new(PageId::Resources, 1080., 1100., 1., Some(snap)).vram();
+        assert_eq!(card.figure, figure);
+        let words: Vec<_> = card
+            .legend
+            .iter()
+            .map(|(words, _)| words.as_str())
+            .collect();
+        assert_eq!(words, legend);
+        // No feature is estimated to take any.
+        assert_eq!(card.forecast, "すべての機能をオンにした場合 0 MiB");
     };
-    // No reading: neither parts nor free memory. Nothing is on, so the estimate is zero.
+    // No reading: neither parts nor free memory.
     let mut snap = snap_no_models();
     snap.usage.vram = None;
-    assert_eq!(
-        legend(snap),
-        [
-            "実測",
-            "—",
-            "VRChatなどに残す分",
-            "4.0 GB",
-            "見込み",
-            "0 MB"
-        ]
-    );
+    check(snap, ["—", "/ 4.0 GiB"], &["VRChatなどに残す分", "4.0 GiB"]);
 
     // The GPU was not known at startup: safe mode has no limit for it and keeps nothing free.
     let mut snap = snap_no_models();
     snap.outlook.as_mut().unwrap().machine.gpu = None;
     // The driver does not say what the whole PC uses, so what is free is not known either.
     snap.usage.vram.as_mut().unwrap().used = None;
-    assert_eq!(
-        legend(snap),
-        [
-            "実測",
-            "ASTAROT合計",
-            "92 MB",
-            "本体（翻訳・OCR含む）",
-            "92 MB",
-            "見込み",
-            "0 MB"
-        ]
-    );
+    check(snap, ["0.1", "GiB"], &["本体（翻訳・OCR含む）", "92 MiB"]);
 }
