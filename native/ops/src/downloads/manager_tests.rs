@@ -905,6 +905,7 @@ fn real_stopped_http_body_is_aborted_on_close() {
     let (server, entered, release) = stalled_server();
     let url = server.url("/body");
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url, OUTLASTS_THE_TEST)?)) }));
+    let started = Instant::now();
     start(&s.manager).unwrap();
     assert!(entered.wait(STUCK));
     let began = Instant::now();
@@ -918,6 +919,9 @@ fn real_stopped_http_body_is_aborted_on_close() {
         thread::sleep(Duration::from_millis(5));
     }
     assert!(s.manager.close(STUCK), "the close did not end the stalled read: {:?}", s.manager.state());
+    // The server lets go of the connection, and the read gives up, OUTLASTS_THE_TEST after the job
+    // started at the earliest. A close that returned later may owe its end to either.
+    assert!(started.elapsed() < OUTLASTS_THE_TEST, "the test took {:?}, so the close's abort was not checked", started.elapsed());
     assert_eq!(phase(&finish(&s.manager)), "cancelled");
     assert!(partials(&s.root).is_empty() && files_named(&s.root, ".gguf").is_empty());
     release.set();
