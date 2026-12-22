@@ -421,6 +421,19 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
     }
 }
 
+/// Who gets what an output node of this kind sends: other people in VRChat, only the user, or a
+/// file. The graph has no other place that says it.
+pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
+    Some(match kind {
+        "core.chatbox" => ng::sidebar::CHAT,
+        "core.output" => ng::sidebar::VOICE,
+        "core.caption" => ng::sidebar::CAPTIONS,
+        "core.speaker_output" => ng::sidebar::SPEAKER,
+        _ if kind.starts_with("core.file.") => ng::LIVE_AUDIENCE_RECORDING,
+        _ => return None,
+    })
+}
+
 /// Formats the final Tier 2 single-line status string according to screen rules:
 /// - Running: summary only
 /// - StoppedBySafeMode: `安全モードで停止中 ・ <summary>`

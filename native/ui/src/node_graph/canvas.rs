@@ -650,7 +650,7 @@ impl GraphCanvas {
         wheel_zoom: bool,
         can_edit_graph: bool,
         vertical_mode: bool,
-        emergency_stopped: bool,
+        wires_still: bool,
         mut settings: CardSettings<'_>,
     ) -> Vec<CanvasEvent> {
         let mut events = Vec::new();
@@ -726,14 +726,14 @@ impl GraphCanvas {
                     &meta_by_id,
                     selected_id,
                     self.selected_edge.as_ref(),
-                    emergency_stopped,
+                    wires_still,
                     theme,
                 )
             })
             .collect();
         let animate_edges = self.animate_active_edges && !theme.motion.reduced;
         let any_flowing = animate_edges
-            && !emergency_stopped
+            && !wires_still
             && edges_snapshot.iter().any(|e| e.flowing);
         let dash_phase = if any_flowing {
             ui.request_repaint_after(Duration::from_millis(FLOW_ANIMATION_INTERVAL_MS));
@@ -2044,7 +2044,7 @@ fn build_painted_edge(
     metas: &HashMap<&str, &NodeMeta>,
     selected_node: Option<&str>,
     selected_edge: Option<&EdgeKey>,
-    emergency_stopped: bool,
+    wires_still: bool,
     theme: &SegalTheme,
 ) -> Option<PaintedEdge> {
     let from_node = nodes.get(edge.from[0].as_str())?;
@@ -2064,7 +2064,7 @@ fn build_painted_edge(
     let to_running = metas
         .get(to_node.id.as_str())
         .is_some_and(|m| m.card_state == NodeCardState::Running);
-    let flowing = !emergency_stopped && edge.is_enabled() && from_running && to_running;
+    let flowing = !wires_still && edge.is_enabled() && from_running && to_running;
 
     let key = EdgeKey::from_edge(edge);
     let is_selected_edge = selected_edge.is_some_and(|se| *se == key);

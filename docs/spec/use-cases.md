@@ -195,7 +195,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 
 ## UC-16 See where input goes and how long it takes
 
-> **0.8.x screens.** The current version shows where output goes on the graph and in the bottom bar ([Workflows](workflows.md#what-the-graph-shows-while-it-runs)). The core's records below (`/get/data/io_flow`, `/run/io_trace`, `/get/data/gpu_memory`) still apply.
+> **0.8.x screens.** The current version shows where output goes on the output nodes of the graph ([Workflows](workflows.md#what-the-graph-shows-while-it-runs)). The core's records below (`/get/data/io_flow`, `/run/io_trace`, `/get/data/gpu_memory`) still apply.
 
 - Trigger: The user presses "Inputs and outputs" at the top of the main screen. To show it on the desktop, the user turns on "Show inputs and outputs on the desktop" in the VR settings. In VR, the user presses "More windows" on the launcher, then "Inputs and outputs" (#1314).
 - Main flow: A diagram appears with your voice and chat on the left, the processing in between (speech recognition, translation, text to speech, voice conversion) in the middle, and the destinations (chatbox, voice reaching VRChat, desktop captions, the large VR log, clipboard, WebSocket) on the right, connected by lines. Text to speech and voice conversion are boxes that the 2 inputs share. Unused destinations are dotted boxes with no lines, and the reasons are summarized for each input below the diagram. The lines the latest message went through light up, and a new message sends a light along them once (not with the setting that reduces motion). Even with the microphone off, the diagram shows where its input would go once it is turned on. For each of your messages, it shows in ms the time of each stage (speech recognition, waiting, translation, handing to the outputs), the point when sending to the chatbox finished, the point when text to speech played its first sound, and how much of that time speech synthesis took. The panel on the main screen also shows GPU memory (VRAM) usage. It only displays information, and does not change settings, audio routes or sending.
@@ -497,7 +497,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 
 ## UC-16 入力が届く先と時間を見る
 
-> **0.8.xの画面の記述。** 今の版では、出力が流れる先を経路グラフとボトムバーに表示する（[ワークフロー](workflows.md#動作中の表示)）。以下のうち中核の記録（`/get/data/io_flow`、`/run/io_trace`、`/get/data/gpu_memory`）は今も当てはまる。
+> **0.8.xの画面の記述。** 今の版では、出力が流れる先を経路グラフの出力のノードに表示する（[ワークフロー](workflows.md#動作中の表示)）。以下のうち中核の記録（`/get/data/io_flow`、`/run/io_trace`、`/get/data/gpu_memory`）は今も当てはまる。
 
 - きっかけ: メイン画面の上部で「入力と出力」を押す。デスクトップに出すときは、VRの設定の「入力と出力をデスクトップに表示」をオンにする。VRではランチャーの「ほかのウィンドウ」を押し、「入力と出力」を押す（#1314）。
 - 主な流れ: 自分の声とチャットを左、途中の処理（音声認識、翻訳、読み上げ、声の変換）を中央、届く先（チャットボックス、VRChatに届く声、デスクトップの字幕、VRの大きいログ、クリップボード、WebSocket）を右に置き、線でつないだ図を出す。読み上げと声の変換は2つの入力で共通の箱にする。使わない先は点線の箱にして線を引かず、理由を図の下に入力ごとにまとめて示す。直近のメッセージが通った線を光らせ、新しいメッセージでは一度だけ光を走らせる（動きを減らす設定では走らせない）。マイクがオフでも、オンにしたときの届く先を示す。自分のメッセージごとに、段階（音声認識、待ち、翻訳、出力へ渡す）の時間と、チャットボックスへ送り終えた時点、読み上げの最初の音を出した時点、そのうち音声合成にかかった時間をmsで示す。メイン画面のパネルでは、GPUのメモリ（VRAM）の使用量も示す。表示だけで、設定、音声の経路、送信は変えない。

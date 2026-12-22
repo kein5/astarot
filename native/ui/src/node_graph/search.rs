@@ -42,6 +42,9 @@ pub struct NodeMeta {
     pub status_line: String,
     /// A stopped node can still need attention. Never infer this from localized text.
     pub(super) attention: Option<String>,
+    /// Where a running output goes, then its summary. The card says it in place of "running",
+    /// which its mark tells.
+    pub(super) outlet: Option<String>,
     /// The number and the name of the node whose settings run in place of this one's.
     pub(super) replaced_by: Option<String>,
     pub level: Option<f32>,
@@ -67,6 +70,7 @@ impl NodeMeta {
                     (CardStatusTone::Inactive, "")
                 }
             }
+            NodeCardState::Running => (CardStatusTone::Active, self.outlet.as_ref().unwrap_or(&self.status_line)),
             state => (state.tone(), &self.status_line),
         }
     }
@@ -265,13 +269,16 @@ fn describe_node(
     } else {
         replaced_by.as_ref().map(|name| tr!(ng::settings::USES_OTHER, name = name.as_str()).to_string())
     };
+    let outlet = (card_state == NodeCardState::Running)
+        .then(|| super::catalog::outlet_words(&node.kind)).flatten()
+        .map(|words| format!("{words} ・ {summary}"));
     let status_line = if pending && card_state.tone() == super::card_frame::CardStatusTone::Inactive {
         format_card_status_line(&node.kind, card_state, &ng::stage2::STATUS_CONSENT_REQUIRED.to_string())
     } else if let Some(told) = attention.as_ref().filter(|_| replaced_by.is_some() && card_state != NodeCardState::InputDisconnected) {
         // An unconnected input is the first thing to fix, and two reasons do not fit on the line.
         format_card_status_line(&node.kind, card_state, told)
     } else if card_state == NodeCardState::Running {
-        format!("{}  {summary}", ng::STATE_RUNNING)
+        format!("{}  {}", ng::STATE_RUNNING, outlet.as_ref().unwrap_or(&summary))
     } else {
         format_card_status_line(&node.kind, card_state, &summary)
     };
@@ -301,6 +308,7 @@ fn describe_node(
         summary,
         status_line,
         attention,
+        outlet,
         replaced_by,
         level: None,
         card_state,

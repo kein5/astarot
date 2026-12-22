@@ -31,7 +31,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | Search, add a node, wire with the keyboard, undo and redo, the wheel's behavior, the flow animation |
 | Commands over the canvas, lower right | Zoom in and out, fit all nodes, return to 100% |
-| Bottom bar | The state of the open workflow with "Save" and "Apply this route", what others can hear, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
+| Bottom bar | The state of the open workflow with "Save" and "Apply this route", the state of the capture, the notifications, ASTAROT's output mute, and "Stop all" at the right end |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
 
@@ -43,7 +43,7 @@ In a window narrower than 680 px or lower than 380 px, the sidebar becomes a nar
 
 The default workflow is always first. The saved workflows follow in the order the user gave them, then the drafts that have no saved file.
 
-- **Row.** Pressing the name opens the workflow. The switch starts or stops it. The second line gives the number of nodes, how many of them run, and the state of the microphone.
+- **Row.** A row holds a mark, the name and the switch, and nothing else (decided on 2026-12-23). Pressing the name opens the workflow. The switch starts or stops it. The mark tells apart off, on with nothing running, running, needing attention and unknown. A dot follows the name while there are unsaved edits. The tooltip and screen readers give the state in words: the number of nodes, how many of them run, and the state of the microphone.
 - **Commands of a row.** A right click or Shift+F10 opens Duplicate, Rename and Delete. The default workflow offers only Duplicate. A draft that was never saved cannot be deleted from the list.
 - **Order.** The user drags a row, or chooses the move command and uses the arrow keys, Enter and Escape. Only saved workflows move.
 - **Delete.** The workflow that is open or applied, one with unsaved edits and one that cannot be read are not deleted. "Undo last deletion" brings the last one back until another is deleted or the app quits. The ID of a deleted workflow is never given to another one.
@@ -157,10 +157,10 @@ The applied workflow is not remembered. After a launch, the default workflow is 
 
 ## What the graph shows while it runs
 
-- A node that runs is marked, and the microphone and listening nodes show the level.
+- A node that runs is marked, and the microphone and listening nodes show the level. While the applied workflow has unsaved edits, the mark stays on the nodes that the edits do not change, and the flow along the wires stops.
 - Recording that this workflow did not start is shown as "Recording outside this node".
 - A feature that safe mode holds back says so on its node.
-- The bottom bar shows where the output goes: the chatbox, captions, the virtual microphone, your speakers. "Who can hear you now?" lists them.
+- An output node that runs says on its card who gets it: the VRChat chatbox, the voice in VRChat, your captions, your speakers or a file. No panel or bar sums the destinations up (decided on 2026-12-23).
 - When the state is unknown, the screen says that others may hear the user. It never shows an unknown state as stopped.
 
 ## Stop all
@@ -241,7 +241,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 検索、ノードの追加、キーボードでの接続、元に戻すとやり直す、ホイールの働き、流れの表示 |
 | キャンバスの右下のコマンド | 拡大、縮小、すべてのノードを表示、100%に戻す |
-| ボトムバー | 開いているワークフローの状態と「保存」「この経路を適用」、相手に聞こえるもの、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
+| ボトムバー | 開いているワークフローの状態と「保存」「この経路を適用」、収音の状態、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」 |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
 
@@ -253,7 +253,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 先頭は必ず既定のワークフローである。その下に、保存したワークフローを利用者が決めた順で並べ、最後に保存先のファイルがない下書きを並べる。
 
-- **行。** 名前を押すと開く。スイッチは開始と停止である。2行目にノードの数、動作中の数、マイクの状態を出す。
+- **行。** 状態の印、名前、スイッチだけを置く（2026-12-23の決定）。名前を押すと開く。スイッチは開始と停止である。印は、オフ、オンだが何も動いていない、動作中、確認が要る、状態不明を区別する。未保存の変更がある間は、名前の後ろに点を付ける。ツールチップと読み上げでは、ノードの数、動作中の数、マイクの状態を言葉で伝える。
 - **行の操作。** 右クリックかShift+F10で「複製」「名前を変更」「ワークフローを削除」を開く。既定のワークフローで選べるのは複製だけである。一度も保存していない下書きは一覧から削除できない。
 - **並べ替え。** 行をドラッグするか、「並べ替え」を選んで矢印キー、Enter、Escで動かす。動かせるのは保存したワークフローだけである。
 - **削除。** 開いているもの、適用中のもの、未保存の変更があるもの、読めないものは削除しない。「直前の削除を取り消す」は、次に削除するかアプリを終了するまで使える。削除したワークフローの番号は、ほかのワークフローに使わない。
@@ -367,10 +367,10 @@ Escは1つずつ閉じる。ダイアログ、次に配置・改名・接続の�
 
 ## 動作中の表示
 
-- 動いているノードに印を付ける。マイクと聞き取りのノードには音量を出す。
+- 動いているノードに印を付ける。マイクと聞き取りのノードには音量を出す。適用中のワークフローに未保存の変更がある間も、変更していないノードの印は残し、線の流れは止める。
 - このワークフローが始めたのではない収音は「ノード外で収音中」と表示する。
 - 安全モードが止めている機能は、そのノードに表示する。
-- ボトムバーに、チャットボックス、字幕、仮想マイク、自分のスピーカーのうち、出力が流れる先を出す。「今、誰に聞こえるか」で一覧を見られる。
+- 動いている出力のノードは、誰に届くかをカードに出す（VRChatのチャットボックス、VRChatの声、自分の字幕、自分のスピーカー、ファイル）。行き先をまとめるパネルや帯は置かない（2026-12-23の決定）。
 - 状態が分からないときは、相手に聞こえているかもしれないと表示する。分からない状態を停止とは表示しない。
 
 ## すべて停止

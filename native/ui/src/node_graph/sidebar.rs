@@ -3,7 +3,7 @@ use super::*;
 use astarot_core::controller::messages::plan::workflow::{
     SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
-use segal_cpui::{ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow};
+use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow};
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -28,8 +28,18 @@ enum Prompt {
 }
 const DIALOG: &str = "sidebar-confirm";
 
-use super::rail::{self, Column, Mark, Shown, Words};
-use card_frame::{CardIconGlyph, draw_kind_icon, draw_kind_icon_zoomed};
+/// What a workflow's row says. The words are its tooltip and its accessible name: only the name,
+/// the mark and a dot for unsaved changes are drawn.
+struct RowState {
+    name: String,
+    detail: String,
+    on: bool,
+    mark: ItemMark,
+    unsaved: bool,
+}
+
+use super::rail::{self, Column, Shown, Words};
+use card_frame::draw_kind_icon;
 use crate::drawn_button::drawn_button;
 use crate::io_flow::{MemoryLine, format_bytes};
 use segal_cpui::setting_surface::setting_group;
@@ -44,7 +54,6 @@ enum Page {
     Graph,
     List,
     Resources,
-    Audience,
     /// The app's settings, which their host draws beside the sidebar.
     Settings,
 }
@@ -119,16 +128,13 @@ fn memory_label(memory: Option<(u64, Option<u64>)>) -> (String, bool) {
 /// The side of every icon in the sidebar and in the bottom bar.
 const ICON_SIDE: f32 = 20.;
 
+/// The room right of the button that adds a workflow, which puts the plus over the switches.
+const PLUS_INSET: f32 = 17.;
+
 /// [`ICON_SIDE`] at the UI size in use. It stops at 24 px, since neither the rail nor the bottom
 /// bar grows with the UI, and never goes below its own size.
 fn icon_side(theme: &SegalTheme) -> f32 {
     (ICON_SIDE * theme.ui_scaling_percent as f32 / 100.).clamp(ICON_SIDE, 24.)
-}
-
-/// [`icon_side`] in the bottom bar of a window `width` wide. A narrow window has room for four
-/// outputs beside the buttons only at the icons' own size.
-fn bar_icon_side(theme: &SegalTheme, width: f32) -> f32 {
-    if width < 500. { ICON_SIDE } else { icon_side(theme) }
 }
 
 /// `base` for buttons that show an icon alone, `side` large. CPUI makes a button's icon 2 px
@@ -248,11 +254,13 @@ impl NodeGraphViewState {
         let by_hand = !short && cx.width >= COMPACT_BREAKPOINT;
         let padding = if compact { rail::INSET } else { inset };
         let column = Column::new(t, padding);
+        // The list runs to the right edge: the room its scrollbar needs is the margin of its rows.
+        let edge = if compact { 0. } else { padding };
         ui.column()
             .w(width)
             .h(cx.height)
-            .bg(t.palette.canvas).rounded(10.)
-            .px(padding)
+            .pl(padding)
+            .pr(padding - edge)
             .py(if short { t.spacing.xsmall } else { inset })
             .gap(if short { 1. } else { 4. })
             .children(|ui| {
@@ -277,7 +285,10 @@ impl NodeGraphViewState {
                             ui.column().h_fill().children(|_| {});
                         }
                     } else {
-                        ui.row().w_fill().items_center().children(|ui| {
+                        // The name starts over the icons of the column, and the plus ends over the
+                        // switches of the rows.
+                        let from = column.center() - icon_side(t) / 2.;
+                        ui.row().w_fill().pl(from).pr(PLUS_INSET).items_center().children(|ui| {
                             ui.text(if scale > 1.4 {
                                 words::LIST.to_string()
                             } else {
@@ -303,7 +314,9 @@ impl NodeGraphViewState {
                             self.workflow_list(ui, cx, None, blocked, actions);
                         }
                     }
-                    self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
+                    ui.column().w_fill().pr(edge).gap(4.).children(|ui| {
+                        self.setup_card(ui, t, column, compact, !(compact && by_hand), created, blocked, actions);
+                    });
                 };
                 if tight {
                     ui.scroll().fill().children(|ui| {
@@ -347,7 +360,7 @@ impl NodeGraphViewState {
         } else {
             IconName::VolumeHigh
         };
-        let mut colors = icon_buttons(ui.theme(), bar_icon_side(cx.theme, cx.width));
+        let mut colors = icon_buttons(ui.theme(), icon_side(cx.theme));
         if muted || uncertain {
             colors.secondary = segal_cpui::tint_over(cx.theme.palette.warning_tint, cx.theme.palette.surface);
             colors.foreground = cx.theme.palette.state_warning;
@@ -372,19 +385,18 @@ impl NodeGraphViewState {
         graph: bool,
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
-    ) -> bool {
+    ) {
         let t = cx.theme;
         let pending = self.stop_pending || cx.projects.stopping;
         let failed = self.sidebar.unconfirmed
             || cx.projects.last_stop.is_some_and(|(_, ok)| !ok)
             || self.sidebar.report.is_some_and(|report| !report.complete());
         let report = self.sidebar.report.filter(|_| !pending);
-        let mut open = false;
         let mut bar = ui.theme();
         bar.control_height = 44.;
         bar.control_height_sm = 40.;
         bar.font_size_sm = t.typography.description.max(13.);
-        // Leave room for the bell, output mute and Stop even with four live outputs.
+        // Leave room for the bell, output mute and Stop.
         let narrow = cx.width < 500.;
         if narrow {
             bar.font_size_sm = 14.;
@@ -395,11 +407,13 @@ impl NodeGraphViewState {
         let tight_gap = t.spacing.xsmall.min(if narrow { 2. } else { 4. });
         let gap = t.spacing.small.min(8.);
         bar.spacing = tight_gap;
-        let icons = icon_buttons(bar, bar_icon_side(t, cx.width));
+        let icons = icon_buttons(bar, icon_side(t));
         ui.with_theme(bar, |ui| {
             ui.row()
                 .w_fill()
                 .h(BAR_HEIGHT)
+                // The words start under the icons of the sidebar.
+                .pl(Column::new(t, 0.).center() - icon_side(t) / 2.)
                 .gap(if narrow { tight_gap } else { gap })
                 .items_center()
                 .bg(t.palette.rail)
@@ -412,6 +426,9 @@ impl NodeGraphViewState {
                         Some((short, flow_text::STOPPING))
                     } else if failed {
                         Some((words::STOP_UNCONFIRMED, words::UNCONFIRMED))
+                    } else if cx.audience.recording_phrase {
+                        // No card stands for this recording.
+                        Some((flow_text::RECORDING_NOW, flow_text::RECORDING_NOW))
                     } else if cx.audience.mic_live {
                         Some((ng::CAPTURING, ng::CAPTURING))
                     } else if self.has_stop_receipt() {
@@ -422,17 +439,11 @@ impl NodeGraphViewState {
                         Some((ng::NOTICE_CPU, ng::NOTICE_CPU))
                     } else if self.sidebar.running.as_ref().is_some_and(super::has_mic_recognition) {
                         Some((ng::MIC_IDLE, ng::MIC_IDLE))
-                    } else if !cx.audience.any_live() {
-                        // Keep the idle state in the accessibility tree without painting a label.
-                        ui.canvas(1., 1.).aria_role(Role::Status)
-                            .aria_label(ng::LIVE_STRIP_IDLE.to_string()).paint(|_| {});
-                        None
                     } else {
                         None
                     };
                     if let Some((short, full)) = status {
                         ui.text(short.to_string())
-                            .when(narrow, |text| text.w(80.))
                             .aria_role(Role::Status)
                             .aria_label(full.to_string())
                             .when(full == words::UNCONFIRMED, |text| text.aria_description(tr!(flow_text::STOP_FAILED)))
@@ -443,27 +454,7 @@ impl NodeGraphViewState {
                                 t.palette.text
                             });
                     }
-                    ui.row().w_fill().items_center().gap(if cx.width > 960. { gap } else { tight_gap }).children(|ui| {
-                        if !self.sidebar.offline && cx.audience.any_live() {
-                            let detail = cx.audience.description();
-                            let audience = ui.with_theme(icons, |ui| {
-                                ui.button("")
-                                    .icon(IconName::ChevronUp)
-                                    .icon_only()
-                                    .small()
-                                    .ghost()
-                                    .aria_label(tr!(words::AUDIENCE))
-                                    .aria_description(&detail)
-                                    .tooltip(&detail)
-                                    .clicked()
-                            });
-                            if audience && !blocked {
-                                self.sidebar.page = Page::Audience;
-                                open = true;
-                            }
-                            self.route_icons(ui, cx);
-                        }
-                    });
+                    ui.spacer();
                     self.sidebar.notice_rect = None;
                     let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
                     let bell = ui.with_theme(icons, |ui| {
@@ -571,7 +562,6 @@ impl NodeGraphViewState {
                     }
                 });
         });
-        open
     }
 
     /// The resources and the settings, one above the other in the column of the fold button: folding
@@ -700,26 +690,30 @@ impl NodeGraphViewState {
                 let running = !self.sidebar.offline && current.is_some();
                 let differs = running && current.is_some_and(|current| current != item);
                 let count = item.graph.nodes.len();
-                let exception = if missing.binary_search(&id).is_ok() {
-                    Some(words::MISSING_SOURCE.to_string())
+                let problem = if missing.binary_search(&id).is_ok() {
+                    Some((words::MISSING_SOURCE, ItemMark::Attention))
                 } else if differs {
-                    Some(words::DIFFERENT.to_string())
+                    Some((words::DIFFERENT, ItemMark::Attention))
                 } else if !item.unresolved.is_empty() {
-                    Some(ng::STATE_READ_ONLY.to_string())
+                    Some((ng::STATE_READ_ONLY, ItemMark::Attention))
                 } else if self.sidebar.offline
                     || (applied
                         && !running
                         && (self.sidebar.unconfirmed
                             || projects.last_stop.is_some_and(|(_, ok)| !ok)))
                 {
-                    Some(words::UNKNOWN_SHORT.to_string())
+                    Some((words::UNKNOWN_SHORT, ItemMark::Unknown))
                 } else {
                     None
                 };
-                let mic_route = running && applied && super::has_mic_recognition(active);
-                let explain = exception.is_some() || draft.is_some() || mic_route;
-                let detail = exception.unwrap_or_else(|| if running {
-                    if mic_route {
+                let mark = match problem {
+                    Some((_, mark)) => mark,
+                    None if !running => ItemMark::Off,
+                    None if live.is_empty() => ItemMark::Stopped,
+                    None => ItemMark::Running,
+                };
+                let mut detail = problem.map(|(words, _)| words.to_string()).unwrap_or_else(|| if running {
+                    if applied && super::has_mic_recognition(active) {
                         capture_detail(active, cx.audience, live.len())
                     } else {
                         tr!(words::LIVE, live = live.len(), count = active.graph.nodes.len()).to_string()
@@ -727,41 +721,24 @@ impl NodeGraphViewState {
                 } else {
                     tr!(words::OFF, count = count).to_string()
                 });
-                // Keep the source out of the middle-ellipsized title.
-                if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
-                    let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
-                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running, explain);
+                // The row shows a dot for it.
+                if let Some(draft) = draft {
+                    let source = draft.recovered_from.as_ref()
+                        .map(|(_, source)| format!("{}  ", tr!(flow_text::RECOVERED_DRAFT, source = source)));
+                    detail = format!("{} · {}{detail}", ng::STATE_DRAFT, source.unwrap_or_default());
                 }
-                if draft.is_some() && t.ui_scaling_percent >= 150 {
-                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running, explain);
-                }
-                let title = if draft.is_some() {
-                    format!("{}  {name}", ng::STATE_DRAFT)
-                } else {
-                    name
-                };
-                (title, detail, running, explain)
+                RowState { name, detail, on: running, mark, unsaved: draft.is_some() }
             })
             .collect();
         if let Some(column) = rail {
-            let on = rows.iter().zip(&data).find(|(_, row)| row.2);
-            let shown = if let Some((&(id, p), (name, detail, ..))) = on {
-                let item = self.drafts.get(&id).map_or(p, |d| &d.project);
-                let runs = self.sidebar.running.as_ref().unwrap_or(active);
-                let mark = if runs != item || !item.unresolved.is_empty() {
-                    Mark::Attention
-                } else if live.is_empty() {
-                    Mark::Stopped
-                } else {
-                    Mark::Running
-                };
-                Shown { mark, hint: format!("{name}\n{detail}") }
+            let shown = if let Some(row) = data.iter().find(|row| row.on) {
+                Shown { mark: row.mark, hint: format!("{}\n{}", row.name, row.detail) }
             } else if self.sidebar.offline || self.sidebar.unconfirmed || projects.last_stop.is_some_and(|(_, ok)| !ok) {
                 let applied = projects.active.as_ref().map_or(0, |p| p.id);
-                let name = rows.iter().position(|&(id, _)| id == applied).map_or("", |at| data[at].0.as_str());
-                Shown { mark: Mark::Unknown, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
+                let name = rows.iter().position(|&(id, _)| id == applied).map_or("", |at| data[at].name.as_str());
+                Shown { mark: ItemMark::Unknown, hint: format!("{name}\n{}", words::UNKNOWN_SHORT) }
             } else {
-                Shown { mark: Mark::Off, hint: String::new() }
+                Shown { mark: ItemMark::Off, hint: String::new() }
             };
             self.rail_list(ui, t, column, &shown, blocked);
             return;
@@ -792,15 +769,15 @@ impl NodeGraphViewState {
         let items: Vec<_> = rows
             .iter()
             .zip(&data)
-            .map(|(&(id, p), (name, detail, on, _))| ItemRow {
+            .map(|(&(id, p), row)| ItemRow {
                 id,
-                name,
-                detail,
-                on: *on,
+                name: &row.name,
+                detail: &row.detail,
+                on: row.on,
                 busy: projects.busy || projects.stopping,
                 toggle_disabled_reason: if self.sidebar.offline {
                     Some(unknown.as_str())
-                } else if !*on && missing.binary_search(&id).is_ok() {
+                } else if !row.on && missing.binary_search(&id).is_ok() {
                     Some(missing_reason.as_str())
                 } else if !p.unresolved.is_empty() {
                     Some(readonly.as_str())
@@ -817,9 +794,13 @@ impl NodeGraphViewState {
             })
             .collect();
         self.sidebar.rows.0.context_actions();
+        // Beside the graph the marks stand in the column of the sidebar's icons.
+        let beside = !self.sidebar.compact;
+        let edge = pane_inset(t);
+        self.sidebar.rows.0.align_marks(beside.then(|| Column::new(t, edge).center()));
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
-        let event = self.sidebar.rows.0.show_with_details(
+        let event = self.sidebar.rows.0.show_with_faces(
             ui,
             t,
             &items,
@@ -833,27 +814,33 @@ impl NodeGraphViewState {
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
-            |index| data[index].3,
+            |index| ItemFace { mark: Some(data[index].mark), unsaved: data[index].unsaved, ..ItemFace::default() },
         );
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
             ui.request_repaint();
         }
-        if let Some(key) = self.sidebar.message {
-            status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
+        let undo = self.sidebar.undo;
+        if self.sidebar.message.is_none() && !undo && projects.problems.is_empty() {
+            return;
         }
-        if self.sidebar.undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
-            actions.push(NodeGraphAction::UndoDelete);
-        }
-        for problem in &projects.problems {
-            status_readout(ui, t, ReadoutTone::Warning, problem);
-        }
-        if !projects.problems.is_empty()
-            && ui.button(tr!(words::RETRY)).small().response().clicked()
-            && !blocked
-        {
-            actions.push(NodeGraphAction::ReloadWorkflows);
-        }
+        ui.column().w_fill().pr(if beside { edge } else { 0. }).gap(4.).children(|ui| {
+            if let Some(key) = self.sidebar.message {
+                status_readout(ui, t, ReadoutTone::Warning, &key.to_string());
+            }
+            if undo && ui.button(tr!(words::UNDO_DELETE)).small().clicked() && !blocked {
+                actions.push(NodeGraphAction::UndoDelete);
+            }
+            for problem in &projects.problems {
+                status_readout(ui, t, ReadoutTone::Warning, problem);
+            }
+            if !projects.problems.is_empty()
+                && ui.button(tr!(words::RETRY)).small().response().clicked()
+                && !blocked
+            {
+                actions.push(NodeGraphAction::ReloadWorkflows);
+            }
+        });
     }
 
     /// The rail's one icon for all workflows, with the mark of the one that is on. It opens the
@@ -883,77 +870,6 @@ impl NodeGraphViewState {
                 self.sidebar.rows.0.focus_row(self.current_plan_id);
             }
             ui.request_repaint();
-        }
-    }
-
-    fn route_icons(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) {
-        let text_size = ui.theme().font_size_sm;
-        let side = bar_icon_side(cx.theme, cx.width);
-        let a = cx.audience;
-        let tone = if a.has_external_audience {
-            cx.theme.palette.state_warning
-        } else {
-            cx.theme.palette.text
-        };
-        let show_text = cx.width > 960.
-            && a.description().chars().count() as f32 * cx.theme.typography.description
-                < cx.width - 580.
-            && a.active_routes.len() <= 2
-            && !self.sidebar.unconfirmed
-            && self.sidebar.report.is_none();
-        for route in &a.active_routes {
-            let glyph = if *route == words::CHAT.to_string()
-                || *route == ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()
-            {
-                CardIconGlyph::Chatbox
-            } else if *route == words::VOICE.to_string()
-                || *route == ng::LIVE_AUDIENCE_VIRTUAL_MIC.to_string()
-            {
-                CardIconGlyph::VirtualMic
-            } else if *route == words::CAPTIONS.to_string()
-                || *route == ng::LIVE_AUDIENCE_CAPTIONS.to_string()
-            {
-                CardIconGlyph::Caption
-            } else {
-                CardIconGlyph::SpeakerOut
-            };
-            if *route == words::UNCERTAIN.to_string() {
-                ui.text(words::UNKNOWN_SHORT.to_string())
-                    .aria_label(route)
-                    .text_color(cx.theme.palette.state_warning);
-            } else if show_text {
-                ui.text(route)
-                    .aria_role(Role::Status)
-                    .aria_label(route)
-                    .text_size(text_size)
-                    .text_color(tone);
-            } else {
-                let icon = ui
-                    .canvas(side, side)
-                    .aria_label(route)
-                    .aria_role(Role::Status)
-                    .paint(move |p| draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), side / ICON_SIDE, tone));
-                ui.tooltip(&icon, route);
-            }
-        }
-        if a.recording_phrase || a.recording_files.is_some() || a.active_routes.is_empty() {
-            let label = if a.recording_phrase {
-                flow_text::RECORDING_NOW
-            } else if a.recording_files.is_some() && cx.width < 800. {
-                flow_text::FILE_LIVE
-            } else if a.recording_files.is_some() {
-                ng::LIVE_AUDIENCE_RECORDING
-            } else {
-                words::UNKNOWN_SHORT
-            };
-            if cx.width < 500. && (a.recording_phrase || a.recording_files.is_some()) {
-                let glyph = if a.recording_phrase { CardIconGlyph::Mic } else { CardIconGlyph::SubtitleFile };
-                let icon = ui.canvas(side, side).aria_role(Role::Status).aria_label(label.to_string())
-                    .paint(move |p| draw_kind_icon_zoomed(p, glyph, (side / 2., side / 2.), side / ICON_SIDE, tone));
-                ui.tooltip(&icon, &label.to_string());
-            } else {
-                ui.text(label.to_string()).aria_label(label.to_string()).tooltip(label.to_string()).text_size(text_size);
-            }
         }
     }
 
@@ -1010,10 +926,6 @@ impl NodeGraphViewState {
             match self.sidebar.page {
                 Page::Resources => column(ui, true, &mut |ui| self.resource_cards(ui, cx, blocked, actions)),
                 Page::List if compact => self.workflow_list(ui, cx, None, blocked, actions),
-                Page::Audience => column(ui, true, &mut |ui| {
-                    let detail = if self.sidebar.offline { words::UNKNOWN.to_string() } else { cx.audience.description() };
-                    ui.text(detail).w_fill();
-                }),
                 _ => {}
             }
         });
@@ -1213,14 +1125,12 @@ impl LiveAudienceSummary {
         summary.rvc_live = rvc_on;
         if mic_chatbox_live || summary.manual_chat_live {
             summary.active_routes.push(words::CHAT.to_string());
-            summary.has_external_audience = true;
         }
         if tts_on || rvc_on {
             let (virtual_mic, local) = core.voice_output_routes();
             if virtual_mic {
                 summary.virtual_mic_live = true;
                 summary.active_routes.push(words::VOICE.to_string());
-                summary.has_external_audience = true;
             }
             if local {
                 summary.local_speaker_live = true;
@@ -1233,7 +1143,6 @@ impl LiveAudienceSummary {
             || (mic_on && !mic_chatbox_live)
         {
             summary.active_routes.push(words::UNCERTAIN.to_string());
-            summary.has_external_audience = true;
         }
         summary.listening_live = listening_on;
         summary.ocr_live = ocr_on;
@@ -1243,6 +1152,7 @@ impl LiveAudienceSummary {
         summary
     }
 
+    /// The words of the VR log while something is live.
     pub fn description(&self) -> String {
         let mut destinations = self.active_routes.clone();
         if self.recording_phrase {
@@ -1252,11 +1162,7 @@ impl LiveAudienceSummary {
             destinations.push(ng::LIVE_AUDIENCE_RECORDING.to_string());
         }
         if destinations.is_empty() {
-            return if self.any_live() {
-                words::UNKNOWN.to_string()
-            } else {
-                ng::LIVE_STRIP_IDLE.to_string()
-            };
+            return words::UNKNOWN.to_string();
         }
         destinations.join(&flow_text::LIST_SEPARATOR.to_string())
     }
@@ -1923,7 +1829,7 @@ mod stop_results {
     }
 
     #[test]
-    fn open_details_track_disconnect_and_pending_retry() {
+    fn the_bar_tracks_a_disconnect_and_a_pending_retry() {
         use cpui::{App, Context, Offscreen};
         let _lang = astarot_i18n::testing::use_language("en");
         struct Details(NodeGraphView, Projects, LiveAudienceSummary);
@@ -1938,11 +1844,7 @@ mod stop_results {
                     width: 800.,
                     height: 600.,
                 };
-                if self.0.sidebar.notifications_open {
-                    self.0.status_bar(ui, &cx, true, false, &mut Vec::new());
-                } else {
-                    self.0.sidebar_page(ui, &cx, false, false, &mut Vec::new());
-                }
+                self.0.status_bar(ui, &cx, true, false, &mut Vec::new());
             }
         }
         let mut app = Details(NodeGraphView::new(), super::super::tests::sample_projects(), LiveAudienceSummary::default());
@@ -1951,24 +1853,12 @@ mod stop_results {
         let has = |ctx: &Context, key: astarot_i18n::Key| {
             ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or_else(|| n.value()) == Some(&key.to_string()))
         };
-        app.0.sidebar.page = Page::Audience;
-        let _ = ctx.frame(&mut target, &mut app);
-        assert!(has(&ctx, ng::LIVE_STRIP_IDLE));
-        app.2.active_routes.push(words::VOICE.to_string());
-        let _ = ctx.frame(&mut target, &mut app);
-        assert!(has(&ctx, words::VOICE));
-        assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
         app.0.sidebar_memory(None, &[], false);
-        app.2 = LiveAudienceSummary::default();
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, words::UNKNOWN));
-        assert!(!has(&ctx, ng::LIVE_STRIP_IDLE));
         app.0.sidebar_memory(None, &[], true);
-        app.2.active_routes.push(words::CHAT.to_string());
         let _ = ctx.frame(&mut target, &mut app);
-        assert!(has(&ctx, words::CHAT));
         assert!(!has(&ctx, words::UNKNOWN));
-        app.0.sidebar.page = Page::Graph;
         app.0.sidebar.notifications_open = true;
         app.1.last_stop = Some((1, false));
         app.1.stopping = true;
@@ -2066,13 +1956,9 @@ mod stop_results {
             let stop = find(flow_text::STOP_ALL).1.bounds().unwrap();
             assert_eq!(stop.x1, if width == 400. { 388. } else { width as f64 });
             assert_eq!((stop.width(), stop.height()), (44., 44.));
-            assert!(find(words::AUDIENCE).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
-            assert!(find(words::SPEAKER).1.bounds().unwrap().x1 <= stop.x0);
             assert!(find(words::UNCONFIRMED).1.bounds().unwrap().x1 <= result.bounds().unwrap().x0);
             if width == 400. {
                 let mute = find(voice_ui::MUTE_ROW).1.bounds().unwrap();
-                let recording = find(flow_text::FILE_LIVE).1.bounds().unwrap();
-                assert!(recording.x1 <= result.bounds().unwrap().x0);
                 assert!(result.bounds().unwrap().x1 <= mute.x0 && mute.x1 <= stop.x0);
                 assert!(stop.y0 >= 0. && stop.y1 <= 188., "{lang} {stop:?}");
                 ctx.input.pointer = Some(((stop.x0 + 22.) as f32, (stop.y0 + 22.) as f32));

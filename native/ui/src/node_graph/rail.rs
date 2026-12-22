@@ -4,7 +4,7 @@
 use super::*;
 use cpui::{Align, Color, FillRule, Painter, Path, Rect, Response, Side};
 use crate::drawn_button::drawn_button;
-use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
+use segal_cpui::{ItemMark, paint_item_mark};
 
 /// How wide the rail is.
 pub(super) const WIDTH: f32 = 70.;
@@ -28,6 +28,11 @@ impl Column {
     pub fn new(theme: &SegalTheme, padding: f32) -> Self {
         let side = (36. * theme.ui_scaling_percent as f32 / 100.).clamp(36., 40.);
         Self { side, left: (WIDTH - side) / 2. - padding }
+    }
+
+    /// The middle of the buttons, from the left edge of what the sidebar holds.
+    pub fn center(self) -> f32 {
+        self.left + self.side / 2.
     }
 
     pub fn show(self, ui: &mut Ui<'_>, buttons: impl FnOnce(&mut Ui<'_>)) {
@@ -91,51 +96,21 @@ pub(super) fn icon_box(painter: &Painter<'_>, side: f32) -> Rect {
     Rect::new(((w - side) / 2.).round(), ((h - side) / 2.).round(), side, side)
 }
 
-/// How the workflow that is on does, as the rail's one workflow icon tells it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mark {
-    /// No workflow is on: a pale ring.
-    Off,
-    /// One is on and none of its nodes runs: a ring in the warning color.
-    Stopped,
-    /// One is on and running: a ring in the active color.
-    Running,
-    /// One is on and needs a look: an exclamation mark in the warning color.
-    Attention,
-    /// Nobody could confirm what runs: an exclamation mark in the failed color.
-    Unknown,
-}
-
 /// The workflow the mark stands for, in the words its row has in the open list.
 pub(super) struct Shown {
-    pub mark: Mark,
+    pub mark: ItemMark,
     pub hint: String,
 }
 
 /// Paints `mark` over the lower right corner of the button, on a round patch of the sidebar's own
 /// ground, so that its color is the same whatever lies under it.
-pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: Mark) {
-    let p = theme.palette;
+pub(super) fn paint_mark(painter: &mut Painter<'_>, theme: &SegalTheme, mark: ItemMark) {
     let (w, h) = painter.size();
     let s = (w / 36.).max(1.);
-    let patch = 7. * s;
+    let (patch, size) = (7. * s, 10. * s);
     let (x, y) = (w - patch, h - patch);
-    painter.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, p.canvas);
-    let color = match mark {
-        Mark::Off => p.secondary_text.alpha(INACTIVE_OPACITY),
-        Mark::Stopped | Mark::Attention => p.state_warning,
-        Mark::Running => STATUS_ACTIVE_GREEN,
-        Mark::Unknown => p.state_failed,
-    };
-    if matches!(mark, Mark::Attention | Mark::Unknown) {
-        let (stem, dot, gap) = (7. * s, 3. * s, 1. * s);
-        let (left, top) = ((x - dot / 2.).round(), (y - (stem + gap + dot) / 2.).round());
-        painter.rounded(Rect::new(left, top, dot, stem), dot / 2., color);
-        painter.rounded(Rect::new(left, top + stem + gap, dot, dot), dot / 2., color);
-    } else {
-        let line = 2. * s;
-        painter.circle((x, y), (10. * s - line) / 2., line, color);
-    }
+    painter.rounded(Rect::new(x - patch, y - patch, 2. * patch, 2. * patch), patch, theme.palette.rail);
+    paint_item_mark(painter, theme, mark, (x - size / 2., y - size / 2.), size);
 }
 
 /// Paints how far the setup is: a disc in as many parts as it has steps, or a check when all are
@@ -177,6 +152,7 @@ mod tests {
     use cpui::accesskit::{Node, Role};
     use cpui::{App, Context, Offscreen};
     use ng::sidebar as words;
+    use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
     use std::time::Duration;
 
     struct Stage {
@@ -273,32 +249,32 @@ mod tests {
     }
 
     #[test]
-    fn the_one_icon_tells_how_the_workflow_that_is_on_does() {
+    fn the_one_icon_and_the_row_tell_how_the_workflow_that_is_on_does() {
         let _language = astarot_i18n::testing::use_language("ja");
-        let ground = SegalTheme::dark_studio().palette.canvas;
+        let ground = SegalTheme::dark_studio().palette.rail;
         for (mark, state) in [
-            (Mark::Off, None),
-            (Mark::Stopped, Some("  0/")),
-            (Mark::Running, Some("収音中  ")),
-            (Mark::Attention, Some("別の版が動作中")),
-            (Mark::Unknown, Some("状態不明")),
+            (ItemMark::Off, None),
+            (ItemMark::Stopped, Some("  0/")),
+            (ItemMark::Running, Some("収音中  ")),
+            (ItemMark::Attention, Some("別の版が動作中")),
+            (ItemMark::Unknown, Some("状態不明")),
         ] {
             let mut shown = Shown::new((1000., 600.), 100);
             let plan = shown.0.projects.saved[0].clone();
             shown.0.projects.active = Some(plan.clone());
             match mark {
-                Mark::Off => {}
-                Mark::Stopped => shown.0.view.sidebar.running = Some(plan),
-                Mark::Running => {
+                ItemMark::Off => {}
+                ItemMark::Stopped => shown.0.view.sidebar.running = Some(plan),
+                ItemMark::Running => {
                     shown.0.audience.mic_live = true;
                     shown.0.view.sidebar.running = Some(plan);
                 }
-                Mark::Attention => {
+                ItemMark::Attention => {
                     let mut older = plan;
                     older.graph.nodes.pop();
                     shown.0.view.sidebar.running = Some(older);
                 }
-                Mark::Unknown => shown.0.projects.last_stop = Some((1, false)),
+                ItemMark::Unknown => shown.0.projects.last_stop = Some((1, false)),
             }
             shown.frames(2);
             // The graph on the screen is another one: the hint names only the one that is on.
@@ -318,17 +294,132 @@ mod tests {
             let (x, y) = (r.x + r.w - 7., r.y + r.h - 7.);
             let p = shown.0.theme.palette;
             let (at, color) = match mark {
-                Mark::Off => ((x + 3.5, y), segal_cpui::tint_over(p.secondary_text.alpha(INACTIVE_OPACITY), ground)),
-                Mark::Stopped => ((x + 3.5, y), p.state_warning),
-                Mark::Running => ((x + 3.5, y), STATUS_ACTIVE_GREEN),
-                Mark::Attention => ((x, y - 3.), p.state_warning),
-                Mark::Unknown => ((x, y - 3.), p.state_failed),
+                ItemMark::Off => ((x + 4., y), segal_cpui::tint_over(p.secondary_text.alpha(INACTIVE_OPACITY), ground)),
+                ItemMark::Stopped => ((x + 4., y), p.state_warning),
+                ItemMark::Running => ((x + 4., y), STATUS_ACTIVE_GREEN),
+                ItemMark::Attention => ((x, y - 3.), p.state_warning),
+                ItemMark::Unknown => ((x, y - 3.), p.state_failed),
             };
             let near = |a: [u8; 3], b: Color| a.iter().zip([b.r, b.g, b.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 40.);
             assert!(near(shown.pixel(at.0, at.1), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(at.0, at.1));
             // Round it the ground of the sidebar shows, also on the fill of the open screen.
             assert!(near(shown.pixel(x - 5.5, y), ground), "{mark:?}: {:?}", shown.pixel(x - 5.5, y));
+
+            // The row in the open list has the same mark in the column of the icons, and says the
+            // same words without drawing them.
+            shown.0.view.sidebar.collapsed = false;
+            shown.frames(3);
+            let nodes = shown.1.accessibility().nodes;
+            let (label, row) = nodes.iter()
+                .find_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds()?)).filter(|(label, _)| label.starts_with("2 / 3  Plan A  ")))
+                .expect("its row");
+            assert!(label.contains(state.unwrap_or("オフ")), "{mark:?}: {label}");
+            let (cx, cy) = (WIDTH / 2., (row.y0 + row.y1) as f32 / 2.);
+            let (dx, dy) = if matches!(mark, ItemMark::Attention | ItemMark::Unknown) { (0., -3.) } else { (4., 0.) };
+            assert!(near(shown.pixel(cx + dx, cy + dy), color), "{mark:?}: {:?}, not {color:?}", shown.pixel(cx + dx, cy + dy));
+            for y in (row.y0 as u32 + 1..row.y1 as u32).filter(|&y| (y as f32 + 0.5 - cy).abs() > 10.) {
+                for x in row.x0 as u32 + 1..row.x1 as u32 {
+                    assert!(near(shown.pixel(x as f32, y as f32), ground), "{mark:?} draws a second line at {x}, {y}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn unsaved_changes_are_a_dot_after_the_name_and_words_in_the_hint() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1280., 720.), 100);
+        shown.0.view.sidebar.collapsed = false;
+        let row = |shown: &Shown, start: &str| {
+            shown.1.accessibility().nodes.iter()
+                .find_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds()?)).filter(|(label, _)| label.starts_with(start)))
+                .unwrap_or_else(|| panic!("no row {start}"))
+        };
+        // The last ink of a name, as its column and its color.
+        let end = |shown: &Shown, row: cpui::accesskit::Rect| {
+            let y = (row.y0 + row.y1) as f32 / 2.;
+            let ground = shown.pixel(row.x0 as f32 + 6., y);
+            (row.x0 as u32..row.x1 as u32).rev().map(|x| (x, shown.pixel(x as f32, y))).find(|(_, color)| *color != ground).unwrap()
+        };
+        shown.0.view.current_plan_id = 1;
+        shown.frames(3);
+        let (label, at) = row(&shown, "2 / 3  Plan A  ");
+        assert!(!label.contains(&ng::STATE_DRAFT.to_string()), "{label}");
+        let saved = end(&shown, at);
+        shown.0.view.rename_current_plan("Plan A".into());
+        let id = shown.0.projects.saved[0].graph.nodes[0].id.clone();
+        shown.0.view.drafts.get_mut(&1).unwrap().project.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().xy[0] += 40;
+        shown.frames(3);
+        let (label, now) = row(&shown, "2 / 3  Plan A  ");
+        assert!(label.starts_with(&format!("2 / 3  Plan A  {} · ", ng::STATE_DRAFT)), "{label}");
+        assert_eq!(now, at);
+        let (x, color) = end(&shown, now);
+        let dot = shown.0.theme.palette.secondary_text;
+        assert!((10..=14).contains(&(x - saved.0)), "{x} after {}", saved.0);
+        let near = color.iter().zip([dot.r, dot.g, dot.b]).all(|(a, b)| (f32::from(*a) - b * 255.).abs() < 90.);
+        assert!(near, "{color:?}");
+    }
+
+    #[test]
+    fn output_cards_say_who_gets_it_and_go_on_saying_it_while_other_changes_are_unsaved() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut shown = Shown::new((1280., 720.), 100);
+        shown.0.theme = SegalTheme::dark_studio();
+        // The sample keeps the chatbox off until its sending is allowed.
+        let graph = &mut shown.0.projects.saved[0].graph;
+        graph.nodes.iter_mut().find(|node| node.kind == "core.chatbox").unwrap().confirm_consent();
+        graph.set_node_enabled("out.chatbox", true).unwrap();
+        shown.0.projects.active = Some(shown.0.projects.saved[0].clone());
+        shown.0.view.current_plan_id = 1;
+        shown.0.audience = LiveAudienceSummary {
+            mic_live: true,
+            translation_live: true,
+            mic_chatbox_live: true,
+            listening_live: true,
+            tts_live: true,
+            virtual_mic_live: true,
+            ..Default::default()
+        };
+        // Which cards say that they run, and how the outputs among them go on.
+        let says = |shown: &Shown| {
+            let nodes = shown.1.accessibility().nodes;
+            let running = format!("{}  ", ng::STATE_RUNNING);
+            let cards: Vec<_> = nodes.iter().filter(|(_, n)| n.role() == Role::Button).filter_map(|(_, n)| n.label()?.split_once(&running)).collect();
+            let told = [words::CHAT, words::VOICE, words::CAPTIONS].map(|key| cards.iter().filter(|(_, rest)| rest.starts_with(&format!("{key} ・ "))).count());
+            (cards.len(), told)
+        };
+        let flows = |shown: &mut Shown| {
+            shown.3 += Duration::from_millis(400);
+            shown.1.input.time = Some(shown.3);
+            shown.1.frame(&mut shown.2, &mut shown.0).wake.is_some()
+        };
+        shown.frames(3);
+        let (count, told) = says(&shown);
+        assert!(count > 3);
+        assert_eq!(told, [1, 1, 1]);
+        assert!(flows(&mut shown));
+
+        // A card moved, not saved: the same cards run. The wires on the screen are not what runs.
+        shown.0.view.rename_current_plan("Plan A".into());
+        let edit = |shown: &mut Shown, change: &dyn Fn(&mut Project)| {
+            change(&mut shown.0.view.drafts.get_mut(&1).unwrap().project);
+            shown.frames(3);
+        };
+        edit(&mut shown, &|project| project.graph.nodes[0].xy[0] += 40);
+        assert!(shown.0.view.is_dirty(&shown.0.projects));
+        assert_eq!(says(&shown), (count, told));
+        assert!(!flows(&mut shown));
+
+        // A card that would do something else does not claim to run.
+        edit(&mut shown, &|project| {
+            let node = project.graph.nodes.iter_mut().find(|node| node.kind == "core.output").unwrap();
+            node.settings.insert("test".into(), true.into());
+        });
+        assert_eq!(says(&shown), (count - 1, [1, 0, 1]));
+        // Another workflow on the screen: none of its cards runs.
+        shown.0.view.current_plan_id = 2;
+        shown.frames(3);
+        assert_eq!(says(&shown), (0, [0, 0, 0]));
     }
 
     #[test]

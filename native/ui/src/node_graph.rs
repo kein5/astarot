@@ -79,12 +79,12 @@ pub enum DetailDrawer {
     Search,
 }
 
-/// Summary of what is currently live and who can hear or see it (always pinned outside canvas).
+/// Summary of what is currently live and who can hear or see it. The graph's cards and the rows of
+/// the sidebar show it.
 #[derive(Debug, Clone, Default)]
 pub struct LiveAudienceSummary {
-    /// Localized display labels shown in the pinned audience strip.
+    /// Where the output goes, in the words of the VR log.
     pub active_routes: Vec<String>,
-    pub has_external_audience: bool,
     pub recording_files: Option<u64>,
     pub recording_phrase: bool,
     /// Whether `core.mic -> core.chatbox` is actively sending mic speech to VRChat chatbox.
@@ -985,15 +985,14 @@ impl NodeGraphViewState {
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
         let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
             && !dirty && Self::is_applied(&project_snapshot, cx.projects);
-        let workflow_running = displayed_is_active
-            && any_live
-            && !self.stop_pending
-            && !cx.projects.stopping;
-        let live_nodes = if workflow_running {
-            compute_live_node_ids(&project_snapshot, cx.audience)
-        } else {
-            BTreeSet::new()
-        };
+        let running = cx.projects.active.as_ref().unwrap_or(&cx.projects.default);
+        let mut live_nodes = BTreeSet::new();
+        if any_live && !self.stop_pending && !cx.projects.stopping && running.id == self.current_plan_id {
+            live_nodes = compute_live_node_ids(running, cx.audience);
+            if !displayed_is_active {
+                live_nodes.retain(|id| runs_as_shown(id, running, &project_snapshot, config_summary));
+            }
+        }
         self.canvas.animate_active_edges = self.view_state.animate_edges;
         let holds = project_snapshot.graph.nodes.iter()
             .filter(|node| cx.audience.budget_holds.iter().any(|f| feature_kinds(*f).contains(&node.kind.as_str())))
@@ -1179,7 +1178,8 @@ impl NodeGraphViewState {
                                     view.view_state.wheel_zoom,
                                     can_edit_graph,
                                     vertical_mode,
-                                    false,
+                                    // Only what runs can say where something flows.
+                                    !displayed_is_active,
                                     CardSettings {
                                         state: &mut view.settings,
                                         can_edit: is_editable_copy && unlocked,
@@ -2914,6 +2914,20 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
     live
 }
 
+/// Whether a node that runs is also what its card shows, although other changes are not saved yet.
+/// The place, the width and the name of a card change nothing that runs.
+fn runs_as_shown(id: &str, running: &Project, shown: &Project, config: &astarot_core::controller::messages::plan::free_graph::NodeConfigSummary) -> bool {
+    let of = |project: &Project| {
+        let node = project.graph.nodes.iter().find(|node| node.id == id)?;
+        let mut settings = node.settings.clone();
+        for layout in ["cardWidth", "name"] {
+            settings.remove(layout);
+        }
+        Some((node.kind.clone(), settings, catalog::real_status_summary(node, project, config)))
+    };
+    of(running).is_some_and(|run| of(shown) == Some(run))
+}
+
 // Match the two panes without crowding the workflow rows at high text scales.
 pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
@@ -3479,8 +3493,7 @@ pub(crate) mod tests {
         let theme = SegalTheme::dark_studio();
         let voice = VoiceState::default();
         let audience = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()],
-            has_external_audience: true,
+            active_routes: vec![ng::sidebar::CHAT.to_string()],
             recording_files: None,
             ..LiveAudienceSummary::default()
         };
@@ -3555,7 +3568,6 @@ pub(crate) mod tests {
         host.projects.last_stop = Some((1, true));
         host.projects.notice = Some(flow_text::FILE_ERROR);
         host.audience.active_routes.clear();
-        host.audience.has_external_audience = false;
         let _ = ctx.frame(&mut target, &mut host);
         assert!(!host.view.stop_pending, "stop confirmation must not be shadowed by concurrent file_notice");
         assert!(host.view.has_stop_receipt());
@@ -3949,9 +3961,9 @@ pub(crate) mod tests {
         );
         assert!(host.view.toast_message().is_none());
 
-        // 2. When a live route resumes externally: emergency_stopped clears, live audience shows,
-        //    NO restore button appears, and pre_stop_snapshot STILL remains preserved!
-        host.audience.active_routes = vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()];
+        // 2. When a live route resumes externally: emergency_stopped clears, NO restore button
+        //    appears, and pre_stop_snapshot STILL remains preserved!
+        host.audience.active_routes = vec![ng::sidebar::CAPTIONS.to_string()];
         for _ in 0..2 {
             let _ = ctx.frame(&mut target, &mut host);
         }
@@ -3971,7 +3983,6 @@ pub(crate) mod tests {
             !resumed_labels.iter().any(|l| l.contains("止める前に戻す") || l.contains("Restore before stop")),
             "resumed UI must not expose unwired restore control"
         );
-        assert!(resumed_labels.iter().any(|l| l.contains(&ng::LIVE_AUDIENCE_CAPTIONS.to_string())));
     }
 
     #[test]
@@ -4093,7 +4104,7 @@ pub(crate) mod tests {
         let projects = sample_projects();
         // 1. Listening live only: speaker -> caption nodes are live; OCR and idle voice/chatbox stay stopped.
         let listening_only = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            active_routes: vec![ng::sidebar::CAPTIONS.to_string()],
             listening_live: true,
             ocr_live: false,
             ..LiveAudienceSummary::default()
@@ -4112,7 +4123,7 @@ pub(crate) mod tests {
 
         // 2. OCR live only: OCR -> caption nodes are live; speaker listening stays stopped.
         let ocr_only = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            active_routes: vec![ng::sidebar::CAPTIONS.to_string()],
             listening_live: false,
             ocr_live: true,
             ..LiveAudienceSummary::default()
@@ -4125,7 +4136,7 @@ pub(crate) mod tests {
 
         // 3. Caption label without listening_live/ocr_live flags must NOT fabricate live state.
         let unknown_caption = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            active_routes: vec![ng::sidebar::CAPTIONS.to_string()],
             listening_live: false,
             ocr_live: false,
             ..LiveAudienceSummary::default()
@@ -4137,8 +4148,7 @@ pub(crate) mod tests {
         // 4. Thread 10 regression: mic-only chatbox live must NOT mark typed chat (`in.chat`/`tx.chat`)
         //    as live or include them in `pre_stop_snapshot`, even when both routes are ON.
         let mic_chatbox_only = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()],
-            has_external_audience: true,
+            active_routes: vec![ng::sidebar::CHAT.to_string()],
             mic_chatbox_live: true,
             ..LiveAudienceSummary::default()
         };
@@ -4511,7 +4521,7 @@ pub(crate) mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let audience = LiveAudienceSummary {
-            active_routes: vec![ng::LIVE_AUDIENCE_CAPTIONS.to_string()],
+            active_routes: vec![ng::sidebar::CAPTIONS.to_string()],
             listening_live: true,
             ocr_live: false,
             ..LiveAudienceSummary::default()

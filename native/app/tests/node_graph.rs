@@ -296,15 +296,9 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
             || n.value().is_some_and(|v| v.contains("ワークフロー"))
     }));
 
-    // Stop stays visible. The idle status is named for screen readers and paints no text.
+    // Stop stays visible.
     assert!(graph_buttons.iter().any(|l| l.contains(&flow_text::STOP_ALL.to_string())));
     assert!(!graph_buttons.iter().any(|l| l.contains(&voice_ui::TOPBAR_STOP.to_string())), "idle speech cannot be stopped");
-    assert!(tree.nodes.iter().any(|(_, n)| {
-        n.role() == Role::Status && n.label() == Some("何も流れていません")
-            && n.bounds().is_some_and(|b| b.width() <= 1. && b.height() <= 1.)
-    }));
-
-    assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some("何も流れていません")));
 
     save_offscreen_png(&target, "01-default-fit-1280x720.png");
 
@@ -1289,12 +1283,8 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
             && n.label()
                 .is_some_and(|l| l.contains(&voice_ui::MUTE_SHORT.to_string()) || l.contains(&voice_ui::TOPBAR_MUTED.to_string()))
     });
-    let has_live_strip = tree.nodes.iter().any(|(_, n)| {
-        n.label().is_some_and(|l| l.contains(&ng::LIVE_STRIP_IDLE.to_string()))
-    });
     assert!(has_stop_all, "Emergency Stop button must stay visible on graph workspace");
     assert!(has_mute, "Mute button must stay visible on graph workspace");
-    assert!(has_live_strip, "Live audience status must stay accessible on graph workspace");
 
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
     save_offscreen_png(&target, "resources.png");
@@ -1555,10 +1545,10 @@ fn vertical_mode_first_frame_opens_overlay_and_chatbox_off_hides_public_audience
     let overlay = app.node_graph().metrics.panel_rect.expect("vertical mode must draw overlay panel");
     assert!(overlay.w > 100.0 && overlay.h > 80.0);
 
-    // Live audience strip must not falsely list public VRChat chatbox while send_to_chatbox is false.
+    // No card says that VRChat gets the text while send_to_chatbox is false.
     let tree = ctx.accessibility();
     assert!(
-        !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::LIVE_AUDIENCE_PUBLIC_CHATBOX.to_string()) || l.contains(&ng::sidebar::CHAT.to_string()))),
+        !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.contains(&ng::sidebar::CHAT.to_string()))),
         "chatbox off must not advertise public chatbox audience"
     );
 
@@ -1627,19 +1617,17 @@ fn sidebar_host(run: &TestRealtime) -> LargeGraphHost {
             mic_chatbox_live: true,
             virtual_mic_live: true,
             tts_live: true,
-            has_external_audience: true,
             ..Default::default()
         },
     }
 }
 
 #[test]
-fn changing_output_keeps_status_bar_controls_in_place() {
+fn the_status_bar_names_no_destination_and_keeps_its_controls_in_place() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
-    let idle = ng::LIVE_STRIP_IDLE.to_string();
-    let live = ng::sidebar::CAPTIONS.to_string();
-    let long = ng::sidebar::CHAT.to_string().repeat(12);
+    let destinations = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER, ng::LIVE_AUDIENCE_RECORDING, flow_text::FILE_LIVE]
+        .map(|key| key.to_string());
     for (width, scale) in [(1280., 100), (1280., 200), (860., 100), (860., 200), (640., 100), (640., 200)] {
         let mut host = sidebar_host(&run);
         host.width = width;
@@ -1647,33 +1635,22 @@ fn changing_output_keeps_status_bar_controls_in_place() {
         let mut ctx = Context::new(host.theme.to_cpui_theme());
         let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
         let mut baseline = None;
-        for state in ["idle", "live", "long", "failed", "mixed", "muted", "confirming", "faulted", "idle"] {
+        for state in ["idle", "live", "capturing", "recording", "failed", "mixed", "muted", "confirming", "faulted", "idle"] {
             let requested = matches!(state, "muted" | "confirming" | "faulted");
             let phase = if requested { state } else { "open" };
             host.voice.apply_route(&json!({"phase": phase, "requested_muted": requested, "managed": true}));
             host.voice.apply_status(&json!({"active": state == "live", "queued": 0}));
             host.audience = LiveAudienceSummary::default();
-            if state == "mixed" {
-                host.audience.active_routes = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER]
-                    .map(|key| key.to_string()).to_vec();
+            if matches!(state, "live" | "mixed") {
+                host.audience.active_routes = destinations[..4].to_vec();
                 host.audience.recording_files = Some(7);
-            } else if state == "live" {
-                host.audience.active_routes.push(live.clone());
-            } else if state == "long" {
-                host.audience.active_routes.push(long.clone());
             }
+            host.audience.mic_live = matches!(state, "capturing" | "recording" | "mixed");
+            host.audience.recording_phrase = state == "recording";
             host.projects.last_stop = matches!(state, "failed" | "mixed").then_some((1, false));
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
             let tree = ctx.accessibility();
             let has = |text: &str| tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(text)));
-            assert_eq!(has(&idle), state == "idle" || requested, "{width} {scale} {state}");
-            assert!(!tree.nodes.iter().any(|(_, n)| n.value() == Some(&idle)));
-            match state {
-                "live" => assert!(has(&live)),
-                "long" => assert!(has(&long)),
-                "failed" | "mixed" => assert!(has(&ng::sidebar::UNCONFIRMED.to_string())),
-                _ => assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Status && n.label() == Some(&idle))),
-            }
             let bounds = |key: astarot_i18n::Key| tree.nodes.iter()
                 .find_map(|(_, n)| (n.label()? == key.to_string()).then(|| n.bounds()).flatten())
                 .unwrap_or_else(|| panic!("missing {key} at {width} {scale} {state}"));
@@ -1694,15 +1671,26 @@ fn changing_output_keeps_status_bar_controls_in_place() {
             eprintln!("bar {width} {scale} {state} {controls:?}");
             assert_eq!(controls.last().unwrap().x1, f64::from(width));
             assert_eq!(baseline.get_or_insert(controls), &controls);
+            // Left of them stands one state of the app, or nothing. Where the output goes, the
+            // cards say.
+            let expected = match state {
+                "capturing" => Some(ng::CAPTURING),
+                "recording" => Some(flow_text::RECORDING_NOW),
+                "failed" | "mixed" => Some(ng::sidebar::UNCONFIRMED),
+                _ => None,
+            };
+            let mut said = Vec::new();
             for (_, node) in &tree.nodes {
-                if let Some(rect) = node.bounds()
-                    && rect.y0 >= controls[2].y0
-                    && (node.role() == Role::Status || node.label() == Some(&flow_text::FILE_LIVE.to_string())
-                        || node.label() == Some(&ng::LIVE_AUDIENCE_RECORDING.to_string()))
-                {
-                    assert!(rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
+                let Some(rect) = node.bounds().filter(|rect| rect.y0 >= controls[2].y0) else { continue };
+                for text in [node.label(), node.value(), node.description()].into_iter().flatten() {
+                    assert!(!destinations.iter().any(|words| text.contains(words)), "{width} {scale} {state}: {text}");
+                }
+                if node.role() == Role::Status {
+                    assert!(rect.x0 >= 0. && rect.x1 <= controls[0].x0, "{width} {scale} {state}: {node:?}");
+                    said.extend(node.label().map(str::to_owned));
                 }
             }
+            assert_eq!(said, expected.map(|key| key.to_string()).into_iter().collect::<Vec<_>>(), "{width} {scale} {state}");
         }
     }
     run.shutdown();
@@ -1873,7 +1861,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         assert_eq!((b.width(), b.height()), (44., 44.));
         assert!(b.x1 >= w as f64 - 1. && b.y1 >= h as f64 - 5., "{shot} {b:?}");
-        for label in [flow_text::STOP_ALL, ng::sidebar::VOICE, ng::SEARCH_LIST] {
+        for label in [flow_text::STOP_ALL, ng::SEARCH_LIST] {
             let bounds = tree
                 .nodes
                 .iter()
@@ -1990,7 +1978,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                     });
                 }
             }
-            let mut probe = TitleProbe(second.width() as f32, host.projects.saved[0].name.clone(), String::new());
+            // The mark and its gap take 22 px more than the inset of a row without a mark.
+            let mut probe = TitleProbe(second.width() as f32 - 22., host.projects.saved[0].name.clone(), String::new());
             let mut probe_ctx = Context::new(host.theme.to_cpui_theme());
             let mut surface = offscreen_with_jp_fonts(400., 88., 1.);
             for _ in 0..3 { let _ = probe_ctx.frame(&mut surface, &mut probe); }
@@ -2006,11 +1995,6 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let panel = host.view.metrics.panel_rect.unwrap();
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert!(stop.y0 >= f64::from(panel.y + panel.h), "{shot}: {stop:?}, {panel:?}");
-            for route in &host.audience.active_routes {
-                assert!(tree.nodes.iter().any(
-                    |(_, n)| n.label() == Some(route) && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= h as f64)
-                ));
-            }
             let field = tree.nodes.iter().find_map(|(_, n)| {
                 (n.role() == Role::TextInput && n.label()? == ng::SEARCH_LIST.to_string())
                     .then(|| n.bounds()).flatten()
@@ -2285,7 +2269,7 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
     save_offscreen_png(&target, "save-failed.png");
     assert_eq!(core.saved_projects().len(), 1);
     assert_eq!(app.node_graph().current_plan_id(), draft);
-    assert!(has(&ctx, &format!("{}  保存前", ng::STATE_DRAFT)));
+    assert!(has(&ctx, &format!("保存前  {} · ", ng::STATE_DRAFT)));
     assert!(has(&ctx, &ng::sidebar::SAVE_FAILED.to_string()));
     run.shutdown();
 }
@@ -2512,7 +2496,6 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
     let tree = ctx.accessibility();
     let named = |key: astarot_i18n::Key| tree.nodes.iter().find(|(_, n)| n.label() == Some(&key.to_string()));
     assert!(named(ng::sidebar::UNKNOWN).is_some());
-    assert!(named(ng::LIVE_STRIP_IDLE).is_none());
     assert!(named(flow_text::STOP_ALL).unwrap().1.is_disabled());
 }
 
@@ -3615,27 +3598,20 @@ fn every_icon_of_the_sidebar_and_the_bottom_bar_has_one_size() {
             check(&target, &ctx, key, icon, side, &format!("{percent}% folded"));
         }
 
-        // While something is heard, the outputs stand in the bar as well.
+        // The bar has room for its icons at the same size in a narrow window.
         for width in [1280., 860., 600., 400.] {
             let mut host = sidebar_host(&run);
             host.theme = host.theme.with_ui_scaling(percent);
             host.width = width;
-            host.audience.active_routes = [ng::sidebar::CHAT, ng::sidebar::VOICE, ng::sidebar::CAPTIONS, ng::sidebar::SPEAKER].map(|route| route.to_string()).to_vec();
             let mut ctx = Context::new(host.theme.to_cpui_theme());
             let mut target = offscreen_with_jp_fonts(width, host.height, 1.);
             for _ in 0..4 {
                 let _ = ctx.frame(&mut target, &mut host);
             }
             save_offscreen_png(&target, &format!("bar-{width}-{percent}.png"));
-            let side = if width < 500. { 20. } else { side };
             let at = format!("{percent}% {width} px");
-            for (key, icon) in [(ng::sidebar::AUDIENCE, IconName::ChevronUp), (ng::NOTIFICATIONS, IconName::Bell), (flow_text::STOP_ALL, IconName::Stop)] {
+            for (key, icon) in [(ng::NOTIFICATIONS, IconName::Bell), (flow_text::STOP_ALL, IconName::Stop)] {
                 check(&target, &ctx, key, icon, side, &at);
-            }
-            let tree = ctx.accessibility();
-            for route in &host.audience.active_routes {
-                let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Status && n.label() == Some(route)).then(|| n.bounds()).flatten()).expect("an output");
-                assert_eq!((bounds.width(), bounds.height()), (side.into(), side.into()), "{at}: {route}");
             }
         }
         run.shutdown();
