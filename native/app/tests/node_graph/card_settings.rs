@@ -653,39 +653,68 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
 }
 
 #[test]
-fn a_setting_of_the_workflow_is_the_panels_edit_with_undo() {
+fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file_share() {
+    use astarot_core::controller::messages::plan::node_values::TextSource;
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
+    let core = Arc::clone(desk.run.realtime.backend().core());
+    let own = |desk: &Desk| ["tx.mic", "tx.chat", "tx.speaker", "tx.ocr"].map(|id| desk.node(id).own_languages());
+    let option = |desk: &Desk, tab: &str| format!("{tab} {}", desk.project().languages_of(tab));
+    let on_card = field(TRANSLATE, ng::LANGUAGE_TAB);
+    let in_panel = ng::LANGUAGE_TAB.to_string();
+    let choose = |desk: &mut Desk, field: &str, tab: &str| {
+        desk.click_on(Role::ComboBox, field);
+        desk.frames(20);
+        let option = option(desk, tab);
+        desk.click_on(Role::ListBoxOption, &option);
+        assert_eq!(shown(desk, Role::ComboBox, field), option);
+    };
     desk.open(TRANSLATE);
-    let preset = field(TRANSLATE, ng::LANGUAGE_TAB);
-    // The default workflow is not edited here either.
-    assert!(desk.get(Role::ComboBox, &preset).is_disabled());
-    assert_eq!(desk.get(Role::ComboBox, &preset).description(), Some(ng::settings::READ_ONLY.to_string().as_str()));
-    desk.click_on(Role::Button, &hide(TRANSLATE));
-
-    desk.edit_a_copy();
-    assert!(desk.find(Role::ComboBox, &preset).is_none(), "each workflow has its own opened cards");
-    desk.open(TRANSLATE);
-    desk.click_on(Role::ComboBox, &preset);
-    desk.frames(20);
-    let second = format!("2 {}", desk.project().languages_of("2"));
-    desk.click_on(Role::ListBoxOption, &second);
-    assert_eq!(desk.project().tab, "2");
-    assert_eq!(shown(&desk, Role::ComboBox, &preset), second);
+    // The route's switch is not edited in the default workflow. The node's preset goes to a copy.
+    let switch = desk.get(Role::Switch, &field(TRANSLATE, ng::settings::TRANSLATE));
+    assert_eq!((switch.is_disabled(), switch.description()), (true, Some(ng::settings::READ_ONLY.to_string().as_str())));
+    choose(&mut desk, &on_card, "2");
+    assert_ne!(desk.app.node_graph().current_plan_id(), 0);
+    assert_eq!((own(&desk), desk.project().tab.as_str()), ([Some("2"), None, None, None], "1"));
+    save_offscreen_png(&desk.target, "accordion-preset-own.png");
 
     let body = desk.on_card("tx.mic", 100.0, 100.0);
     desk.click(body);
-    let tab = astarot_i18n::tr!(astarot_i18n::keys::vr_panel::language::PRESET_NUMBER, n = "2").to_string();
-    assert_eq!(desk.get(Role::Button, &tab).toggled(), Some(Toggled::True), "the panel shows the preset of the card");
-    let tab = astarot_i18n::tr!(astarot_i18n::keys::vr_panel::language::PRESET_NUMBER, n = "3").to_string();
-    desk.click_on(Role::Button, &tab);
-    assert_eq!(desk.project().tab, "3");
-    assert!(shown(&desk, Role::ComboBox, &preset).starts_with("3 "), "the card shows the preset of the panel");
+    assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "2"), "the panel shows the preset of the card");
+    choose(&mut desk, &in_panel, "3");
+    assert_eq!(shown(&desk, Role::ComboBox, &on_card), option(&desk, "3"), "the card shows the preset of the panel");
+    desk.click_on(Role::Button, &ng::settings::USE_WORKFLOW.to_string());
+    assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (None, option(&desk, "1")));
     desk.key(Key::Undo);
-    assert_eq!(desk.project().tab, "2");
     desk.key(Key::Undo);
-    assert_eq!(desk.project().tab, "1", "the change of the card is one edit of the workflow");
-    assert!(shown(&desk, Role::ComboBox, &preset).starts_with("1 "));
+    assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (Some("2"), option(&desk, "2")), "each change is one edit of the workflow");
+
+    // Another translation keeps its own beside it.
+    desk.app.node_graph_mut().canvas.camera.pan_y -= 300.0;
+    desk.frames(2);
+    let body = desk.on_card("tx.speaker", 100.0, 100.0);
+    desk.click(body);
+    assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "1"));
+    choose(&mut desk, &in_panel, "3");
+    assert_eq!(own(&desk), [Some("2"), None, Some("3"), None]);
+
+    // Saved, applied, and opened again over the same files.
+    let name = desk.project().name;
+    desk.click_on(Role::Button, &flow_text::SAVE_PLAN.to_string());
+    desk.until("the workflow is saved", |desk| desk.find(Role::Button, &ng::APPLY_ROUTE.to_string()).is_some());
+    let saved = core.saved_projects().into_iter().find(|saved| saved.name == name).unwrap();
+    assert_eq!(TextSource::ALL.map(|source| saved.preset_of(source)), ["2", "1", "3", "1"]);
+    desk.click_on(Role::Button, &ng::APPLY_ROUTE.to_string());
+    desk.until("the workflow is applied", |_| core.active_project().as_ref() == Some(&saved));
+    assert_eq!(desk.config("SELECTED_TAB_NO"), json!("1"), "the common settings keep their preset");
+    desk.app = desk.run.build_app();
+    desk.ctx = Context::new(desk.app.theme().to_cpui_theme());
+    desk.ctx.set_window_focused(true);
+    desk.frames(4);
+    desk.show_workflow(&name);
+    desk.until("the workflow is shown again", |desk| desk.app.node_graph().current_plan_id() == saved.id && desk.find(Role::Button, &show(TRANSLATE)).is_some());
+    desk.open(TRANSLATE);
+    assert_eq!(shown(&desk, Role::ComboBox, &on_card), option(&desk, "2"));
     desk.done();
 }
 
@@ -818,7 +847,7 @@ fn what_was_typed_stays_in_the_field_while_the_graph_zooms() {
 }
 
 #[test]
-fn a_switch_of_the_workflow_on_the_card_is_the_one_in_the_panel() {
+fn a_switch_of_the_route_on_the_card_is_the_one_in_the_panel() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
     desk.edit_a_copy();

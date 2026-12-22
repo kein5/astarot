@@ -2667,16 +2667,6 @@ impl NodeGraphViewState {
                     }
                 }
             }
-            InspectorAction::SetLanguageTab(tab) => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
-                    && draft.project.tab != tab
-                {
-                    let prev = draft.project.clone();
-                    draft.project.tab = tab;
-                    draft.project.sync_graph();
-                    draft.push_undo(prev);
-                }
-            }
             InspectorAction::SetFileBit { source_index, bit, on } => {
                 let mut candidate = self.current_project(projects);
                 match candidate.set_file_output_enabled(source_index, bit, on) {
@@ -2922,7 +2912,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
         }
     }
     // Of the nodes of a kind one runs. One that is on with other settings does not.
-    live.retain(|id| project.graph.used_instead(id).is_none());
+    live.retain(|id| project.used_instead(id).is_none());
     live
 }
 

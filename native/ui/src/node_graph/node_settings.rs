@@ -2,8 +2,8 @@
 //!
 //! - One list for both places ([`NodeSettings::of`]). Neither place keeps a value: a row shows what
 //!   the node holds in the workflow ([`NodeValue`]), so a change made in one shows in the other.
-//! - A node without a value of its own follows the common settings, and its row shows theirs. The
-//!   first change gives the node its own.
+//! - A node without a value of its own follows the common settings, and its row shows theirs. A
+//!   translation follows the language preset of its workflow. The first change gives the node its own.
 //! - Every change is an edit of the workflow like any other: it is undone, saved and applied with
 //!   it. Nothing is sent to the core from here.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
@@ -23,6 +23,7 @@ use astarot_i18n::keys::config_page::device as device_text;
 use astarot_i18n::keys::cpui::settings::{translation as feedback, tts as tts_text};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
+use astarot_i18n::tr;
 use cpui::{Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout};
 use serde_json::Value;
@@ -32,6 +33,7 @@ use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
+use crate::language_settings::engine_label;
 use crate::{rvc_page, tts_page};
 
 /// How long a stepped or typed number rests before it is taken: holding a step is one change.
@@ -54,10 +56,9 @@ pub enum SettingId {
 }
 
 impl SettingId {
-    /// Whether the setting is of the node's route or of the whole workflow. The others are the
-    /// node's own.
-    pub fn is_of_workflow(self) -> bool {
-        matches!(self, Self::Translate | Self::LanguagePreset)
+    /// Whether the setting is of the node's route. The others are the node's own.
+    pub fn is_of_route(self) -> bool {
+        self == Self::Translate
     }
 
     /// The space its field takes on a card.
@@ -101,7 +102,7 @@ pub struct NodeSetting {
     pub reason: Option<String>,
     /// What is wrong with the value.
     pub problem: Option<String>,
-    /// Whether the node holds the value itself, and not the common settings.
+    /// Whether the node holds the value itself, and not the common settings or the workflow.
     pub own: bool,
 }
 
@@ -455,6 +456,7 @@ impl NodeSettings {
                 let (id, name) = common.listed.iter().find(|(id, _)| *id == device)?.clone();
                 NodeValue::Capture(Saved { host: common.saved.host.clone(), name, id, auto: false })
             }
+            (SettingId::LanguagePreset, SettingValue::Choice(tab)) => NodeValue::Languages(tab),
             (SettingId::Voice, SettingValue::Text(name)) => NodeValue::Voice(name),
             (SettingId::OutputDevice, SettingValue::Choice(device)) => {
                 let listed = self.values.outputs.iter().flatten().find(|(id, _)| *id == device);
@@ -513,7 +515,8 @@ impl NodeSettings {
             "core.mic" => &[SettingId::MicAuto, SettingId::MicDevice],
             "core.speaker" => &[SettingId::SpeakerAuto, SettingId::SpeakerDevice],
             // The panel has the route's settings only for a node of one of the routes.
-            "core.translate" if meta.route_id.is_some() => &[SettingId::Translate, SettingId::LanguagePreset],
+            "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset],
+            "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset],
             "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
             "core.tts.irodori" => &[SettingId::Voice],
             "core.tts" if tts_page::engine_of(&self.values.voice) == tts_page::SPEECHCPP => &[SettingId::Voice],
@@ -555,11 +558,12 @@ impl NodeSettings {
                 }
             }
             SettingId::LanguagePreset => {
+                let own = node.and_then(GraphNode::own_languages);
+                let tab = own.unwrap_or(&project.tab);
                 let options = TABS.iter().map(|tab| ((*tab).to_owned(), format!("{tab} {}", project.languages_of(tab)))).collect();
                 NodeSetting {
-                    disabled: !can_edit,
-                    reason: (!can_edit).then(|| ng::settings::READ_ONLY.to_string()),
-                    ..row(ng::LANGUAGE_TAB.to_string(), true, SettingInput::Choice { value: project.tab.clone(), options })
+                    hint: Some(tr!(ng::settings::TRANSLATOR, name = engine_label(project.engine_of(tab))).to_string()),
+                    ..row(ng::LANGUAGE_TAB.to_string(), own.is_some(), SettingInput::Choice { value: tab.to_owned(), options })
                 }
             }
             SettingId::RvcPitch => {
@@ -681,16 +685,17 @@ impl NodeSettings {
             SettingInput::Number { value, decimals, .. } => Some(format!("{value:.decimals$}")),
             SettingInput::Text { value, placeholder } => Some(if value.is_empty() { placeholder } else { value }.clone()),
         };
-        let whose = (!row.id.is_of_workflow()).then(|| self.whose(row.own).to_string());
+        let whose = (!row.id.is_of_route()).then(|| self.whose(row).to_string());
         [Some(row.label.clone()), shown, self.problem_of(row).or(row.reason.clone()).or(row.hint.clone()), whose]
             .into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 
     /// Whose value a row shows, and what a change of it does.
-    fn whose(&self, own: bool) -> astarot_i18n::Key {
-        match (own, self.plan) {
+    fn whose(&self, row: &NodeSetting) -> astarot_i18n::Key {
+        match (row.own, self.plan) {
             (true, _) => ng::settings::OWN,
             (false, 0) => ng::settings::COMMON_OF_DEFAULT,
+            (false, _) if row.id == SettingId::LanguagePreset => ng::settings::OF_WORKFLOW,
             (false, _) => ng::settings::COMMON,
         }
     }
@@ -709,7 +714,7 @@ impl NodeSettings {
     /// Draws the rows that no other section of the detail panel has: the settings of the node's own.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show_in_panel(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, layout: &InspectorRowLayout<'_>, panel_width: f32, meta: &NodeMeta, rows: &[NodeSetting], unlocked: bool) {
-        let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_workflow()).cloned().collect();
+        let rows: Vec<NodeSetting> = rows.iter().filter(|row| !row.id.is_of_route()).cloned().collect();
         if rows.is_empty() {
             return;
         }
@@ -722,10 +727,12 @@ impl NodeSettings {
         let stacked = layout.stacks_in(panel_width);
         // These rows change the node by its edits, never by an action of the panel.
         let mut actions = Vec::new();
+        let translation = meta.kind == "core.translate";
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
             if meta.replaced_by.is_some() {
                 ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    status_readout(ui, theme, ReadoutTone::Warning, &ng::settings::ONE_RUNS.to_string());
+                    let words = if translation { ng::settings::ONE_TRANSLATES } else { ng::settings::ONE_RUNS };
+                    status_readout(ui, theme, ReadoutTone::Warning, &words.to_string());
                 });
             }
             for (index, row) in rows.iter().enumerate() {
@@ -756,10 +763,15 @@ impl NodeSettings {
             layout.divider(ui);
             if rows.iter().any(|row| row.own) {
                 let mut follow = false;
-                let button = |ui: &mut Ui<'_>| {
-                    follow = ui.button(ng::settings::USE_COMMON.to_string()).small().outline().disabled(!unlocked).clicked();
+                let (hint, back) = if translation {
+                    (ng::settings::OWN_PRESET_HINT, ng::settings::USE_WORKFLOW)
+                } else {
+                    (ng::settings::OWN_VALUES_HINT, ng::settings::USE_COMMON)
                 };
-                let (title, hint) = (ng::settings::OWN_VALUES.to_string(), ng::settings::OWN_VALUES_HINT.to_string());
+                let button = |ui: &mut Ui<'_>| {
+                    follow = ui.button(back.to_string()).small().outline().disabled(!unlocked).clicked();
+                };
+                let (title, hint) = (ng::settings::OWN_VALUES.to_string(), hint.to_string());
                 if stacked {
                     layout.stacked_row(ui, &title, Some(&hint), button);
                 } else {
@@ -772,7 +784,7 @@ impl NodeSettings {
                 }
             } else {
                 ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    ui.text(self.whose(false).to_string())
+                    ui.text(self.whose(&rows[0]).to_string())
                         .w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
@@ -966,7 +978,6 @@ impl NodeSettings {
             (SettingId::Translate, SettingValue::Switch(translate)) => {
                 actions.extend(meta.route_id.map(|route| InspectorAction::SetRouteTranslate { route, translate }));
             }
-            (SettingId::LanguagePreset, SettingValue::Choice(tab)) => actions.push(InspectorAction::SetLanguageTab(tab)),
             (id, value) => {
                 if let Some(value) = self.node_value(id, value) {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: Some(value) });
@@ -1075,26 +1086,23 @@ mod tests {
         for kind in ["core.asr", "core.tts.voicevox", "core.chatbox", "core.caption", "core.file.wav", "core.talk_ai", "core.plugin", "core.chat", "core.ocr"] {
             assert_eq!(ids(&shown, kind), [], "{kind}");
         }
-        // A translation of no route has no settings in the panel, and so none on its card.
+        // A translation of no route has none of its settings.
         let mut free = shown.meta("core.translate");
         free.route_id = None;
-        assert!(shown.settings.ids(&free).is_empty());
+        assert_eq!(shown.settings.ids(&free), [LanguagePreset]);
     }
 
     #[test]
     fn a_setting_that_takes_no_change_now_says_why() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut shown = Shown::new();
-        let read_only = Some(ng::settings::READ_ONLY.to_string());
-        for id in [SettingId::Translate, SettingId::LanguagePreset] {
-            let row = shown.row("core.translate", id, false, true);
-            assert_eq!((row.disabled, row.reason), (true, read_only.clone()));
-            assert!(!shown.row("core.translate", id, true, true).disabled);
-        }
+        let row = shown.row("core.translate", SettingId::Translate, false, true);
+        assert_eq!((row.disabled, row.reason), (true, Some(ng::settings::READ_ONLY.to_string())));
+        assert!(!shown.row("core.translate", SettingId::Translate, true, true).disabled);
         // The node's own settings can be changed in the default workflow too: a copy takes them.
-        for id in [SettingId::RvcPitch, SettingId::RvcBlend] {
-            assert!(!shown.row("core.rvc", id, false, true).disabled);
-            assert!(shown.row("core.rvc", id, true, false).disabled, "not while the workflows are busy");
+        for (kind, id) in [("core.translate", SettingId::LanguagePreset), ("core.rvc", SettingId::RvcPitch), ("core.rvc", SettingId::RvcBlend)] {
+            assert!(!shown.row(kind, id, false, true).disabled);
+            assert!(shown.row(kind, id, true, false).disabled, "not while the workflows are busy");
         }
         shown.settings.values.outputs = Some(vec![("a".into(), "A".into())]);
         assert!(!shown.row("core.output", SettingId::OutputDevice, false, true).disabled);
@@ -1105,6 +1113,32 @@ mod tests {
         let row = shown.row("core.mic", SettingId::MicDevice, true, true);
         assert_eq!((row.disabled, row.reason), (true, Some(feedback::LOADING.to_string())));
         assert!(!shown.row("core.mic", SettingId::MicAuto, true, true).disabled);
+    }
+
+    #[test]
+    fn a_translation_shows_the_preset_of_its_workflow_until_it_holds_its_own() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut shown = Shown::new();
+        shown.settings.show_plan(1);
+        shown.project.tab = "3".into();
+        let of = |shown: &Shown| {
+            let row = shown.row("core.translate", SettingId::LanguagePreset, true, true);
+            let SettingInput::Choice { value, options } = &row.input else { panic!("a choice") };
+            assert_eq!(options.iter().map(|(tab, _)| tab.as_str()).collect::<Vec<_>>(), TABS);
+            (value.clone(), row.own, shown.settings.whose(&row))
+        };
+        assert_eq!(of(&shown), ("3".into(), false, ng::settings::OF_WORKFLOW));
+        let node = shown.meta("core.translate").id;
+        shown.own(&node, shown.settings.node_value(SettingId::LanguagePreset, SettingValue::Choice("2".into())).unwrap());
+        assert_eq!(of(&shown), ("2".into(), true, ng::settings::OWN));
+        // The workflow's preset moves the others.
+        shown.project.tab = "1".into();
+        assert_eq!(of(&shown).0, "2");
+        // The default workflow is the common settings themselves.
+        shown.settings.show_plan(0);
+        let common = shown.catalog.iter().find(|meta| meta.kind == "core.translate" && meta.id != node).unwrap();
+        let rows = shown.settings.of(common, &shown.project, false, true);
+        assert_eq!(shown.settings.whose(&rows[1]), ng::settings::COMMON_OF_DEFAULT);
     }
 
     #[test]

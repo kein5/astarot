@@ -627,6 +627,7 @@ impl ControlPanel {
                     if field.changed() && current { item.tab = tab.into(); }
                 }
             });
+            if item.has_node_presets() { ui.text(words::NODE_PRESETS_STAY).w_fill(); }
         }
         ui.text(item.languages()).w_fill();
         ui.text(tr!(words::PLAN_IMPACT)).w_fill();

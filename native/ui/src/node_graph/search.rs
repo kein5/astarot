@@ -141,7 +141,7 @@ pub fn build_node_catalog_with_state(
         let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id) else {
             continue;
         };
-        let replaced_by = project.graph.used_instead(id).map(|used| {
+        let replaced_by = project.used_instead(id).map(|used| {
             let at = order.iter().position(|other| *other == used.id).map_or(0, |at| at + 1);
             format!("{at:02} {}", node_title(used))
         });

@@ -19,7 +19,8 @@ mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
-use super::messages::plan::node_values::NodeValues;
+use super::messages::plan::DeliveryInputs;
+use super::messages::plan::node_values::{NodeValues, TextSource};
 use super::messages::{SpeechStage, SpokenMessage};
 use super::resource_budget;
 use super::routes::{Builder, OPEN};
@@ -827,31 +828,32 @@ impl Voice {
         Self::roles_of(core, &self.bus.settings(), core.config().read(keys::ENABLE_TRANSLATION))
     }
 
-    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role, before checking playback output.
+    /// The roles TTS reads in with `settings`, `translating` or not: the languages that the modes
+    /// read, of the preset that translates typed chat and of the one that translates the
+    /// microphone, each as its server's role, before checking playback output.
     pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
-        let inputs = core.delivery_inputs();
-        let your_language = inputs.your.first().map(|own| own.language.clone());
+        let (chat, mic) = (core.delivery_inputs(TextSource::Chat), core.delivery_inputs(TextSource::Mic));
+        let own = |inputs: &DeliveryInputs| inputs.your.first().map(|own| own.language.clone());
         let mut languages = Vec::new();
         if settings.mode == "original" {
-            languages.push(your_language.clone().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
+            languages.push(own(&chat).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
         if settings.mic_mode == "original" {
-            languages.push(core.mic_speech_language(your_language.as_deref()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
+            languages.push(core.mic_speech_language(own(&mic).as_deref()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
-        if settings.mode == "translated" || settings.mic_mode == "translated" {
-            let target = inputs.target.get(&settings.target_slot);
-            if target.is_none() && settings.mic_mode != "original" {
-                return Err(UiErrorCode::SpeechServerOrSettingsNotReady.as_str());
+        let read = [(&settings.mode, &chat), (&settings.mic_mode, &mic)];
+        let targets: Vec<_> = read.iter().filter(|(mode, _)| *mode == "translated").map(|(_, inputs)| inputs.target.get(&settings.target_slot)).collect();
+        if !targets.is_empty() {
+            let ready: Vec<_> = targets.iter().flatten().filter(|target| translating && target.enable).map(|target| target.language.clone()).collect();
+            // The microphone's own words are read without a translation.
+            if ready.is_empty() && settings.mic_mode != "original" {
+                let missing = targets.iter().all(Option::is_none);
+                return Err(if missing { UiErrorCode::SpeechServerOrSettingsNotReady } else { UiErrorCode::TtsTranslationNotReady }.as_str());
             }
-            match target.filter(|target| translating && target.enable) {
-                Some(target) => languages.push(target.language.clone()),
-                None if settings.mic_mode != "original" => return Err(UiErrorCode::TtsTranslationNotReady.as_str()),
-                None => {}
-            }
+            languages.extend(ready);
         }
         let mut roles = Vec::new();
         for language in languages {
@@ -864,8 +866,7 @@ impl Voice {
         Ok(roles)
     }
 
-    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
-    /// selected tab that the modes read, each as its server's role.
+    /// The roles of [`Self::speech_roles`], where the settings have an output to play them on.
     pub(crate) fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         let roles = Self::speech_roles(core, settings, translating)?;
         // Checked before any server starts, so this never costs a model load.
@@ -2355,7 +2356,7 @@ impl Core {
         let Some(voice) = self.voice() else { return false };
         let _settings = voice.settings_lock.lock().unwrap();
         let config = self.config();
-        let inputs = self.delivery_inputs();
+        let inputs = self.delivery_inputs(TextSource::Mic);
         if !current() || *voice.bus.settings() != *snapshot.settings || inputs.tab != tab {
             return false;
         }
@@ -2508,26 +2509,28 @@ impl Core {
     fn io_flow(&self) -> Reply {
         let Some(voice) = self.voice() else { return ok(Value::Null) };
         let config = self.config();
-        let super::messages::plan::DeliveryInputs { routes, your: own, target: targets, available, .. } = self.delivery_inputs();
-        let enabled: Vec<Value> = targets.enabled().map(|(_, row)| json!(row.language)).collect();
         let settings = voice.bus.settings();
-        let selected = targets.get(&settings.target_slot);
+        let (mic, chat) = (self.delivery_inputs(TextSource::Mic), self.delivery_inputs(TextSource::Chat));
+        let languages = |inputs: &DeliveryInputs| flow::Languages {
+            translation: inputs.available && config.read(keys::ENABLE_TRANSLATION),
+            source: inputs.your.first().map_or(Value::Null, |own| json!(own.language)),
+            targets: inputs.target.enabled().map(|(_, row)| json!(row.language)).collect(),
+            speech: inputs.target.get(&settings.target_slot).filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
+        };
         let status = voice.bus.status();
         let direct = voice.direct.health();
         let realtime_requested = voice.realtime_mic.lock().unwrap().clone().is_some_and(|probe| probe());
         let realtime = !voice.windows || config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE) == "SpeechCpp";
-        let source_language = own.first().map_or(Value::Null, |own| json!(own.language));
+        let voice_languages = languages(&mic);
         let state = FlowState {
             mic_on: config.read(keys::ENABLE_TRANSCRIPTION_SEND) || realtime_requested,
             realtime,
             engine: config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
-            translation: available && config.read(keys::ENABLE_TRANSLATION),
-            mic_language: json!(self.mic_speech_language(source_language.as_str())),
-            source_language,
-            targets: enabled,
-            speech_language: selected.filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
+            mic_language: json!(self.mic_speech_language(voice_languages.source.as_str())),
+            voice_languages,
+            chat_languages: languages(&chat),
             send_to_vrc: config.read(keys::SEND_MESSAGE_TO_VRC),
-            routes,
+            routes: mic.routes,
             only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
             desktop: config.read(keys::OVERLAY_DESKTOP),
             large_log: config.read(keys::OVERLAY_LARGE_LOG),
@@ -3003,6 +3006,15 @@ mod tests {
         plan.tab = "2".into();
         assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
         assert_eq!(Voice::roles_of(&core, &settings, true).unwrap(), ["japanese"]);
+        // Typed chat and the microphone are read in the languages of their own translations.
+        let mut plan = core.default_project().duplicate("Both".into());
+        let mic = plan.graph.nodes.iter_mut().find(|node| node.id == "tx.mic").unwrap();
+        assert!(mic.set_own(&super::super::messages::plan::node_values::NodeValue::Languages("2".into())));
+        assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
+        let both = VoiceSettings { mic_mode: "translated".into(), ..settings.clone() };
+        assert_eq!(Voice::roles_of(&core, &both, true).unwrap(), ["multilingual", "japanese"]);
+        assert_eq!(Voice::roles_of(&core, &VoiceSettings { mode: "off".into(), ..both }, true).unwrap(), ["japanese"]);
+        assert_eq!(Voice::roles_of(&core, &settings, false), Err(UiErrorCode::TtsTranslationNotReady.as_str()));
     }
 
     // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech

@@ -14,12 +14,10 @@
 //! 5. **Consistent button & input placement**: row-level standalone buttons and button
 //!    groups sit flush-right inside their Winc row; input widths follow kind constants.
 
-use astarot_core::config::TABS;
 use astarot_core::controller::messages::plan::free_graph::{default_xy, is_safety_guarded_kind};
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
-use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, danger_theme, scaled_switch, status_readout};
@@ -242,7 +240,6 @@ pub enum InspectorAction {
     DeleteNode(String),
     SetRouteOn { route: &'static str, on: bool },
     SetRouteTranslate { route: &'static str, translate: bool },
-    SetLanguageTab(String),
     SetFileBit { source_index: usize, bit: u8, on: bool },
     ResetNodePosition(String),
     OpenCommonSettingsPage(PageId),
@@ -506,39 +503,6 @@ pub(super) fn show_inspector(
                                                     translate: translate_on,
                                                 });
                                             }
-
-                                            rows.divider(ui);
-                                            // Language preset segmented group flush right.
-                                            let lang_summary =
-                                                format!("{} · {}", project.languages(), project.active_engine());
-                                            rows.control_row(
-                                                ui,
-                                                &ng::LANGUAGE_TAB.to_string(),
-                                                Some(&lang_summary),
-                                                |ui| {
-                                                    ui.row().gap(4.0).items_center().children(|ui| {
-                                                        for tab in TABS {
-                                                            let mut active = project.tab == tab;
-                                                            let resp = ui.key(("ng-tab", tab), |ui| {
-                                                                ui.toggle(&mut active, tab)
-                                                                    .small()
-                                                                    .outline()
-                                                                    .disabled(!can_edit)
-                                                                    .aria_label(tr!(
-                                                                        preset_text::PRESET_NUMBER,
-                                                                        n = tab
-                                                                    ))
-                                                                    .response()
-                                                            });
-                                                            if resp.changed() && active && can_edit {
-                                                                action = Some(InspectorAction::SetLanguageTab(
-                                                                    tab.to_owned(),
-                                                                ));
-                                                            }
-                                                        }
-                                                    });
-                                                },
-                                            );
                                         }
                                     });
                                 }

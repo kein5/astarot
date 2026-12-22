@@ -505,14 +505,7 @@ impl Core {
 
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
     fn realtime_fallback_language(&self, source: Source) -> Option<String> {
-        let config = self.config();
-        let tab = config.read(keys::SELECTED_TAB_NO);
-        let first = if source == Source::Mic {
-            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).first().cloned()
-        } else {
-            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).first().cloned()
-        };
-        first.map(|first| first.language)
+        self.heard_languages(spec(source).source()).first().map(|first| first.language.clone())
     }
 
     /// Keep admission feedback local to the current microphone run, including while
@@ -2350,8 +2343,8 @@ impl CaptionView {
     fn capture(core: &Core, source: Source, language: Option<String>) -> Self {
         let epoch = core.partial_log_epoch();
         let _guard = core.language_lock.lock().unwrap();
-        let inputs = core.delivery_inputs();
         let spec = spec(source);
+        let inputs = core.delivery_inputs(spec.source());
         let (from, to) = if spec.multi_target { (&inputs.your, &inputs.target) } else { (&inputs.target, &inputs.your) };
         let config = core.config();
         let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);
