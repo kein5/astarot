@@ -225,6 +225,8 @@ Keep workflow switches on the row at every scale. Extend the background through 
 
 An idle graph card shows a pale ring. Keep the full state in its accessible name and tooltip. Show a square and text for activity, and an exclamation mark and the reason for faults, missing setup or pending consent.
 
+A workflow row leads with a mark for its state, in the shapes of the graph cards. Draw a pale ring when nothing is running, a square in the active color while nodes run, three bars while the microphone is captured and an exclamation mark in the warning color for a problem. The bars take the warning color when no switched-on node accounts for the capture. Draw every mark in the same box at the same place, so that a change of state moves nothing. Only the bars move. They have their color in the frame the capture starts and grow in the fast motion. With reduced motion, draw them at rest. Use the second line only for what a mark cannot say: the reason for a problem, a capture outside the nodes, a draft or its recovery source. Keep the words of the state in the tooltip and accessible name, with the node counts.
+
 Fit identifiers by measuring complete grapheme clusters at both ends. Keep the original name for assistive technology and tooltips. Wrap sentences where possible. A fixed status line can show a prefix. Only an explicit resize changes the default 284 px card width. Port count determines height.
 
 The CPUI control panel keeps the selected plan and Stop all beside the speech controls. Inputs and outputs lists the plans, the draft and its destinations in one column. Each route shows its endpoints in words and has separate controls for the output and its translation. The VR log keeps the plan and Stop all above the scrolling captions.
@@ -504,6 +506,8 @@ GPUの測定値と上限はリソースページにまとめます。逐次字�
 どの倍率でもワークフロー名とスイッチは同じ段に置きます。選択中、ホバー中、キーボードでのフォーカス中、押している間はスイッチまで地色を付けます。進捗は線で示し、全体表示は倍率の隣に置きます。
 
 停止中のノードには淡い輪を描きます。読み上げ名とツールチップには状態を残します。稼働中は四角と文字で示します。異常、準備不足、同意待ちには感嘆符と理由を出します。
+
+ワークフローの行では、名前の前に状態の印を置きます。形はグラフのカードにそろえます。何も動いていないときは淡い輪を描きます。ノードが動いているあいだは稼働中の色の四角を、マイクを収音しているあいだは3本の棒を、問題があるときは警告の色の感嘆符を描きます。オンにしたノードの外で収音が始まったときは、棒を警告の色にします。どの印も同じ大きさの枠に同じ位置で描き、状態が変わっても何も動かないようにします。動くのは棒だけです。収音が始まったフレームで棒に色を付け、速い動きで伸ばします。動きを減らす設定では、伸びきった棒を最初から描きます。2段目には、印で表せないことだけを出します。問題の理由、ノードの外での収音、下書き、復元元がこれに当たります。状態の言葉は、ノード数と同じくツールチップと読み上げ名に残します。
 
 長い名前は文字のまとまりごとに幅を測って両端を残します。ツールチップと読み上げ名には全文を渡します。文は折り返します。高さが固定の状態行には文頭を表示できます。カードの幅は既定で284pxです。利用者が変えるまで同じ幅を保ちます。高さはポートの行数で決まります。
 

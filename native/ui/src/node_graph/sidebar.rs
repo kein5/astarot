@@ -3,7 +3,7 @@ use super::*;
 use astarot_core::controller::messages::plan::workflow::{
     SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
-use segal_cpui::{ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow};
+use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow};
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -693,7 +693,13 @@ impl NodeGraphViewState {
                     None
                 };
                 let mic_route = running && applied && super::has_mic_recognition(active);
-                let explain = exception.is_some() || draft.is_some() || mic_route;
+                let capture = mic_route.then(|| Capture::read(active, cx.audience));
+                let mark = row_mark(exception.is_some(), running, capture, live.len());
+                // The mark says the rest. A line is kept for a problem's reason and for a
+                // capture that the nodes do not account for.
+                let reason = exception
+                    .clone()
+                    .or_else(|| (capture == Some(Capture::Outside)).then(|| words::OUTSIDE_CAPTURE.to_string()));
                 let detail = exception.unwrap_or_else(|| if running {
                     if mic_route {
                         capture_detail(active, cx.audience, live.len())
@@ -706,17 +712,22 @@ impl NodeGraphViewState {
                 // Keep the source out of the middle-ellipsized title.
                 if let Some((_, source)) = draft.and_then(|d| d.recovered_from.as_ref()) {
                     let from = tr!(flow_text::RECOVERED_DRAFT, source = source).to_string();
-                    return (format!("{}  {name}", ng::STATE_DRAFT), format!("{from}  {detail}"), running, explain);
+                    let note = reason.map_or_else(|| from.clone(), |reason| format!("{from}  {reason}"));
+                    let title = format!("{}  {name}", ng::STATE_DRAFT);
+                    return RowState { title, detail: format!("{from}  {detail}"), running, mark, note: Some(note) };
                 }
                 if draft.is_some() && t.ui_scaling_percent >= 150 {
-                    return (name, format!("{} · {detail}", ng::STATE_DRAFT), running, explain);
+                    let draft = ng::STATE_DRAFT.to_string();
+                    let note = reason.map_or_else(|| draft.clone(), |reason| format!("{draft} · {reason}"));
+                    let detail = format!("{draft} · {detail}");
+                    return RowState { title: name, detail, running, mark, note: Some(note) };
                 }
                 let title = if draft.is_some() {
                     format!("{}  {name}", ng::STATE_DRAFT)
                 } else {
                     name
                 };
-                (title, detail, running, explain)
+                RowState { title, detail, running, mark, note: reason }
             })
             .collect();
         let rename = words::RENAME.to_string();
@@ -745,15 +756,15 @@ impl NodeGraphViewState {
         let items: Vec<_> = rows
             .iter()
             .zip(&data)
-            .map(|(&(id, p), (name, detail, on, _))| ItemRow {
+            .map(|(&(id, p), row)| ItemRow {
                 id,
-                name,
-                detail,
-                on: *on,
+                name: &row.title,
+                detail: &row.detail,
+                on: row.running,
                 busy: projects.busy || projects.stopping,
                 toggle_disabled_reason: if self.sidebar.offline {
                     Some(unknown.as_str())
-                } else if !*on && missing.binary_search(&id).is_ok() {
+                } else if !row.running && missing.binary_search(&id).is_ok() {
                     Some(missing_reason.as_str())
                 } else if !p.unresolved.is_empty() {
                     Some(readonly.as_str())
@@ -772,7 +783,7 @@ impl NodeGraphViewState {
         self.sidebar.rows.0.context_actions();
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
-        let event = self.sidebar.rows.0.show_with_details(
+        let event = self.sidebar.rows.0.show_with_faces(
             ui,
             t,
             &items,
@@ -786,7 +797,7 @@ impl NodeGraphViewState {
                 reorder: &words::REORDER.to_string(),
                 moving: &words::MOVING.to_string(),
             },
-            |index| data[index].3,
+            |index| ItemFace { mark: Some(data[index].mark), note: data[index].note.as_deref() },
         );
         if !blocked && let Some(event) = event {
             self.handle_row(ui, projects, event, actions);
@@ -972,19 +983,64 @@ impl NodeGraphViewState {
     }
 }
 
-/// The second line of a running workflow that has a microphone path. `live` is the number of
-/// cards the canvas shows as running. A capture that no switched-on microphone path accounts
-/// for is named as on the cards, and a count of zero is left out beside it.
+/// One row of the workflow list.
+struct RowState {
+    title: String,
+    /// Every word of the state, for the accessible name and the tooltip.
+    detail: String,
+    running: bool,
+    mark: ItemMark,
+    /// The second line: only what the mark cannot say.
+    note: Option<String>,
+}
+
+/// What the microphone does for a running workflow that has a microphone path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    Idle,
+    /// Switched-on nodes account for the capture.
+    Counted,
+    /// The speech recognition page captures while the path's nodes are off.
+    Outside,
+}
+
+impl Capture {
+    fn read(project: &Project, audience: &LiveAudienceSummary) -> Self {
+        if !audience.mic_live {
+            Self::Idle
+        } else if super::mic_recognition_on(project) {
+            Self::Counted
+        } else {
+            Self::Outside
+        }
+    }
+}
+
+/// The mark a workflow row leads with, in place of the words of its state. A problem comes
+/// first, then a capture, which is the only mark that moves. A workflow that is on with no
+/// node running reads as idle, as its cards do. `live` is the number of cards the canvas shows
+/// as running.
+fn row_mark(problem: bool, running: bool, capture: Option<Capture>, live: usize) -> ItemMark {
+    match capture {
+        _ if problem => ItemMark::Attention,
+        Some(Capture::Counted) => ItemMark::Capturing { attention: false },
+        Some(Capture::Outside) => ItemMark::Capturing { attention: true },
+        _ if running && live > 0 => ItemMark::Running,
+        _ => ItemMark::Idle,
+    }
+}
+
+/// The words for a running workflow that has a microphone path, for its row's accessible name
+/// and tooltip. `live` is the number of cards the canvas shows as running. A capture that no
+/// switched-on microphone path accounts for is named as on the cards, and a count of zero is
+/// left out beside it.
 fn capture_detail(project: &Project, audience: &LiveAudienceSummary, live: usize) -> String {
     let nodes = tr!(words::LIVE, live = live, count = project.graph.nodes.len()).to_string();
-    if !audience.mic_live {
-        format!("{}  {nodes}", ng::MIC_IDLE)
-    } else if super::mic_recognition_on(project) {
-        format!("{}  {nodes}", ng::CAPTURING)
-    } else if live == 0 {
-        words::OUTSIDE_CAPTURE.to_string()
-    } else {
-        format!("{}  {nodes}", words::OUTSIDE_CAPTURE)
+    match Capture::read(project, audience) {
+        Capture::Idle => format!("{}  {nodes}", ng::MIC_IDLE),
+        Capture::Counted => format!("{}  {nodes}", ng::CAPTURING),
+        Capture::Outside if live == 0 => words::OUTSIDE_CAPTURE.to_string(),
+        Capture::Outside => format!("{}  {nodes}", words::OUTSIDE_CAPTURE),
     }
 }
 
@@ -1112,6 +1168,49 @@ mod tests {
                 assert_eq!(captions_live(&default, &project, listening, !listening), live && saved);
                 assert!(!captions_live(&default, &project, false, false));
             }
+        }
+    }
+
+    #[test]
+    fn a_row_leads_with_the_mark_of_what_it_does_and_a_problem_comes_first() {
+        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+        let mut project = super::super::tests::sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let idle = LiveAudienceSummary::default();
+        let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        // Only switched-on nodes account for a capture. A template starts with every node off.
+        assert_eq!(Capture::read(&project, &idle), Capture::Idle);
+        assert_eq!(Capture::read(&project, &capturing), Capture::Outside);
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        assert_eq!(Capture::read(&project, &capturing), Capture::Counted);
+        assert_eq!(Capture::read(&project, &idle), Capture::Idle);
+
+        let counted = ItemMark::Capturing { attention: false };
+        let outside = ItemMark::Capturing { attention: true };
+        // Arguments: a problem, the switch, the capture of a microphone path, the running cards.
+        // Off reads as idle, and so does on with no node running, as the cards of both do. The
+        // running cards belong to the applied workflow and say nothing about a row that is off.
+        assert_eq!(row_mark(false, false, None, 0), ItemMark::Idle);
+        assert_eq!(row_mark(false, false, None, 3), ItemMark::Idle);
+        assert_eq!(row_mark(false, true, None, 0), ItemMark::Idle);
+        assert_eq!(row_mark(false, true, Some(Capture::Idle), 0), ItemMark::Idle);
+        assert_eq!(row_mark(false, true, None, 1), ItemMark::Running);
+        assert_eq!(row_mark(false, true, Some(Capture::Idle), 2), ItemMark::Running);
+        // A capture shows whether or not a node is counted, and says when none accounts for it.
+        assert_eq!(row_mark(false, true, Some(Capture::Counted), 3), counted);
+        assert_eq!(row_mark(false, true, Some(Capture::Outside), 0), outside);
+        assert_eq!(row_mark(false, true, Some(Capture::Outside), 1), outside);
+        // A problem is never hidden behind what the workflow does.
+        for (running, capture, live) in [
+            (false, None, 0),
+            (true, None, 2),
+            (true, Some(Capture::Idle), 0),
+            (true, Some(Capture::Counted), 3),
+            (true, Some(Capture::Outside), 0),
+        ] {
+            assert_eq!(row_mark(true, running, capture, live), ItemMark::Attention, "{running} {capture:?} {live}");
         }
     }
 

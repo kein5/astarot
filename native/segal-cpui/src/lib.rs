@@ -71,5 +71,6 @@ pub use widgets::{
     sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
 pub use item_list::{
-    ItemCommand, ItemEvent, ItemLabels, ItemList, ItemRow, StatusCard, StatusLine, item_sidebar_width,
+    ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemList, ItemMark, ItemRow, StatusCard, StatusLine,
+    item_sidebar_width,
 };
