@@ -1160,24 +1160,34 @@ impl NodeGraphViewState {
                                 }
                             });
                     } else {
-                        ui.column().fill().children(|ui| {
-                            canvas_events = self.canvas.show(
-                                ui,
-                                theme,
-                                &project_snapshot,
-                                &catalog,
-                                selected_id_owned.as_deref(),
-                                self.view_state.wheel_zoom,
-                                can_edit_graph,
-                                vertical_mode,
-                                false,
-                                CardSettings {
-                                    state: &mut self.settings,
-                                    can_edit: is_editable_copy && unlocked,
-                                    unlocked,
-                                },
-                            );
-                        });
+                        // What floats stands in the order it is declared. While a card shows its settings,
+                        // the view commands and the panel come first, so that the list of a field in it
+                        // opens over them.
+                        let lists_on_top = self.settings.any_open();
+                        let viewport = self.canvas.viewport;
+                        let show_canvas = |view: &mut Self, ui: &mut Ui<'_>, events: &mut Vec<CanvasEvent>| {
+                            ui.column().fill().children(|ui| {
+                                events.extend(view.canvas.show(
+                                    ui,
+                                    theme,
+                                    &project_snapshot,
+                                    &catalog,
+                                    selected_id_owned.as_deref(),
+                                    view.view_state.wheel_zoom,
+                                    can_edit_graph,
+                                    vertical_mode,
+                                    false,
+                                    CardSettings {
+                                        state: &mut view.settings,
+                                        can_edit: is_editable_copy && unlocked,
+                                        unlocked,
+                                    },
+                                ));
+                            });
+                        };
+                        if !lists_on_top {
+                            show_canvas(self, ui, &mut canvas_events);
+                        }
 
                         // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
                         let active_overlay = if drawer_open {
@@ -1237,6 +1247,12 @@ impl NodeGraphViewState {
                                         );
                                     }
                                 });
+                        }
+                        if lists_on_top {
+                            show_canvas(self, ui, &mut canvas_events);
+                            if self.canvas.viewport != viewport {
+                                ui.request_repaint();
+                            }
                         }
                     }
 

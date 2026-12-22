@@ -313,6 +313,41 @@ fn the_fields_of_a_graph_drawn_small_take_presses_and_open_their_list_at_full_si
 }
 
 #[test]
+fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    // The panel stands under the graph in a narrow window, and beside it in a wide one.
+    for (width, under) in [(900.0, true), (1280.0, false)] {
+        let mut desk = Desk::sized(width, 720.0, 100);
+        desk.edit_a_copy();
+        desk.open(OUTPUT);
+        let device = field(OUTPUT, voice_text::OUTPUT_DEVICE);
+        desk.until("the outputs are listed", |desk| !desk.get(Role::ComboBox, &device).is_disabled());
+        let body = desk.on_card("out.audio", 100.0, 62.0);
+        desk.click(body);
+        desk.frames(20);
+        let metrics = desk.app.node_graph().metrics;
+        let cover = if under { metrics.panel_rect } else { metrics.tools_rect }.unwrap();
+        // The end of the field stands right above what floats there.
+        let ends = desk.get(Role::ComboBox, &device).bounds().unwrap();
+        let camera = &mut desk.app.node_graph_mut().canvas.camera;
+        camera.pan_x += cover.x + cover.w - ends.x1 as f32;
+        camera.pan_y += cover.y - 4.0 - ends.y1 as f32;
+        desk.frames(3);
+        desk.click_on(Role::ComboBox, &device);
+        desk.frames(20);
+        save_offscreen_png(&desk.target, &format!("accordion-list-over-{}.png", if under { "panel" } else { "view-tools" }));
+        let option = desk.get(Role::ListBoxOption, "Monitor").bounds().unwrap();
+        let at = (option.x1 as f32 - 12.0, ((option.y0 + option.y1) * 0.5) as f32);
+        assert!(cover.contains(at.0, at.1), "{at:?} {cover:?}");
+        let camera = desk.camera();
+        desk.click(at);
+        assert_eq!(desk.node("out.audio").output_choice(), Some(("out-b", "Monitor")), "{width}");
+        assert_eq!((desk.camera(), &desk.app.node_graph().drawer), (camera, &DetailDrawer::Node("out.audio".into())), "{width}");
+        desk.done();
+    }
+}
+
+#[test]
 fn only_nodes_with_main_settings_have_a_chevron() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let desk = Desk::new();
