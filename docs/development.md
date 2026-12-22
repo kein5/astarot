@@ -35,7 +35,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `changelog:print` | Shows the changes for the next release without writing them |
 | `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#starting-from-the-scaffold)) |
 
-The lists in the functional specifications (the endpoints, error codes and setting keys in `docs/spec/reference/`) are generated from the code of the core and the UI. When you change an endpoint, an error code or a setting key, rebuild them with `mise run spec`. `check` also confirms that these lists are up to date. The specifications start at [docs/spec/README.md](spec/README.md).
+The lists in the functional specifications (the endpoints, error codes and setting keys in `docs/spec/reference/`) are generated from the core and the frozen record of the 0.8.x UI. When you change an endpoint, an error code or a setting key, rebuild them with `mise run spec`. `check` also confirms that these lists are up to date. The specifications start at [docs/spec/README.md](spec/README.md).
 
 The index table of the architecture decision records (ADRs) in [docs/adr/README.md](adr/README.md) is generated from the front matter at the top of each ADR. When you add an ADR or change its front matter, rebuild the table with `mise run adr`. Through `tests/devtools/test_adr_catalog.py`, `check` looks for duplicate numbers and checks the fields and their values, the evidence paths, the links and whether the table is out of date.
 
@@ -285,7 +285,7 @@ cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines
 
 # mutation testing (narrow to files; paths are from the Cargo workspace root)
 cd native/ops && cargo mutants -j 4 --cargo-arg=--locked --output . -f native/ops/src/downloads/catalog.rs
-cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -- --lib
+cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/config/voice_settings.rs -- --lib
 ```
 
 - Coverage is measured per crate, with that crate's own tests only. The crates share one workspace, but `cargo llvm-cov` with a crate's manifest reports only that crate's files. Code reached from the core's integration tests does not count in that crate's figure, and neither do the tests that need a real PipeWire (`--ignored`). So that coverage can be measured even when tests fail, `tools/rust_coverage.py` passes `--ignore-run-fail` and lists the failing crates in the table.
@@ -329,7 +329,7 @@ On 2026-12-15 the condition for finishing Phase 3 changed. It is no longer the m
     | Crate | Targets | Tests run | Command (in the crate's folder) |
     |---|---|---|---|
     | `native/ops` | `catalog.rs`, `speechcpp.rs`, `translation_catalog.rs`, `verification.rs` and `user_models.rs` in `src/downloads/` | All | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/ops/src/downloads/catalog.rs -f native/ops/src/downloads/speechcpp.rs -f native/ops/src/downloads/translation_catalog.rs -f native/ops/src/downloads/verification.rs -f native/ops/src/downloads/user_models.rs` |
-    | `native/core` | `src/voice_settings.rs`, `src/languages.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
+    | `native/core` | `src/config/voice_settings.rs`, `src/languages.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/config/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
     | `native/tts` | `src/onset.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`, which leaves out ten mutants that grow memory without bound) | All | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
@@ -831,7 +831,7 @@ cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines
 
 # ミューテーションテスト（ファイルを絞る。パスはCargoワークスペースのルートから書く）
 cd native/ops && cargo mutants -j 4 --cargo-arg=--locked --output . -f native/ops/src/downloads/catalog.rs
-cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -- --lib
+cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/config/voice_settings.rs -- --lib
 ```
 
 - カバレッジはクレートごとに、そのクレートの試験だけで測ります。クレートは1つのワークスペースにまとまっていますが、クレートのマニフェストを指定した `cargo llvm-cov` は、そのクレートのファイルだけを報告します。中核の統合試験から通っているコードも、そのクレートの数字には入りません。実機のPipeWireが要る試験（`--ignored`）も入りません。試験が落ちても測れるよう、`tools/rust_coverage.py` は `--ignore-run-fail` を付け、落ちたクレートは表に書きます。
@@ -875,7 +875,7 @@ mise run mutation:changed -- --dry-run                    # 何を回すかだ�
     | クレート | 対象 | 流す試験 | コマンド（クレートのフォルダーで） |
     |---|---|---|---|
     | `native/ops` | `src/downloads/` の `catalog.rs`、`speechcpp.rs`、`translation_catalog.rs`、`verification.rs`、`user_models.rs` | 全部 | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/ops/src/downloads/catalog.rs -f native/ops/src/downloads/speechcpp.rs -f native/ops/src/downloads/translation_catalog.rs -f native/ops/src/downloads/verification.rs -f native/ops/src/downloads/user_models.rs` |
-    | `native/core` | `src/voice_settings.rs`、`src/languages.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
+    | `native/core` | `src/config/voice_settings.rs`、`src/languages.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/config/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
     | `native/tts` | `src/onset.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`。メモリを際限なく使う 10 個の変異は外す） | 全部 | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |

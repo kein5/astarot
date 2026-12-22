@@ -77,7 +77,8 @@ fn portable(value: Value) -> Value {
 }
 
 fn config() -> Vec<Value> {
-    let defaults = schema::defaults(&environment());
+    let env = environment();
+    let defaults = schema::defaults(&env, &astarot_core::controller::translation::weight_ids(&env));
     schema::keys()
         .iter()
         .map(|key| {
