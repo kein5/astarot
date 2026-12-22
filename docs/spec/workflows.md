@@ -29,7 +29,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 |---|---|
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
-| Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23) |
+| Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23). The [language preset of the workflow](#language-preset-of-the-workflow) is at the right end |
 | Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
 | Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the app when it matters, the icons of [what is live](#what-is-live), the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
@@ -122,7 +122,7 @@ The details stand at the right of the graph, or at the bottom in a window narrow
 
 - The state: whether the node runs, what makes a stopped one run or why it cannot, and the memory it is predicted to use. A node stopped by safe mode also has a button to "Resources".
 - "Model", for a speech recognition or text to speech node: the models to choose from, described below.
-- "Main settings": the same rows as "Quick settings" in the card, for the kinds that have some.
+- "Main settings": the same rows as "Quick settings" in the card, for the kinds that have some. A translation node has its language preset (1 to 3) here.
 - "Route & behavior": the destination of the output, and whether the route is on. A translation node also has whether it translates.
 - "File outputs": which files the input is saved to.
 - "Layout & settings": the position, and links to the model catalog and to the settings page of the feature.
@@ -142,7 +142,17 @@ The list has one row for each model, with its license, the size of the download,
 - "Get" opens the [confirmation of the download](../internals/model-downloads.md) with the license and the size. Nothing is downloaded before the user agrees there.
 - While the server that uses the setting runs, no model can be chosen, and the list says why. It also says when the settings use another engine or an external server, so that these models are not in use.
 
-Translation, chat reading, VOICEVOX and the voice changer have no list here. Their models, and devices, engines and voices without a row in "Main settings", are set on the settings pages. The card shows the choice in use.
+Translation, chat reading, VOICEVOX and the voice changer have no list here. Their models, and the engines, are set on the settings pages, and the card shows the choice in use. A device, a language preset, a voice, the pitch and the retrieval blend belong to the node. The card and the details change the same value ([Data formats and storage](data-and-persistence.md#workflow-preferences-and-consent)).
+
+### Language preset of the workflow
+
+"Workflow language preset", at the right end of the bar above the canvas, sets the preset of the whole workflow (`Project::tab`). It is the value for every translation node without a preset of its own, and for speech recognition whose text goes through no translation node.
+
+- Pressing it opens a menu with the three presets, their languages and their translators. The languages of a preset are those the workflow was made with.
+- A choice is an edit of the workflow like any other: it can be undone, and it takes effect once the workflow is saved and applied. Choosing the preset in use changes nothing. On the default workflow, a choice makes a copy and changes the copy, and the menu says so.
+- Nodes with their own preset keep it. The menu says so when the workflow has one. "Use workflow's preset" in the details of such a node returns it to this value.
+- The field is off while the workflow cannot be edited.
+- In a narrow window the field drops its name first, then shows the number alone. Its tooltip and accessible name keep both. When even the number has no room beside the commands, the field moves to a line of its own.
 
 ### Drafts and saving
 
@@ -271,7 +281,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 |---|---|
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
-| キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定） |
+| キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定）。右端に[ワークフローの言語プリセット](#ワークフローの言語プリセット)がある |
 | キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
 | ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、知らせることがあるときのアプリの状態、[いま生きている入出力](#いま生きている入出力)のアイコン、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
@@ -364,7 +374,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 - 状態：動いているか、止まっているノードを動かすのに要ること、または動かせない理由と、使う見込みのメモリ。安全モードで止まったノードには「リソース」を開くボタンも出る。
 - 「モデル」：音声認識と読み上げのノードで、使うモデルを選ぶ一覧。下で説明する。
-- 「主な設定」：カードの「簡易設定」と同じ項目。設定のある種類にだけ出る。
+- 「主な設定」：カードの「簡易設定」と同じ項目。設定のある種類にだけ出る。翻訳のノードの言語プリセット（1〜3）はここで選ぶ。
 - 「経路と動作」：出力先と、経路を使うか。翻訳のノードでは、翻訳するかも選ぶ。
 - 「ファイル出力」：その入力をどのファイルに保存するか。
 - 「配置と共通設定」：位置と、モデルカタログ、その機能の設定ページへのリンク。
@@ -384,7 +394,17 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 - 「取得」は、ライセンスと大きさを示す[ダウンロードの確認](../internals/model-downloads.md#設定画面からの既定モデル取得日本語版)を開く。そこで同意するまで何も取得しない。
 - その設定を使うサーバーが動いているあいだはモデルを選べず、一覧に理由を出す。設定がほかのエンジンか外部サーバーを使っていて、このモデルを使っていないときも、そう書く。
 
-翻訳、チャット読み取り、VOICEVOX、ボイスチェンジャーには、この一覧がない。それらのモデルと、「主な設定」にない機器、エンジン、声は設定のページで決める。カードには今の選択を表示する。
+翻訳、チャット読み取り、VOICEVOX、ボイスチェンジャーには、この一覧がない。それらのモデルとエンジンは設定のページで決め、カードには今の選択を表示する。機器、言語プリセット、声、ピッチ、検索結果の混合率はノードごとの設定である。カードと詳細のどちらで変えても同じ値になる（[データ形式と保存](data-and-persistence.md#ワークフローの設定と同意)）。
+
+### ワークフローの言語プリセット
+
+キャンバスの上の右端にある「ワークフローの言語プリセット」は、ワークフロー全体のプリセット（`Project::tab`）を決める。自分のプリセットを持たない翻訳のノードと、翻訳のノードを通らない入力の音声認識が、この値を使う。
+
+- 押すとメニューが開き、3つのプリセットの言語と翻訳エンジンが並ぶ。各プリセットの言語は、ワークフローを作ったときのものである。
+- 選ぶとワークフローの編集になる。ほかの編集と同じく元に戻せて、保存して適用すると使われる。今のプリセットを選んでも何も変わらない。既定のワークフローで選ぶとコピーができ、コピーのほうが変わる。メニューにもそのことを書く。
+- 自分のプリセットを持つノードは変わらない。そういうノードがあるときは、メニューにもそのことを書く。ノードの詳細の「ワークフローに合わせる」を押すと、この値に戻る。
+- ワークフローを編集できない間は押せない。
+- ウィンドウが狭いときは、まず名前を省き、次に番号だけにする。ツールチップと読み上げの名前には両方を残す。コマンドの横に番号も入らないときは、次の行に置く。
 
 ### 下書きと保存
 

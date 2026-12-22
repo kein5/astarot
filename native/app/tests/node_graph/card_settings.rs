@@ -1,6 +1,8 @@
 //! The accordion of the node cards: a node's main settings, on its card and in its detail panel,
 //! over a real core.
 
+mod workflow_preset;
+
 use super::*;
 use astarot_audio_routing::graph::OutputOption;
 use astarot_audio_routing::manager::DeviceBackend;

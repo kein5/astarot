@@ -160,15 +160,28 @@ pub(super) fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, mark: &str, words:
     button
 }
 
+/// The width of the selects' own arrow.
+const ARROW: f32 = 10.0;
+
+fn field_margin(base: &Theme) -> f32 {
+    base.spacing * 1.5
+}
+
+/// The width at which [`menu_field`] shows `words` whole.
+pub(crate) fn menu_field_width(ui: &Ui<'_>, theme: &SegalTheme, words: &str) -> f32 {
+    let font = Font::ui(theme.typography.body);
+    (ui.font_system().measure(font, words) + 2.0 * field_margin(&ui.theme()) + ARROW + theme.spacing.small).ceil()
+}
+
 /// A field that opens a menu, drawn like the selects beside it: what is in use, then an arrow.
-pub(super) fn menu_field(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, said: &str, enabled: bool) -> Response {
+pub(crate) fn menu_field(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, said: &str, enabled: bool) -> Response {
     let base = ui.theme();
     let look = Style::stack().bg(base.surface).border(1, base.border).rounded(base.radius);
     clear_button(ui, look, base.control_height, said, enabled, |style| style.border(1, base.border_strong), |p| {
         let (width, height) = p.size();
-        let margin = base.spacing * 1.5;
+        let margin = field_margin(&base);
         // The selects' own arrow, 10 by 6.
-        let (x, y) = (width - margin - 10.0, (height - 6.0) * 0.5);
+        let (x, y) = (width - margin - ARROW, (height - 6.0) * 0.5);
         line(p, theme.typography.body, margin, x - theme.spacing.small, words, theme.palette.text);
         p.line((x + 1.0, y + 1.0), (x + 5.0, y + 5.0), 1.5, base.muted_foreground);
         p.line((x + 5.0, y + 5.0), (x + 9.0, y + 1.0), 1.5, base.muted_foreground);

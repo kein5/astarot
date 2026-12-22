@@ -123,7 +123,7 @@ impl NodeGraphViewState {
                 primary: apply_waits.is_none(),
             });
         } else if !dirty && applied && !read_only && !cx.audience.mic_live && has_mic_recognition(&project) {
-            let ready = unlocked && !self.canvas.input_blocked;
+            let ready = unlocked && (!self.canvas.input_blocked || self.preset_menu_open);
             steps.push(Step {
                 does: Do::Start,
                 icon: IconName::Mic,

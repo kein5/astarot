@@ -5161,6 +5161,11 @@ node_graph:
         apply_to_run: "適用すると動きます"
         turn_on_to_run: "オンにして適用すると動きます"
         open_resources: "リソースを見る"
+    # The language preset of the whole workflow, at the right end of the bar over the canvas.
+    workflow_preset:
+        name: "ワークフローの言語プリセット"
+        nodes_keep: "ノードだけの言語プリセットは変わりません。"
+        makes_copy: "変えると、このワークフローのコピーができます。"
     # The main settings of a node: the rows of its opened card, and the same rows in its detail panel.
     settings:
         bar: "簡易設定"
