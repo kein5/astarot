@@ -89,7 +89,7 @@ components:
 
 [日本語版](#astarotのデザイン日本語版)
 
-> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. It covers the CPUI screens in `native/app`, `native/ui` and `native/ui-vr`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app`, `native/ui` and `native/ui-vr`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 ## Overview
 
@@ -195,6 +195,8 @@ In the VR UI, titles and captions are 24px and other lines are 20px, in the wind
 
 The main window opens on the node graph. Settings, with Resources among its pages, opens in the same window and has a button back to the graph. The bottom bar stays in both.
 
+Where no decision says otherwise, the graph works as the one in ComfyUI does (decided on 2026-12-22).
+
 The main window has no message box. Typed messages go through Quick Chat or the control panel.
 
 Separate the sidebar and graph with space over a darker background. Reserve outlines for interaction states.
@@ -212,7 +214,7 @@ A workflow has a row of one line, 52px tall at 100%. It shows a mark for the sta
 | On, with a node running | Green ring |
 | State unknown | Red exclamation mark |
 
-Yellow is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
+The marks were decided on 2026-12-22. Yellow is the warning color and red the failed color. Capturing audio has no mark. The words of the state, the reason for a problem, a pending change and the node counts stay in the tooltip and accessible name.
 
 Keep workflow switches on the row at every scale. Extend the background through the switch for selection, hover, keyboard focus and press.
 
@@ -247,7 +249,7 @@ It stands at the right, 398px wide, in a window of 960px or more. In a narrower 
 
 An edited workflow has to be saved (decided on 2026-12-22). There are no drafts, and no recovery copies are made.
 
-- Leaving an edited workflow brings up a question on the spot: save it, discard the changes or stay. This applies to switching to another workflow, leaving the graph and closing the app. Staying keeps the edits as they were.
+- Leaving an edited workflow brings up a question on the spot: save it, discard the changes or stay. This applies to switching to another workflow, leaving the graph and quitting the app. Staying keeps the edits as they were.
 - Only the node graph saves a workflow. The control panel chooses and starts one, and does not edit or save it. Importing a preset always makes a new workflow.
 - When a saved workflow changes elsewhere, it never replaces the one being edited without the user knowing.
 
@@ -520,7 +522,7 @@ The guide is a reading surface in the same Dark Studio (chosen on 2026-11-15). T
 
 # ASTAROTのデザイン（日本語版）
 
-> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。対象は`native/app`、`native/ui`、`native/ui-vr`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
+> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`、`native/ui`、`native/ui-vr`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
 
 ## デザインの方向
 
@@ -650,6 +652,8 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 
 設定にはグラフへ戻るボタンがあります。下部バーはどちらの画面にも残ります。
 
+グラフの操作と動きは、別の決定がないかぎりComfyUIに合わせます（2026-12-22の決定）。
+
 メインウィンドウにメッセージの入力欄は置きません。文字で送るときはQuick Chatかコントロールパネルを使います。
 
 サイドバーとグラフのあいだは余白と濃い地の色で分けます。輪郭線は操作の状態を示すときだけ使います。
@@ -669,7 +673,7 @@ VR UIでは題と字幕が24px、ほかの行が20pxです。単位はウィン�
 | オンで、ノードが動いている | 緑の輪 |
 | 状態が分からない | 赤い感嘆符 |
 
-黄色は警告の色、赤は失敗の色を使います。収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
+印の割り当ては2026-12-22に決めました。黄色は警告の色、赤は失敗の色で、収音中を示す印は置きません。状態の言葉、問題の理由、処理中の知らせ、ノード数はツールチップと読み上げ名に残します。
 
 ワークフローのスイッチはどの倍率でも同じ行に置きます。選択、ホバー、フォーカス、押下の地はスイッチまで広げます。
 
