@@ -58,7 +58,11 @@ fn every_line_is_numbered_in_the_order_it_is_sent_and_the_start_ups_end_follows_
     assert!(code.is_some());
     // The run's end is a change of its own, heard before the end itself.
     let last = heard.lock().unwrap().last().cloned().unwrap();
-    assert!(last.line.is_none() && !last.slices.status.ready && last.changed.contains(Changed::STATUS));
+    assert!(
+        last.line.is_none() && !last.slices.status.ready && last.changed.contains(Changed::STATUS),
+        "the last change heard is not the run's end: line {}, ready {}, changed {:?}",
+        last.line.as_ref().map_or("none", |line| line.text.as_str()), last.slices.status.ready, last.changed
+    );
 }
 
 // The settings window reads, when it opens, the same reads the start-up sent, as they are now
