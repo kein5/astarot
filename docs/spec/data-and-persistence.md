@@ -515,6 +515,8 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. The `astarot-routes-1` export carries neither positions nor widths. Reading a width never changes a route.
 
+A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. The translation switch and the language preset are part of the workflow and follow its edits, saving and undo. The device, the voice, the pitch and the retrieval blend are app settings: the core saves them at once through the same endpoints as the pages of Common settings.
+
 In `config.json`, `WORKFLOW_SIDEBAR_COLLAPSED` defaults to `false`. Only a manual change updates it. `WORKFLOW_CARD_DISMISSED` starts at `false` for a new installation. An existing nonempty configuration without a valid boolean starts at `true`. Completing setup leaves it alone. Closing the card sets it to `true` and reopening sets it to `false`. The `stop_all` entry in `HOTKEYS` defaults to `null` (unassigned).
 
 Beside the configuration, `workflow-order.json` stores `{"schema":1,"ids":[2,1]}` for two saved rows in that order. IDs are unsigned 64-bit integers. The built-in row stays first. Unlisted rows follow in ID order. New rows and copies go last. Renaming keeps the ID. Reordering keeps every deleted ID in its slot. Before deletion and on reorder, the core also writes the same list to `workflow-reserved.json` so a missing or unreadable order file cannot free a deleted ID. The copy contains no workflow content. With neither file, saved rows appear in ID order. The core never overwrites an unreadable file or an unknown schema. The core keeps only the last deleted document in memory until undo, another deletion or exit. Undo never overwrites a file.
@@ -1141,6 +1143,8 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 ## ワークフローの設定と同意
 
 形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。共有用の `astarot-routes-1` に座標と幅は入りません。幅を読み込んでも経路は変わりません。
+
+ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。翻訳のスイッチと言語プリセットはワークフローの一部で、編集、保存、取り消しもワークフローに従います。デバイス、声、ピッチ、検索結果の混合率はアプリの設定です。中核が「共通設定」のページと同じエンドポイントですぐに保存します。
 
 `config.json` の `WORKFLOW_SIDEBAR_COLLAPSED` の初期値は `false` です。手で開閉したときだけ書き換えます。`WORKFLOW_CARD_DISMISSED` は新規なら `false` です。空でない旧設定にこの項目がない場合や値が真偽値でない場合は `true` とします。初回設定が済んでも値は変えません。カードを閉じると `true`、開き直すと `false` になります。`HOTKEYS` の `stop_all` は初めは `null`（未割り当て）です。
 
