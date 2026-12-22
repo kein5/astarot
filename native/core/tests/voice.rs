@@ -1568,6 +1568,69 @@ fn direct_voice_passes_the_microphone_through_on_its_own_switch() {
     run.ui.stop();
 }
 
+#[test]
+fn a_workflow_reads_and_converts_with_the_values_of_its_nodes() {
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    const HEADPHONES: &str = "Windows WASAPI: Headphones";
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Mic (Realtek)"]));
+    voice.set_outputs(&[OUTPUT, HEADPHONES]);
+    let run = start_with(json!({}), Platform::Windows, voice, FakeAudio::new(), false);
+    let server = FakeTts::speechcpp(0.2);
+    let (files, options) = rvc_files("convert");
+    let mut start = options.clone();
+    start["pitch"] = json!(5);
+    let common = json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url, "japanese_voice": "ryan" });
+    assert_eq!(run.settings(common)["status"], 200);
+    let core = run.ui.backend.core().clone();
+    let mut plan = core.default_project().duplicate("Own voice".into());
+    for (id, value) in [
+        ("tts.self", NodeValue::Voice("ono_anna".into())),
+        ("rvc.self", NodeValue::Pitch(-7)),
+        ("out.audio", NodeValue::Output { id: HEADPHONES.into(), name: "Headphones".into() }),
+    ] {
+        assert!(plan.graph.nodes.iter_mut().find(|node| node.id == id).unwrap().set_own(&value));
+    }
+    let plan = core.save_project(plan).unwrap();
+    let spoken = |id: &str, device: &str| {
+        let (heard, requests) = (run.voice.played().len(), server.requests().len());
+        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
+        eventually("the speech is played", || run.voice.played()[heard..].iter().any(|played| played.closed && !played.bytes.is_empty()));
+        assert!(run.voice.played()[heard..].iter().all(|played| played.device == device), "{device}");
+        run.ui.ok("/run/disable_tts", None);
+        server.requests()[requests]["voice"].clone()
+    };
+    let converted = || {
+        let mic = source("Mic (Realtek)").id.to_json();
+        let started = start_direct(&run, json!({ "source": mic, "mode": "converted", "options": start }));
+        assert_eq!(started["status"], 200, "{started}");
+        let asked = files.path().join("rvc").join("asked-pitch");
+        eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+        run.ui.ok("/run/stop_direct_voice", None);
+        eventually("the conversion stops", || core.voice_target_idle("rvc"));
+        let pitch = std::fs::read_to_string(&asked).unwrap();
+        std::fs::remove_file(asked).unwrap();
+        pitch
+    };
+    assert_eq!(spoken("m-1", OUTPUT), "ryan");
+    assert_eq!(converted(), "5 0");
+
+    assert!(core.select_project(plan, core.delivery_epoch()));
+    assert_eq!(spoken("m-2", HEADPHONES), "ono_anna");
+    assert_eq!(converted(), "-7 0");
+    // The common settings change behind it: saved, and not used while this workflow runs.
+    let answer = run.settings(json!({ "japanese_voice": "other", "output_device": "Windows WASAPI: Speakers" }));
+    assert_eq!((answer["result"]["japanese_voice"].as_str(), answer["result"]["output_device"].as_str()), (Some("other"), Some("Windows WASAPI: Speakers")));
+    assert_eq!(spoken("m-3", HEADPHONES), "ono_anna");
+    assert_eq!(run.settings(json!({ "output_device": OUTPUT }))["status"], 200);
+
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert_eq!(spoken("m-4", OUTPUT), "other");
+    assert_eq!(converted(), "5 0");
+    run.ui.stop();
+}
+
 /// The objects the direct voice's start and a voice audition take (#1476): what each is answered
 /// and refused with, compared as text. On Windows without an output device and without a monitor,
 /// a start the request passes is refused for those, so nothing opens or plays.

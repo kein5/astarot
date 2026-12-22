@@ -7,6 +7,7 @@ pub mod conversation;
 pub mod files;
 pub mod free_graph;
 pub mod graph;
+pub mod node_values;
 #[cfg(test)]
 mod plugin_tests;
 mod share;
@@ -89,7 +90,8 @@ use std::sync::{
 };
 
 /// The editable edges target built-in text, speech and file outputs. No provider,
-/// executable, permission or device is resolved from a project file.
+/// executable or permission is resolved from a project file. A device is: the one a node holds
+/// ([`node_values`]) is opened when the workflow runs and the user starts its capture or speech.
 #[derive(Clone, Debug, Eq)]
 pub struct Project {
     pub id: u64,
@@ -1159,11 +1161,27 @@ impl Core {
         self.commit_project(candidate, epoch, true)
     }
 
-    fn commit_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> bool {
+    fn commit_project(&self, candidate: Project, epoch: u64, workflow: bool) -> bool {
+        let Some((devices, voice)) = self.switch_project(candidate, epoch, workflow) else { return false };
+        // The new values count from the switch on. What follows them asks the system for its
+        // devices, and so waits for the locks of the switch to go.
+        self.audio_devices().follow_node_choices(&devices);
+        if voice && let Some(voice) = self.voice() {
+            voice.apply_nodes();
+        }
+        if voice || !devices.is_empty() {
+            self.readiness_watch().poke();
+        }
+        true
+    }
+
+    /// Makes `candidate` the running workflow. Answers the sources whose device its nodes change,
+    /// and whether they change the voice, or `None` when it was refused.
+    fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<(Vec<super::super::audio_devices::Source>, bool)> {
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
-                return false;
+                return None;
             }
             state.generation
         };
@@ -1175,19 +1193,20 @@ impl Core {
             || !self.voice_target_idle("rvc")
             || self.talk_ai_active()
         {
-            return false;
+            return None;
         }
         let _languages = self.language_lock.lock().unwrap();
         let mut selected = self.delivery.selected.write().unwrap();
         let default = self.default_project();
         if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
-            return false;
+            return None;
         }
         let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
         if workflow && candidate.id == 0 {
             candidate.enforce_consent(false);
         }
+        let mut changed = None;
         // Acquire the lifecycle lock last, including when installing a new sender.
         let commit = || {
             let mut state = self.delivery.lifecycle.lock().unwrap();
@@ -1200,14 +1219,19 @@ impl Core {
             if !self.plugins.reset_if(false, || self.delivery.current(epoch.wrapping_add(1))) {
                 return false;
             }
+            let values = candidate.node_values();
+            let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()]);
+            let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
+            changed = Some((devices, voice));
             true
         };
-        if send && let Some(adapters) = self.adapters() {
-            return adapters.with_workflow_osc(commit);
-        }
-        commit()
+        let done = match self.adapters().filter(|_| send) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        };
+        changed.filter(|_| done)
     }
 
     pub fn talk_ai_active(&self) -> bool {

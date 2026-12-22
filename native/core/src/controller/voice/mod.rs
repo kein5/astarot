@@ -19,6 +19,7 @@ mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
+use super::messages::plan::node_values::NodeValues;
 use super::messages::{SpeechStage, SpokenMessage};
 use super::resource_budget;
 use super::routes::{Builder, OPEN};
@@ -199,6 +200,11 @@ pub struct Voice {
     bus: Arc<VoiceEventBus>,
     /// `_voice_settings_lock`: voice settings, direct voice settings and their effects.
     settings_lock: Mutex<()>,
+    /// The speech settings as they are saved. The bus has them with the values of the running
+    /// workflow's nodes over them.
+    common: Mutex<VoiceSettings>,
+    /// What the nodes of the running workflow hold for themselves. A leaf lock.
+    nodes: Mutex<NodeValues>,
     owner: Mutex<TtsOwner>,
     direct: Arc<DirectVoice>,
     route: VoiceRoute,
@@ -625,6 +631,8 @@ impl Voice {
             linux,
             bus,
             settings_lock: Mutex::new(()),
+            common: Mutex::new(settings.clone()),
+            nodes: Mutex::default(),
             owner: Mutex::new(TtsOwner::default()),
             direct,
             route,
@@ -653,6 +661,46 @@ impl Voice {
 
     fn tts_platform(&self) -> tts_settings::Platform {
         if self.windows { tts_settings::Platform::Windows } else { tts_settings::Platform::Other }
+    }
+
+    // ------------------------------------------------------------ the workflow's nodes
+
+    fn nodes(&self) -> NodeValues {
+        self.nodes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Takes what the nodes of a workflow hold, as it is made the running one. Answers whether it
+    /// changed: [`apply_nodes`](Self::apply_nodes) follows once the locks of the switch are gone.
+    pub(crate) fn set_nodes(&self, values: &NodeValues) -> bool {
+        let mut held = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *held != *values;
+        held.clone_from(values);
+        changed
+    }
+
+    /// Reads aloud with the values of the running workflow's nodes from now on.
+    pub(crate) fn apply_nodes(&self) {
+        let _settings = self.settings_lock.lock().unwrap();
+        let common = self.common.lock().unwrap().clone();
+        self.bus.configure(self.running_settings(&common));
+    }
+
+    /// `common` with the values of the running workflow's nodes over them, where this platform
+    /// takes them.
+    fn running_settings(&self, common: &VoiceSettings) -> VoiceSettings {
+        let settings = self.nodes().over_voice(common);
+        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| common.clone())
+    }
+
+    /// The speech settings in use: the saved ones, with the values of the running workflow's nodes.
+    pub(crate) fn settings_in_use(&self) -> VoiceSettings {
+        (*self.bus.settings()).clone()
+    }
+
+    /// The voice changer's settings in use: the saved ones, with the pitch and the blend of the
+    /// running workflow's node.
+    pub(crate) fn conversion_in_use(&self, core: &Core) -> DirectSettings {
+        self.nodes().over_direct(core.config().read(DIRECT_KEY))
     }
 
     // ------------------------------------------------------------ policies
@@ -1306,14 +1354,16 @@ impl Voice {
     fn set_settings(&self, core: &Core, change: Option<VoiceSettingsChange>) -> Reply {
         let invalid = || Reply::status(400, json!({ "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null }));
         let _settings = self.settings_lock.lock().unwrap();
-        let current = self.bus.settings();
+        let current = self.common.lock().unwrap().clone();
         let Some(change) = change else { return invalid() };
         let Ok(settings) = VoiceSettings::from_value_on(&change.setting(&current.to_value()), self.tts_platform()) else { return invalid() };
         if settings.routing == "managed" && !self.linux {
             return invalid();
         }
         let device_route = self.windows;
-        if settings.routing != current.routing || (device_route && settings.output_device != current.output_device) {
+        // A device the workflow's node chose stays: only what speech and the conversion use counts.
+        let (before, after) = (self.bus.settings(), self.running_settings(&settings));
+        if after.routing != before.routing || (device_route && after.output_device != before.output_device) {
             let direct = self.direct.health();
             if direct.requested || direct.pending || direct.stopping {
                 return refused(409, UiErrorCode::DirectVoiceStopRequired.as_str());
@@ -1331,7 +1381,8 @@ impl Voice {
         // Another engine reads Japanese now: in-app VOICEVOX's worker ends. Another voice or
         // device of it starts a measured worker again at its next message.
         let leaves_voicevox = current.japanese_engine == tts_settings::VOICEVOX_CORE && settings.japanese_engine != tts_settings::VOICEVOX_CORE;
-        self.bus.configure(settings);
+        *self.common.lock().unwrap() = settings;
+        self.bus.configure(after);
         if leaves_voicevox {
             self.voicevox.stop();
         }
@@ -1600,14 +1651,14 @@ impl Voice {
     }
 
     /// The worker a saved phrase's recording converts with (#1746): the live conversion's model,
-    /// index, pitch and index rate, as the voice changer page saved them. Refused while a live
-    /// conversion runs (`saved_phrase_recording_conversion_running`) and without a model
+    /// index, pitch and index rate, as the voice changer page or the running workflow's node has
+    /// them. Refused while a live conversion runs (`saved_phrase_recording_conversion_running`) and without a model
     /// (`saved_phrase_recording_model_missing`).
     fn recording_worker(&self, core: &Core) -> Result<astarot_voice_conversion::PreparedRvc, String> {
         if self.converting() {
             return Err(UiErrorCode::SavedPhraseRecordingConversionRunning.as_str().into());
         }
-        let direct = core.config().read(DIRECT_KEY);
+        let direct = self.conversion_in_use(core);
         if direct.rvc_model.trim().is_empty() {
             return Err(UiErrorCode::SavedPhraseRecordingModelMissing.as_str().into());
         }
@@ -1804,11 +1855,12 @@ impl Voice {
         ok(json!({ "sources": rows, "error": error, "preferred": preferred.map(|id| id.to_json()) }))
     }
 
-    /// The Device page's microphone is the RVC input's default; the UI applies it only while
-    /// the user has not picked another input on the RVC page.
+    /// The microphone of the running workflow's node, or else of the Device page, is the RVC
+    /// input's default; the UI applies it only while the user has not picked another input on the
+    /// RVC page.
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
-        let config = core.config();
-        if !config.read(keys::AUTO_MIC_SELECT) {
+        let choice = core.audio_devices().saved(super::audio_devices::Source::Mic);
+        if !choice.auto {
             if !self.windows {
                 core.audio_devices().refresh();
             }
@@ -1831,16 +1883,15 @@ impl Voice {
                 _ => None,
             };
         }
-        let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
         if !self.windows {
-            if config.read_json(keys::SELECTED_MIC_HOST) != "PipeWire" {
+            if choice.host != "PipeWire" {
                 return None;
             }
-            return sources.iter().zip(&names).find(|(_, name)| selected == **name).map(|(s, _)| s.id.clone());
+            return sources.iter().zip(&names).find(|(_, name)| choice.name == **name).map(|(s, _)| s.id.clone());
         }
         // The Device page's choice is the same hardware under a possibly cut name.
-        let found = selected.as_str().and_then(|selected| sources.iter().zip(&names).find(|(_, name)| astarot_audio_routing::naming::same_output(name, selected)).map(|(s, _)| s.id.clone()));
+        let found = sources.iter().zip(&names).find(|(_, name)| astarot_audio_routing::naming::same_output(name, &choice.name)).map(|(s, _)| s.id.clone());
         if found.is_some() || sources.is_empty() {
             return found;
         }
@@ -1884,6 +1935,8 @@ impl Voice {
     fn start_direct(&self, core: &Core, start: Option<DirectStart>) -> Reply {
         let Some(DirectStart { source, generation, mode, options }) = start else { return refused(400, RouteCode::SourceBridgeSourceInvalid.as_str()) };
         let converted = mode == DirectMode::Converted;
+        // The page and the switches send the saved pitch and blend.
+        let options = if converted { self.nodes().over_start(options) } else { options };
         // Safe mode counts a conversion as on while its worker is made (#1971).
         let _start = converted.then(|| core.budget_start(super::readiness::Feature::Rvc));
         let _passthrough = (!converted).then(|| core.delivery.begin_start());
