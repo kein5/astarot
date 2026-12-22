@@ -20,7 +20,7 @@ use super::sidebar::preview_notice;
 use super::{NodeGraphAction, NodeGraphContext, NodeGraphViewState, RIGHT_DRAWER_BREAKPOINT, catalog, inspector};
 use crate::feature_switches::Feature;
 use crate::io_flow::format_bytes;
-use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, show_memory};
+use crate::resources_page::{BarSegment, Ruler, SegmentStyle, build_memory_graph, feature_index, graph_of_nodes, quiet_line_with_hint, show_memory};
 use crate::settings_frame::PageId;
 use crate::tts_page;
 
@@ -169,13 +169,10 @@ impl NodeGraphViewState {
             card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
                 open = breakdown(ui, theme, uses, ruler.as_ref());
-                let note = if uses.is_empty() {
-                    Some(words::NONE)
-                } else {
-                    running.is_none().then_some(words::OFF)
-                };
-                if let Some(note) = note {
-                    ui.text(note.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                if uses.is_empty() {
+                    ui.text(words::NONE.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                } else if running.is_none() {
+                    quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
                 }
             });
         }
@@ -412,8 +409,14 @@ mod tests {
             }
             let tree = ctx.accessibility();
             let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
-            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), text::FORECAST_NOTE.to_string(), "/ 8.0 GiB".to_owned(), "0.1".to_owned()] {
+            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "/ 8.0 GiB".to_owned(), "0.1".to_owned()] {
                 assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
+            }
+            // The explanations are in the tooltip of the "i" beside the words, and not on the screen.
+            let named = |words: &str| tree.nodes.iter().any(|(_, node)| node.description().is_some_and(|said| said.contains(words)));
+            let drawn = |words: &str| tree.nodes.iter().any(|(_, node)| node.value().is_some_and(|said| said.contains(words)));
+            for hint in [text::FORECAST_NOTE.to_string(), words::OFF_HINT.to_string()] {
+                assert!(named(&hint) && !drawn(&hint), "{width} {hint}: {texts:?}");
             }
             assert!(!texts.contains(&words::RUNNING.to_string()));
             assert!(tree.nodes.iter().all(|(_, node)| node.bounds().is_none_or(|bounds| bounds.x1 <= f64::from(width) + 0.5)), "{width}");
