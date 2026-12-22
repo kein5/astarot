@@ -134,7 +134,9 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-020: Adopt trunk-based development on main and ship releases from release/X.Y branches](adr-020-trunk-based-development.md) — Use main for integration and release/X.Y for releases. The develop transition has ended.
 
-[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log. The VR UI was removed on 2026-12-23 to be rebuilt.
+[ADR-021: Move the desktop and VR UI from React in a WebView to native Rust on CPUI](adr-021-native-ui-on-cpui.md) — 0.9.0 shipped CPUI, including the VR log. ADR-022 changed what it says about the VR UI.
+
+[ADR-022: Remove the VR UI until it is rebuilt to fit the node graph](adr-022-remove-vr-ui-until-rebuilt.md) — The app has no VR UI for now. The captions in SteamVR stay.
 
 ## Relocation (2026-11-18)
 
@@ -196,6 +198,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [019](adr-019-voicevox-core-tts-runtime-exception.md) | Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012) | 2026-11-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [020](adr-020-trunk-based-development.md) | Adopt trunk-based development on main and ship releases from release/X.Y branches | 2026-12-05 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [021](adr-021-native-ui-on-cpui.md) | Move the desktop and VR UI from React in a WebView to native Rust on CPUI | 2026-12-09 | 採用 | 一部 | 有効 | Rust の中核 |
+| [022](adr-022-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -324,7 +327,9 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-020: mainを本線とするトランクベース開発へ移行しrelease/X.Yブランチからリリースを出す](adr-020-trunk-based-development.md) — 統合にはmain、公開にはrelease/X.Yを使います。developからの移行は終わりました。
 
-[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。VR UI は作り直すために2026-12-23に外しました。
+[ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す](adr-021-native-ui-on-cpui.md) — 0.9.0でVRログを含むCPUI版を配布しました。VR UI についての決定は ADR-022 で変えました。
+
+[ADR-022: VR UIを、ノードグラフに合わせて作り直すまで取り除く](adr-022-remove-vr-ui-until-rebuilt.md) — いまのアプリにVR UIはありません。SteamVRの字幕は残ります。
 
 ## 配置の移行（2026-11-18）
 

@@ -3,6 +3,7 @@ date: 2026-12-09
 status: accepted
 era: rust-core
 validity: current
+validity_note: 2（決定）の3のうち、VR UIの振る舞いを保つという部分だけは、ADR-022が変えた。ほかの決定は有効。
 implementation_status: partial
 implementation_checked: 2026-12-23
 implementation_note: 0.9.0はCPUI版を配布した。0.9.0のVR UI（VRのログ）は、作り直すために2026-12-23にmainから外した。0.9.0はWaylandのグローバルホットキー、VRでの経路切り替え、デスクトップの会話ログ、音声認識辞書の編集に未対応。
@@ -32,8 +33,6 @@ evidence:
 [日本語版](#adr-021-デスクトップと-vr-の-ui-を-webview-の-react-から-cpui-による-rust-ネイティブへ移す日本語版)
 
 > **Implementation update (2026-12-14).** 0.9.0 shipped CPUI, including the VR log.
->
-> **Implementation update (2026-12-23).** The maintainers decided to remove the VR UI from `main` once and to rebuild it. Until it is rebuilt, the app has no VR UI, which is an exception to decision 3 for the VR UI. The caption logs in SteamVR stay.
 
 Decision owners: the repository maintainers
 Related: [ADR-010](adr-010-frontend-stack.md) (the frontend stack, which this ADR replaces), [ADR-020](adr-020-trunk-based-development.md) (unfinished work stays off the user-facing UI), [ADR-016](adr-016-user-guide-site-on-rspress.md) (the user guide site, built on React), [ADR-017](adr-017-integration-tests-through-the-core.md) (the test layers), PR #1859 (the first CPUI crates and their measurements on Windows), PR #1861 (the UI policy in `AGENTS.md`), Issue #1892 (how the caption overlay and the VR panel are drawn), Issue #1944 (logic that both apps hold until the Tauri app retires), [DESIGN.md](../../DESIGN.md), [PRODUCT.md](../../PRODUCT.md), `AGENTS.md`
@@ -47,6 +46,8 @@ This ADR applies to the app in this repository, ASTAROT. The premises at the tim
 > - **Decision 2**: until then, the stable release stays 0.8.x, the Tauri app. The update channels do not offer the CPUI beta to users of the Tauri app. It is downloaded by hand from its release page.
 > - **Decision 3**: on 2026-12-11 the CPUI app does not yet keep everything that decision 3 keeps. For example, it does not draw the VR UI in the headset, and it has no hotkeys on a Wayland session, where the Tauri app has them. The betas ship it without these, as an exception for the betas of 0.9.0 only. Decision 3 itself does not change.
 > - **ADR-020, section 2 (Decision), item 4 (keep unfinished work off the user-facing UI on `main`)**: shipping the CPUI app before its migration ends connects unfinished work to the screens that beta users see. The maintainers accepted this as an exception for the betas of 0.9.0 only. ADR-020 carries a note on it.
+
+> **Decision note** (2026-12-23): [ADR-022](adr-022-remove-vr-ui-until-rebuilt.md) changed one part of section 2 (Decision), item 3: the app no longer keeps the behavior of the VR UI of 0.8.x and 0.9.0. The VR UI was removed and is to be rebuilt. The rest of item 3 still holds, for the rebuilt VR UI too.
 
 ## 1. Context
 
@@ -142,8 +143,6 @@ Migration approach
 # ADR-021: デスクトップと VR の UI を WebView の React から CPUI による Rust ネイティブへ移す（日本語版）
 
 > **実装の追記（2026-12-14）。** 0.9.0でVRログを含むCPUI版を配布しました。
->
-> **実装の追記（2026-12-23）。** 保守担当者は、VR UI を一度 `main` から外して作り直すと決めました。作り直すまで、アプリに VR UI はありません。VR UI に限った、決定 3 の例外です。SteamVR の字幕のログは残ります。
 
 Decision owners: リポジトリの保守担当者
 Related: [ADR-010](adr-010-frontend-stack.md)（フロントエンドのスタック。この ADR が置き換える）、[ADR-020](adr-020-trunk-based-development.md)（未完成の作業を利用者向けの UI につながない）、[ADR-016](adr-016-user-guide-site-on-rspress.md)（React で作った利用者向けのサイト）、[ADR-017](adr-017-integration-tests-through-the-core.md)（試験の層）、PR #1859（最初の CPUI のクレートと Windows での計測）、PR #1861（`AGENTS.md` の UI の方針）、Issue #1892（字幕オーバーレイと VR パネルの描き方）、Issue #1944（Tauri のアプリをやめるまで両方のアプリが持つ処理）、[DESIGN.md](../../DESIGN.md)、[PRODUCT.md](../../PRODUCT.md)、`AGENTS.md`
@@ -157,6 +156,8 @@ Status: 採用。保守担当者は 2026-12-05 に移行を決め、最初の段
 > - **決定 2**：それまでの正式版は、Tauri のアプリの 0.8.x のままである。更新のチャンネルは、CPUI のベータを Tauri のアプリの利用者に届けない。ベータは、そのリリースのページから手でダウンロードする。
 > - **決定 3**：2026-12-11 の時点で、CPUI のアプリは、決定 3 が守るものをまだすべては守っていない。たとえば、ヘッドセットの中に VR の UI を描かない。Wayland のセッションでは、Tauri のアプリにはあるホットキーがない。ベータはこれらを欠いたまま出す。0.9.0 のベータだけの例外であり、決定 3 そのものは変えない。
 > - **ADR-020 の 2（決定）の 4（`main` に入れる未完成の作業は利用者向けの UI につながない）**：移行が終わる前に CPUI のアプリを出すと、未完成の作業が、ベータの利用者の見る画面につながる。保守担当者は、これを 0.9.0 のベータだけの例外として認めた。ADR-020 にもこのことの注記がある。
+
+> **決定の注記**（2026-12-23）：[ADR-022](adr-022-remove-vr-ui-until-rebuilt.md) が、2（決定）の 3 の一部を変えた。0.8.x と 0.9.0 の VR UI の振る舞いは、もう保たない。VR UI は取り除き、作り直す。3 のほかの内容は、作り直した VR UI を含めて、いまも有効である。
 
 ## 1. Context（背景）
 
