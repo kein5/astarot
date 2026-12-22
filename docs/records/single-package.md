@@ -8,7 +8,7 @@ The source of truth for the requirements, decisions and acceptance criteria of i
 
 The related records are these.
 
-- The decisions needed in [core integration](../internals/core-integration.md): the rest of local translation (1), how to ship ONNX Runtime (2), the VAD for speech recognition (13), the CUDA build (20), when to remove `src-python/` (27) and measuring local translation (34)
+- The decisions needed in [core integration](core-integration.md): the rest of local translation (1), how to ship ONNX Runtime (2), the VAD for speech recognition (13), the CUDA build (20), when to remove `src-python/` (27) and measuring local translation (34)
 - Execution providers and quantization formats for local translation: [`native/translate-onnx/README.md`](../../native/translate-onnx/README.md)
 - Conversion to ONNX and the comparison with CTranslate2: [`tools/translation_onnx/README.md`](../../tools/translation_onnx/README.md)
 - [Comparison of inference runtimes](inference-runtime-comparison.md), [platform verification record](../internals/platform-verification.md)
@@ -188,7 +188,7 @@ Issue #288「CPU/CUDA 2バリアント解消」の要件、決定、受け入れ
 
 関係する記録は次のとおりです。
 
-- [中核への統合](../internals/core-integration.md)の「判断が要ること」。ローカル翻訳の残り（1）、ONNX Runtime の配り方（2）、音声認識の VAD（13）、CUDA 版（20）、`src-python/` を消す時期（27）、ローカル翻訳の計測（34）
+- [中核への統合](core-integration.md)の「判断が要ること」。ローカル翻訳の残り（1）、ONNX Runtime の配り方（2）、音声認識の VAD（13）、CUDA 版（20）、`src-python/` を消す時期（27）、ローカル翻訳の計測（34）
 - ローカル翻訳の実行プロバイダと量子化の形: [`native/translate-onnx/README.md`](../../native/translate-onnx/README.md)
 - ONNX への変換と CTranslate2 との比較: [`tools/translation_onnx/README.md`](../../tools/translation_onnx/README.md)
 - [推論の実行基盤の比較](inference-runtime-comparison.md)、[対応環境の検証の記録](../internals/platform-verification.md)

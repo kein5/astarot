@@ -3,6 +3,8 @@
 [日本語版](#マニュアルサイトの再設計の提案日本語版)
 
 > **Archive.** The paths, commands and pending work below describe the project at the time of writing. For the CPUI app, see `native/app` and `native/ui`.
+>
+> **Changed since.** S-11 below put the originals of the mascot's assets under `docs/brand/`. Since 2026-12-23 their authoritative place is `site/public/mascot/`, where the guide serves them ([brand assets](../../brand/README.md#the-mascot)).
 
 This is a design for reworking how the user-facing site (`site/`) is built. It merges the guide and the manual into one site, brings the look in line with the app's ASTAROT palette, and rebuilds the components after the design of shadcn/ui. The rework is split into 9 stages, not one large PR.
 
@@ -301,7 +303,7 @@ Whatever the format, the following are checked before it is built in (S-10).
 - A cap on the transfer size. The amount the hero loads first must not grow
 - The licenses of the model and the runtime are recorded in `NOTICE.md` and `docs/internals/licensing.md`
 - If the assets were made with generative AI, the site shows what the tool requires (a credit, or a statement that they were made with AI)
-- Where the originals of the assets live. The originals go in `docs/brand/astarot/mascot/`, and the site gets copies of the exported files (S-11). The current face images (`site/public/manual/mascot/`) also move to `site/public/mascot/` in the stage that turns the manual into redirect pages
+- Where the originals of the assets live. The originals go in `docs/brand/astarot/mascot/`, and the site gets copies of the exported files (S-11). The current face images ([the manual's folder](https://github.com/kein5/astarot/tree/12a1ea374/site/public/manual/mascot)) also move to `site/public/mascot/` in the stage that turns the manual into redirect pages
 
 ## 5. Staged rollout
 
@@ -359,6 +361,8 @@ On 2026-11-19, all of the following went to option A, the one this document reco
 # マニュアルサイトの再設計の提案（日本語版）
 
 > **過去の記録です。** 以下のパス、コマンド、未完了の作業は執筆当時のものです。CPUI版の実装は`native/app`と`native/ui`にあります。
+>
+> **あとで変わったこと。** 下のS-11は、マスコットの素材の正本を`docs/brand/`の下に置くと決めました。2026-12-23から、正本の場所はガイドが配る`site/public/mascot/`です（[ブランドの素材](../../brand/README.md#マスコット)）。
 
 利用者向けのサイト（`site/`）の作りを見直す設計です。ガイドとマニュアルを1つのサイトにまとめ、見た目をアプリと同じASTAROTの配色にそろえ、部品をshadcn/uiの設計にならって作り直します。作り替えは9段に分け、1つの大きなPRにはしません。
 
@@ -657,7 +661,7 @@ Rspressの部品を写して直す（`rspress eject`）ことはしません。�
 - 転送の量の上限。ヒーローで最初に読む量を増やさないこと
 - モデルとランタイムのライセンスを`NOTICE.md`と`docs/internals/licensing.md`に記録すること
 - 生成AIで作った素材なら、その道具が求める表示（クレジットや、AIで作ったことの表示）をサイトに載せること
-- 素材の正本を置く場所。`docs/brand/astarot/mascot/`に正本を置き、サイトには書き出したものを写します（S-11）。今の表情の画像（`site/public/manual/mascot/`）も、マニュアルを転送のページにする段で`site/public/mascot/`へ移します
+- 素材の正本を置く場所。`docs/brand/astarot/mascot/`に正本を置き、サイトには書き出したものを写します（S-11）。今の表情の画像（[マニュアルのフォルダー](https://github.com/kein5/astarot/tree/12a1ea374/site/public/manual/mascot)）も、マニュアルを転送のページにする段で`site/public/mascot/`へ移します
 
 ## 5. 段階的な進め方
 

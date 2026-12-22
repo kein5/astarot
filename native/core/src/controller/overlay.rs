@@ -34,7 +34,7 @@ use crate::config::{Setting, keys};
 const LARGE_LOG_SCALE: f64 = 0.25;
 
 /// The subtitle fonts: the system's. No font is bundled; the family chosen in the settings
-/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/internals/core-integration.md`).
+/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/records/core-integration.md`).
 pub fn default_fonts(_environment: &crate::config::Environment) -> Arc<FontLibrary> {
     Arc::new(FontLibrary::new(Vec::new()))
 }

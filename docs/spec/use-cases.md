@@ -208,7 +208,7 @@ By default the core uses a built-in plan. It shares one realtime microphone sess
 - What it keeps to: The test sound plays only when the user presses the button. It does not play while muted (`virtual_mic_voice_muted`), and Stop speech and Mute stop it. The audio of the recording side is only turned into a level on the spot, and is not saved, logged or sent in telemetry. Device choices and settings are not changed. The guide says that if the same microphone is already in use in VRChat, other people will hear the test sound too.
 - Closing: When there is no cable, "Close" closes it; when there is one, "Done" and Escape close it. None of these changes settings, and next time it opens only when the user opens it. It cannot be closed during the test.
 - On Windows the tone worker opens, writes to and closes the output. The voice changer also keeps its queued output on one worker from open through release. Cancellation during drain stops the wait for buffered audio. If the worker has not finished within one second, closing the queued output reports a failure. Each write releases [IAudioRenderClient](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudiorenderclient) on the thread that obtained it. The test fails if close fails or the worker does not finish within two seconds after measurement.
-- Related: `/get/data/virtual_mic_status`, `/run/virtual_mic_test`, `/run/virtual_mic_level`, `src-ui/views/app/_app_controllers/VirtualMicGuideController.tsx`. The Rust core also has the list and the test (`native/core/src/controller/audio_devices.rs`). How the two read the recording side differently is item 12 of "Decisions needed" in [core integration](../internals/core-integration.md).
+- Related: `/get/data/virtual_mic_status`, `/run/virtual_mic_test`, `/run/virtual_mic_level`, `src-ui/views/app/_app_controllers/VirtualMicGuideController.tsx`. The Rust core also has the list and the test (`native/core/src/controller/audio_devices.rs`). How the two read the recording side differently is item 12 of "Decisions needed" in [core integration](../records/core-integration.md).
 
 ## UC-18 Prepare the basic features in First-run setup
 
@@ -502,7 +502,7 @@ By default, the core pauses microphone recognition when Talk AI takes the microp
 - 守ること: テスト音は押したときだけ流す。ミュート中は流さず（`virtual_mic_voice_muted`）、読み上げ停止とミュートで止める。録音側の音はその場で音量にするだけで、保存、ログ、テレメトリーに出さない。デバイスの選択と設定は変えない。VRChatで同じマイクをすでに使っていれば、テスト音はほかの人にも聞こえることを案内に書く。
 - 閉じ方: ケーブルがないときは「閉じる」、あるときは「完了」とEscapeで閉じる。どれも設定を変えず、次は利用者が開いたときに開く。テストの間は閉じられない。
 - Windowsではテスト音を鳴らすスレッドが出力を開き、書き込んで閉じる。ボイスチェンジャーでもキューを扱うスレッドが出力を開いてから解放するまでを受け持つ。残りの音声を再生する途中で取り消した場合は再生完了を待たない。キュー出力を閉じるときは、1秒以内にスレッドが終わらなければ失敗を返す。書き込みごとに[IAudioRenderClient](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudiorenderclient)を取得したスレッドで解放する。出力を閉じられない場合や、測定後2秒以内にスレッドが終わらない場合はテストを失敗とする。
-- 関係: `/get/data/virtual_mic_status`、`/run/virtual_mic_test`、`/run/virtual_mic_level`、`src-ui/views/app/_app_controllers/VirtualMicGuideController.tsx`。Rustの中核は一覧とテストも持つ（`native/core/src/controller/audio_devices.rs`）。録音側の読み方の違いは[中核の統合](../internals/core-integration.md)の「判断が要ること」の12にある。
+- 関係: `/get/data/virtual_mic_status`、`/run/virtual_mic_test`、`/run/virtual_mic_level`、`src-ui/views/app/_app_controllers/VirtualMicGuideController.tsx`。Rustの中核は一覧とテストも持つ（`native/core/src/controller/audio_devices.rs`）。録音側の読み方の違いは[中核の統合](../records/core-integration.md)の「判断が要ること」の12にある。
 
 ## UC-18 初期設定で基本機能を準備する
 

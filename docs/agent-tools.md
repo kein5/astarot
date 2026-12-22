@@ -18,7 +18,7 @@ For skills installed separately, the links below identify reference versions. Co
 - Get [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for UI work. Check the [14-day waiting period](development.md) before installing or upgrading the tool, including when fetching it directly from GitHub.
 - What it does: audits and critiques the UI. It finds problems in the look, the operation and the accessibility.
 - When to use it: when you build, fix or finish screens (`native/ui/`) or the user-facing site. Audit the current state before a change, and critique the result after it.
-- Source: [DESIGN.md](../DESIGN.md) and `.impeccable/design.json`.
+- Source: [DESIGN.md](../DESIGN.md).
 
 ### unslop for removing an AI-made look
 
@@ -47,6 +47,21 @@ For skills installed separately, the links below identify reference versions. Co
 - What they do: revise text. Use humanizer for English and yomiyasu for Japanese.
 - When to use them: when you finish writing text that people read, such as documents, UI text, release notes and pull request descriptions.
 - Source: [docs/writing/english-guideline.md](writing/english-guideline.md) for English and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for Japanese. When a tool's findings and the writing rules disagree, follow the writing rules.
+
+### touten-gate and breaks-gate for user-facing Japanese
+
+- What they do: count the places in a Japanese text that are worth a second look, without changing the text. touten-gate lists the sentences with three or more commas (「、」). breaks-gate lists the paragraphs with more than 250 characters or with four or more sentences, the sentences with more than 120 characters, and the stretches of more than 1,200 characters without a heading.
+- When to use them: on Japanese text that users read, such as the user guide, announcements and UI text, after you revise it with yomiyasu and before it is published. They are not for internal documents such as the specification, ADRs and verification records.
+- How to read the results: a finding marks a place to look at, and the text there may be fine as it is. Commas between listed items and inside parentheses may stay. Both scripts exit with 1 when they list anything, so that exit code does not mean the check failed. In your report, say which findings you left and why.
+- Source: [docs/writing/japanese-guideline.md](writing/japanese-guideline.md). When a finding and the guideline disagree, follow the guideline.
+- Version: neither tool is published or has a version number. A maintainer provides the files, and this document identifies them by SHA-256. Compare the files with the table before you run them. When a file changes, read the diff and update its hash here in a pull request.
+
+| File | SHA-256 |
+|---|---|
+| `touten-gate/SKILL.md` | `dd3f6e80aa67594d4295dbadc4e4f41e94dd8b09d3e7cabeefaa5fd98e9d109b` |
+| `touten-gate/scripts/touten_check.py` | `3106dba1f296657411762eb6f87d5adf6dd59c65a1db0602fecb159e55dd3574` |
+| `breaks-gate/SKILL.md` | `eb87733b66a5833c8a587111394041fa382fe3dde47745718935350874598ac2` |
+| `breaks-gate/scripts/breaks_check.py` | `107b791b3f4e6cca828e018bac57afaf2a35f47f1f75270ee10784a67432881d` |
 
 ### Cua Driver on a real Windows machine
 

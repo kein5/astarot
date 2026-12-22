@@ -10,8 +10,6 @@ paths:
     reason: Inventory of the workflows that existed on the audit date.
   - path: distribution/nsis/licenses/
     reason: Third-party license texts refer to other repositories.
-  - path: docs/internals/core-integration.md
-    reason: The opening paragraph dates this porting record to 2026-11-16.
   - path: docs/design/main-layout-audit/
     reason: The audit scripts explicitly target the v0.5.2 checkout.
   - path: docs/adr/README.md

@@ -13,13 +13,12 @@ drawn again on the 16 px grid with the same structure:
 
 The horizontal lines sit on pixel edges, so they stay sharp at 16 px.
 
-Outputs, all in docs/brand/astarot/ unless noted:
+Outputs, all in docs/brand/astarot/:
 
 - favicon-16.svg: the variant itself, on a 16 x 16 view box.
 - favicon-16.png: the variant at 16 px.
 - favicon.ico: 16 px from the variant, 32 and 48 px from favicon-32.png and
   favicon-48.png, which keep the master geometry.
-- site/public/manual/brand/favicon.ico: a copy for the manual's pages.
 
     uv run --no-project --with pillow==13.0.0 python tools/astarot_favicon_small.py [--check]
 
@@ -42,9 +41,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAND = ROOT / "docs" / "brand" / "astarot"
-SITE_BRAND = ROOT / "site" / "public" / "manual" / "brand"
 BRAND_ICO = BRAND / "favicon.ico"
-MANUAL_ICO = SITE_BRAND / "favicon.ico"
 
 PLUM = "#261633"
 SIZE = 16  # the grid, in pixels
@@ -214,7 +211,6 @@ def files() -> dict[Path, bytes]:
         BRAND / "favicon-16.svg": svg(),
         BRAND / "favicon-16.png": encode_png(small),
         BRAND_ICO: icon,
-        MANUAL_ICO: icon,
     }
 
 
@@ -225,17 +221,12 @@ def main() -> int:
     built = files()
     if args.check:
         stale = [path for path, data in built.items() if not matches(path, data)]
-        if not {BRAND_ICO, MANUAL_ICO} & set(stale) and MANUAL_ICO.read_bytes() != BRAND_ICO.read_bytes():
-            stale.append(MANUAL_ICO)
         for path in stale:
             print(f"differs: {path.relative_to(ROOT).as_posix()}")
         return 1 if stale else 0
     for path, data in built.items():
         if not matches(path, data):
             path.write_bytes(data)
-    # The manual's ICO is a copy of the brand one, whichever bytes the brand one was kept with.
-    if MANUAL_ICO.read_bytes() != BRAND_ICO.read_bytes():
-        MANUAL_ICO.write_bytes(BRAND_ICO.read_bytes())
     return 0
 
 

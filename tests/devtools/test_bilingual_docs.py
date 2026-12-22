@@ -110,8 +110,15 @@ class FixtureTests(unittest.TestCase):
 
     def test_files_outside_the_scope_are_not_read(self):
         self.write("site/en/page.md", "# Page\n")
-        self.write("native/core/README.md", "# Core\n")
+        self.write("native/core/NOTES.md", "# Notes\n")
         self.assertEqual(self.findings(), [])
+
+    def test_the_readmes_of_the_crates_and_the_tools_are_read(self):
+        self.write("native/core/README.md", "# Core\n\nOnly English.\n")
+        self.write("native/ops/data/README.md", GOOD)
+        self.write("tools/lab/README.md", "# Lab\n\nOnly English.\n")
+        self.assertEqual([error.split(":")[0] for error in self.findings()],
+                         ["native/core/README.md", "tools/lab/README.md"])
 
     def test_a_document_without_a_japanese_version_fails(self):
         self.write("NOTES.md", "# Notes\n\nOnly English.\n")

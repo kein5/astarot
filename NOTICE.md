@@ -438,7 +438,7 @@ BSD-3-Clause) and from mecab-unidic-NEologd (Toshinori Sato, Apache-2.0). The
 dictionary ships in `_internal/build/sudachi/` with the distribution's `LEGAL`
 and `LICENSE-2.0.txt`, which carry these notices. Builds include the full
 edition, which `tools/sudachi_dictionary.py` fetches from the official release
-at a pinned version, size and SHA-256 (`docs/internals/core-integration.md`,
+at a pinned version, size and SHA-256 (`docs/records/core-integration.md`,
 item 3; issue #924).
 
 ## RVC base models

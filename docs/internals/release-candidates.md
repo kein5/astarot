@@ -111,7 +111,7 @@ A successful candidate build does not mean that everything about the release fil
 
 ### Features
 
-- The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](core-integration.md)).
+- The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](../records/core-integration.md)).
 - In 0.8.x Tauri, the installer and AppImage support in-app updates. ZIP and tar.gz only announce updates.
 - In 0.9.0, users can install a verified update from the app for a Windows installer, a writable AppImage or a Linux tar.gz if the manifest has the matching CPUI entry. Windows ZIP and read-only AppImage users update manually. Use the package manager for deb and rpm.
 - The app does not read the draft's `latest.json` until the draft is published ([Updater signatures and latest.json](#updater-signatures-and-latestjson)).
@@ -596,7 +596,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ### 機能
 
-- 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](core-integration.md)）。
+- 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](../records/core-integration.md)）。
 - 0.8.xのTauri版ではインストーラー版とAppImage版をアプリ内で更新できます。ZIP版とtar.gz版は新しい版を知らせるだけです。
 - 0.9.0のCPUI版では、マニフェストに対応するCPUI用の項目があれば署名を確認した更新をアプリ内でインストールできます。対象はWindowsのインストーラー版、書き込み可能なAppImage版、Linuxのtar.gz版です。WindowsのZIP版と読み取り専用のAppImage版は手動で更新します。debとrpmはパッケージマネージャーで更新します。
 - 下書きの`latest.json`は公開するまでアプリから読まれません（[updaterの署名とlatest.json](#updaterの署名とlatestjson)）。
