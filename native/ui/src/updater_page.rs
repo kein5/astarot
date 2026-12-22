@@ -175,6 +175,9 @@ pub struct UpdaterPage {
     job: Option<Job>,
     /// The install is ready, and the app restarts to finish it: taken once ([`Self::take_restart`]).
     restart: bool,
+    /// The version an install put aside before the user put the restart off. Installing it again
+    /// only takes the restart.
+    put_aside: Option<String>,
     /// Why no install can succeed until the app is started again, by its fixed name
     /// ([`needs_a_new_start`]): said for the rest of the run, and neither a download nor an
     /// install is offered, as what they lead to would fail the same way.
@@ -202,6 +205,7 @@ impl Default for UpdaterPage {
             stopped: false,
             job: None,
             restart: false,
+            put_aside: None,
             restart_needed: None,
             info_seq: 0,
             offered_on: None,
@@ -237,6 +241,16 @@ impl UpdaterPage {
     /// Whether an install is ready and the app is to restart now to finish it. True once.
     pub fn take_restart(&mut self) -> bool {
         std::mem::take(&mut self.restart)
+    }
+
+    /// The user went back to something unsaved instead of restarting: the page offers the
+    /// install again, and what it put aside waits for the rest of the run.
+    pub fn put_off_restart(&mut self) {
+        if self.job.is_none() && self.status == UpdateStatus::Installing {
+            self.restart = false;
+            self.put_aside = self.verified.clone();
+            self.status = UpdateStatus::Verified;
+        }
     }
 
     /// Whether a change of the update channel is being saved: what the page found belongs to the
@@ -323,6 +337,10 @@ impl UpdaterPage {
             return false;
         }
         let Some(version) = self.verified.clone() else { return false };
+        if self.put_aside.take().as_ref() == Some(&version) {
+            self.take_install(UpdateInstallResult::Ready { version });
+            return true;
+        }
         let (send, result) = channel_pair();
         let updater = Arc::clone(updater);
         std::thread::Builder::new()

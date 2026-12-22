@@ -5,12 +5,14 @@
 pub mod canvas;
 pub mod card_frame;
 pub mod catalog;
+mod edit_session;
 pub mod inspector;
+mod leave;
 mod plugin;
 pub mod search;
 mod sidebar;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use astarot_core::controller::messages::plan::{Project, workflow::{StartPrompt, StartChoice}};
 use astarot_core::controller::messages::plan::free_graph::{
@@ -35,7 +37,10 @@ use self::catalog::{
     AddDialogAction, AddDialogMode, AddNodeDialog, ConsentAction, PendingConsent, TemplateDialog,
     TemplateDialogAction, display_kind_name, show_consent_dialog,
 };
+use self::edit_session::{EditSession, Reload, SavedFile};
+pub use self::edit_session::is_unsaved_plan_id;
 use self::inspector::{InspectorAction, show_inspector};
+use self::leave::Leaving;
 use self::search::{NodeMeta, SearchAction, SearchPanel, build_node_catalog_with_state};
 
 /// App-width breakpoint (logical px) switching the overlay panel from bottom (< 960) to right (>= 960).
@@ -54,17 +59,8 @@ pub const OVERLAY_BOTTOM_HEIGHT_RATIO: f32 = 0.52;
 /// Approved mock maximum height (logical px) for the bottom overlay panel (460px).
 pub const OVERLAY_BOTTOM_MAX_HEIGHT: f32 = 460.0;
 
-/// Maximum undo entries kept per open plan draft.
-const MAX_UNDO: usize = 64;
-/// Synthetic plan ID floor for unsaved duplicates (decrements from `u64::MAX`).
-const UNSAVED_ID_FLOOR: u64 = 1u64 << 63;
 /// Confirmation dialog ID for discarding unsaved graph edits (`DESIGN.md`).
 const DISCARD_DIALOG: &str = "node-graph-discard-confirm";
-
-/// Returns whether `plan_id` identifies an in-memory unsaved duplicate draft.
-pub const fn is_unsaved_plan_id(plan_id: u64) -> bool {
-    plan_id >= UNSAVED_ID_FLOOR
-}
 
 /// Which detail drawer is open, if any (at most one, per Report C §2).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -167,6 +163,12 @@ pub enum NodeGraphAction {
     ToggleMute,
     StopFiles(u64),
     PersistViewState(Box<GraphViewState>),
+    /// Ends the app. Returned once the user has decided about unsaved edits ([`NodeGraphViewState::may_leave`]).
+    Quit,
+    /// As [`Self::Quit`], and starts it again.
+    Restart,
+    /// The user went back to the edits instead of restarting.
+    RestartPutOff,
 }
 
 /// Dismissible workspace toast with an optional Undo action.
@@ -175,7 +177,7 @@ pub struct GraphToast {
     pub tone: ReadoutTone,
     pub message: String,
     pub can_undo: bool,
-    /// `(plan_id, draft_edit_seq)` this toast's Undo button belongs to so switching plans or
+    /// `(plan_id, edit_seq)` this toast's Undo button belongs to so switching plans or
     /// performing another edit never undoes the wrong workflow or an unrelated action.
     pub undo_target: Option<(u64, u64)>,
 }
@@ -187,80 +189,6 @@ pub struct GraphToast {
 pub struct EmergencyStopSnapshot {
     pub active_node_ids: Vec<String>,
     pub manual_overrides: BTreeSet<String>,
-}
-
-/// Per-plan draft and undo/redo history so switching plans preserves unsaved drafts (Report C §3).
-#[derive(Debug, Clone)]
-struct PlanDraft {
-    /// Saved baseline this draft started from (`None` for unsaved duplicates).
-    base: Option<Project>,
-    project: Project,
-    undo: Vec<Project>,
-    redo: Vec<Project>,
-    recovered_from: Option<(u64, String)>,
-    recovery_full: bool,
-    /// Monotonic edit sequence incremented on every edit, undo, or redo.
-    edit_seq: u64,
-}
-
-impl PlanDraft {
-    fn new_saved(project: Project) -> Self {
-        Self {
-            base: Some(project.clone()),
-            project,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            recovered_from: None,
-            recovery_full: false,
-            edit_seq: 0,
-        }
-    }
-
-    fn new_unsaved(project: Project) -> Self {
-        Self {
-            base: None,
-            project,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            recovered_from: None,
-            recovery_full: false,
-            edit_seq: 0,
-        }
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.base.as_ref() != Some(&self.project)
-    }
-
-    fn push_undo(&mut self, snapshot: Project) {
-        if self.undo.len() >= MAX_UNDO {
-            self.undo.remove(0);
-        }
-        self.undo.push(snapshot);
-        self.redo.clear();
-        self.recovery_full = false;
-        self.edit_seq = self.edit_seq.wrapping_add(1);
-    }
-
-    fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop() else {
-            return false;
-        };
-        self.redo.push(self.project.clone());
-        self.project = prev;
-        self.edit_seq = self.edit_seq.wrapping_add(1);
-        true
-    }
-
-    fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
-            return false;
-        };
-        self.undo.push(self.project.clone());
-        self.project = next;
-        self.edit_seq = self.edit_seq.wrapping_add(1);
-        true
-    }
 }
 
 /// Measured rectangles from the last frame, used for layout & responsive tests.
@@ -326,16 +254,13 @@ pub struct NodeGraphViewState {
     pub(crate) preview_refusal: Option<astarot_core::controller::PreviewMemoryRefusal>,
     sidebar: sidebar::Sidebar,
     plugins: plugin::Panel,
-    /// Currently displayed plan ID (`0` = default, saved plan ID, or synthetic `>= UNSAVED_ID_FLOOR` for unsaved duplicates).
-    current_plan_id: u64,
-    /// Next synthetic ID to assign to a newly created unsaved duplicate (decrements from `u64::MAX`).
-    next_unsaved_id: u64,
-    /// Creation order of active unsaved duplicate IDs so all remain reachable in the workflow selector.
-    unsaved_order: Vec<u64>,
-    /// Drafts keyed by plan ID so switching plans does not destroy unsaved edits.
-    drafts: HashMap<u64, PlanDraft>,
-    /// In-memory camera states for unsaved duplicates (never written over Default plan ID `0`).
-    unsaved_viewports: HashMap<u64, SavedViewport>,
+    /// The open workflow and its edits, or `None` for the default, which no edit changes.
+    session: Option<EditSession>,
+    /// Counts the workflows opened, so that a late answer never lands in another one.
+    visit: u64,
+    /// The step out of the open workflow that waits for what becomes of its edits.
+    leaving: Option<leave::Question>,
+    restart_put_off: bool,
     /// Persisted revisit state (`lastPlanId`, per-plan camera, `wheel_zoom`).
     view_state: GraphViewState,
     view_state_loaded: bool,
@@ -378,11 +303,10 @@ impl Default for NodeGraphViewState {
             preview_refusal: None,
             sidebar: sidebar::Sidebar::default(),
             plugins: Default::default(),
-            current_plan_id: 0,
-            next_unsaved_id: u64::MAX,
-            unsaved_order: Vec::new(),
-            drafts: HashMap::new(),
-            unsaved_viewports: HashMap::new(),
+            session: None,
+            visit: 0,
+            leaving: None,
+            restart_put_off: false,
             view_state: GraphViewState::default(),
             view_state_loaded: false,
             needs_initial_fit: true,
@@ -425,7 +349,7 @@ impl NodeGraphViewState {
         } else {
             0
         };
-        self.current_plan_id = target_id;
+        self.begin_visit(Self::saved_session(target_id, projects));
         if let Some(vp) = self.view_state.viewport_for(target_id) {
             self.canvas.camera.zoom = vp.zoom;
             self.canvas.camera.pan_x = vp.pan[0];
@@ -436,91 +360,62 @@ impl NodeGraphViewState {
         }
     }
 
-    /// Called by the host after a save initiated by THIS graph workspace (`draft_id`) succeeds.
+    /// Called by the host after a save this graph workspace asked for (`draft_id`) succeeds.
     pub fn on_saved_project(&mut self, draft_id: u64, saved: Project) {
+        if self.current_plan_id() != draft_id {
+            return;
+        }
         let saved_id = saved.id;
-        let carried_vp = if is_unsaved_plan_id(draft_id) {
-            self.drafts.remove(&draft_id);
-            self.unsaved_order.retain(|&id| id != draft_id);
-            self.unsaved_viewports.remove(&draft_id)
-        } else {
-            None
-        };
-        self.drafts.insert(saved_id, PlanDraft::new_saved(saved));
-        if self.current_plan_id == draft_id {
-            self.current_plan_id = saved_id;
-            self.view_state.last_plan_id = saved_id;
-            let vp = carried_vp.unwrap_or(SavedViewport {
-                zoom: self.canvas.camera.zoom,
-                pan: [self.canvas.camera.pan_x, self.canvas.camera.pan_y],
-            });
+        self.session = Some(EditSession::open(saved));
+        self.retire_undo_toast();
+        self.view_state.last_plan_id = saved_id;
+        // The first save is also the first time the camera of a new workflow can be kept. One
+        // that was never drawn is still to be fitted.
+        if !self.needs_initial_fit {
+            let vp = self.current_viewport();
             self.view_state.set_viewport(saved_id, vp);
-            self.view_state_dirty = true;
-        } else if let Some(vp) = carried_vp {
-            self.view_state.set_viewport(saved_id, vp);
-            self.view_state_dirty = true;
+        }
+        self.view_state_dirty = true;
+        if let Some(question) = &mut self.leaving {
+            question.saved();
         }
     }
 
-    /// Called by the host when an external surface (control panel save or preset import) updates
-    /// the plan library. Never deletes unsaved graph duplicates or overwrites dirty graph drafts.
+    /// Called by the host when a preset import adds to the plan library. An import always makes
+    /// a new plan, so the open workflow keeps its edits whatever it holds.
     pub fn on_external_project_saved(&mut self, saved: Project) {
-        if self.refresh_saved(&saved) && self.current_plan_id == saved.id {
-            self.reset_graph_state();
+        if self.current_plan_id() == saved.id {
+            self.follow_saved(Some(&saved));
         }
     }
 
-    // Both library polling and explicit import callbacks can replace a clean draft.
-    // Redo replays whole projects, so keep the old timeline on a separate unsaved ID.
-    fn refresh_saved(&mut self, saved: &Project) -> bool {
-        let Some(old) = self.drafts.get(&saved.id) else { return false };
-        if old.is_dirty() || old.project == *saved || is_unsaved_plan_id(saved.id) {
-            return false;
-        }
-        if old.undo.is_empty() && old.redo.is_empty() {
-            self.drafts.insert(saved.id, PlanDraft::new_saved(saved.clone()));
-            return true;
-        }
-
-        // Reserve before changing any snapshot. The old timeline already owns the graphs.
-        let id = self.next_unsaved_id;
-        let old = self.drafts.get_mut(&saved.id).unwrap();
-        if !is_unsaved_plan_id(id) || old.undo.try_reserve(old.redo.len()).is_err()
-            || self.unsaved_order.try_reserve(1).is_err() || self.drafts.try_reserve(1).is_err()
-            || self.drafts.contains_key(&id)
-        {
-            self.drafts.get_mut(&saved.id).unwrap().recovery_full = true;
-            return false;
-        }
-        let fresh = PlanDraft::new_saved(saved.clone());
-        let old = std::mem::replace(self.drafts.get_mut(&saved.id).unwrap(), fresh);
-        let mut undo = old.undo;
-        let mut project = old.project;
-        for next in old.redo.into_iter().rev() {
-            undo.push(project);
-            project = next;
-        }
-        for snapshot in undo.iter_mut().chain([&mut project]) {
-            snapshot.reset_as_unsaved_copy();
-        }
-        let mut recovered = PlanDraft::new_unsaved(project);
-        recovered.recovered_from = old.base.map(|base| (saved.id, base.name));
-        recovered.undo = undo;
-        let duplicate = self.unsaved_order.iter().filter_map(|id| self.drafts.get(id)).any(|d| {
-            d.recovered_from == recovered.recovered_from && d.project == recovered.project
-                && d.undo == recovered.undo && d.redo.is_empty()
-        });
-        if !duplicate {
-            self.drafts.insert(id, recovered);
-            self.unsaved_order.push(id);
-            self.next_unsaved_id -= 1;
-        }
-        true
+    /// Takes the library's version of the open workflow, unless it has edits.
+    fn follow_library(&mut self, projects: &Projects) {
+        let id = self.current_plan_id();
+        self.follow_saved(projects.saved.iter().find(|p| p.id == id));
     }
 
-    /// Currently opened plan ID (`0` = default, `u64::MAX` = unsaved duplicate).
+    fn follow_saved(&mut self, saved: Option<&Project>) {
+        let Some(session) = &mut self.session else { return };
+        let reload = session.follow(saved);
+        if reload == Reload::No {
+            return;
+        }
+        self.reset_graph_state();
+        // Undo would bring back the version that was replaced, so it went too. Say so.
+        if reload == Reload::TakenWithoutHistory {
+            self.toast = Some(GraphToast {
+                tone: ReadoutTone::Info,
+                message: ng::RELOADED.to_string(),
+                can_undo: false,
+                undo_target: None,
+            });
+        }
+    }
+
+    /// The open workflow's ID: `0` for the default, `u64::MAX` for one no file holds yet.
     pub fn current_plan_id(&self) -> u64 {
-        self.current_plan_id
+        self.session.as_ref().map_or(0, EditSession::id)
     }
 
     /// Currently selected node ID (persists when closing the panel via × or Esc).
@@ -637,78 +532,55 @@ impl NodeGraphViewState {
         }
     }
 
-    /// Returns the live edited project snapshot for testing/inspection.
+    /// The open workflow with its edits.
     pub fn current_project(&self, projects: &Projects) -> Project {
-        if let Some(draft) = self.drafts.get(&self.current_plan_id) {
-            return draft.project.clone();
-        }
-        Self::base_project(self.current_plan_id, projects)
+        self.session.as_ref().map_or_else(|| projects.default.clone(), |session| session.project.clone())
     }
 
-    fn base_project(id: u64, projects: &Projects) -> Project {
-        if id == 0 {
-            projects.default.clone()
-        } else {
-            projects
-                .saved
-                .iter()
-                .find(|p| p.id == id)
-                .cloned()
-                .unwrap_or_else(|| projects.default.clone())
-        }
+    /// A session on the saved workflow `id`, or `None` for the default. The default also stands
+    /// in for a file that is gone: it never shows under another workflow's ID.
+    fn saved_session(id: u64, projects: &Projects) -> Option<EditSession> {
+        projects.saved.iter().find(|p| p.id == id).cloned().map(EditSession::open)
     }
 
-    fn ensure_draft(&mut self, projects: &Projects) {
-        // Refresh every open, unedited copy, including those behind another tab.
-        // Never advance the revision on which a local edit was based.
-        let mut reset = false;
-        for saved in &projects.saved {
-            if self.refresh_saved(saved) {
-                reset |= saved.id == self.current_plan_id;
-            }
-        }
-        if reset {
-            self.reset_graph_state();
-        }
-        if self.current_plan_id == 0 {
-            let fresh = projects.default.clone();
-            self.drafts.insert(0, PlanDraft::new_saved(fresh));
-            return;
-        }
-        if is_unsaved_plan_id(self.current_plan_id) {
-            if !self.drafts.contains_key(&self.current_plan_id) {
-                self.current_plan_id = 0;
-                self.drafts.insert(0, PlanDraft::new_saved(projects.default.clone()));
-            }
-            return;
-        }
-        if !self.drafts.contains_key(&self.current_plan_id) {
-            if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
-                self.drafts.insert(base.id, PlanDraft::new_saved(base.clone()));
-            } else {
-                // No saved file or cached draft. Never alias the default under a saved ID.
-                self.current_plan_id = 0;
-                self.drafts.insert(0, PlanDraft::new_saved(projects.default.clone()));
-            }
-        }
+    fn begin_visit(&mut self, session: Option<EditSession>) {
+        self.visit = self.visit.wrapping_add(1);
+        self.session = session;
+        self.retire_undo_toast();
     }
 
     fn is_applied(project: &Project, projects: &Projects) -> bool {
-        // A library refresh can replace a clean draft while the previous revision keeps running.
+        // A library refresh can replace the open workflow while the previous revision keeps running.
         projects.active.as_ref().unwrap_or(&projects.default) == project
     }
 
-    fn is_dirty(&self, projects: &Projects) -> bool {
-        if self.current_plan_id == 0 {
-            return false;
+    /// Whether the open workflow holds anything its file does not.
+    fn has_unsaved_edits(&self) -> bool {
+        self.session.as_ref().is_some_and(EditSession::has_unsaved_edits)
+    }
+
+    fn file_missing(&self) -> bool {
+        self.session.as_ref().is_some_and(EditSession::is_missing)
+    }
+
+    /// Why the open workflow cannot be saved now.
+    fn save_refusal(&self, ui: &Ui<'_>, unlocked: bool) -> Option<astarot_i18n::Key> {
+        let session = self.session.as_ref()?;
+        if !unlocked {
+            Some(ng::WAIT_OPERATION)
+        } else if session.file() == Some(SavedFile::Missing) {
+            Some(ng::RELOAD_MISSING)
+        } else if session.file() == Some(SavedFile::Changed) {
+            Some(ng::CHANGED_ELSEWHERE)
+        } else if !session.project.unresolved.is_empty() {
+            Some(ng::STATE_READ_ONLY)
+        } else if session.project.name.trim().is_empty() {
+            Some(ng::NAME_FIRST)
+        } else if !ui.input().preedit.is_empty() {
+            Some(ng::FINISH_INPUT)
+        } else {
+            None
         }
-        if is_unsaved_plan_id(self.current_plan_id) {
-            return true;
-        }
-        let Some(draft) = self.drafts.get(&self.current_plan_id) else {
-            return false;
-        };
-        !self.has_base(projects) || draft.is_dirty()
     }
 
     fn current_viewport(&self) -> SavedViewport {
@@ -719,14 +591,14 @@ impl NodeGraphViewState {
     }
 
     fn record_viewport_dirty(&mut self) {
-        let vp = self.current_viewport();
-        if is_unsaved_plan_id(self.current_plan_id) {
-            // Keep unsaved duplicate cameras in memory so they never overwrite Default (ID 0).
-            self.unsaved_viewports.insert(self.current_plan_id, vp);
+        // The camera of a new workflow is kept from its first save on.
+        let id = self.current_plan_id();
+        if is_unsaved_plan_id(id) {
             return;
         }
-        self.view_state.last_plan_id = self.current_plan_id;
-        self.view_state.set_viewport(self.current_plan_id, vp);
+        let vp = self.current_viewport();
+        self.view_state.last_plan_id = id;
+        self.view_state.set_viewport(id, vp);
         self.view_state_dirty = true;
     }
 
@@ -753,10 +625,7 @@ impl NodeGraphViewState {
     }
 
     fn set_undo_toast(&mut self, tone: ReadoutTone, message: String) {
-        let target = self
-            .drafts
-            .get(&self.current_plan_id)
-            .map(|d| (self.current_plan_id, d.edit_seq));
+        let target = self.session.as_ref().map(|session| (session.id(), session.edit_seq()));
         self.toast = Some(GraphToast {
             tone,
             message,
@@ -765,22 +634,23 @@ impl NodeGraphViewState {
         });
     }
 
-    fn switch_plan(&mut self, plan_id: u64, projects: &Projects) {
-        if self.current_plan_id == plan_id {
+    /// Takes the Undo button off a notice whose step is no longer in the history.
+    fn retire_undo_toast(&mut self) {
+        if let Some(toast) = &mut self.toast {
+            toast.can_undo = false;
+            toast.undo_target = None;
+        }
+    }
+
+    /// Opens a saved workflow or the default (`0`) in place of the open one, whose edits go.
+    fn open_plan(&mut self, plan_id: u64, projects: &Projects) {
+        if self.current_plan_id() == plan_id {
             return;
         }
-        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
-            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
-        }
-        self.current_plan_id = plan_id;
+        self.begin_visit(Self::saved_session(plan_id, projects));
         self.reset_transient_workspace_state();
-        self.ensure_draft(projects);
-        let saved_vp = if is_unsaved_plan_id(plan_id) {
-            self.unsaved_viewports.get(&plan_id).copied()
-        } else {
-            self.view_state.viewport_for(plan_id)
-        };
-        if let Some(vp) = saved_vp {
+        let opened = self.current_plan_id();
+        if let Some(vp) = self.view_state.viewport_for(opened) {
             self.canvas.camera.zoom = vp.zoom;
             self.canvas.camera.pan_x = vp.pan[0];
             self.canvas.camera.pan_y = vp.pan[1];
@@ -789,68 +659,51 @@ impl NodeGraphViewState {
             // Defer recording the new plan's viewport until its initial Fit View finishes.
             self.needs_initial_fit = true;
         }
-        if !is_unsaved_plan_id(plan_id) {
-            self.view_state.last_plan_id = plan_id;
-            self.view_state_dirty = true;
+        self.view_state.last_plan_id = opened;
+        self.view_state_dirty = true;
+    }
+
+    /// Puts the open workflow back to what its file holds. A new one, or one whose file is gone,
+    /// has nothing to go back to and gives way to the default.
+    fn discard_edits(&mut self, projects: &Projects) {
+        let Some(saved) = Self::saved_session(self.current_plan_id(), projects) else {
+            self.open_plan(0, projects);
+            return;
+        };
+        let lost = self.selected_node.as_ref().is_some_and(|id| !saved.project.graph.nodes.iter().any(|n| &n.id == id));
+        self.session = Some(saved);
+        self.retire_undo_toast();
+        if lost {
+            self.selected_node = None;
+            if matches!(self.drawer, DetailDrawer::Node(_)) {
+                self.drawer = DetailDrawer::Closed;
+            }
         }
     }
 
-    fn discard_current_draft(&mut self, projects: &Projects) {
-        if is_unsaved_plan_id(self.current_plan_id) {
-            let removed_id = self.current_plan_id;
-            self.drafts.remove(&removed_id);
-            self.unsaved_order.retain(|&id| id != removed_id);
-            self.unsaved_viewports.remove(&removed_id);
-            self.switch_plan(0, projects);
-        } else if let Some(base) = projects.saved.iter().find(|p| p.id == self.current_plan_id) {
-            self.drafts.insert(self.current_plan_id, PlanDraft::new_saved(base.clone()));
-        }
+    /// Opens a copy of `source` as a new workflow, under the same camera.
+    fn open_copy(&mut self, source: &Project) {
+        self.begin_visit(Some(EditSession::new(Self::copy_of(source))));
     }
 
-    fn missing_draft_ids(&self, projects: &Projects) -> Vec<u64> {
-        let mut ids: Vec<_> = self.drafts.keys().copied().filter(|&id| {
-            id != 0 && !is_unsaved_plan_id(id) && !projects.saved.iter().any(|p| p.id == id)
-        }).collect();
-        ids.sort_unstable();
-        ids
-    }
-
-    // A retry can remove the selected file while the confirmation dialog is open.
-    fn has_base(&self, projects: &Projects) -> bool {
-        self.current_plan_id == 0
-            || is_unsaved_plan_id(self.current_plan_id)
-            || projects.saved.iter().any(|p| p.id == self.current_plan_id)
-    }
-
-    fn promote_default_to_draft(&mut self, projects: &Projects) {
-        let base = self.current_project(projects);
-        let base_name = if base.name.is_empty() {
+    fn copy_of(source: &Project) -> Project {
+        let base_name = if source.name.is_empty() {
             ng::sidebar::DEFAULT_NAME.to_string()
         } else {
-            base.name.clone()
+            source.name.clone()
         };
-        let copy = base.duplicate(tr!(flow_text::COPY_NAME, name = base_name).to_string());
-        let id = self.next_unsaved_id;
-        self.next_unsaved_id = self.next_unsaved_id.saturating_sub(1);
-        self.drafts.insert(id, PlanDraft::new_unsaved(copy));
-        self.unsaved_order.push(id);
-        if !self.needs_initial_fit {
-            self.unsaved_viewports.insert(id, self.current_viewport());
-        }
-        self.current_plan_id = id;
+        source.duplicate(tr!(flow_text::COPY_NAME, name = base_name).to_string())
     }
 
-    fn ensure_editable_draft(&mut self, projects: &Projects) {
-        if self.current_plan_id == 0 {
-            self.promote_default_to_draft(projects);
+    /// The default cannot be edited: its first edit goes to a copy.
+    fn ensure_editable(&mut self, projects: &Projects) {
+        if self.session.is_none() {
+            self.begin_visit(Some(EditSession::copy_for_an_edit(Self::copy_of(&projects.default))));
         }
     }
 
     fn undo_current(&mut self) -> bool {
-        if self.current_plan_id == 0 {
-            return false;
-        }
-        let undone = self.drafts.get_mut(&self.current_plan_id).is_some_and(PlanDraft::undo);
+        let undone = self.session.as_mut().is_some_and(EditSession::undo);
         if undone && self.toast.as_ref().is_some_and(|toast| toast.can_undo) {
             self.toast = None;
         }
@@ -858,12 +711,7 @@ impl NodeGraphViewState {
     }
 
     fn redo_current(&mut self) -> bool {
-        if self.current_plan_id == 0 {
-            return false;
-        }
-        self.drafts
-            .get_mut(&self.current_plan_id)
-            .is_some_and(PlanDraft::redo)
+        self.session.as_mut().is_some_and(EditSession::redo)
     }
 
     fn graph_history_keys(&mut self, ui: &mut Ui<'_>) {
@@ -878,7 +726,8 @@ impl NodeGraphViewState {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
         let theme = cx.theme;
-        self.ensure_draft(cx.projects);
+        self.follow_library(cx.projects);
+        self.finish_rename_before_leaving(cx.projects);
         let any_live = cx.audience.any_live();
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
 
@@ -890,7 +739,7 @@ impl NodeGraphViewState {
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
-        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open();
+        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some();
         let modal_open =
             self.pending_consent.is_some() || self.add_dialog.is_open() || self.template_dialog.open;
         self.canvas.input_blocked = modal_open || discard_open;
@@ -912,7 +761,7 @@ impl NodeGraphViewState {
                 } else if self.add_dialog.is_open() {
                     self.add_dialog.close();
                 }
-            } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.current_plan_id != 0
+            } else if !self.canvas.input_blocked && self.canvas.inline_rename.is_none() && self.session.is_some()
             {
                 // Tab or a click can move focus to the query in this same input batch.
                 defer_history = matches!(self.drawer, DetailDrawer::Search);
@@ -924,10 +773,10 @@ impl NodeGraphViewState {
 
         let project_snapshot = self.current_project(cx.projects);
         let config_summary = &cx.projects.default.config_summary;
-        let is_editable_copy = self.current_plan_id != 0 && project_snapshot.unresolved.is_empty();
-        let dirty = self.is_dirty(cx.projects);
+        let is_editable_copy = self.session.is_some() && project_snapshot.unresolved.is_empty();
+        let dirty = self.has_unsaved_edits();
         let active_plan_id = cx.projects.active.as_ref().map_or(0, |p| p.id);
-        let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id)
+        let displayed_is_active = !is_unsaved_plan_id(self.current_plan_id())
             && !dirty && Self::is_applied(&project_snapshot, cx.projects);
         let workflow_running = displayed_is_active
             && any_live
@@ -1000,7 +849,7 @@ impl NodeGraphViewState {
                 .bg(theme.palette.canvas).rounded(10.)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
-                    // Escape or Close restores the same toolbar and draft.
+                    // Escape or Close restores the same toolbar and edits.
                     let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
                     let shallow = cx.height < 270. * scale;
                     let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
@@ -1022,7 +871,7 @@ impl NodeGraphViewState {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().items_center().gap(theme.spacing.small).children(|ui| {
                                 self.render_canvas_toolbar(ui, theme, true, compact, &project_snapshot, &catalog, unlocked, &mut actions);
-                                self.duplicate_button(ui, cx, unlocked, &project_snapshot);
+                                self.duplicate_button(ui, unlocked, &project_snapshot);
                                 if !dirty && !cx.audience.mic_live && project_snapshot.unresolved.is_empty()
                                     && Self::is_applied(&project_snapshot, cx.projects) && has_mic_recognition(&project_snapshot)
                                 {
@@ -1177,7 +1026,7 @@ impl NodeGraphViewState {
                     };
 
                     if return_to_default {
-                        self.switch_plan(0, cx.projects);
+                        self.ask_to_leave(Leaving::Open(0));
                     }
 
                     // Global Escape closes Search or Node panel while keeping selection (per screen rules),
@@ -1234,7 +1083,7 @@ impl NodeGraphViewState {
                         if self.template_dialog.open {
                             template_dialog_action = self.template_dialog.show(ui, theme, |name| {
                                 cx.projects.saved.iter().any(|p| p.name.trim() == name)
-                                    || self.drafts.values().any(|d| d.project.name.trim() == name)
+                                    || self.session.as_ref().is_some_and(|open| open.project.name.trim() == name)
                             });
                         }
                         if let Some(pending) = self.pending_consent.as_mut() {
@@ -1247,10 +1096,6 @@ impl NodeGraphViewState {
         self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
         });
         self.workflow_dialog(ui, cx, &mut actions);
-        if let Some(id) = self.sidebar.open.take() {
-            self.switch_plan(id, cx.projects);
-            ui.request_repaint();
-        }
         if let Some(action) = add_dialog_action {
             self.apply_add_dialog_action(
                 action,
@@ -1260,7 +1105,7 @@ impl NodeGraphViewState {
             );
         }
         if let Some(action) = template_dialog_action {
-            self.apply_template_dialog_action(action, cx.projects);
+            self.apply_template_dialog_action(action);
         }
         if let Some(action) = consent_action {
             self.apply_consent_action(action, cx.projects);
@@ -1268,7 +1113,7 @@ impl NodeGraphViewState {
 
         // Confirmation dialog before discarding unsaved edits (DESIGN.md: safe initial focus).
         if ui.is_dialog_open(DISCARD_DIALOG) {
-            if unlocked && dirty && self.has_base(cx.projects) {
+            if unlocked && dirty && !self.file_missing() {
                 let name = self.current_project(cx.projects).name;
                 let detail = if name.trim().is_empty() {
                     ng::STATE_DRAFT.to_string()
@@ -1283,12 +1128,14 @@ impl NodeGraphViewState {
                     Some(&detail),
                     &flow_text::DISCARD.to_string(),
                 ) {
-                    self.discard_current_draft(cx.projects);
+                    self.discard_edits(cx.projects);
                 }
             } else {
                 ui.close_dialog(DISCARD_DIALOG);
             }
         }
+
+        self.settle_leaving(ui, cx, unlocked, &mut actions);
 
         if std::mem::take(&mut self.view_state_dirty) {
             actions.push(NodeGraphAction::PersistViewState(Box::new(self.view_state.clone())));
@@ -1296,7 +1143,7 @@ impl NodeGraphViewState {
         actions
     }
 
-    fn duplicate_button(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, unlocked: bool, project: &Project) {
+    fn duplicate_button(&mut self, ui: &mut Ui<'_>, unlocked: bool, project: &Project) {
         let dup = ui
             .button("")
             .icon(IconName::Copy).icon_only()
@@ -1306,7 +1153,7 @@ impl NodeGraphViewState {
             .disabled(!unlocked || !project.unresolved.is_empty())
             .response();
         if dup.clicked() {
-            self.promote_default_to_draft(cx.projects);
+            self.ask_to_leave(Leaving::Duplicate(None));
         }
     }
 
@@ -1349,14 +1196,8 @@ impl NodeGraphViewState {
         unlocked: bool,
         _actions: &mut Vec<NodeGraphAction>,
     ) {
-        let can_undo = self
-            .drafts
-            .get(&self.current_plan_id)
-            .is_some_and(|d| !d.undo.is_empty());
-        let can_redo = self
-            .drafts
-            .get(&self.current_plan_id)
-            .is_some_and(|d| !d.redo.is_empty());
+        let can_undo = self.session.as_ref().is_some_and(EditSession::can_undo);
+        let can_redo = self.session.as_ref().is_some_and(EditSession::can_redo);
         let has_selection = self.selected_node_id().is_some();
         let can_add = unlocked && project.unresolved.is_empty();
 
@@ -1457,10 +1298,6 @@ impl NodeGraphViewState {
     ) {
         if let Some(reason) = self.preview_refusal {
             status_readout(ui, theme, ReadoutTone::Warning, &sidebar::preview_notice(reason));
-        }
-        if let Some(draft) = self.drafts.values().find(|draft| draft.recovery_full) {
-            let message = tr!(flow_text::RECOVERY_FULL, name = draft.project.name.clone()).to_string();
-            status_readout(ui, theme, ReadoutTone::Warning, &message);
         }
         // 1. Placement Mode top banner.
         if let Some(kind) = self.canvas.placing_kind.clone() {
@@ -1586,9 +1423,8 @@ impl NodeGraphViewState {
         // 4. Dismissible toast with optional Undo button (scoped to the exact plan + edit).
         if let Some(toast) = self.toast.clone() {
             let undo_matches = toast.can_undo
-                && toast.undo_target.is_some_and(|(pid, seq)| {
-                    pid == self.current_plan_id
-                        && self.drafts.get(&pid).is_some_and(|d| d.edit_seq == seq && !d.undo.is_empty())
+                && self.session.as_ref().is_some_and(|session| {
+                    toast.undo_target == Some((session.id(), session.edit_seq())) && session.can_undo()
                 });
             let mut clicked_undo = false;
             let mut clicked_close = false;
@@ -1699,7 +1535,7 @@ impl NodeGraphViewState {
 
                     }
                     let current = self.current_project(cx.projects);
-                    let base_available = self.has_base(cx.projects);
+                    let base_available = !self.file_missing();
                     if dirty {
                         let discard = ui
                             .button(tr!(flow_text::DISCARD))
@@ -1711,12 +1547,7 @@ impl NodeGraphViewState {
                             ui.open_dialog(DISCARD_DIALOG);
                         }
 
-                        let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
-                            else if !base_available { Some(ng::RELOAD_MISSING) }
-                            else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
-                            else if current.name.trim().is_empty() { Some(ng::NAME_FIRST) }
-                            else if !ui.input().preedit.is_empty() { Some(ng::FINISH_INPUT) }
-                            else { None };
+                        let reason = self.save_refusal(ui, unlocked);
                         let can_save = reason.is_none();
                         let hint = reason.unwrap_or(ng::SAVE_FIRST).to_string();
                         let save = ui.button("").icon(IconName::Save).icon_only()
@@ -1726,12 +1557,12 @@ impl NodeGraphViewState {
                         ui.text(&hint).text_size(theme.typography.description);
                         if save.clicked() && can_save {
                             actions.push(NodeGraphAction::SaveProject {
-                                draft_id: self.current_plan_id, project: Box::new(current),
+                                draft_id: self.current_plan_id(), project: Box::new(current),
                             });
                         }
                     } else if !is_applied {
                         let reason = if !unlocked { Some(ng::WAIT_OPERATION) }
-                            else if !base_available || current.id != self.current_plan_id { Some(ng::RELOAD_MISSING) }
+                            else if !base_available || current.id != self.current_plan_id() { Some(ng::RELOAD_MISSING) }
                             else if !current.unresolved.is_empty() { Some(ng::STATE_READ_ONLY) }
                             else if !current.provider_matches(&cx.projects.default) { Some(flow_text::PROVIDER_CHANGED) }
                             else { None };
@@ -1875,8 +1706,8 @@ impl NodeGraphViewState {
                     let old = node.card_width();
                     node.set_card_width(width);
                     if node.card_width() == old { continue; }
-                    self.ensure_editable_draft(projects);
-                    if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    self.ensure_editable(projects);
+                    if let Some(draft) = self.session.as_mut() {
                         draft.push_undo(draft.project.clone());
                         if let Some(node) = draft.project.graph.nodes.iter_mut().find(|n| n.id == id) { node.set_card_width(width); }
                     }
@@ -1890,8 +1721,8 @@ impl NodeGraphViewState {
                     if matches!(self.drawer, DetailDrawer::Node(_)) {
                         self.drawer = DetailDrawer::Node(id.clone());
                     }
-                    self.ensure_editable_draft(projects);
-                    if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    self.ensure_editable(projects);
+                    if let Some(draft) = self.session.as_mut() {
                         draft.project.set_node_xy(&id, xy);
                     }
                 }
@@ -1906,8 +1737,8 @@ impl NodeGraphViewState {
                     if from_xy == to_xy {
                         continue;
                     }
-                    self.ensure_editable_draft(projects);
-                    if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                    self.ensure_editable(projects);
+                    if let Some(draft) = self.session.as_mut() {
                         let mut before = draft.project.clone();
                         before.set_node_xy(&id, from_xy);
                         draft.push_undo(before);
@@ -2052,15 +1883,14 @@ impl NodeGraphViewState {
         }
     }
 
-    fn apply_template_dialog_action(&mut self, action: TemplateDialogAction, projects: &Projects) {
+    fn apply_template_dialog_action(&mut self, action: TemplateDialogAction) {
         self.template_dialog.close();
         if let TemplateDialogAction::Create { name, template } = action {
-            self.close_sidebar_page();
-            self.create_workflow_from_template(name, template, projects);
+            self.ask_to_leave(Leaving::Create { name, template });
         }
     }
 
-    /// Creates a new unsaved draft workflow from one of the 5 bundled templates (or empty canvas).
+    /// Opens a new workflow, saved nowhere yet, in place of the open one, from one of the 5 bundled templates (or empty canvas).
     /// All routes and nodes start OFF; consent-requiring nodes keep consent unconfirmed.
     pub fn create_workflow_from_template(
         &mut self,
@@ -2077,14 +1907,7 @@ impl NodeGraphViewState {
         copy.files = [0; 4];
         copy.graph = template.build_graph(&copy.tab);
         copy.sync_runtime_from_graph();
-        if is_unsaved_plan_id(self.current_plan_id) && !self.needs_initial_fit {
-            self.unsaved_viewports.insert(self.current_plan_id, self.current_viewport());
-        }
-        let id = self.next_unsaved_id;
-        self.next_unsaved_id = self.next_unsaved_id.saturating_sub(1);
-        self.drafts.insert(id, PlanDraft::new_unsaved(copy));
-        self.unsaved_order.push(id);
-        self.current_plan_id = id;
+        self.begin_visit(Some(EditSession::new(copy)));
         self.reset_transient_workspace_state();
         self.needs_initial_fit = true;
     }
@@ -2095,7 +1918,7 @@ impl NodeGraphViewState {
             && node_id == pending.node_id
         {
             // Approve against the copy so a first edit cannot restore other default routes.
-            self.ensure_editable_draft(projects);
+            self.ensure_editable(projects);
             let mut candidate = self.current_project(projects);
             if pending.node_kind == "core.plugin" {
                 if let (Some(core), Some(grant)) = (self.plugins.core.upgrade(), pending.plugin)
@@ -2123,8 +1946,8 @@ impl NodeGraphViewState {
     }
 
     fn place_new_node(&mut self, kind: &str, xy: [i32; 2], projects: &Projects) {
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+        self.ensure_editable(projects);
+        if let Some(draft) = self.session.as_mut() {
             let prev = draft.project.clone();
             match draft.project.graph.add_node(kind, xy) {
                 Ok(new_id) => {
@@ -2144,13 +1967,13 @@ impl NodeGraphViewState {
     /// `candidate.graph` via [`Project::sync_runtime_from_graph`] and records undo history.
     fn commit_candidate_edit(&mut self, mut candidate: Project, projects: &Projects) {
         // The first edit was prepared against the default plan. Apply the same consent
-        // reset as the draft it will replace, including for edits unrelated to Chatbox.
-        if self.current_plan_id == 0 {
+        // reset as the copy it will replace, including for edits unrelated to Chatbox.
+        if self.session.is_none() {
             candidate = candidate.duplicate(String::new());
         }
         candidate.sync_runtime_from_graph();
-        self.ensure_editable_draft(projects);
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+        self.ensure_editable(projects);
+        if let Some(draft) = self.session.as_mut() {
             let prev = draft.project.clone();
             candidate.id = draft.project.id;
             candidate.revision = draft.project.revision;
@@ -2476,11 +2299,11 @@ impl NodeGraphViewState {
         self.toast = Some(GraphToast { tone, message, can_undo: false, undo_target: None });
     }
 
-    /// Renames the currently open editable plan draft while recording undo history, advancing
+    /// Renames the open workflow while recording undo history, advancing
     /// `edit_seq`, and invalidating any prior delete/rewire toast Undo so clicking the old toast
     /// Undo button can never revert the new workflow name.
     fn rename_current_plan(&mut self, new_name: String) {
-        if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
+        if let Some(draft) = self.session.as_mut()
             && draft.project.name != new_name
         {
             let prev = draft.project.clone();
@@ -2521,15 +2344,13 @@ impl NodeGraphViewState {
                 // Closing via × keeps selection and restores focus to the selected node.
                 self.close_inspector_keeping_selection();
             }
-            InspectorAction::DuplicateToEdit => {
-                self.promote_default_to_draft(projects);
-            }
+            InspectorAction::DuplicateToEdit => self.ask_to_leave(Leaving::Duplicate(None)),
             InspectorAction::ToggleNodeEnabled { id, on } => {
                 self.toggle_node_with_consent(&id, Some(on), projects);
             }
             InspectorAction::DuplicateNode(id) => {
-                self.ensure_editable_draft(projects);
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                self.ensure_editable(projects);
+                if let Some(draft) = self.session.as_mut() {
                     let prev = draft.project.clone();
                     match draft.project.graph.duplicate_node(&id, [36, 36]) {
                         Ok(new_id) => {
@@ -2567,7 +2388,7 @@ impl NodeGraphViewState {
                 }
             }
             InspectorAction::SetRouteTranslate { route, translate } => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                if let Some(draft) = self.session.as_mut() {
                     let prev = draft.project.clone();
                     if let Some(r) = draft.project.routes.get_mut(route) {
                         r.translate = translate;
@@ -2577,7 +2398,7 @@ impl NodeGraphViewState {
                 }
             }
             InspectorAction::SetLanguageTab(tab) => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id)
+                if let Some(draft) = self.session.as_mut()
                     && draft.project.tab != tab
                 {
                     let prev = draft.project.clone();
@@ -2597,7 +2418,7 @@ impl NodeGraphViewState {
                 }
             }
             InspectorAction::ResetNodePosition(id) => {
-                if let Some(draft) = self.drafts.get_mut(&self.current_plan_id) {
+                if let Some(draft) = self.session.as_mut() {
                     let prev = draft.project.clone();
                     if draft.project.set_node_xy(&id, default_xy(&id)) {
                         draft.push_undo(prev);
@@ -2777,6 +2598,16 @@ pub(crate) mod tests {
     use cpui::{App, Context, Key, Offscreen};
     use cpui::accesskit::Role;
 
+    impl NodeGraphViewState {
+        fn edits(&self) -> &EditSession {
+            self.session.as_ref().expect("a workflow is open")
+        }
+
+        fn duplicate_open(&mut self, projects: &Projects) {
+            self.open_copy(&self.current_project(projects));
+        }
+    }
+
     pub(crate) fn sample_projects() -> Projects {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
@@ -2820,177 +2651,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_unreadable_draft_can_be_reopened_from_the_list_without_overwriting_its_file() {
-        let _lang = astarot_i18n::testing::use_language("en");
-        struct Host(NodeGraphView, Projects);
-        impl App for Host {
-            fn ui(&mut self, ui: &mut Ui<'_>) {
-                let actions = self.0.show(ui, &NodeGraphContext {
-                    theme: &SegalTheme::dark_studio(), projects: &self.1,
-                    voice: &VoiceState::default(), voice_ready: true,
-                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
-                });
-                assert!(!actions.iter().any(|a| matches!(a,
-                    NodeGraphAction::SaveProject { .. } | NodeGraphAction::ApplyProject(_))));
-            }
-        }
-        let mut host = Host(NodeGraphView::new(), sample_projects());
-        host.0.switch_plan(1, &host.1);
-        host.0.rename_current_plan("Local edit".into());
-        host.1.saved.remove(0);
-        host.0.switch_plan(2, &host.1);
-        let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
-        ctx.set_window_focused(true);
-        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
-        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
-        let tree = ctx.accessibility();
-        let row = tree.nodes.iter().find_map(|(_, n)| {
-            let label = n.label()?;
-            (n.role() == Role::Button && label.contains("Local edit")
-                && label.contains(&ng::STATE_DRAFT.to_string())
-                && label.contains(&ng::sidebar::MISSING_SOURCE.to_string())).then(|| n.bounds()).flatten()
-        }).expect("recoverable draft row");
-        ctx.input.pointer = Some(((row.x0 + 12.) as f32, ((row.y0 + row.y1) / 2.) as f32));
-        for (pressed, down, released) in [(false,false,false), (true,true,false), (false,false,true), (false,false,false)] {
-            (ctx.input.pressed, ctx.input.down, ctx.input.released) = (pressed, down, released);
-            let _ = ctx.frame(&mut target, &mut host);
-        }
-        assert_eq!(host.0.current_plan_id(), 1);
-        assert_eq!(host.0.current_project(&host.1).name, "Local edit");
-        // Right-click the orphaned row and rename its in-memory draft. The
-        // missing file must still be protected from Save and Delete.
-        let mut frames = |ctx: &mut Context, host: &mut Host| {
-            for _ in 0..3 { let _ = ctx.frame(&mut target, host); }
-        };
-        ctx.input.secondary = true;
-        frames(&mut ctx, &mut host);
-        let menu = ctx.accessibility();
-        let has_item = |label: String| menu.nodes.iter().any(|(_, n)|
-            n.role() == Role::MenuItem && n.label() == Some(&label));
-        assert!(has_item(ng::sidebar::RENAME.to_string()));
-        assert!(!has_item(ng::sidebar::REMOVE.to_string()));
-        ctx.input.push_key(Key::End);
-        frames(&mut ctx, &mut host);
-        ctx.input.push_key(Key::Enter);
-        frames(&mut ctx, &mut host);
-        for role in [Role::TextInput, Role::Button] {
-            for _ in 0..5 {
-                let tree = ctx.accessibility();
-                if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == role
-                    && n.label() == Some(&ng::sidebar::RENAME.to_string())) { break; }
-                ctx.input.push_key(Key::Tab);
-                frames(&mut ctx, &mut host);
-            }
-            if role == Role::TextInput {
-                ctx.input.push_key(Key::SelectAll);
-                frames(&mut ctx, &mut host);
-                ctx.input.text = "Recovered".into();
-            } else {
-                ctx.input.push_key(Key::Enter);
-            }
-            frames(&mut ctx, &mut host);
-        }
-        assert_eq!(host.0.current_project(&host.1).name, "Recovered");
-        assert!(!host.0.has_base(&host.1));
-        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button
-            && n.label() == Some(&flow_text::SAVE_PLAN.to_string()) && n.is_disabled()));
-    }
-
-    #[test]
-    fn external_refresh_recovers_the_redo_branch_without_carrying_consent() {
-        let mut projects = sample_projects();
-        let mut view = NodeGraphView::new();
-        let source = &mut projects.saved[0];
-        for kind in ["core.talk_ai", "core.plugin"] {
-            source.graph.add_node(kind, [0, 0]).unwrap();
-        }
-        for node in &mut source.graph.nodes {
-            if matches!(node.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.plugin") {
-                node.confirm_consent();
-                node.settings.insert("enabled".into(), serde_json::json!(true));
-            }
-        }
-        view.switch_plan(1, &projects);
-        view.rename_current_plan("First".into());
-        view.rename_current_plan("Last".into());
-        assert!(view.undo_current() && view.undo_current());
-        view.switch_plan(2, &projects);
-        projects.saved[0].revision += 1;
-        projects.saved[0].name = "External".into();
-        view.ensure_draft(&projects);
-        view.on_external_project_saved(projects.saved[0].clone());
-        assert_eq!(view.current_plan_id(), 2);
-        assert_eq!(view.drafts[&1].project, projects.saved[0]);
-        assert!(view.drafts[&1].redo.is_empty());
-        assert_eq!(view.unsaved_order.len(), 1);
-        let id = view.unsaved_order[0];
-        view.switch_plan(id, &projects);
-        for name in ["Last", "First", "Plan A"] {
-            let p = view.current_project(&projects);
-            assert_eq!((p.id, p.revision, p.name.as_str()), (0, 0, name));
-            for kind in ["core.chatbox", "core.talk_ai", "core.plugin"] {
-                let node = p.graph.nodes.iter().find(|n| n.kind == kind).unwrap();
-                assert!(!node.consent_confirmed());
-                assert_eq!(node.explicit_enabled(), Some(false));
-            }
-            assert!(!p.routes.get("chat_chatbox").on);
-            if name != "Plan A" { assert!(view.undo_current()); }
-        }
-        assert!(view.redo_current() && view.redo_current());
-        assert_eq!(view.current_project(&projects).name, "Last");
-    }
-
-    #[test]
-    fn external_refresh_moves_undo_only_edits_without_cloning_the_graph() {
-        let mut projects = sample_projects();
-        let mut view = NodeGraphView::new();
-        view.switch_plan(1, &projects);
-        view.rename_current_plan("Intermediate".into());
-        view.rename_current_plan("Plan A".into());
-        let old = &view.drafts[&1];
-        assert!(!old.is_dirty() && old.redo.is_empty());
-        let nodes = old.undo.last().unwrap().graph.nodes.as_ptr();
-        projects.saved[0].revision += 1;
-        view.ensure_draft(&projects);
-        let id = view.unsaved_order[0];
-        let copy = view.drafts.get_mut(&id).unwrap();
-        assert!(copy.undo());
-        assert_eq!(copy.project.name, "Intermediate");
-        assert_eq!(copy.project.graph.nodes.as_ptr(), nodes);
-        assert_eq!(view.drafts[&1].project, projects.saved[0]);
-    }
-
-    #[test]
-    fn recovery_capacity_failure_keeps_redo_until_a_copy_can_be_created() {
-        let mut projects = sample_projects();
-        let mut view = NodeGraphView::new();
-        view.switch_plan(1, &projects);
-        view.rename_current_plan("Local".into());
-        assert!(view.undo_current());
-        projects.saved[0].revision += 1;
-        view.next_unsaved_id = 1;
-        view.on_external_project_saved(projects.saved[0].clone());
-        assert!(view.drafts[&1].recovery_full);
-        assert_eq!(view.drafts[&1].redo[0].name, "Local");
-        assert_eq!(view.drafts[&1].project.revision, 1);
-        view.next_unsaved_id = u64::MAX;
-        view.on_external_project_saved(projects.saved[0].clone());
-        assert!(!view.drafts[&1].recovery_full);
-        view.rename_current_plan("Local".into());
-        assert!(view.undo_current());
-        projects.saved[0].revision += 1;
-        view.ensure_draft(&projects);
-        assert_eq!(view.unsaved_order.len(), 1);
-        assert_eq!(view.drafts[&1].project, projects.saved[0]);
-    }
-
-    #[test]
     fn search_history_does_not_edit_the_open_workflow() {
         use cpui::{App, Context, Key, Offscreen};
         let _lang = astarot_i18n::testing::use_language("en");
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.switch_plan(1, &projects);
+        view.open_plan(1, &projects);
         view.rename_current_plan("Edited".into());
         view.open_search();
         struct Host(NodeGraphView, Projects);
@@ -3064,7 +2730,7 @@ pub(crate) mod tests {
         let mut target = Offscreen::new(1280., 720., 1.).unwrap();
         for name in ["New version", "Draft version"] {
             if name == "Draft version" {
-                host.0.switch_plan(1, &host.1);
+                host.0.open_plan(1, &host.1);
                 host.0.rename_current_plan(name.into());
             }
             for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
@@ -3075,10 +2741,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn library_refresh_updates_clean_drafts_but_preserves_local_edits_and_missing_sources() {
+    fn a_newer_file_replaces_the_open_workflow_only_while_it_has_no_edits() {
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.switch_plan(1, &projects);
+        view.open_plan(1, &projects);
         projects.active = Some(projects.saved[0].clone());
         assert!(NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
         projects.saved[0].revision += 1;
@@ -3087,38 +2753,52 @@ pub(crate) mod tests {
         view.template_dialog.name = "Keep my name".into();
         view.template_dialog.selected = WorkflowTemplate::Listening;
         view.selected_node = Some("in.mic".into());
-        view.ensure_draft(&projects);
+        view.follow_library(&projects);
         assert!(view.template_dialog.open);
         assert_eq!(view.template_dialog.name, "Keep my name");
         assert_eq!(view.template_dialog.selected, WorkflowTemplate::Listening);
         assert!(view.selected_node.is_none());
+        assert!(view.toast.is_none(), "nothing the user did was lost");
         assert_eq!(view.current_project(&projects), projects.saved[0]);
         assert!(!NodeGraphViewState::is_applied(&view.current_project(&projects), &projects));
-        assert!(!view.is_dirty(&projects));
-        view.switch_plan(2, &projects);
+        assert!(!view.has_unsaved_edits());
+
+        // A name changed and changed back leaves the workflow unedited: its history goes with a notice.
+        let name = projects.saved[0].name.clone();
+        view.rename_current_plan("Local".into());
+        view.rename_current_plan(name);
+        assert!(view.edits().can_undo() && !view.has_unsaved_edits());
+        projects.saved[0].revision += 1;
+        view.follow_library(&projects);
+        assert_eq!(view.current_project(&projects), projects.saved[0]);
+        assert_eq!(view.toast_message(), Some(ng::RELOADED.to_string().as_str()));
+        assert!(!view.undo_current(), "it belonged to the version before");
+        assert!(!view.has_unsaved_edits(), "no copy of it waits anywhere");
+
         view.rename_current_plan("Local".into());
         let edited = view.current_project(&projects);
         projects.saved[0].revision += 1;
-        projects.saved[1].revision += 1;
-        view.ensure_draft(&projects);
-        assert_eq!(view.drafts[&1].project, projects.saved[0]);
+        projects.saved[0].name = "External again".into();
+        view.follow_library(&projects);
+        view.on_external_project_saved(projects.saved[0].clone());
         assert_eq!(view.current_project(&projects), edited);
-        let removed = projects.saved.pop().unwrap();
-        view.switch_plan(1, &projects);
-        assert_eq!(view.missing_draft_ids(&projects), [2]);
-        view.switch_plan(2, &projects);
-        assert!(view.is_dirty(&projects));
-        assert!(!view.has_base(&projects));
+        assert_eq!(view.edits().file(), Some(SavedFile::Changed));
+        let removed = projects.saved.remove(0);
+        view.follow_library(&projects);
         assert_eq!(view.current_project(&projects), edited);
+        assert!(view.has_unsaved_edits() && view.file_missing());
         projects.saved.push(removed);
-        view.ensure_draft(&projects);
-        assert!(view.missing_draft_ids(&projects).is_empty());
+        view.follow_library(&projects);
         assert_eq!(view.current_project(&projects), edited);
-        assert!(view.is_dirty(&projects));
+        assert_eq!(view.edits().file(), Some(SavedFile::Changed));
+
+        view.discard_edits(&projects);
+        assert_eq!(view.current_project(&projects).name, "External again");
+        assert_eq!(view.edits().file(), Some(SavedFile::Same));
     }
 
     #[test]
-    fn external_save_and_multiple_unsaved_duplicates_never_drop_drafts_or_overwrite_default_camera() {
+    fn a_new_workflow_keeps_its_camera_from_its_first_save_and_never_touches_the_others() {
         let mut projects = sample_projects();
         let mut view = NodeGraphView::new();
         view.needs_initial_fit = false;
@@ -3128,77 +2808,72 @@ pub(crate) mod tests {
         view.record_viewport_dirty();
         assert_eq!(view.view_state.viewport_for(0).unwrap().pan, [10.0, 20.0]);
 
-        // Duplicate Default -> Draft A; zoom/pan Draft A and edit node position.
-        view.promote_default_to_draft(&projects);
-        let draft_a = view.current_plan_id();
-        assert!(is_unsaved_plan_id(draft_a));
+        view.duplicate_open(&projects);
+        let copy = view.current_plan_id();
+        assert!(is_unsaved_plan_id(copy));
         view.canvas.camera.zoom = 1.6;
         view.canvas.camera.pan_x = -333.0;
         view.record_viewport_dirty();
-        // Default plan (0) viewport MUST remain untouched!
         assert_eq!(view.view_state.viewport_for(0).unwrap().zoom, 1.0);
         assert_eq!(view.view_state.viewport_for(0).unwrap().pan, [10.0, 20.0]);
-        if let Some(d) = view.drafts.get_mut(&draft_a) {
-            let prev = d.project.clone();
-            d.project.set_node_xy("in.mic", [222, 111]);
-            d.push_undo(prev);
-        }
+        assert_eq!(view.view_state.last_plan_id, 0, "no file holds the copy, so the next run cannot open it");
+        let mut moved = view.current_project(&projects);
+        moved.set_node_xy("in.mic", [222, 111]);
+        view.commit_candidate_edit(moved, &projects);
 
-        // External save of Plan B from control panel MUST NOT delete Draft A.
-        let mut ext_b = projects.saved[1].clone();
-        ext_b.name = "Plan B External".into();
-        view.on_external_project_saved(ext_b.clone());
-        assert_eq!(view.current_plan_id(), draft_a);
-        assert!(view.drafts.contains_key(&draft_a));
-        assert_eq!(view.drafts[&draft_a].project.graph.coordinates()["in.mic"], [222, 111]);
+        // An imported plan leaves the new workflow alone.
+        let mut imported = projects.saved[1].clone();
+        imported.id = 3;
+        projects.saved.push(imported.clone());
+        view.on_external_project_saved(imported);
+        view.follow_library(&projects);
+        assert_eq!(view.current_plan_id(), copy);
+        assert_eq!(view.edits().project.graph.coordinates()["in.mic"], [222, 111]);
 
-        // Switch to Plan A (saved id=1), make a dirty graph edit, then receive an external save of Plan A:
-        // dirty graph edits MUST stay intact!
-        view.switch_plan(1, &projects);
-        if let Some(d) = view.drafts.get_mut(&1) {
-            d.project.name = "Graph Dirty Plan A".into();
-        }
-        let mut ext_a = projects.saved[0].clone();
-        ext_a.name = "Panel Saved Plan A".into();
-        view.on_external_project_saved(ext_a);
-        assert_eq!(view.drafts[&1].base.as_ref(), Some(&projects.saved[0]));
-        assert_eq!(view.drafts[&1].project.name, "Graph Dirty Plan A");
-
-        // Duplicate Plan A -> Draft B: Draft A MUST remain intact with its own ID, history, and camera!
-        view.promote_default_to_draft(&projects);
-        let draft_b = view.current_plan_id();
-        assert!(is_unsaved_plan_id(draft_b));
-        assert_ne!(draft_a, draft_b);
-        assert!(view.unsaved_order.contains(&draft_a));
-        assert!(view.unsaved_order.contains(&draft_b));
-
-        // Switch back to Draft A: edits, undo stack, and camera are restored.
-        view.switch_plan(draft_a, &projects);
-        assert_eq!(view.drafts[&draft_a].project.graph.coordinates()["in.mic"], [222, 111]);
-        assert_eq!(view.drafts[&draft_a].undo.len(), 1);
-        assert!((view.canvas.camera.zoom - 1.6).abs() < 1e-4);
-        assert!((view.canvas.camera.pan_x - (-333.0)).abs() < 1e-4);
-
-        // Saving Draft A transfers its camera to the newly assigned saved ID without disturbing Draft B.
-        let mut saved_a = view.drafts[&draft_a].project.clone();
-        saved_a.id = 9;
-        saved_a.revision = 1;
-        projects.saved.push(saved_a.clone());
-        view.on_saved_project(draft_a, saved_a);
+        let mut saved = view.current_project(&projects);
+        saved.id = 9;
+        saved.revision = 1;
+        projects.saved.push(saved.clone());
+        view.on_saved_project(7, saved.clone());
+        assert_eq!(view.current_plan_id(), copy, "an answer about another workflow changes nothing");
+        view.on_saved_project(copy, saved);
         assert_eq!(view.current_plan_id(), 9);
-        assert!(!view.drafts.contains_key(&draft_a));
-        assert!(view.drafts.contains_key(&draft_b));
+        assert!(!view.has_unsaved_edits() && !view.edits().can_undo());
+        assert_eq!(view.view_state.last_plan_id, 9);
         assert!((view.view_state.viewport_for(9).unwrap().zoom - 1.6).abs() < 1e-4);
         assert!((view.view_state.viewport_for(0).unwrap().zoom - 1.0).abs() < 1e-4);
 
-        // Creating a template workflow allocates its own unsaved ID without clobbering Draft B or Default.
+        // A template that was never drawn has no camera to keep: it is fitted once it is.
         view.create_workflow_from_template("FromTemplate".into(), WorkflowTemplate::CaptionOnly, &projects);
-        let tpl_draft = view.current_plan_id();
-        assert!(is_unsaved_plan_id(tpl_draft));
-        assert_ne!(tpl_draft, draft_b);
-        assert!(view.drafts.contains_key(&draft_b));
-        assert!(view.unsaved_order.contains(&tpl_draft));
-        assert!((view.view_state.viewport_for(0).unwrap().zoom - 1.0).abs() < 1e-4);
+        assert!(is_unsaved_plan_id(view.current_plan_id()) && view.needs_initial_fit);
+        let mut saved = view.current_project(&projects);
+        saved.id = 10;
+        view.on_saved_project(copy, saved);
+        assert_eq!(view.view_state.viewport_for(10), None);
+        assert!(view.needs_initial_fit);
+    }
+
+    #[test]
+    fn undo_steps_end_with_the_workflow_and_with_the_page() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        let edit_and_undo = |view: &mut NodeGraphView| {
+            view.delete_node_in_draft("in.mic", &projects);
+            assert!(view.toast.as_ref().unwrap().can_undo);
+            assert!(view.undo_current());
+            assert!(view.edits().can_redo() && !view.has_unsaved_edits());
+        };
+        view.open_plan(1, &projects);
+        edit_and_undo(&mut view);
+        view.open_plan(2, &projects);
+        view.open_plan(1, &projects);
+        assert!(!view.redo_current() && !view.undo_current());
+
+        edit_and_undo(&mut view);
+        view.selected_node = Some("in.speaker".into());
+        assert!(view.may_leave(NodeGraphAction::OpenCommonSettings(None)), "nothing is unsaved");
+        assert!(!view.redo_current() && !view.undo_current());
+        assert_eq!(view.selected_node_id(), Some("in.speaker"), "the place on the page stays");
     }
 
     #[test]
@@ -3211,7 +2886,7 @@ pub(crate) mod tests {
         view.canvas.camera.pan_y = -888.0;
 
         // Switch to Plan B (id=2) which has NO saved viewport yet.
-        view.switch_plan(2, &projects);
+        view.open_plan(2, &projects);
         assert!(view.needs_initial_fit);
         assert_eq!(view.view_state.last_plan_id, 2);
         assert!(
@@ -3357,19 +3032,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn retry_without_the_selected_file_cannot_replace_its_draft_with_the_default() {
-        let mut projects = sample_projects();
-        let mut view = NodeGraphView::new();
-        view.switch_plan(1, &projects);
-        view.rename_current_plan("Edited".into());
-        let saved = projects.saved.remove(0);
-        let edited = view.current_project(&projects);
-        view.discard_current_draft(&projects);
-        assert_eq!(view.current_project(&projects), edited);
-        assert!(view.is_dirty(&projects));
-        projects.saved.push(saved.clone());
-        view.discard_current_draft(&projects);
-        assert_eq!(view.current_project(&projects), saved);
+    fn a_discard_question_closes_without_an_answer_when_the_file_goes() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        struct Host(NodeGraphView, Projects, bool);
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if std::mem::take(&mut self.2) { ui.open_dialog(DISCARD_DIALOG); }
+                self.0.show(ui, &NodeGraphContext {
+                    theme: &SegalTheme::dark_studio(), projects: &self.1,
+                    voice: &VoiceState::default(), voice_ready: true,
+                    audience: &LiveAudienceSummary::default(), width: 1280., height: 720.,
+                });
+            }
+        }
+        let mut host = Host(NodeGraphView::new(), sample_projects(), true);
+        host.0.open_plan(1, &host.1);
+        host.0.rename_current_plan("Edited".into());
+        let question = astarot_i18n::keys::cpui::safeguard::DISCARD.to_string();
+        let mut ctx = Context::new(SegalTheme::dark_studio().with_reduced_motion(true).to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(1280., 720., 1.).unwrap();
+        for gone in [false, true] {
+            if gone { host.1.saved.remove(0); }
+            for _ in 0..3 { let _ = ctx.frame(&mut target, &mut host); }
+            assert_eq!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&question)), !gone);
+            assert_eq!(host.0.current_project(&host.1).name, "Edited");
+        }
     }
 
     #[test]
@@ -3377,7 +3065,7 @@ pub(crate) mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         let draft_id = view.current_plan_id();
         let theme = SegalTheme::dark_studio();
         let voice = VoiceState::default();
@@ -3456,7 +3144,7 @@ pub(crate) mod tests {
         }
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.view.current_plan_id(), 0, "explicit confirmation discards unsaved draft");
-        assert!(!host.view.drafts.contains_key(&draft_id));
+        assert!(host.view.session.is_none());
     }
 
     #[test]
@@ -3465,15 +3153,15 @@ pub(crate) mod tests {
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
         assert_eq!(view.current_plan_id(), 0);
-        assert!(view.drafts.is_empty());
+        assert!(view.session.is_none());
 
         // 1. Connecting incompatible port types (audio -> text) on Default must NOT materialize a draft.
         view.connect_ports_in_draft("in.mic", "audio", "out.caption", "text", &projects);
         assert_eq!(view.current_plan_id(), 0, "failed connect must stay on default plan");
-        assert!(view.drafts.is_empty(), "failed connect must not create an unsaved draft");
+        assert!(view.session.is_none(), "failed connect must not open a new workflow");
 
         // 2. Successful edit creates a draft and records edit_seq on toast; a subsequent edit invalidates toast undo.
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         let draft_id = view.current_plan_id();
         let proj_before = view.current_project(&projects);
         view.apply_canvas_events(
@@ -3483,7 +3171,7 @@ pub(crate) mod tests {
             true,
             true,
         );
-        let seq1 = view.drafts[&draft_id].edit_seq;
+        let seq1 = view.edits().edit_seq();
         view.toast = Some(GraphToast {
             message: "Renamed".into(),
             tone: ReadoutTone::Active,
@@ -3501,7 +3189,7 @@ pub(crate) mod tests {
             true,
             true,
         );
-        let seq2 = view.drafts[&draft_id].edit_seq;
+        let seq2 = view.edits().edit_seq();
         assert_ne!(seq1, seq2);
         // Re-inject the stale toast target and verify Undo is ignored.
         view.toast = Some(GraphToast {
@@ -3512,11 +3200,11 @@ pub(crate) mod tests {
         });
         if let Some(target) = view.toast.as_ref().and_then(|t| t.undo_target)
             && view.current_plan_id() == target.0
-            && view.drafts.get(&target.0).is_some_and(|d| d.edit_seq == target.1)
+            && view.edits().edit_seq() == target.1
         {
             view.undo_current();
         }
-        let mic_name = view.drafts[&draft_id]
+        let mic_name = view.edits()
             .project
             .graph
             .nodes
@@ -3526,7 +3214,7 @@ pub(crate) mod tests {
         assert_eq!(mic_name, Some("予備マイク"), "stale toast undo must not undo a newer edit");
 
         // Switching plan clears transient toast/workspace state.
-        view.switch_plan(1, &projects);
+        view.open_plan(1, &projects);
         assert!(view.toast.is_none());
     }
 
@@ -3845,27 +3533,26 @@ pub(crate) mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
-        let draft_id = view.current_plan_id();
+        view.duplicate_open(&projects);
         let extra = view
-            .drafts
-            .get_mut(&draft_id)
+            .session
+            .as_mut()
             .unwrap()
             .project
             .graph
             .add_node("core.glossary", [520, 120])
             .unwrap();
 
-        // 1. Delete node -> sets undoable toast targeting `(draft_id, seq_after_delete)`.
+        // 1. Delete node -> sets undoable toast targeting `seq_after_delete`.
         view.delete_node_in_draft(&extra, &projects);
         assert!(view.toast.as_ref().is_some_and(|t| t.can_undo));
-        let seq_after_delete = view.drafts[&draft_id].edit_seq;
+        let seq_after_delete = view.edits().edit_seq();
 
         // 2. Rename workflow -> pushes undo, advances `edit_seq`, and invalidates the delete toast.
         view.rename_current_plan("配信用・改".into());
-        assert_ne!(view.drafts[&draft_id].edit_seq, seq_after_delete);
+        assert_ne!(view.edits().edit_seq(), seq_after_delete);
         assert!(view.toast.is_none(), "rename must clear prior delete toast Undo");
-        assert_eq!(view.drafts[&draft_id].project.name, "配信用・改");
+        assert_eq!(view.edits().project.name, "配信用・改");
     }
 
     #[test]
@@ -3938,7 +3625,7 @@ pub(crate) mod tests {
     fn plugin_link_release_and_inspector_cannot_enable_an_unregistered_node() {
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         let filter = catalog::LinkReleaseFilter {
             from_node: "in.chat".into(),
             from_port: "text".into(),
@@ -3986,7 +3673,7 @@ pub(crate) mod tests {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         let card = |view: &NodeGraphView| {
             search::build_node_catalog(&view.current_project(&projects))
                 .into_iter().find(|n| n.id == "out.chatbox").unwrap()
@@ -4032,7 +3719,7 @@ pub(crate) mod tests {
         projects.default.routes.get_mut("chat_chatbox").unwrap().on = false;
         projects.default.sync_graph();
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         view.apply_inspector_action(
             InspectorAction::SetRouteOn { route: "chat_chatbox", on: true },
             &projects,
@@ -4112,72 +3799,72 @@ pub(crate) mod tests {
         projects.default.sync_graph();
 
         let mut view = NodeGraphView::new();
-        view.promote_default_to_draft(&projects);
+        view.duplicate_open(&projects);
         let draft_id = view.current_plan_id();
-        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert!(!view.edits().project.routes.get("mic_chatbox").on);
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
         assert!(view.pending_consent.is_some());
         view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
-        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
-        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert!(view.edits().project.routes.get("mic_chatbox").on);
+        assert!(!view.edits().project.routes.get("chat_chatbox").on);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
 
         // 1. Thread 2 + Thread 7 regression:
         //    in.mic OFF -> in.mic ON keeps out.file.mic.srt card & bit; Undo -> in.mic ON still restores both
         //    while keeping originally-off chat_chatbox OFF.
         view.toggle_node_with_consent("in.mic", Some(false), &projects);
-        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
-        assert!(view.drafts[&draft_id].project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+        assert!(!view.edits().project.routes.get("mic_chatbox").on);
+        assert_eq!(view.edits().project.files[0] & files::SRT, 0);
+        assert!(view.edits().project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
         view.toggle_node_with_consent("in.mic", Some(true), &projects);
-        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
-        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
-        assert!(view.drafts[&draft_id].project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
+        assert!(view.edits().project.routes.get("mic_chatbox").on);
+        assert!(!view.edits().project.routes.get("chat_chatbox").on);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
+        assert!(view.edits().project.graph.nodes.iter().any(|n| n.id == "out.file.mic.srt"));
 
         assert!(view.undo_current());
-        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        assert!(!view.edits().project.routes.get("mic_chatbox").on);
+        assert_eq!(view.edits().project.files[0] & files::SRT, 0);
         view.toggle_node_with_consent("in.mic", Some(true), &projects);
-        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
-        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert!(view.edits().project.routes.get("mic_chatbox").on);
+        assert!(!view.edits().project.routes.get("chat_chatbox").on);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
 
         // File card OFF -> ON -> Undo -> ON also restores SRT bit cleanly.
         view.toggle_node_with_consent("out.file.mic.srt", Some(false), &projects);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        assert_eq!(view.edits().project.files[0] & files::SRT, 0);
         view.toggle_node_with_consent("out.file.mic.srt", Some(true), &projects);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
         assert!(view.undo_current());
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, 0);
+        assert_eq!(view.edits().project.files[0] & files::SRT, 0);
         view.toggle_node_with_consent("out.file.mic.srt", Some(true), &projects);
-        assert_eq!(view.drafts[&draft_id].project.files[0] & files::SRT, files::SRT);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
 
         // 2. Thread 8b regression:
         //    Canonical out.chatbox OFF -> ON triggers consent dialog; approving consent restores
         //    previously-ON mic_chatbox while keeping originally-OFF chat_chatbox OFF.
         view.toggle_node_with_consent("out.chatbox", Some(false), &projects);
         // A new consent version invalidates the earlier decision.
-        view.drafts.get_mut(&draft_id).unwrap().project.graph.nodes.iter_mut()
+        view.session.as_mut().unwrap().project.graph.nodes.iter_mut()
             .find(|n| n.id == "out.chatbox").unwrap().settings.remove("consentVersion");
-        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on);
+        assert!(!view.edits().project.routes.get("mic_chatbox").on);
         view.toggle_node_with_consent("out.chatbox", Some(true), &projects);
         assert!(view.pending_consent.is_some(), "unconfirmed canonical chatbox must require consent");
-        assert!(!view.drafts[&draft_id].project.routes.get("mic_chatbox").on, "must stay off before approval");
+        assert!(!view.edits().project.routes.get("mic_chatbox").on, "must stay off before approval");
         view.apply_consent_action(ConsentAction::Approved { node_id: "out.chatbox".into() }, &projects);
-        assert!(view.drafts[&draft_id].project.routes.get("mic_chatbox").on, "consent approval must restore mic_chatbox");
-        assert!(!view.drafts[&draft_id].project.routes.get("chat_chatbox").on, "originally-off chat_chatbox must stay off");
+        assert!(view.edits().project.routes.get("mic_chatbox").on, "consent approval must restore mic_chatbox");
+        assert!(!view.edits().project.routes.get("chat_chatbox").on, "originally-off chat_chatbox must stay off");
 
         // 3. Thread 8a regression (UI path):
         //    Streaming template starts all OFF (`files == [0; 4]`); enabling tpl.mic..tpl.srt sets files[0] |= SRT.
         view.create_workflow_from_template("Streaming".into(), WorkflowTemplate::Streaming, &projects);
         let tpl_id = view.current_plan_id();
-        assert_eq!(view.drafts[&tpl_id].project.files, [0; 4]);
+        assert_eq!(view.edits().project.files, [0; 4]);
         for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
             view.toggle_node_with_consent(id, Some(true), &projects);
         }
-        assert_eq!(view.drafts[&tpl_id].project.files[0] & files::SRT, files::SRT);
+        assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! What becomes of the edits of a workflow when the user leaves it: for another workflow, for the
-//! settings, or by closing the app. And who may save a plan.
+//! Leaving a workflow with unsaved edits: for another workflow, for the settings, or by closing the
+//! app. Each asks first, and nothing keeps an edit that was neither saved nor open.
 
 mod support;
 
@@ -10,8 +10,10 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::messages::plan::Project;
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng};
+use astarot_i18n::tr;
 use astarot_overlay::OverlayError;
-use astarot_platform::Platform;
+use astarot_platform::{AppCommand, Platform, TrayService, TrayState};
+use astarot_ui::settings::CommandEffect;
 use astarot_ui::{RealtimeController, SettingsApp};
 use cpui::accesskit::Role;
 use cpui::{App, Key, Window};
@@ -22,15 +24,30 @@ use support::{Stage, TIMEOUT};
 /// The card of the voice changer, which the tests delete.
 const CHANGER: &str = "Voice changer · ";
 
+/// An icon in the tray: closing the window keeps the app running.
+struct Tray;
+
+impl TrayService for Tray {
+    fn is_available(&self) -> bool { true }
+    fn set_state(&self, _: TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+}
+
 struct Desk {
     dir: tempfile::TempDir,
     realtime: Arc<RealtimeController>,
+    platform: Platform,
     stage: Stage<SettingsApp>,
 }
 
 impl Desk {
     /// The app on its graph page, with the workflows named in `names` saved.
     fn with_saved(names: &[&str]) -> Self {
+        Self::on(Platform::noop("0.10.0-test", true), names)
+    }
+
+    fn on(platform: Platform, names: &[&str]) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let seed = json!({
             "FIRST_RUN_SETUP_AUTO_OPEN": false,
@@ -63,13 +80,13 @@ impl Desk {
         for name in names {
             core.save_project(core.default_project().duplicate((*name).into())).expect("save");
         }
-        let app = SettingsApp::new(realtime.config(), Platform::noop("0.10.0-test", true), FontConfig::default())
+        let app = SettingsApp::new(realtime.config(), platform.clone(), FontConfig::default())
             .with_graph_workspace(true)
             .with_realtime(Arc::clone(&realtime))
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         let theme = app.theme().to_cpui_theme();
-        Self { dir, realtime, stage: Stage::new(app, theme, 1280., 720.) }
+        Self { dir, realtime, platform, stage: Stage::new(app, theme, 1280., 720.) }
     }
 
     fn saved(&self, name: &str) -> Project {
@@ -101,6 +118,34 @@ impl Desk {
         assert!(!self.shows_changer(), "{:?}", self.stage.labels(Role::Button));
     }
 
+    /// Whether the question about the edits of the workflow `name` is up.
+    fn asks(&self, name: &str) -> bool {
+        self.stage.find(Role::Dialog, &tr!(ng::leave::TITLE, name = name).to_string()).is_some()
+    }
+
+    /// Goes back to the edits, which are as they were, with their undo step.
+    fn go_back(&mut self, name: &str) {
+        assert!(self.asks(name), "{:?}", self.stage.labels(Role::Dialog));
+        self.press(&ng::leave::STAY.to_string());
+        assert!(!self.asks(name));
+        assert!(self.stage.app.is_graph_workspace() && !self.stage.quit);
+        assert!(!self.shows_changer());
+        self.press(&ng::UNDO.to_string());
+        assert!(self.shows_changer());
+        self.press(&ng::REDO.to_string());
+        assert!(!self.shows_changer());
+    }
+
+    fn can_undo(&self) -> bool {
+        !self.stage.node(Role::Button, &ng::UNDO.to_string()).is_disabled()
+    }
+
+    /// The app reads the saved workflows again once the control panel has closed.
+    fn read_files_again(&mut self) {
+        self.stage.app.close_requested(astarot_ui::settings::control_panel_window());
+        self.stage.frames(3);
+    }
+
     fn in_panel(&mut self, work: impl FnOnce(&mut Stage<SettingsApp>)) {
         let panel = astarot_ui::settings::control_panel_window();
         self.stage.ctx.set_windows(panel, &[Window::MAIN, panel]);
@@ -116,37 +161,209 @@ impl Desk {
     }
 }
 
+// CT-44 (docs/spec/contracts.md): edits are saved or discarded before the user leaves the workflow.
 #[test]
-fn edits_stay_behind_another_workflow_and_behind_the_settings() {
+fn another_workflow_opens_once_the_edits_are_saved_or_discarded() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk", "Stream"]);
     let (talk, stream) = (desk.saved("Talk"), desk.saved("Stream"));
     desk.press("Talk");
     desk.edit();
     desk.press("Stream");
-    assert_eq!(desk.open(), stream.id);
-    assert!(desk.shows_changer());
-    desk.press("Talk");
     assert_eq!(desk.open(), talk.id);
-    assert!(!desk.shows_changer(), "the edit waited behind the other workflow");
-    desk.press(&ng::COMMON_SETTINGS.to_string());
-    assert!(!desk.stage.app.is_graph_workspace());
-    desk.press(&ng::BACK_TO_GRAPH.to_string());
-    assert!(!desk.shows_changer(), "the edit waited behind the settings");
-    desk.press(&ng::UNDO.to_string());
-    assert!(desk.shows_changer(), "and so did the undo step");
+    desk.go_back("Talk");
+    assert_eq!(desk.saved("Talk"), talk);
+
+    desk.press("Stream");
+    desk.press(&ng::leave::save::SWITCH.to_string());
+    assert_eq!(desk.open(), stream.id);
+    assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+    desk.press("Talk");
+    assert_eq!(desk.open(), talk.id, "nothing is unsaved, so nothing is asked");
+    assert!(!desk.shows_changer() && !desk.can_undo());
+
+    desk.press("Stream");
+    desk.edit();
+    desk.press("Talk");
+    desk.press(&ng::leave::discard::SWITCH.to_string());
+    assert_eq!(desk.open(), talk.id);
+    desk.press("Stream");
+    assert!(desk.shows_changer() && !desk.can_undo(), "no draft waited behind the other workflow");
+    assert_eq!(desk.saved("Stream"), stream);
+    desk.end();
+}
+
+#[test]
+fn stop_works_with_the_question_up_and_goes_back_to_the_edits() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    let talk = desk.saved("Talk");
+    desk.press("Talk");
+    desk.edit();
+    let stop = desk.stage.node(Role::Button, &flow_text::STOP_ALL.to_string()).bounds().expect("bounds");
+    desk.press("Stream");
+    assert!(desk.asks("Talk"));
+    assert!(!desk.stage.says(&ng::EMERGENCY_STOPPED_BANNER.to_string()));
+    desk.stage.press_at(stop);
+    desk.stage.frames_until("the stop", |stage| stage.says(&ng::EMERGENCY_STOPPED_BANNER.to_string()));
+    assert!(!desk.asks("Talk"), "a press outside the question goes back to the edits");
+    assert_eq!((desk.open(), desk.shows_changer()), (talk.id, false));
     assert_eq!(desk.saved("Talk"), talk);
     desk.end();
 }
 
 #[test]
-fn closing_the_app_drops_an_edit_without_a_question() {
+fn the_settings_open_once_the_edits_are_saved_or_discarded() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk"]);
     let talk = desk.saved("Talk");
     desk.press("Talk");
     desk.edit();
-    assert!(desk.stage.app.close_requested(Window::MAIN), "it closes at once");
+    desk.press(&ng::COMMON_SETTINGS.to_string());
+    desk.go_back("Talk");
+
+    // A step of the host's own asks as well.
+    desk.stage.app.open_common_settings();
+    desk.stage.frames(3);
+    desk.press(&ng::leave::discard::PAGE.to_string());
+    assert!(!desk.stage.app.is_graph_workspace());
     assert_eq!(desk.saved("Talk"), talk);
+    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    assert_eq!(desk.open(), talk.id);
+    assert!(desk.shows_changer() && !desk.can_undo(), "no draft waited behind the settings");
+
+    desk.edit();
+    desk.press(&ng::COMMON_SETTINGS.to_string());
+    desk.press(&ng::leave::save::PAGE.to_string());
+    assert!(!desk.stage.app.is_graph_workspace());
+    assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    assert!(!desk.shows_changer() && !desk.can_undo());
+    desk.end();
+}
+
+#[test]
+fn closing_the_app_asks_about_the_edits_and_ends_with_the_answer() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (answer, saves) in [(ng::leave::save::QUIT, true), (ng::leave::discard::QUIT, false)] {
+        let mut desk = Desk::with_saved(&["Talk"]);
+        let talk = desk.saved("Talk");
+        desk.press("Talk");
+        desk.edit();
+        for _ in 0..2 {
+            assert!(!desk.stage.app.close_requested(Window::MAIN), "the window stays");
+            desk.stage.frames(3);
+            desk.go_back("Talk");
+        }
+        // Closed twice in a hurry: one question.
+        assert!(!desk.stage.app.close_requested(Window::MAIN));
+        assert!(!desk.stage.app.close_requested(Window::MAIN));
+        desk.stage.frames(3);
+        assert_eq!(desk.stage.labels(Role::Dialog).len(), 1);
+        desk.press(&answer.to_string());
+        assert!(desk.stage.quit);
+        assert!(!desk.platform.commands.restart_marked());
+        assert_eq!(desk.saved("Talk").revision, talk.revision + u64::from(saves));
+        desk.end();
+    }
+}
+
+#[test]
+fn nothing_unsaved_lets_the_app_close_at_once() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    desk.press("Talk");
+    desk.edit();
+    desk.press(&ng::UNDO.to_string());
+    assert!(desk.stage.app.close_requested(Window::MAIN));
+    desk.end();
+}
+
+#[test]
+fn a_window_closed_to_the_tray_keeps_the_edits_open_and_quitting_there_asks() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut platform = Platform::noop("0.10.0-test", true);
+    platform.tray = Arc::new(Tray);
+    let mut desk = Desk::on(platform, &["Talk"]);
+    desk.press("Talk");
+    desk.edit();
+    // The app goes on, and so does the open workflow: there is nothing to decide yet.
+    let _ = desk.stage.app.close_requested(Window::MAIN);
+    let _ = desk.stage.app.apply_command(AppCommand::ShowMainWindow);
+    desk.stage.frames(3);
+    assert!(!desk.asks("Talk") && !desk.shows_changer() && desk.can_undo());
+
+    for (command, discard) in [(AppCommand::Quit, ng::leave::discard::QUIT), (AppCommand::Restart, ng::leave::discard::RESTART)] {
+        assert_ne!(desk.stage.app.apply_command(command.clone()), CommandEffect::Quit);
+        desk.stage.frames(3);
+        desk.go_back("Talk");
+        assert!(!desk.platform.commands.restart_marked());
+        assert_ne!(desk.stage.app.apply_command(command), CommandEffect::Quit);
+        desk.stage.frames(3);
+        assert!(desk.stage.find(Role::Button, &discard.to_string()).is_some());
+    }
+    // The last request is the one the answer is for.
+    desk.press(&ng::leave::discard::RESTART.to_string());
+    assert!(desk.stage.quit && desk.platform.commands.restart_marked());
+    desk.end();
+}
+
+// CT-44 (docs/spec/contracts.md): a newer file never replaces edits.
+#[test]
+fn a_workflow_saved_elsewhere_never_replaces_edits_and_leaves_no_copy() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk"]);
+    let talk = desk.saved("Talk");
+    let core = Arc::clone(desk.realtime.backend().core());
+    let save_elsewhere = |name: &str| {
+        let mut other = core.saved_projects().into_iter().find(|p| p.id == talk.id).expect("saved");
+        other.name = name.into();
+        core.save_project(other).expect("save")
+    };
+    desk.press("Talk");
+    // Without an edit the open workflow follows its file.
+    save_elsewhere("Second");
+    desk.read_files_again();
+    assert!(desk.stage.says("Second") && !desk.stage.says("Talk  "));
+    assert_eq!(desk.realtime.backend().core().saved_projects().len(), 1);
+    assert!(!desk.stage.says(&ng::STATE_DRAFT.to_string()), "nothing was put aside: {:?}", desk.stage.labels(Role::Button));
+
+    // Edits stay, also while they are undone, and cannot be saved over the newer file.
+    desk.edit();
+    save_elsewhere("Third");
+    desk.read_files_again();
+    assert!(!desk.shows_changer() && desk.can_undo());
+    desk.stage.app.open_common_settings();
+    desk.stage.frames(3);
+    assert!(desk.asks("Second"));
+    assert!(desk.stage.says(&ng::CHANGED_ELSEWHERE.to_string()));
+    assert!(desk.stage.node(Role::Button, &ng::leave::save::PAGE.to_string()).is_disabled());
+    desk.go_back("Second");
+    desk.stage.app.open_common_settings();
+    desk.stage.frames(3);
+    desk.press(&ng::leave::discard::PAGE.to_string());
+    desk.press(&ng::BACK_TO_GRAPH.to_string());
+    assert!(desk.stage.says("Third") && desk.shows_changer());
+    assert_eq!(desk.saved("Third").revision, talk.revision + 2);
+    desk.end();
+}
+
+#[test]
+fn the_panel_offers_no_save_and_leaves_the_open_edits_alone() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    let saved = desk.realtime.backend().core().saved_projects();
+    desk.press("Talk");
+    desk.edit();
+    desk.in_panel(|stage| {
+        if stage.find(Role::Button, "Stream").is_none() {
+            stage.click(Role::Button, &flow_text::OPEN.to_string());
+        }
+        stage.click(Role::Button, "Stream");
+        assert!(stage.find(Role::Button, &flow_text::SAVE_PLAN.to_string()).is_none(), "{:?}", stage.labels(Role::Button));
+        assert!(stage.says(&flow_text::EDIT_IN_GRAPH.to_string()));
+    });
+    assert!(!desk.asks("Talk") && !desk.shows_changer() && desk.can_undo());
+    assert_eq!(desk.realtime.backend().core().saved_projects(), saved);
     desk.end();
 }

@@ -319,6 +319,8 @@ pub struct SettingsApp {
     /// Page-independent onboarding progress monitor (reads core `feature_readiness` and 5 s VRChat presence).
     setup_monitor: SetupMonitor,
     ask_quit: bool,
+    /// The app ends at the end of this frame.
+    ending: Option<Ending>,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     /// The models of one's own, under the model list.
@@ -513,6 +515,13 @@ impl Drop for VoiceClock {
 /// `astarot-audio-routing`; the default of `SELECTED_MIC_DEVICE`).
 const NO_MIC_DEVICE: &str = "NoDevice";
 
+/// How the app ends once the frame is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Quit,
+    Restart,
+}
+
 /// What a field that saves by itself asks for in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldRequest {
@@ -671,6 +680,7 @@ impl SettingsApp {
             first_run: FirstRun::new(),
             setup_monitor: SetupMonitor::new(),
             ask_quit: false,
+            ending: None,
             downloads: ModelDownloads::new().with_proposal_key(crate::bundled_asr_proposal::DOWNLOADS_DIALOG_KEY),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
@@ -769,9 +779,28 @@ impl SettingsApp {
         self.graph_workspace = true;
     }
 
-    /// Switches the main window to Common settings (`SettingsFrame`).
+    /// Switches the main window to Common settings (`SettingsFrame`), once unsaved edits of the
+    /// open workflow are decided about.
     pub fn open_common_settings(&mut self) {
-        self.graph_workspace = false;
+        self.leave_graph_for(None);
+    }
+
+    fn leave_graph_for(&mut self, page: Option<PageId>) {
+        if self.may_leave_workflow(NodeGraphAction::OpenCommonSettings(page)) {
+            self.graph_workspace = false;
+            if let Some(page) = page {
+                self.frame.open_page(page);
+            }
+        }
+    }
+
+    /// Whether `step` can be taken now. With unsaved edits the graph asks what to do with them,
+    /// and hands `step` back from its frame if the user goes on.
+    fn may_leave_workflow(&mut self, step: NodeGraphAction) -> bool {
+        let now = self.node_graph.may_leave(step);
+        // The question is the graph's to draw.
+        self.graph_workspace |= !now;
+        now
     }
 
     /// Whether the main window is currently displaying the node graph canvas workspace.
@@ -1117,9 +1146,25 @@ impl SettingsApp {
         }
         if crate::confirm::ask(ui, theme, QUIT, &safeguard::QUIT.to_string(),
             Some(&safeguard::QUIT_SCOPE.to_string()), &astarot_i18n::keys::companion::MENU_QUIT.to_string()) {
-            self.finish_quit();
-            ui.quit();
+            if self.may_leave_workflow(NodeGraphAction::Quit) {
+                self.ending = Some(Ending::Quit);
+            }
+            ui.request_repaint();
         }
+        // At the end of the frame: the core stops here, and nothing drawn after it may ask it.
+        match self.ending.take() {
+            Some(Ending::Quit) => self.finish_quit(),
+            Some(Ending::Restart) => self.finish_restart(),
+            None => return,
+        }
+        ui.quit();
+    }
+
+    /// Only marks the restart: this screen ends as for a quit. Whatever runs the window loop reads
+    /// the mark once the loop has returned and starts the app again.
+    fn finish_restart(&mut self) {
+        self.platform.commands.mark_restart();
+        self.finish_quit();
     }
 
     fn finish_quit(&mut self) {
@@ -1702,8 +1747,7 @@ impl SettingsApp {
             ui.request_repaint();
         }
         if let Some(page) = outcome.open_page {
-            self.graph_workspace = false;
-            self.frame.open_page(page);
+            self.leave_graph_for(Some(page));
         }
         if outcome.open_virtual_mic_guide {
             self.virtual_mic.open_guide(ui);
@@ -2461,6 +2505,12 @@ impl App for SettingsApp {
                 NodeGraphAction::PersistViewState(state) => {
                     let _ = state.save(&self.config.environment().state_dir);
                 }
+                NodeGraphAction::Quit => self.ending = Some(Ending::Quit),
+                NodeGraphAction::Restart => self.ending = Some(Ending::Restart),
+                NodeGraphAction::RestartPutOff => {
+                    self.updater.put_off_restart();
+                    ui.request_repaint();
+                }
             }
         }
         if let Some(controller) = &self.realtime {
@@ -2690,8 +2740,7 @@ impl App for SettingsApp {
             }
             let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
             if action == Some(GuideAction::OpenTtsSettings) {
-                self.graph_workspace = false;
-                self.frame.open_page(PageId::Tts);
+                self.leave_graph_for(Some(PageId::Tts));
             }
         }
 
@@ -2769,9 +2818,14 @@ impl App for SettingsApp {
             }
             return true;
         }
-        if !self.close_hides_to_tray() && self.work_in_progress() {
-            self.ask_quit = true;
-            return false;
+        if !self.close_hides_to_tray() {
+            if self.work_in_progress() {
+                self.ask_quit = true;
+                return false;
+            }
+            if !self.may_leave_workflow(NodeGraphAction::Quit) {
+                return false;
+            }
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         // So is what is typed on the advanced page, also when the app stays in the tray.
@@ -3810,8 +3864,7 @@ impl SettingsApp {
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
-                    self.graph_workspace = false;
-                    self.frame.open_page(page);
+                    self.leave_graph_for(Some(page));
                     self.platform.commands.send(AppCommand::OpenSettings);
                 }
                 PanelAction::OpenRouteGraph => {
@@ -3909,16 +3962,17 @@ impl SettingsApp {
                     self.ask_quit = true;
                     return self.apply_command(AppCommand::ShowMainWindow);
                 }
+                if !self.may_leave_workflow(NodeGraphAction::Quit) {
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
                 self.finish_quit();
                 CommandEffect::Quit
             }
             AppCommand::Restart => {
-                // Only marks the request: this screen ends as for a quit. Whatever runs the window
-                // loop reads the mark once the loop has returned and starts the app again.
-                self.platform.commands.mark_restart();
-                self.save_llm_instructions_on_leaving();
-                self.save_typed_before_exit();
-                self.shutdown_on_exit();
+                if !self.may_leave_workflow(NodeGraphAction::Restart) {
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.finish_restart();
                 CommandEffect::Quit
             }
             AppCommand::OpenControlPanel => CommandEffect::OpenControlPanel,
@@ -5838,6 +5892,45 @@ mod tests {
         assert!(!app.ended);
         let (_dir, mut idle) = settings_for_test();
         assert_eq!(idle.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    }
+
+    #[test]
+    fn quitting_asks_about_running_work_first_and_then_about_unsaved_edits() {
+        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
+        use astarot_i18n::keys::cpui::safeguard;
+        use cpui::accesskit::Role;
+
+        let (_dir, mut app) = settings_for_test();
+        app.graph_workspace = true;
+        app.downloads.set_for_test(&serde_json::json!({}), &serde_json::json!({
+            "jobs": {"voice": {"job_id":"one", "phase":"downloading", "action":"download"}}
+        }));
+        let theme = app.theme().to_cpui_theme();
+        let mut ctx = cpui::Context::new(theme);
+        let mut target = cpui::Offscreen::new(1280.0, 720.0, 1.0).unwrap();
+        let mut frame = |ctx: &mut cpui::Context, app: &mut SettingsApp| {
+            let mut quit = false;
+            for _ in 0..4 { quit |= ctx.frame(&mut target, app).quit; }
+            quit
+        };
+        let dialogs = |ctx: &cpui::Context| ctx.accessibility().nodes.into_iter()
+            .filter(|(_, n)| n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        frame(&mut ctx, &mut app);
+        app.node_graph.create_workflow_from_template("New".into(), WorkflowTemplate::CaptionOnly, &crate::node_graph::tests::sample_projects());
+        assert!(!app.close_requested(Window::MAIN));
+        assert!(!frame(&mut ctx, &mut app));
+        assert_eq!(dialogs(&ctx), [safeguard::QUIT.to_string()]);
+        // Yes to the first question: the second follows.
+        let quit = ctx.accessibility().nodes.into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&astarot_i18n::keys::companion::MENU_QUIT.to_string()))
+            .and_then(|(_, n)| n.bounds()).expect("quit button");
+        ctx.input.pointer = Some((((quit.x0 + quit.x1) / 2.0) as f32, ((quit.y0 + quit.y1) / 2.0) as f32));
+        frame(&mut ctx, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frame(&mut ctx, &mut app);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        assert!(!frame(&mut ctx, &mut app));
+        assert_eq!(dialogs(&ctx), [tr!(astarot_i18n::keys::node_graph::leave::TITLE_NEW, name = "New").to_string()]);
     }
 
     #[test]

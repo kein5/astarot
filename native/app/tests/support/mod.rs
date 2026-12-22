@@ -284,6 +284,8 @@ pub struct Stage<A: cpui::App> {
     pub app: A,
     /// What the last press put on the clipboard.
     pub clipboard: Option<String>,
+    /// Whether a frame ended the app.
+    pub quit: bool,
     start: Instant,
     ms: u64,
 }
@@ -293,7 +295,7 @@ impl<A: cpui::App> Stage<A> {
         let mut ctx = cpui::Context::new(theme);
         ctx.set_window_focused(true);
         let target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
-        let mut stage = Self { ctx, target, app, clipboard: None, start: Instant::now(), ms: 0 };
+        let mut stage = Self { ctx, target, app, clipboard: None, quit: false, start: Instant::now(), ms: 0 };
         stage.frames(3);
         stage
     }
@@ -307,6 +309,7 @@ impl<A: cpui::App> Stage<A> {
             if output.clipboard.is_some() {
                 self.clipboard = output.clipboard;
             }
+            self.quit |= output.quit;
         }
     }
 
@@ -335,7 +338,12 @@ impl<A: cpui::App> Stage<A> {
 
     /// Presses and releases in the middle of a widget, then takes the pointer away.
     pub fn click(&mut self, role: cpui::accesskit::Role, label: &str) {
-        let b = self.node(role, label).bounds().expect("bounds");
+        self.press_at(self.node(role, label).bounds().expect("bounds"));
+    }
+
+    /// As [`Self::click`], where the accessibility tree does not name the widget any more: a dialog
+    /// leaves only its own there.
+    pub fn press_at(&mut self, b: cpui::accesskit::Rect) {
         self.ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
         self.frames(1);
         (self.ctx.input.pressed, self.ctx.input.down) = (true, true);

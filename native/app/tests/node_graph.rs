@@ -1382,8 +1382,10 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::EMERGENCY_STOPPED_INSPECTOR.to_string())),
-        "the moved draft is not the stopped workflow");
+        "the moved copy is not the stopped workflow");
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::DEFAULT_NAME.to_string());
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()), "the move is unsaved, so the app asks first");
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::leave::discard::SWITCH.to_string());
     assert_eq!(app.node_graph().current_plan_id(), 0);
     click_access_node(&mut ctx, &mut target, &mut app, "01 マイク");
     wait_for_graph(&mut ctx, &mut target, &mut app, ng::EMERGENCY_STOPPED_INSPECTOR);
@@ -1999,7 +2001,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 let label = n.label()?;
                 (label.starts_with("102 / 102  配信用の字幕") && label.contains(&ng::sidebar::SELECTED.to_string()))
                     .then(|| n.bounds()).flatten()
-            }).expect("new draft in the viewport");
+            }).expect("new workflow in the viewport");
             assert!(selected.y0 >= 0. && selected.y1 <= resources.y0, "{selected:?}");
             save_offscreen_png(&target, "draft-102.png");
             host.view.create_workflow_from_template("二つ目の字幕".into(), WorkflowTemplate::CaptionOnly, &host.projects);
@@ -2007,7 +2009,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 let _ = ctx.frame(&mut target, &mut host);
             }
             assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
-                n.label().is_some_and(|s| s.starts_with("103 / 103  二つ目の字幕"))
+                n.label().is_some_and(|s| s.starts_with("102 / 102  二つ目の字幕"))
                     && n.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= resources.y0)
             }));
         }
@@ -2073,7 +2075,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
 }
 
 #[test]
-fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
+fn sidebar_asks_before_replacing_an_unsaved_workflow_and_recovers_a_broken_one_without_applying() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
@@ -2139,12 +2141,18 @@ fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
         &mut app,
         &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
     );
-    let draft = app.node_graph().current_plan_id();
-    assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
+    let new = app.node_graph().current_plan_id();
+    assert!(astarot_ui::node_graph::is_unsaved_plan_id(new));
+    let question = astarot_i18n::tr!(ng::leave::TITLE_NEW, name = "字幕用").to_string();
+    let asked = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&question));
     click_access_node(&mut ctx, &mut target, &mut app, "会話用");
-    assert_eq!(app.node_graph().current_plan_id(), saved.id);
-    click_access_node(&mut ctx, &mut target, &mut app, "字幕用");
-    assert_eq!(app.node_graph().current_plan_id(), draft);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    assert!(asked(&ctx));
+    assert_eq!(app.node_graph().current_plan_id(), new);
+    click_access_node(&mut ctx, &mut target, &mut app, &ng::leave::STAY.to_string());
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    assert!(!asked(&ctx));
+    assert_eq!(app.node_graph().current_plan_id(), new);
     let mut narrow = offscreen_with_jp_fonts(640., 560., 1.);
     step_frames(&mut ctx, &mut narrow, &mut app, 4);
     click_access_node(
@@ -2156,10 +2164,16 @@ fn sidebar_preserves_drafts_and_recovers_a_broken_workflow_without_applying() {
     save_offscreen_png(&narrow, "sidebar-list-640.png");
     ctx.input.push_key(Key::Up);
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
-    assert_eq!(app.node_graph().current_plan_id(), draft);
+    assert_eq!(app.node_graph().current_plan_id(), new);
     ctx.input.push_key(Key::Enter);
+    step_frames(&mut ctx, &mut narrow, &mut app, 4);
+    assert!(asked(&ctx), "the list of a narrow window asks as well");
+    assert_eq!(app.node_graph().current_plan_id(), new);
+    save_offscreen_png(&narrow, "sidebar-leave-640.png");
+    click_access_node(&mut ctx, &mut narrow, &mut app, &ng::leave::discard::SWITCH.to_string());
     step_frames(&mut ctx, &mut narrow, &mut app, 3);
     assert_eq!(app.node_graph().current_plan_id(), saved.id);
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|s| s.contains("字幕用"))), "nothing keeps the discarded workflow");
     assert!(core.active_project().is_none());
     assert_eq!(core.saved_projects().len(), 1);
     assert!(!core.active_features().contains(&true));
