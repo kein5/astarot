@@ -11,7 +11,7 @@ use astarot_i18n::keys::cpui::quick_chat as own_text;
 use astarot_i18n::keys::{quick_chat as text, studio};
 use astarot_i18n::tr;
 use astarot_ui::message_box::Undelivered;
-use astarot_ui::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, MIN_SIZE, SIZE, size_at};
+use astarot_ui::quick_chat::{MIN_SIZE, QuickChat, QuickChatAction, QuickChatContext, QuickChatState, SIZE, size_at};
 use cpui::accesskit::{Node, NodeId, Role};
 use cpui::{App, Context, Key, Offscreen, Ui};
 use segal_cpui::SegalTheme;
@@ -119,6 +119,27 @@ impl Stage {
         self.frames(1);
         self.ctx.input.pointer = None;
         self.frames(3);
+    }
+
+    /// The pointer pressed at `x`, `y` and moved with the button held. Whether that moves the
+    /// window.
+    fn drag_from(&mut self, x: f32, y: f32) -> bool {
+        self.ctx.input.pointer = Some((x, y));
+        self.frames(1);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frames(1);
+        let mut moves = false;
+        for step in 1..=4 {
+            self.ctx.input.pointer = Some((x + 6.0 * step as f32, y));
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            moves |= self.ctx.frame(&mut self.target, &mut self.app).drag_window;
+        }
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frames(1);
+        self.ctx.input.pointer = None;
+        self.frames(3);
+        moves
     }
 
     fn key(&mut self, key: Key) {
@@ -489,4 +510,44 @@ fn a_press_beside_the_controls_leaves_the_keyboard_with_the_field() {
     assert_eq!(stage.focused(), Some(text::SEND.to_string()));
     stage.press_at(4.0, 4.0);
     assert_eq!(stage.focused(), Some(field_name()));
+}
+
+#[test]
+fn the_bare_ground_moves_the_window_and_the_text_and_the_buttons_do_not() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // As it opens, drawn higher than its text needs, and with more text than it shows.
+    for (height, lines) in [(SIZE.1, 1), (300.0, 1), (SIZE.1, 20)] {
+        let mut stage = Stage::sized(Shown::Unconfirmed, true, SIZE.0, height, 100);
+        stage.app.draft = vec!["hello"; lines].join("\n");
+        stage.frames(3);
+        let around = [("left of the text", 6.0, 30.0), ("above it", 200.0, 6.0), ("under the close button", SIZE.0 - 20.0, height - 56.0)];
+        for (place, x, y) in around.into_iter().chain([("the tray", 100.0, height - 6.0)]) {
+            assert!(stage.drag_from(x, y), "{place} at {height}, {lines} lines");
+            assert_eq!(stage.focused(), Some(field_name()), "{place}: the keyboard stays with the text");
+        }
+        assert!(!stage.drag_from(60.0, 30.0), "the text is selected instead");
+        // Beside a text longer than the window shows stands its scrollbar.
+        assert_eq!(stage.drag_from(430.0, 60.0), lines == 1, "{height}, {lines} lines");
+        for name in [text::SEND.to_string(), own_text::CLOSE.to_string(), astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()] {
+            let bounds = stage.button(&name).bounds().unwrap();
+            assert!(!stage.drag_from(bounds.x0 as f32 + 4.0, bounds.y0 as f32 + 4.0), "{name} at {height}");
+        }
+    }
+}
+
+#[test]
+fn the_close_button_closes_the_window_and_comes_after_the_send_button() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let close = own_text::CLOSE.to_string();
+        let mut stage = Stage::new(Shown::Idle, true);
+        stage.type_text("a");
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused(), Some(text::SEND.to_string()));
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused(), Some(close.clone()), "{language}");
+        stage.click(&close);
+        assert_eq!(stage.take_asked(), [QuickChatAction::Close]);
+        assert_eq!(stage.app.draft, "a", "what is typed stays");
+    }
 }

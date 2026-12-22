@@ -21,6 +21,11 @@
 //! button, whose glyph tells the send's state: a plane, a spinner while the core works, a check
 //! mark once it took the message. The window opens low and grows with the text ([`Room`]).
 //!
+//! The system draws no title bar around it. What is neither text nor a button is the ground, and
+//! dragging the ground moves the window. The close button stands at the end of the
+//! first line. On Windows the system rounds the window and gives it its shadow; elsewhere the
+//! window draws its own round corners ([`OWN_CORNERS`]).
+//!
 //! The window is a screen and nothing else: it is drawn from what it is given and says what was
 //! pressed ([`QuickChatAction`]). The app carries the presses out.
 
@@ -30,7 +35,7 @@ use astarot_i18n::keys::cpui::quick_chat as own_text;
 use astarot_i18n::keys::{quick_chat as text, studio};
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Align, Color, Font, FontWeight, IconName, Key, Motion, Rect, Response, Side, Sizing, Ui, Window};
+use cpui::{Align, Color, CursorIcon, Font, FontWeight, IconName, Key, Motion, Rect, Response, Side, Sizing, Ui, Window};
 use segal_cpui::SegalTheme;
 
 use crate::message_box::{CHATBOX_MAX_LENGTH, Undelivered, chatbox_length, is_too_long};
@@ -60,6 +65,10 @@ const TOOL_ICON: f32 = 18.0;
 const STATUS_ICON: f32 = 16.0;
 /// Below this width the words of the tray have a line of their own above its buttons.
 const NARROW: f32 = 400.0;
+
+/// Whether the window draws its round corners itself, which takes a transparent window. Windows
+/// rounds a window without a title bar, and would take the shadow away from a transparent one.
+pub const OWN_CORNERS: bool = cfg!(not(windows));
 
 /// The Quick Chat window.
 pub fn quick_chat_window() -> Window {
@@ -168,6 +177,11 @@ pub struct QuickChat {
     room: Room,
     /// The tray's height in the last frame.
     tray: f32,
+    /// Where the close button stands, for its glyph to be level with the first line.
+    close_top: f32,
+    /// Where a press is the text's, its scrollbar's or a button's in this frame. The rest of the
+    /// window is the ground that moves it.
+    controls: Vec<Rect>,
     /// Since when a message has been on its way.
     sending_since: Option<Instant>,
     /// When the core took a message that every output got, until its check mark goes.
@@ -218,38 +232,50 @@ impl QuickChat {
         let before = draft.clone();
         let typed = ui.input().text.clone();
         let (_, height) = ui.window_size();
-        // Only a window the system keeps smaller than its content scrolls as a whole.
-        ui.scroll().fill().bg(theme.palette.surface).children(|ui| {
-            ui.column().w_fill().min_h(height).children(|ui| {
-                let field = self.field(ui, cx, draft, held);
-                // The field had the keyboard only from this frame (Tab moved it there), or text came
-                // with the Enter: the field took the text and the Enter's line break at its caret.
-                // Where that place can be told, the line break is taken out and the message sent;
-                // where it cannot, nothing is guessed: the line break stays, and nothing is sent.
-                let mut send = held;
-                // While a message waits for its answer the field takes no edit, so there is no line
-                // break to take out.
-                if enter_sends
-                    && !held
-                    && !cx.sending()
-                    && field.focused()
-                    && let Some(sent) = without_enter(&before, draft, &typed)
-                {
-                    *draft = sent;
-                    send = true;
-                }
-                if *draft != before {
-                    // The check mark is the last message's, not this text's. The next frame measures
-                    // the text.
-                    self.sent_at = None;
-                    ui.request_repaint();
-                }
-                length_line(ui, theme, draft, cx.scale());
-                send |= self.tray(ui, cx, draft, now, &mut actions);
-                if send && cx.can_send() && !draft.trim().is_empty() {
-                    actions.push(QuickChatAction::Send);
-                }
+        self.controls.clear();
+        let corners = if OWN_CORNERS && !ui.window_maximized() { theme.radii.dialog } else { 0.0 };
+        ui.column().fill().bg(theme.palette.surface).rounded(corners).children(|ui| {
+            // Only a window the system keeps smaller than its content scrolls as a whole.
+            ui.scroll().fill().children(|ui| {
+                let ((), window) = ui.column().w_fill().min_h(height).children_with_response(|ui| {
+                    let field = self.field(ui, cx, draft, held);
+                    // The field had the keyboard only from this frame (Tab moved it there), or text came
+                    // with the Enter: the field took the text and the Enter's line break at its caret.
+                    // Where that place can be told, the line break is taken out and the message sent;
+                    // where it cannot, nothing is guessed: the line break stays, and nothing is sent.
+                    let mut send = held;
+                    // While a message waits for its answer the field takes no edit, so there is no line
+                    // break to take out.
+                    if enter_sends
+                        && !held
+                        && !cx.sending()
+                        && field.focused()
+                        && let Some(sent) = without_enter(&before, draft, &typed)
+                    {
+                        *draft = sent;
+                        send = true;
+                    }
+                    if *draft != before {
+                        // The check mark is the last message's, not this text's. The next frame measures
+                        // the text.
+                        self.sent_at = None;
+                        ui.request_repaint();
+                    }
+                    length_line(ui, theme, draft, cx.scale());
+                    send |= self.tray(ui, cx, draft, now, corners, &mut actions);
+                    if send && cx.can_send() && !draft.trim().is_empty() {
+                        actions.push(QuickChatAction::Send);
+                    }
+                    // After the tray, so that Tab goes from the text to the send button first.
+                    if self.close_button(ui, cx) {
+                        actions.push(QuickChatAction::Close);
+                    }
+                });
+                self.ground(ui, &window);
             });
+            // The window's edge, over all of it: what is behind the window may be as dark.
+            let edge = ui.row().absolute().inset(0).border(1, theme.palette.dialog_border).rounded(corners);
+            edge.children(|_| {});
         });
         if had_keyboard && !self.has_keyboard {
             // A press beside the text and the buttons. There is one place to type in here, and the
@@ -282,19 +308,29 @@ impl QuickChat {
         // The lines the field has in the window as it stood before it grew.
         let resting = lines.in_height(self.room.base(ui.window_size()) - around);
         let read_only = cx.sending() || held;
-        let field = ui.scroll().w_fill().h_fill().min_h(lines.height(1) + above).children(|ui| {
-            ui.column().w_fill().px(theme.spacing.medium).pt(above).pb(below).children(|ui| {
-                ui.with_theme(style, |ui| {
-                    let input = ui.text_input(draft).multiline(resting).max_rows(u32::MAX).unframed().w_fill();
-                    let input = input.placeholder(tr!(studio::MESSAGE_PLACEHOLDER));
-                    let input = input.aria_label(text::MESSAGE.to_string()).aria_description(cx.keys_hint());
-                    let input = if let Some(past) = past { input.highlight(past, tint) } else { input };
-                    // While a message waits for its answer, what is typed is that message: it
-                    // cannot be edited until the core has taken it or not.
-                    if read_only { input.read_only() } else { input }.response()
+        let (tool, end) = ((TOOL_SIDE * cx.scale()).round(), theme.spacing.small);
+        self.close_top = above + ((lines.line - tool) / 2.0).round();
+        // The close button has the end of the first line, and nothing stands below it.
+        let (field, view) = ui.row().w_fill().h_fill().pr(tool + end).children(|ui| {
+            ui.scroll().w_fill().h_fill().min_h(lines.height(1) + above).children_with_response(|ui| {
+                ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pt(above).pb(below).children(|ui| {
+                    ui.with_theme(style, |ui| {
+                        let input = ui.text_input(draft).multiline(resting).max_rows(u32::MAX).unframed().w_fill();
+                        let input = input.placeholder(tr!(studio::MESSAGE_PLACEHOLDER));
+                        let input = input.aria_label(text::MESSAGE.to_string()).aria_description(cx.keys_hint());
+                        let input = if let Some(past) = past { input.highlight(past, tint) } else { input };
+                        // While a message waits for its answer, what is typed is that message: it
+                        // cannot be edited until the core has taken it or not.
+                        if read_only { input.read_only() } else { input }.response()
+                    })
                 })
             })
         });
+        let (view, text) = (view.rect(), field.rect());
+        // The scrollbar stands beside the text while there is more than the view shows.
+        let end = if above + text.h + below > view.h + 0.5 { view.x + view.w } else { text.x + text.w };
+        let top = text.y.max(view.y);
+        self.controls.push(Rect::new(text.x, top, end - text.x, (text.y + text.h).min(view.y + view.h) - top));
         if std::mem::take(&mut self.focus_next) {
             ui.focus(&field);
         }
@@ -309,7 +345,15 @@ impl QuickChat {
 
     /// The tray under the text: what is said about the message, its count near the end of the
     /// chatbox, and the buttons. Returns whether the send button was pressed.
-    fn tray(&mut self, ui: &mut Ui<'_>, cx: &QuickChatContext<'_>, draft: &str, now: Instant, actions: &mut Vec<QuickChatAction>) -> bool {
+    fn tray(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &QuickChatContext<'_>,
+        draft: &str,
+        now: Instant,
+        corners: f32,
+        actions: &mut Vec<QuickChatAction>,
+    ) -> bool {
         let theme = cx.theme;
         let scale = cx.scale();
         if self.sent_at.is_some_and(|at| now.saturating_duration_since(at) >= SENT_STAYS) {
@@ -329,6 +373,7 @@ impl QuickChat {
             .py(theme.spacing.xsmall)
             .justify_center()
             .bg(theme.palette.canvas)
+            .rounded_b(corners)
             .children_with_response(|ui| {
                 ui.key("said-above", |ui| {
                     if narrow && let Some(said) = &said {
@@ -358,7 +403,7 @@ impl QuickChat {
                         ui.key("edit", |ui| {
                             if cx.state == QuickChatState::Unconfirmed {
                                 let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
-                                let (button, anchor) = tool(ui, theme, scale, |ui, side| {
+                                let (button, anchor) = tool(ui, theme, scale, theme.palette.state_active, |ui, side| {
                                     ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
                                 });
                                 ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
@@ -367,6 +412,7 @@ impl QuickChat {
                                     actions.push(QuickChatAction::Edit);
                                     self.focus_next = true;
                                 }
+                                self.controls.push(anchor.rect());
                             }
                         });
                         send = self.send_button(ui, cx, draft, now, waited, said.as_ref());
@@ -428,7 +474,7 @@ impl QuickChat {
         let motion = Motion::new(if theme.motion.reduced { 0.0 } else { theme.motion.normal });
         let gone = ui.animate_with("quick-chat-sent", if sent { 1.0 } else { 0.0 }, motion);
         let plane = if can_press || sent { theme.palette.state_active } else { theme.palette.field_border };
-        let (button, anchor) = tool(ui, theme, scale, |ui, side| {
+        let (button, anchor) = tool(ui, theme, scale, theme.palette.state_active, |ui, side| {
             ui.stack().children(|ui| {
                 let button = ui
                     .button("")
@@ -462,10 +508,44 @@ impl QuickChat {
         let narrow = ui.window_size().0 < NARROW * scale;
         let (side, align) = if said.is_some() || narrow { (Side::Top, Align::End) } else { (Side::Left, Align::Center) };
         ui.tooltip_with(&anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
-            keys_table(ui, theme, cx.enter_sends);
+            enter_keys(ui, theme, cx.enter_sends);
         });
+        self.controls.push(anchor.rect());
         self.has_keyboard |= button.focused();
         button.clicked()
+    }
+
+    /// The close button, at the end of the first line. Returns whether it was pressed.
+    fn close_button(&mut self, ui: &mut Ui<'_>, cx: &QuickChatContext<'_>) -> bool {
+        let theme = cx.theme;
+        let name = own_text::CLOSE.to_string();
+        let place = ui.row().absolute().top(self.close_top).right(theme.spacing.small);
+        let (button, anchor) = place.children(|ui| {
+            tool(ui, theme, cx.scale(), theme.palette.description_text, |ui, side| {
+                ui.button("").w(side).small().ghost().icon(IconName::Close).aria_label(&name).response()
+            })
+        });
+        ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End).children(|ui| {
+            key_caps(ui, theme, &[(&["Esc"], &name)]);
+        });
+        self.controls.push(anchor.rect());
+        self.has_keyboard |= button.focused();
+        button.clicked()
+    }
+
+    /// The window outside its controls: dragging it moves the window, as a title bar would.
+    fn ground(&self, ui: &mut Ui<'_>, window: &Response) {
+        let Some((x, y)) = ui.input().pointer else { return };
+        let on = |r: &Rect| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y);
+        if !window.hovered() || self.controls.iter().any(on) {
+            return;
+        }
+        let begins = ui.input().pressed;
+        if begins {
+            // The press keeps moving the window until it is let go.
+            ui.drag_window();
+        }
+        ui.set_cursor(if begins { CursorIcon::Grabbing } else { CursorIcon::Grab });
     }
 }
 
@@ -499,15 +579,21 @@ impl Glyph {
     }
 }
 
-/// An icon button of the tray: no edge and no fill until the pointer or the keyboard is on it.
+/// An icon button of the window: no edge and no fill until the pointer or the keyboard is on it.
 /// Returns the button and the square it stands in, which has the pointer also over a disabled one.
-fn tool(ui: &mut Ui<'_>, theme: &SegalTheme, scale: f32, button: impl FnOnce(&mut Ui<'_>, f32) -> Response) -> (Response, Response) {
+fn tool(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    scale: f32,
+    glyph: Color,
+    button: impl FnOnce(&mut Ui<'_>, f32) -> Response,
+) -> (Response, Response) {
     let side = (TOOL_SIDE * scale).round();
     let mut style = ui.theme();
     style.spacing = 0.0;
     style.control_height_sm = side;
     style.font_size_sm = (TOOL_ICON * scale).round() - 2.0;
-    style.foreground = theme.palette.state_active;
+    style.foreground = glyph;
     // The glyph's own color tells a button that cannot be pressed.
     style.disabled_opacity = 1.0;
     let fill = theme.palette.surface_elevated;
@@ -515,15 +601,21 @@ fn tool(ui: &mut Ui<'_>, theme: &SegalTheme, scale: f32, button: impl FnOnce(&mu
     square.focus_within(move |s| s.bg(fill)).children_with_response(|ui| ui.with_theme(style, |ui| button(ui, side)))
 }
 
-/// The keys of the window, as key caps with what each does.
-fn keys_table(ui: &mut Ui<'_>, theme: &SegalTheme, enter_sends: bool) {
+/// What Enter does, as key caps.
+fn enter_keys(ui: &mut Ui<'_>, theme: &SegalTheme, enter_sends: bool) {
     let new_line = own_text::NEW_LINE.to_string();
-    let close = own_text::CLOSE.to_string();
     let send = text::SEND.to_string();
-    let sends: &[(&[&str], &str)] = &[(&["Enter"], &send), (&["Shift", "Enter"], &new_line), (&["Esc"], &close)];
-    let starts_a_line: &[(&[&str], &str)] = &[(&["Enter"], &new_line), (&["Esc"], &close)];
+    if enter_sends {
+        key_caps(ui, theme, &[(&["Enter"], &send), (&["Shift", "Enter"], &new_line)]);
+    } else {
+        key_caps(ui, theme, &[(&["Enter"], &new_line)]);
+    }
+}
+
+/// Keys, as key caps with what each does.
+fn key_caps(ui: &mut Ui<'_>, theme: &SegalTheme, keys: &[(&[&str], &str)]) {
     ui.row().flex_wrap().gap_x(theme.spacing.small + theme.spacing.xsmall).gap_y(theme.spacing.xsmall).items_center().children(|ui| {
-        for (keys, does) in if enter_sends { sends } else { starts_a_line } {
+        for (keys, does) in keys {
             ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
                 for key in *keys {
                     ui.kbd(key);

@@ -167,6 +167,19 @@ fn quick_chats_hotkey_and_the_hotkeys_pages_button_open_its_window_without_a_cor
     config.close();
 }
 
+#[test]
+fn quick_chat_opens_without_a_title_bar_above_the_other_windows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    let options = app.quick_chat_options();
+    assert!(!options.decorations && !options.integrated_title_bar, "its own ground moves it");
+    assert!(options.resizable, "its edges still size it");
+    assert!(options.always_on_top && options.skip_taskbar && options.focused);
+    // A transparent window has neither the system's shadow nor its round corners on Windows.
+    assert_eq!(options.transparent, !cfg!(windows));
+    config.close();
+}
+
 /// A window host that knows the primary monitor's work area, as the Windows one does.
 struct AreaChrome;
 

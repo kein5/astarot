@@ -3467,10 +3467,10 @@ impl SettingsApp {
         options
     }
 
-    /// What the Quick Chat window opens with: the main window's look, above every other window,
-    /// out of the taskbar, with the keyboard, in the middle of the primary monitor's work area
-    /// where that is known.
-    fn quick_chat_options(&self) -> cpui::Options {
+    /// What the Quick Chat window opens with: the main window's look without a title bar, above
+    /// every other window, out of the taskbar, with the keyboard, in the middle of the primary
+    /// monitor's work area where that is known.
+    pub fn quick_chat_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
         options.title = astarot_i18n::keys::cpui::CHAT_WINDOW.to_string();
         let size = crate::quick_chat::size_at(crate::quick_chat::SIZE, self.theme.ui_scaling_percent);
@@ -3478,7 +3478,9 @@ impl SettingsApp {
         options.min_size = Some(crate::quick_chat::size_at(crate::quick_chat::MIN_SIZE, self.theme.ui_scaling_percent));
         options.max_size = None;
         options.position = self.platform.chrome.work_area().map(|area| area.centre(size));
-        options.decorations = true;
+        // No title bar: the window's own ground moves it.
+        options.decorations = false;
+        options.transparent = crate::quick_chat::OWN_CORNERS;
         options.integrated_title_bar = false;
         options.fullscreen = false;
         options.resizable = true;

@@ -305,7 +305,9 @@ At its foot, Open settings brings the main window forward on Settings, Close pan
 
 Quick Chat is one surface to type on. The text has no frame, and the window grows with it. The line under the text shows how much of VRChat's 144 characters is used, and the part past them is tinted.
 
-Send is an icon that turns into a spinner while the message is on its way and a check mark once it is sent. Its tooltip lists the keys. When VRChat or another output does not get the message, Quick Chat names it and says why.
+The window has no title bar. Dragging it anywhere outside the text and the buttons moves it, and the pointer turns into a hand there. A close icon stands at its top right.
+
+Send is an icon that turns into a spinner while the message is on its way and a check mark once it is sent. Its tooltip says what Enter does. When VRChat or another output does not get the message, Quick Chat names it and says why.
 
 After five seconds without an answer, Quick Chat offers to resume editing and warns about duplicate messages.
 
@@ -780,7 +782,9 @@ GPUの計測値と上限はリソースのページに置きます。字幕の�
 
 Quick Chatは、窓全体が1つの入力面です。文を枠で囲わず、文が増えると窓が伸びます。文の下の線は、VRChatに表示される144文字のうちどこまで使ったかを示し、超えた部分には色を付けます。
 
-送信ボタンはアイコンだけです。送っている間はスピナーに、送り終えるとチェックに変わります。使えるキーはツールチップに並べます。VRChatなどの出力先にメッセージが届かなかったときは、出力先と理由を表示します。
+窓にタイトルバーはありません。文とボタンのほかの場所をドラッグすると窓が動き、そこではポインターが手の形になります。右上に閉じるアイコンを置きます。
+
+送信ボタンはアイコンだけです。送っている間はスピナーに、送り終えるとチェックに変わります。ツールチップはEnterの働きを示します。VRChatなどの出力先にメッセージが届かなかったときは、出力先と理由を表示します。
 
 Quick Chatは5秒たっても応答がなければ、編集に戻れることを示し、同じメッセージが重なる場合があると知らせます。
 
