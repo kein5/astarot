@@ -119,7 +119,7 @@ The limits are set by constants in `native/adapters/src/websocket.rs`. Conversat
 | Target | Limit and behavior |
 |---|---|
 | One message | 256 KiB in UTF-8 (`MAX_OUTGOING_MESSAGE_SIZE`). A larger send is refused at intake with `SendError::TooLarge` |
-| All pending sends | 128 messages (`MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`MAX_PENDING_BYTES`). This includes queued messages and the one message being delivered. `send()` and `broadcast()` share the same budget. When it is full, `SendError::QueueFull` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
+| All pending sends | 128 messages (`MAX_PENDING_MESSAGES`) and 4 MiB in UTF-8 (`MAX_PENDING_BYTES`). This includes queued messages and the one message being delivered. When it is full, `SendError::QueueFull` is returned without waiting, and the conversation output code reports the failed WebSocket output with the existing `MESSAGE_OUTPUT_FAILED` |
 | Send buffer per connection | 1 MiB (`MAX_CLIENT_BUFFER_BYTES`). A connection that would go over the limit with the next message plus a 14-byte allowance for the frame header has its transport aborted before the write, which disconnects it. Compression is off. A client that keeps reading normally receives every accepted message, in order |
 | Keepalive | A ping every 20 seconds (`PING_INTERVAL`). 20 seconds from the start of sending the ping until the pong arrives (`PING_TIMEOUT`), including the time spent waiting for the send buffer to drain; on timeout, the transport is aborted. The app does not wait for a close frame to finish sending |
 | Number of connections | Up to 32 connections that are still opening, before the TLS and WebSocket opening steps and the token check (`MAX_OPENING_CONNECTIONS`). A connection beyond that is accepted and closed at once. Up to 64 connected clients (`MAX_CLIENTS`). A client beyond that is closed with 1013 (try again later) |
@@ -655,7 +655,7 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 | 対象 | 上限・動作 |
 |---|---|
 | 1メッセージ | UTF-8で256 KiB（`MAX_OUTGOING_MESSAGE_SIZE`）。超える送信は受付時に`SendError::TooLarge`で拒否する |
-| 送信受付全体 | 128件（`MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`MAX_PENDING_BYTES`）。送信キュー内のメッセージ、配信中の1件を含む。`send()`と`broadcast()`は同じ枠を使う。満杯なら待たずに`SendError::QueueFull`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
+| 送信受付全体 | 128件（`MAX_PENDING_MESSAGES`）かつUTF-8で4 MiB（`MAX_PENDING_BYTES`）。送信キュー内のメッセージ、配信中の1件を含む。満杯なら待たずに`SendError::QueueFull`を返し、会話の出力処理は既存の`MESSAGE_OUTPUT_FAILED`でWebSocketへの出力失敗を通知する |
 | 接続ごとの送信バッファ | 1 MiB（`MAX_CLIENT_BUFFER_BYTES`）。次のメッセージとフレームヘッダーの余裕14バイトを加えて上限を超える接続は、書き込む前にtransportをabortして切断する。圧縮は無効。正常に読み続けるクライアントには、受け付けたメッセージを順番にすべて送る |
 | 生存確認 | 20秒ごとにping（`PING_INTERVAL`）。ping送信開始からpong受信まで20秒（`PING_TIMEOUT`）。送信バッファが空くのを待つ時間も含め、時間切れならtransportをabortする。closeフレームの送信完了は待たない |
 | 接続の数 | 開いている途中（TLSとWebSocketの開始の手順、トークンの確認の前）の接続は32まで（`MAX_OPENING_CONNECTIONS`）。超えた接続は受け付けてすぐ閉じる。接続済みのクライアントは64まで（`MAX_CLIENTS`）。超えたクライアントは1013（try again later）で閉じる |

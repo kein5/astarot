@@ -18,11 +18,6 @@ pub fn set_sink(sink: impl Fn(&'static str) + Send + Sync + 'static) {
     *slot().write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sink));
 }
 
-/// Drop every later line.
-pub fn clear_sink() {
-    *slot().write().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
 pub(crate) fn line(message: &'static str) {
     let sink = slot().read().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(sink) = sink {

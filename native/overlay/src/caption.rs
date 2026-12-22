@@ -260,7 +260,6 @@ impl CaptionSurface {
 pub struct CaptionRenderer {
     style: CaptionStyle,
     explicit_font: Option<(PathBuf, LoadedFont)>,
-    preloaded_font: Option<LoadedFont>,
     default_font: Option<LoadedFont>,
     system_probe_done: bool,
     scale_ctx: ScaleContext,
@@ -291,24 +290,10 @@ impl CaptionRenderer {
         Self {
             style: CaptionStyle::default(),
             explicit_font: None,
-            preloaded_font: None,
             default_font: None,
             system_probe_done: false,
             scale_ctx: ScaleContext::new(),
         }
-    }
-
-    /// Creates a renderer preloaded with explicit font file bytes (`.ttf`, `.otf`, or `.ttc`).
-    pub fn from_font_bytes(bytes: Vec<u8>) -> Result<Self, String> {
-        let font = LoadedFont::from_bytes(bytes)?;
-        Ok(Self {
-            style: CaptionStyle::default(),
-            explicit_font: None,
-            preloaded_font: Some(font),
-            default_font: None,
-            system_probe_done: true,
-            scale_ctx: ScaleContext::new(),
-        })
     }
 
     /// Overrides the visual styling parameters.
@@ -326,14 +311,13 @@ impl CaptionRenderer {
     /// Returns `true` if a font is currently loaded and ready to rasterize glyphs.
     pub fn has_loaded_font(&self) -> bool {
         self.explicit_font.is_some()
-            || self.preloaded_font.is_some()
             || self.default_font.is_some()
     }
 
     /// Resolves the font to use for `preferred_path`:
     /// - Valid `Some(path)` takes precedence and is cached separately from the default font.
     /// - `None` or an unreadable explicit path never reuses a previous explicit font; it resolves
-    ///   the preloaded or bundled/OS fallback font instead.
+    ///   the bundled/OS fallback font instead.
     fn resolve_font(&mut self, preferred_path: Option<&Path>) -> Option<LoadedFont> {
         if let Some(path) = preferred_path {
             if let Some((cached_path, font)) = &self.explicit_font
@@ -349,9 +333,6 @@ impl CaptionRenderer {
             self.explicit_font = None;
         }
 
-        if let Some(font) = &self.preloaded_font {
-            return Some(font.clone());
-        }
         if let Some(font) = &self.default_font {
             return Some(font.clone());
         }

@@ -515,11 +515,6 @@ impl Sliders {
         Self::default()
     }
 
-    /// Whether the slider is held now, or was in the last frame.
-    pub fn is_held(&self, id: &str) -> bool {
-        self.held.contains_key(id)
-    }
-
     /// The value the slider holds while it is held, before it is let go.
     pub fn held(&self, id: &str) -> Option<i64> {
         self.held.get(id).copied()

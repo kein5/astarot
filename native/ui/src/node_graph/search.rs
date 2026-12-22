@@ -74,11 +74,6 @@ pub fn normalize_search(text: &str) -> String {
     text.nfkc().collect::<String>().to_lowercase()
 }
 
-/// Localized display name for a built-in node `kind`.
-pub fn kind_title(kind: &str) -> String {
-    display_kind_name(kind)
-}
-
 /// Localized display name for a [`PortKind`].
 pub fn port_label(kind: PortKind) -> Key {
     match kind {
