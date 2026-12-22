@@ -25,6 +25,11 @@ You can send text from the Quick Chat window without bringing ASTAROT's main win
 - To check or change the shortcut, find "Open quick chat" under Settings → "Hotkeys" → "More settings". You can also press "Open input window" there.
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
+- While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
+- "Auto clear message box" works here as it does in the main window.
+- In 0.8.0, the shortcut opens the window when you release the key.
+
+Quick Chat is a window on your desktop. ASTAROT has no Quick Chat panel in VR, and it does not keep the keys you press from reaching VRChat.
 
 Translation, sending to the chatbox and speech work the same as when you send from the main window.
 
@@ -36,7 +41,7 @@ In development builds, choose a key under Settings → Hotkeys and leave the pag
 
 The following notes apply to 0.8.
 
-On native Wayland, keys are registered through the desktop's shortcut service (GlobalShortcuts portal). The first time, the desktop asks you to confirm when you close the settings.
+On native Wayland, keys are registered through the desktop's shortcut service (GlobalShortcuts portal). The first time, the desktop asks you to confirm when you close the settings. On KDE, the key you set in ASTAROT is set in the desktop's own shortcuts too.
 
 - On desktops without this service, open Quick Chat with the "Open input window" button.
 - Bringing the small window in front of the game with a shortcut works on KDE (KWin) only.
