@@ -30,7 +30,7 @@ The main window opens on the graph. A sidebar stands at its left and a bottom ba
 | Sidebar, list | Chooses, starts and arranges workflows ([The list of workflows](#the-list-of-workflows)) |
 | Sidebar, page buttons | Open Resources and the settings. In the collapsed sidebar, the workflows share one icon: its mark shows the state of the one that is on, its tooltip gives the name and the state, and pressing it opens the list as a page |
 | Commands above the canvas | "Add node" as a button of its own, then undo, redo and search in one group (decided on 2026-12-23) |
-| Commands over the canvas, lower right | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
+| Commands over the canvas, lower left (decided on 2026-12-23) | Zoom in and out with the percentage between them, which returns to 100%, fit all nodes, center the selected node, and a menu for the wheel's behavior and the flow animation |
 | Bottom bar | At the left, the name and the state of the open workflow, a menu to rename, duplicate or discard its changes, "Save", and the next step: "Apply this route", or "Speech recognition → Start" once it is applied. At the right, the state of the app when it matters, the icons of [what is live](#what-is-live), the notifications, ASTAROT's output mute, and "Stop all" at the end. On the settings and Resources only the right part stands there |
 
 The settings open in the same window, on Appearance, beside the sidebar. A row of the list goes back to the graph from the settings and from Resources. Escape does the same in Resources.
@@ -272,7 +272,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 | サイドバーの一覧 | ワークフローを選ぶ、始める、並べ替える（[ワークフローの一覧](#ワークフローの一覧)） |
 | サイドバーのページのボタン | 「リソース」と設定を開く。畳んだサイドバーでは、ワークフローを1つのアイコンにまとめる。印がオンのワークフローの状態を、ツールチップが名前と状態を示し、押すと一覧のページが開く |
 | キャンバスの上のコマンド | 独立したボタンの「ノードを追加」と、1つの群にまとめた元に戻す、やり直す、検索（2026-12-23の決定） |
-| キャンバスの右下のコマンド | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
+| キャンバスの左下のコマンド（2026-12-23の決定） | 拡大と縮小、そのあいだの倍率（押すと100%に戻る）、すべてのノードを表示、選んだノードを中央に表示、ホイールの働きと流れの表示を選ぶメニュー |
 | ボトムバー | 左に、開いているワークフローの名前と状態、名前の変更・複製・変更の破棄を選ぶメニュー、「保存」と、次にすること（「この経路を適用」。適用したあとは「音声認識 → 開始」）。右に、知らせることがあるときのアプリの状態、[いま生きている入出力](#いま生きている入出力)のアイコン、通知、ASTAROTの音声出力のミュート、右端に「すべて停止」。設定と「リソース」では右の部分だけを出す |
 
 設定は同じウィンドウで、サイドバーの横に開き、最初に「デザイン」を表示する。設定と「リソース」からは、一覧の行を押すとグラフへ戻る。「リソース」ではEscでも戻る。
@@ -341,7 +341,7 @@ The developer tool `astarot-graph` edits saved workflows while ASTAROT is not ru
 
 倍率は22%から180%まで（`ZOOM_MIN`と`ZOOM_MAX`）。
 
-ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。右下のコマンドは出ない。
+ウィンドウの幅が620px以下のとき、ノードは送信、受信、ファイル出力の3つに分かれて縦1列に並ぶ。それぞれの中では、既定のワークフローとその複製にある組み込みのノードが流れの順に並び、テンプレートのノードと追加したノードがそのあとにIDの順で並ぶ（`FreeGraph::logical_order`）。左下のコマンドは出ない。
 
 ### キーボードでの操作
 

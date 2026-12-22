@@ -329,14 +329,14 @@ fn the_list_of_a_field_opens_over_the_panel_and_the_view_commands() {
         // The end of the field stands right above what floats there.
         let ends = desk.get(Role::ComboBox, &device).bounds().unwrap();
         let camera = &mut desk.app.node_graph_mut().canvas.camera;
-        camera.pan_x += cover.x + cover.w - ends.x1 as f32;
+        camera.pan_x += cover.x + 4.0 - ends.x0 as f32;
         camera.pan_y += cover.y - 4.0 - ends.y1 as f32;
         desk.frames(3);
         desk.click_on(Role::ComboBox, &device);
         desk.frames(20);
         save_offscreen_png(&desk.target, &format!("accordion-list-over-{}.png", if under { "panel" } else { "view-tools" }));
         let option = desk.get(Role::ListBoxOption, "Monitor").bounds().unwrap();
-        let at = (option.x1 as f32 - 12.0, ((option.y0 + option.y1) * 0.5) as f32);
+        let at = (option.x0 as f32 + 12.0, ((option.y0 + option.y1) * 0.5) as f32);
         assert!(cover.contains(at.0, at.1), "{at:?} {cover:?}");
         let camera = desk.camera();
         desk.click(at);

@@ -21,11 +21,11 @@ pub struct ToolStrip {
 }
 
 impl ToolStrip {
-    /// Lays out square tools in the lower right corner of `area`, `margin` away from its edges,
+    /// Lays out square tools in the lower left corner of `area`, `margin` away from its edges,
     /// as many in each group as `groups` says. The tools stand in one column. They shrink in a low
     /// area, and lie in one row where the column has no room at the smallest size. Returns `None`
     /// where the row has none either. The caller draws a [`Self::divider`] between two groups.
-    pub fn lower_right(theme: &SegalTheme, area: Rect, margin: f32, groups: &[usize]) -> Option<Self> {
+    pub fn lower_left(theme: &SegalTheme, area: Rect, margin: f32, groups: &[usize]) -> Option<Self> {
         let count = groups.iter().sum::<usize>() as f32;
         let dividers = groups.len().saturating_sub(1) as f32 * DIVIDER;
         let (across_w, across_h) = (area.w - 2. * (margin + PADDING), area.h - 2. * (margin + PADDING));
@@ -40,7 +40,7 @@ impl ToolStrip {
         }
         let (long, short) = (count * cell + dividers + 2. * PADDING, cell + 2. * PADDING);
         let (w, h) = if column { (short, long) } else { (long, short) };
-        let rect = Rect::new(area.x + area.w - margin - w, area.y + area.h - margin - h, w, h);
+        let rect = Rect::new(area.x + margin, area.y + area.h - margin - h, w, h);
         Some(Self { rect, cell, column })
     }
 
@@ -82,7 +82,7 @@ impl ToolStrip {
                     ui.with_theme(colors, |ui| {
                         let mut hints = IconTools::default();
                         tools(ui, &mut hints);
-                        hints.finish_beside(ui, if self.column { Side::Left } else { Side::Top });
+                        hints.finish_beside(ui, if self.column { Side::Right } else { Side::Top });
                     });
                 });
             });
@@ -162,15 +162,15 @@ mod tests {
     fn the_column_keeps_to_the_corner_and_gives_way_to_a_row() {
         let area = Rect::new(20., 30., 600., 400.);
         for (scale, cell) in [(40, 32.), (100, 36.), (125, 44.), (150, 54.), (200, 56.)] {
-            let strip = ToolStrip::lower_right(&theme(scale), area, 14., &[4]).unwrap();
+            let strip = ToolStrip::lower_left(&theme(scale), area, 14., &[4]).unwrap();
             assert!(strip.column && strip.cell == cell, "{scale}: {strip:?}");
             let (w, h) = (cell + 8., cell * 4. + 8.);
-            assert_eq!(strip.rect(), Rect::new(606. - w, 416. - h, w, h), "{scale}");
+            assert_eq!(strip.rect(), Rect::new(34., 416. - h, w, h), "{scale}");
         }
         // The smallest column fills the height to the margins. One pixel less makes it a row.
-        let at = |w: f32, h: f32| ToolStrip::lower_right(&theme(200), Rect::new(20., 30., w, h), 14., &[4]);
-        assert_eq!(at(600., 164.).unwrap().rect(), Rect::new(566., 44., 40., 136.));
-        assert_eq!(at(600., 163.).unwrap().rect(), Rect::new(374., 115., 232., 64.));
+        let at = |w: f32, h: f32| ToolStrip::lower_left(&theme(200), Rect::new(20., 30., w, h), 14., &[4]);
+        assert_eq!(at(600., 164.).unwrap().rect(), Rect::new(34., 44., 40., 136.));
+        assert_eq!(at(600., 163.).unwrap().rect(), Rect::new(34., 115., 232., 64.));
         // A row shrinks with the width and is left out when a tool would get too small to press.
         assert_eq!(at(164., 163.).unwrap().rect(), Rect::new(34., 139., 136., 40.));
         assert_eq!(at(163., 163.), None);
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn the_lines_between_groups_take_room_along_the_strip() {
         let theme = theme(100);
-        let at = |h: f32| ToolStrip::lower_right(&theme, Rect::new(0., 0., 400., h), 14., &[3, 2, 1]).unwrap();
+        let at = |h: f32| ToolStrip::lower_left(&theme, Rect::new(0., 0., 400., h), 14., &[3, 2, 1]).unwrap();
         assert_eq!((at(400.).rect().w, at(400.).rect().h), (44., 6. * 36. + 2. * DIVIDER + 8.));
         // The smallest column holds its lines too. One pixel less makes it a row.
         let least = 6. * 32. + 2. * DIVIDER + 8. + 28.;
@@ -201,7 +201,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let (w, h) = ui.window_size();
             ui.column().fill().children(|_| {});
-            let strip = ToolStrip::lower_right(&self.theme, Rect::new(0., 0., w, h), self.margin, &[3]).unwrap();
+            let strip = ToolStrip::lower_left(&self.theme, Rect::new(0., 0., w, h), self.margin, &[3]).unwrap();
             strip.show(ui, &self.theme, |ui, tools| {
                 let pressed = [
                     tools.command(ui, IconName::Plus, NAMES[0], Some("Already at the most")).clicked(),
@@ -276,7 +276,7 @@ mod tests {
                 let (text, bounds) = screen.hint();
                 assert_eq!(text, hint, "{scale}");
                 if column {
-                    assert!(bounds.x1 <= strip[0].x0, "{scale} {bounds:?} {strip:?}");
+                    assert!(bounds.x0 >= strip[0].x1, "{scale} {bounds:?} {strip:?}");
                 } else {
                     assert!(bounds.y1 <= strip[0].y0, "{scale} {bounds:?} {strip:?}");
                 }

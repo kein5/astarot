@@ -2597,12 +2597,12 @@ impl NodeGraphViewState {
         area
     }
 
-    /// Lays out the view commands in the lower right corner of the free canvas, so they stay in
-    /// reach while a node or the search is open.
+    /// Lays out the view commands in the lower left corner of the canvas, which a panel at the right
+    /// leaves where they are (decided on 2026-12-23). A panel at the bottom lifts them.
     fn view_tools(&self, theme: &SegalTheme, right_drawer: bool, panel: Option<Rect>) -> Option<ToolStrip> {
         let area = self.free_canvas(right_drawer, panel);
         let margin = if right_drawer { OVERLAY_RIGHT_MARGIN } else { OVERLAY_BOTTOM_MARGIN };
-        ToolStrip::lower_right(theme, area, margin, &[3, 2, 1])
+        ToolStrip::lower_left(theme, area, margin, &[3, 2, 1])
     }
 
     /// Draws the view commands in three groups: the zoom with its percentage between the two steps,
@@ -2645,7 +2645,7 @@ impl NodeGraphViewState {
             let options = tools.command(ui, IconName::More, &ng::view::OPTIONS.to_string(), None);
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
-                ui.dropdown_menu(&options).side(Side::Left).align(Align::End).children(|ui| {
+                ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
                     wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
                     // Reduced motion leaves nothing to switch: the item says why.
                     let reduced = theme.motion.reduced;

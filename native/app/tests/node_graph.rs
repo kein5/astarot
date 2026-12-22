@@ -4201,7 +4201,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 let vp = host.view.canvas.viewport;
                 let strip = host.view.metrics.tools_rect.unwrap_or_else(|| panic!("no commands at {case}"));
                 let margin = if width >= 960. { 14. } else { 12. };
-                assert!((vp.x + vp.w - strip.x - strip.w - margin).abs() < 0.01, "{case} {vp:?} {strip:?}");
+                assert!((strip.x - vp.x - margin).abs() < 0.01, "{case} {vp:?} {strip:?}");
                 assert!((vp.y + vp.h - strip.y - strip.h - margin).abs() < 0.01, "{case} {vp:?} {strip:?}");
                 assert!(strip.y >= vp.y && strip.h > strip.w, "{case} {vp:?} {strip:?}");
                 let tools = view_tool_bounds(&ctx);
@@ -4213,7 +4213,9 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
                 }
                 assert!(tools.windows(2).all(|pair| pair[0].y1 <= pair[1].y0), "{case} {tools:?}");
             }
-            // Where the open panel leaves the canvas some room, the commands move out of its way.
+            // A panel at the right leaves the commands in place. One at the bottom lifts them, where
+            // it leaves the canvas some room.
+            let closed = host.view.metrics.tools_rect;
             host.view.selected_node = Some("out.audio".into());
             host.view.drawer = DetailDrawer::Node("out.audio".into());
             for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
@@ -4221,6 +4223,7 @@ fn view_commands_stay_in_the_corner_at_every_scale_and_beside_an_open_panel() {
             let vp = host.view.canvas.viewport;
             if let Some(strip) = host.view.metrics.tools_rect {
                 assert!(!overlaps(strip, panel), "{width}x{height} {scale} {strip:?} {panel:?}");
+                assert!(width < 960. || Some(strip) == closed, "{width}x{height} {scale} {strip:?} {closed:?}");
                 assert!(strip.x >= vp.x && strip.y >= vp.y, "{width}x{height} {scale} {strip:?} {vp:?}");
                 let before = host.view.canvas.camera.zoom;
                 let zoom_out = view_tool_bounds(&ctx)[2];
@@ -4321,7 +4324,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
         for (from, after) in [(plus, once), (reset, camera), (fit, camera), (center, camera), (options, camera)] {
             app.node_graph_mut().canvas.camera = camera;
             step_frames(&mut ctx, &mut target, &mut app, 2);
-            drag_between(&mut ctx, &mut target, &mut app, from, (from.0 - 220., from.1 - 90.));
+            drag_between(&mut ctx, &mut target, &mut app, from, (from.0 + 220., from.1 - 90.));
             step_frames(&mut ctx, &mut target, &mut app, 30);
             assert_eq!(app.node_graph().canvas.camera, after, "from {from:?}");
         }
@@ -4350,7 +4353,7 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
         (ctx.input.middle_pressed, ctx.input.middle_down) = (true, true);
         step_frames(&mut ctx, &mut target, &mut app, 1);
         ctx.input.middle_pressed = false;
-        ctx.input.pointer = Some((plus.0 - 120., plus.1 - 60.));
+        ctx.input.pointer = Some((plus.0 + 120., plus.1 - 60.));
         step_frames(&mut ctx, &mut target, &mut app, 2);
         (ctx.input.middle_down, ctx.input.middle_released) = (false, true);
         step_frames(&mut ctx, &mut target, &mut app, 2);
@@ -4367,10 +4370,10 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     // A pan that ends over the strip pans and does not press a command.
     let vp = app.node_graph().canvas.viewport;
     let camera = app.node_graph().canvas.camera;
-    drag_between(&mut ctx, &mut target, &mut app, (minus.0 - 60., vp.y + 20.), minus);
+    drag_between(&mut ctx, &mut target, &mut app, (minus.0 + 60., vp.y + 20.), minus);
     let panned = app.node_graph().canvas.camera;
     assert_eq!(panned.zoom, camera.zoom);
-    assert!((panned.pan_x - camera.pan_x - 60.).abs() < 0.5, "{camera:?} -> {panned:?}");
+    assert!((panned.pan_x - camera.pan_x + 60.).abs() < 0.5, "{camera:?} -> {panned:?}");
 
     // A wire dropped there is let go: nothing is connected and no list of nodes opens.
     let from = (vp.x + 300., vp.y + 200.);
@@ -4406,16 +4409,16 @@ fn view_commands_over_a_node_never_touch_the_graph_under_them() {
     step_frames(&mut ctx, &mut target, &mut app, 3);
 
     // A port hidden under the strip does not draw in a wire dropped just beside it.
-    let target_node = project.graph.nodes.iter().find(|n| n.id == "asr.mic").unwrap();
-    let hidden = port_graph_position(target_node, PortDirection::In, "audio").unwrap();
-    let edge = app.node_graph().metrics.tools_rect.unwrap().x;
+    let hidden = port_graph_position(&node, PortDirection::Out, "audio").unwrap();
+    let strip = app.node_graph().metrics.tools_rect.unwrap();
+    let edge = strip.x + strip.w;
     for (inside, opens) in [(6., true), (-6., false)] {
         let camera = &mut app.node_graph_mut().canvas.camera;
-        (camera.zoom, camera.pan_x, camera.pan_y) = (1., edge + inside - vp.x - hidden.0, plus.1 - vp.y - hidden.1);
+        (camera.zoom, camera.pan_x, camera.pan_y) = (1., edge - inside - vp.x - hidden.0, plus.1 - vp.y - hidden.1);
         step_frames(&mut ctx, &mut target, &mut app, 3);
-        let from = port_screen_pos(&app, &project, "in.mic", PortDirection::Out, "audio");
-        assert!(from.0 < edge - 20., "{from:?} {edge}");
-        drag_between(&mut ctx, &mut target, &mut app, from, (edge - 3., plus.1));
+        let from = port_screen_pos(&app, &project, "asr.mic", PortDirection::In, "audio");
+        assert!(from.0 > edge + 20., "{from:?} {edge}");
+        drag_between(&mut ctx, &mut target, &mut app, from, (edge + 3., plus.1));
         assert_eq!(app.node_graph().add_dialog.is_open(), opens, "{inside}");
         app.node_graph_mut().add_dialog.close();
         step_frames(&mut ctx, &mut target, &mut app, 3);
