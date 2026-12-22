@@ -78,6 +78,28 @@ devices, the speech.cpp servers and the voice conversion.
   generations) are typed in Rust, so those checks belong to the IPC layer that parses
   requests.
 
+## Reading the voice status
+
+`/get/data/voice_status` returns the counters of the bus and its last failure
+(`VoiceStatus` in `src/scheduler.rs`). When a message was not spoken, these fields say why.
+
+| Field | Meaning |
+|---|---|
+| `dropped` | Messages dropped before they were spoken: pushed out of a full queue (at most 4 wait), counted in `expired`, or cleared from the queue by a stop, a mute or a change of settings |
+| `expired` | Messages that had waited more than 5 seconds when their turn came. Typed chat leaves out the time it waited behind an earlier message. These are counted in `dropped` too |
+| `cancelled` | Messages stopped while they were being synthesized or spoken |
+| `errors` | Messages that failed. Speech from the microphone that did not become audible within 5 seconds of its recognition counts here, with `speech_expired` in `last_error` |
+| `last_error` | The code of the last failure. The next message that is spoken, or a change of settings, clears it |
+| `last_error_detail` | How a `transport_error` failed (the next table). `null` for any other code |
+
+| `last_error_detail` | What failed |
+|---|---|
+| `socket` | The address did not resolve, or connecting, sending or receiving failed |
+| `ended_early` | The answer ended before its head, its announced length or a chunk was complete |
+| `malformed` | The head, a length or a chunk did not have the form HTTP/1.1 gives it |
+| `stalled` | Connecting, sending or receiving passed its time limit, such as a stream that stopped after the first audio. A wait for the first audio that passes its limit is `first_audio_timeout` instead |
+| `interrupted` | The request was interrupted, though the speech itself was not cancelled |
+
 ## Tests
 
 ```sh
@@ -154,6 +176,27 @@ ASTAROTの音声合成のRustのクレートです（Issue #279）。手元のsp
 - **HTTP**。`http.client`の代わりに小さなHTTP/1.1のクライアントを使います。受信は、Pythonの`InterruptibleSocket`と同じく、取り消しを確かめるまで最大20 ms待ちます。要求の本文はUTF-8のJSONです（PythonはASCIIでない文字を`\uXXXX`で書いていました）。読み取った値は同じです。
 - **モニターのコールバック**。Pythonは、（再入できる）ロックを持ったまま読み上げのモニターを閉じていました。ここではロックを放したあとで閉じるので、モニターは`close`の中からエラーを報告できます。
 - **型**。Pythonが実行時に確かめていた入力（`set_enabled(True)`、整数の世代）は、Rustでは型で表します。その検査は、要求を読み取るIPCの層の役目です。
+
+## 読み上げの状態の読み方
+
+`/get/data/voice_status`は、バスが数えた件数と最後の失敗を返します（`src/scheduler.rs`の`VoiceStatus`）。読み上げられなかったメッセージの理由は、次の欄で分かります。
+
+| 欄 | 意味 |
+|---|---|
+| `dropped` | 読み上げる前に捨てたメッセージの数。満杯の順番待ち（待てるのは4件まで）から押し出されたもの、`expired`に数えたもの、停止・ミュート・設定の変更で順番待ちから消したもの |
+| `expired` | 順番が来たときに5秒より長く待っていたメッセージの数。入力したチャットでは、前のメッセージの読み上げを待った時間を除く。`dropped`にも数える |
+| `cancelled` | 合成か読み上げの途中で止めたメッセージの数 |
+| `errors` | 失敗したメッセージの数。認識から5秒以内に音が出なかったマイクの発話もここに数え、`last_error`は`speech_expired`になる |
+| `last_error` | 最後の失敗のコード。次のメッセージを読み上げるか、設定を変えると消える |
+| `last_error_detail` | `transport_error`がどう失敗したか（次の表）。ほかのコードでは`null` |
+
+| `last_error_detail` | 失敗の中身 |
+|---|---|
+| `socket` | アドレスを解決できなかったか、接続・送信・受信に失敗した |
+| `ended_early` | ヘッダーかチャンクの途中で、または予告された長さに届く前に応答が終わった |
+| `malformed` | ヘッダー・長さ・チャンクのどれかがHTTP/1.1の形になっていなかった |
+| `stalled` | 接続・送信・受信のどれかが時間の上限を過ぎた。最初の音声のあとで流れが止まったときなど。最初の音声を待つ間に上限を過ぎたときは、これではなく`first_audio_timeout`になる |
+| `interrupted` | 読み上げは取り消されていないのに、要求が中断された |
 
 ## 試験
 
