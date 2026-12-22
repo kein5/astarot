@@ -1,4 +1,4 @@
-//! CPUI 0.4.0 node graph canvas: background grid, viewport-culled typed cubic Bezier edges
+//! CPUI 0.4.0 node graph canvas: a grid of dots, viewport-culled typed cubic Bezier edges
 //! with exact per-port endpoints, variable-height 3-tier cards (`card_frame`), pointer drag
 //! wiring with magnetic snap & Link Release, placement mode, inline rename, keyboard 2-step
 //! wiring, marquee multi-selection, roving `tab_stop` (Report C §3), and <= 620px vertical layout.
@@ -833,9 +833,7 @@ impl GraphCanvas {
                 }
                 let bg_resp = bg_canvas.paint(|p| {
                         let (vw, vh) = p.size();
-                        if camera.zoom >= LOD_DETAIL_THRESHOLD {
-                            paint_dot_grid(p, vw, vh, camera, palette.border.alpha(0.32));
-                        }
+                        paint_dot_grid(p, vw, vh, camera, palette.border);
                         for pe in &edges_snapshot {
                             paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed);
                         }
@@ -2161,22 +2159,35 @@ fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Op
     best.map(|(_, k)| k)
 }
 
-fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, color: Color) {
-    let spacing = 32.0 * camera.zoom;
-    if spacing < 10.0 || vw <= 0.0 || vh <= 0.0 {
-        return;
+/// The dots stand on every second step of the placement grid, so that a card can line up with them.
+const GRID_SPACING: f32 = 20.;
+/// Closer than this on the screen every second dot is left out. This also bounds how many there are.
+const GRID_CLOSEST: f32 = 15.;
+
+/// Where the marks of the grid stand on a canvas this large, and whether each is a cross.
+fn grid_points(vw: f32, vh: f32, camera: Camera) -> impl Iterator<Item = (f32, f32, bool)> {
+    let mut step = GRID_SPACING * camera.zoom.max(ZOOM_MIN);
+    while step < GRID_CLOSEST {
+        step *= 2.;
     }
-    let start_x = camera.pan_x.rem_euclid(spacing);
-    let start_y = camera.pan_y.rem_euclid(spacing);
-    let dot = (1.5 * camera.zoom).clamp(1.0, 2.5);
-    let mut y = start_y;
-    while y < vh {
-        let mut x = start_x;
-        while x < vw {
-            p.rect(Rect::new(x, y, dot, dot), color);
-            x += spacing;
+    let along = move |pan: f32, length: f32| (-pan / step).floor() as i64..=((length - pan) / step).floor() as i64;
+    along(camera.pan_y, vh).flat_map(move |row| {
+        along(camera.pan_x, vw).map(move |col| {
+            (camera.pan_x + col as f32 * step, camera.pan_y + row as f32 * step, row % 5 == 0 && col % 5 == 0)
+        })
+    })
+}
+
+/// Dots over the whole canvas at every zoom, with a small cross in place of every fifth.
+fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, color: Color) {
+    let dot = color.alpha(0.55);
+    for (x, y, cross) in grid_points(vw, vh, camera) {
+        if cross {
+            p.rect(Rect::new(x - 3., y - 0.5, 6., 1.), color);
+            p.rect(Rect::new(x - 0.5, y - 3., 1., 6.), color);
+        } else {
+            p.rect(Rect::new(x - 0.75, y - 0.75, 1.5, 1.5), dot);
         }
-        y += spacing;
     }
 }
 
@@ -2280,6 +2291,36 @@ mod tests {
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
     use astarot_core::controller::messages::plan::view_state::SavedViewport;
     use cpui::{App, Context, Offscreen};
+
+    #[test]
+    fn the_grid_covers_the_canvas_at_every_zoom_and_cards_can_line_up_with_it() {
+        let (w, h) = (1920., 1080.);
+        for zoom in [ZOOM_MIN, 0.3, 0.53, 0.74, 0.75, 1., 1.5, ZOOM_MAX] {
+            let camera = Camera { zoom, pan_x: -137.5, pan_y: 64.25 };
+            let points: Vec<_> = grid_points(w, h, camera).collect();
+            // Close to every edge there is one, and there are never more than the closest spacing gives.
+            let far = (2. * GRID_CLOSEST).max(GRID_SPACING * zoom);
+            for (from, to, at) in [
+                (0., w, points.iter().map(|p| p.0).collect::<Vec<_>>()),
+                (0., h, points.iter().map(|p| p.1).collect()),
+            ] {
+                assert!(at.iter().any(|&v| v <= from + far) && at.iter().any(|&v| v >= to - far && v <= to), "{zoom}");
+            }
+            assert!(points.len() as f32 <= (w / GRID_CLOSEST + 2.) * (h / GRID_CLOSEST + 2.), "{zoom}: {}", points.len());
+            for &(x, y, cross) in &points {
+                let (gx, gy) = ((x - camera.pan_x) / zoom, (y - camera.pan_y) / zoom);
+                // On the steps cards are placed at, and a cross at each hundred when all are drawn.
+                for v in [gx, gy] {
+                    assert!((v / GRID_SPACING - (v / GRID_SPACING).round()).abs() < 0.02, "{zoom}: {v}");
+                }
+                if GRID_SPACING * zoom >= GRID_CLOSEST {
+                    let hundred = |v: f32| (v / 100. - (v / 100.).round()).abs() < 0.004;
+                    assert_eq!(cross, hundred(gx) && hundred(gy), "{zoom}: {gx}, {gy}");
+                }
+            }
+            assert!(points.iter().any(|p| p.2), "{zoom}");
+        }
+    }
 
     fn sample_project() -> Project {
         let dir = tempfile::tempdir().unwrap();
